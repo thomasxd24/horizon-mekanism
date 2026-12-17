@@ -1,0 +1,23 @@
+id = "mekanism"
+name = "Mekanism (Horizon port)"
+version = "0.1.0"
+description = "Mekanism for Horizon: machines, energy, chemicals, ore processing, generators, tools and decorations. A native Rust port of Mekanism 10.8 (Minecraft 26.3), reusing its assets and data."
+authors = ["Thomas Tse"]
+license = "MIT"
+license_url = "https://github.com/thomasxd24/horizon-mekanism/blob/main/LICENSE"
+credits = "Based on Mekanism by Aidan C. Brady and contributors (MIT). Textures and models by CyanideX, Ridanisaurus, Cheapshot and Archadia."
+homepage = "https://github.com/thomasxd24/horizon-mekanism"
+issues = "https://github.com/thomasxd24/horizon-mekanism/issues"
+# A native mod: Rust in src/, compiled by the launcher against the game build [native] pins, beside data/ and assets/.
+api = "0.2"
+side = "both"
+# registries: "May add blocks, items, mob effects and entity types to your worlds".
+capabilities = ["registries"]
+# Mekanism ships its modules under their own namespaces; owning them keeps every id (and saved worlds) the same.
+namespaces = ["mekanismgenerators", "mekanismadditions", "mekanismtools"]
+ported_from = { id = "mekanism", version = "10.8.0", license = "MIT", url = "https://github.com/mekanism/Mekanism" }
+
+[native]
+game = "26.3"
+horizon = "7ec3f5b46c2cd06bff377e8080bffef3e7edff19"
+mixins = "4b21053b491513f3991272cca1898e39889de06c"

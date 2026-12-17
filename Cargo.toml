@@ -1,0 +1,16 @@
+[package]
+name = "mod-mekanism"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Mekanism ported to Horizon as a native mod"
+repository = "https://github.com/thomasxd24/horizon-mekanism"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+# The pinned SDK's API crate, fetched into .horizon/sdk/ by any `cargo horizon-mod` command (the
+# launcher builds against its own copy of the same build). Any other registry dependency must be
+# pinned with `horizon-launcher native-lock .` before building, so the port uses none.
+horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
