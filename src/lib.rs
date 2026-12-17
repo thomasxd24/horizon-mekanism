@@ -18,6 +18,7 @@ mod generated {
 }
 mod facing;
 mod machines;
+pub mod power;
 
 use mod_api::{ComponentTypesEvent, Hooks, HostSide, Registrar, RegistrationContext, TagsUpdatedEvent};
 
@@ -35,6 +36,7 @@ impl Hooks for Mekanism {
         }
         facing::register(r);
         machines::register(r);
+        power::register(r);
     }
 
     fn component_types(&self, _: &RegistrationContext, event: &mut ComponentTypesEvent<'_>) {
