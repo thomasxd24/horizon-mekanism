@@ -961,6 +961,14 @@ class Converter:
             "];",
             "",
         ]
+        # The launcher packs only Rust sources from src/, so data the crate reads is embedded here.
+        chem_json = (gen / "chemicals.json").read_text(encoding="utf-8")
+        assert '"#####' not in chem_json
+        lines += [
+            "/// Mekanism's chemicals and chemical tags (the same as chemicals.json).",
+            f'pub const CHEMICALS_JSON: &str = r#####"{chem_json}"#####;',
+            "",
+        ]
         (gen / "tables.rs").write_text("\n".join(lines), encoding="utf-8")
 
     def write_overrides(self) -> None:

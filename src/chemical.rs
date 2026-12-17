@@ -14,7 +14,7 @@ pub fn tags() -> &'static BTreeMap<String, BTreeSet<String>> {
     static TAGS: OnceLock<BTreeMap<String, BTreeSet<String>>> = OnceLock::new();
     TAGS.get_or_init(|| {
         let json: serde_json::Value =
-            serde_json::from_str(include_str!("generated/chemicals.json")).expect("chemicals.json");
+            serde_json::from_str(crate::generated::CHEMICALS_JSON).expect("chemicals.json");
         let mut out = BTreeMap::new();
         if let Some(tags) = json["tags"].as_object() {
             for (tag, values) in tags {
@@ -48,7 +48,7 @@ pub fn tint(chemical: &str) -> u32 {
     static TINTS: OnceLock<BTreeMap<String, u32>> = OnceLock::new();
     let tints = TINTS.get_or_init(|| {
         let json: serde_json::Value =
-            serde_json::from_str(include_str!("generated/chemicals.json")).expect("chemicals.json");
+            serde_json::from_str(crate::generated::CHEMICALS_JSON).expect("chemicals.json");
         let mut out = BTreeMap::new();
         if let Some(chemicals) = json["chemicals"].as_object() {
             for (id, def) in chemicals {

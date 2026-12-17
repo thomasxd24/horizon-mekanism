@@ -170,3 +170,408 @@ pub const ALL_FACING: [&str; 35] = [
     "mekanismadditions:white_glow_panel",
     "mekanismadditions:yellow_glow_panel",
 ];
+
+/// Mekanism's chemicals and chemical tags (the same as chemicals.json).
+pub const CHEMICALS_JSON: &str = r#####"{
+  "chemicals": {
+    "mekanism:antimatter": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "light_level": 11,
+      "tint": "#ffa464b3",
+      "type": "mekanism:basic"
+    },
+    "mekanism:aqua": {
+      "color": "aqua",
+      "type": "mekanism:enum_color_pigment"
+    },
+    "mekanism:bio": {
+      "color_representation": "#ff5a4630",
+      "icon": "mekanism:mek_chemical/infuse_type/bio",
+      "tint": "#ffffffff",
+      "type": "mekanism:basic"
+    },
+    "mekanism:black": {
+      "color": "black",
+      "type": "mekanism:enum_color_pigment"
+    },
+    "mekanism:blue": {
+      "color": "blue",
+      "type": "mekanism:enum_color_pigment"
+    },
+    "mekanism:brine": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "tint": "#fffeef9c",
+      "type": "mekanism:basic"
+    },
+    "mekanism:brown": {
+      "color": "brown",
+      "type": "mekanism:enum_color_pigment"
+    },
+    "mekanism:carbon": {
+      "icon": "mekanism:mek_chemical/infuse_type/base",
+      "tint": "#ff2c2c2c",
+      "type": "mekanism:basic"
+    },
+    "mekanism:chlorine": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "tint": "#ffcfe800",
+      "type": "mekanism:basic"
+    },
+    "mekanism:clean_copper": {
+      "icon": "mekanism:mek_chemical/slurry/clean",
+      "tint": "#ffaa4b19",
+      "type": "mekanism:basic"
+    },
+    "mekanism:clean_gold": {
+      "icon": "mekanism:mek_chemical/slurry/clean",
+      "tint": "#fff2cd67",
+      "type": "mekanism:basic"
+    },
+    "mekanism:clean_iron": {
+      "icon": "mekanism:mek_chemical/slurry/clean",
+      "tint": "#ffaf8e77",
+      "type": "mekanism:basic"
+    },
+    "mekanism:clean_lead": {
+      "icon": "mekanism:mek_chemical/slurry/clean",
+      "tint": "#ff3a404a",
+      "type": "mekanism:basic"
+    },
+    "mekanism:clean_osmium": {
+      "icon": "mekanism:mek_chemical/slurry/clean",
+      "tint": "#ff1e79c3",
+      "type": "mekanism:basic"
+    },
+    "mekanism:clean_tin": {
+      "icon": "mekanism:mek_chemical/slurry/clean",
+      "tint": "#ffccccd9",
+      "type": "mekanism:basic"
+    },
+    "mekanism:clean_uranium": {
+      "icon": "mekanism:mek_chemical/slurry/clean",
+      "tint": "#ff46664f",
+      "type": "mekanism:basic"
+    },
+    "mekanism:cyan": {
+      "color": "cyan",
+      "type": "mekanism:enum_color_pigment"
+    },
+    "mekanism:dark_red": {
+      "color": "dark_red",
+      "type": "mekanism:enum_color_pigment"
+    },
+    "mekanism:diamond": {
+      "icon": "mekanism:mek_chemical/infuse_type/base",
+      "light_level": 4,
+      "tint": "#ff6cedd8",
+      "type": "mekanism:basic"
+    },
+    "mekanism:dirty_copper": {
+      "icon": "mekanism:mek_chemical/slurry/dirty",
+      "tint": "#ffaa4b19",
+      "type": "mekanism:basic"
+    },
+    "mekanism:dirty_gold": {
+      "icon": "mekanism:mek_chemical/slurry/dirty",
+      "tint": "#fff2cd67",
+      "type": "mekanism:basic"
+    },
+    "mekanism:dirty_iron": {
+      "icon": "mekanism:mek_chemical/slurry/dirty",
+      "tint": "#ffaf8e77",
+      "type": "mekanism:basic"
+    },
+    "mekanism:dirty_lead": {
+      "icon": "mekanism:mek_chemical/slurry/dirty",
+      "tint": "#ff3a404a",
+      "type": "mekanism:basic"
+    },
+    "mekanism:dirty_osmium": {
+      "icon": "mekanism:mek_chemical/slurry/dirty",
+      "tint": "#ff1e79c3",
+      "type": "mekanism:basic"
+    },
+    "mekanism:dirty_tin": {
+      "icon": "mekanism:mek_chemical/slurry/dirty",
+      "tint": "#ffccccd9",
+      "type": "mekanism:basic"
+    },
+    "mekanism:dirty_uranium": {
+      "icon": "mekanism:mek_chemical/slurry/dirty",
+      "tint": "#ff46664f",
+      "type": "mekanism:basic"
+    },
+    "mekanism:empty": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "tint": "#ffffffff",
+      "type": "mekanism:basic"
+    },
+    "mekanism:ethene": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "tint": "#ffeaccf9",
+      "type": "mekanism:basic"
+    },
+    "mekanism:fissile_fuel": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "tint": "#ff2e332f",
+      "type": "mekanism:basic"
+    },
+    "mekanism:fungi": {
+      "color_representation": "#ff74656a",
+      "icon": "mekanism:mek_chemical/infuse_type/fungi",
+      "light_level": 1,
+      "tint": "#ffffffff",
+      "type": "mekanism:basic"
+    },
+    "mekanism:gold": {
+      "icon": "mekanism:mek_chemical/infuse_type/base",
+      "tint": "#fff2cd67",
+      "type": "mekanism:basic"
+    },
+    "mekanism:gray": {
+      "color": "gray",
+      "type": "mekanism:enum_color_pigment"
+    },
+    "mekanism:green": {
+      "color": "green",
+      "type": "mekanism:enum_color_pigment"
+    },
+    "mekanism:hydrofluoric_acid": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "tint": "#ffc6c7bd",
+      "type": "mekanism:basic"
+    },
+    "mekanism:hydrogen": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "tint": "#ffffffff",
+      "type": "mekanism:basic"
+    },
+    "mekanism:hydrogen_chloride": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "tint": "#ffa8f1e9",
+      "type": "mekanism:basic"
+    },
+    "mekanism:light_blue": {
+      "color": "light_blue",
+      "type": "mekanism:enum_color_pigment"
+    },
+    "mekanism:light_gray": {
+      "color": "light_gray",
+      "type": "mekanism:enum_color_pigment"
+    },
+    "mekanism:lime": {
+      "color": "lime",
+      "type": "mekanism:enum_color_pigment"
+    },
+    "mekanism:lithium": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "tint": "#ffeba400",
+      "type": "mekanism:basic"
+    },
+    "mekanism:magenta": {
+      "color": "magenta",
+      "type": "mekanism:enum_color_pigment"
+    },
+    "mekanism:nuclear_waste": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "tint": "#ff4f412a",
+      "type": "mekanism:basic"
+    },
+    "mekanism:orange": {
+      "color": "orange",
+      "type": "mekanism:enum_color_pigment"
+    },
+    "mekanism:osmium": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "tint": "#ff52bdca",
+      "type": "mekanism:basic"
+    },
+    "mekanism:oxygen": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "tint": "#ff6ce2ff",
+      "type": "mekanism:basic"
+    },
+    "mekanism:pink": {
+      "color": "pink",
+      "type": "mekanism:enum_color_pigment"
+    },
+    "mekanism:plutonium": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "light_level": 2,
+      "tint": "#ff1f919c",
+      "type": "mekanism:basic"
+    },
+    "mekanism:polonium": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "light_level": 2,
+      "tint": "#ff1b9e7b",
+      "type": "mekanism:basic"
+    },
+    "mekanism:purple": {
+      "color": "purple",
+      "type": "mekanism:enum_color_pigment"
+    },
+    "mekanism:red": {
+      "color": "red",
+      "type": "mekanism:enum_color_pigment"
+    },
+    "mekanism:redstone": {
+      "icon": "mekanism:mek_chemical/infuse_type/base",
+      "light_level": 9,
+      "tint": "#ffb30505",
+      "type": "mekanism:basic"
+    },
+    "mekanism:refined_obsidian": {
+      "icon": "mekanism:mek_chemical/infuse_type/base",
+      "tint": "#ff7c00ed",
+      "type": "mekanism:basic"
+    },
+    "mekanism:sodium": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "tint": "#ffe9fef4",
+      "type": "mekanism:basic"
+    },
+    "mekanism:spent_nuclear_waste": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "tint": "#ff262015",
+      "type": "mekanism:basic"
+    },
+    "mekanism:steam": {
+      "icon": "mekanism:mek_liquid/steam",
+      "tint": "#ffffffff",
+      "type": "mekanism:basic"
+    },
+    "mekanism:sulfur_dioxide": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "tint": "#ffa99d90",
+      "type": "mekanism:basic"
+    },
+    "mekanism:sulfur_trioxide": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "tint": "#ffce6c6c",
+      "type": "mekanism:basic"
+    },
+    "mekanism:sulfuric_acid": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "tint": "#ff82802b",
+      "type": "mekanism:basic"
+    },
+    "mekanism:superheated_sodium": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "light_level": 15,
+      "tint": "#ffd19469",
+      "type": "mekanism:basic"
+    },
+    "mekanism:tin": {
+      "icon": "mekanism:mek_chemical/infuse_type/base",
+      "tint": "#ffccccd9",
+      "type": "mekanism:basic"
+    },
+    "mekanism:uranium_hexafluoride": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "tint": "#ff809960",
+      "type": "mekanism:basic"
+    },
+    "mekanism:uranium_oxide": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "light_level": 15,
+      "tint": "#ffe1f573",
+      "type": "mekanism:basic"
+    },
+    "mekanism:water_vapor": {
+      "icon": "mekanism:mek_liquid/steam",
+      "tint": "#ffffffff",
+      "type": "mekanism:basic"
+    },
+    "mekanism:white": {
+      "color": "white",
+      "type": "mekanism:enum_color_pigment"
+    },
+    "mekanism:yellow": {
+      "color": "yellow",
+      "type": "mekanism:enum_color_pigment"
+    },
+    "mekanismgenerators:deuterium": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "tint": "#ffff3232",
+      "type": "mekanism:basic"
+    },
+    "mekanismgenerators:fusion_fuel": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "tint": "#ff7e007d",
+      "type": "mekanism:basic"
+    },
+    "mekanismgenerators:tritium": {
+      "icon": "mekanism:mek_liquid/liquid",
+      "tint": "#ff64ff70",
+      "type": "mekanism:basic"
+    }
+  },
+  "tags": {
+    "mekanism:bio": [
+      "mekanism:bio"
+    ],
+    "mekanism:carbon": [
+      "mekanism:carbon"
+    ],
+    "mekanism:clean": [
+      "mekanism:clean_iron",
+      "mekanism:clean_gold",
+      "mekanism:clean_osmium",
+      "mekanism:clean_copper",
+      "mekanism:clean_tin",
+      "mekanism:clean_lead",
+      "mekanism:clean_uranium"
+    ],
+    "mekanism:deuterium": [
+      "mekanismgenerators:deuterium"
+    ],
+    "mekanism:diamond": [
+      "mekanism:diamond"
+    ],
+    "mekanism:dirty": [
+      "mekanism:dirty_iron",
+      "mekanism:dirty_gold",
+      "mekanism:dirty_osmium",
+      "mekanism:dirty_copper",
+      "mekanism:dirty_tin",
+      "mekanism:dirty_lead",
+      "mekanism:dirty_uranium"
+    ],
+    "mekanism:fungi": [
+      "mekanism:fungi"
+    ],
+    "mekanism:fusion_fuel": [
+      "mekanismgenerators:fusion_fuel"
+    ],
+    "mekanism:gaseous": [
+      "mekanismgenerators:deuterium",
+      "mekanismgenerators:tritium",
+      "mekanismgenerators:fusion_fuel"
+    ],
+    "mekanism:gold": [
+      "mekanism:gold"
+    ],
+    "mekanism:redstone": [
+      "mekanism:redstone"
+    ],
+    "mekanism:refined_obsidian": [
+      "mekanism:refined_obsidian"
+    ],
+    "mekanism:tin": [
+      "mekanism:tin"
+    ],
+    "mekanism:tritium": [
+      "mekanismgenerators:tritium"
+    ],
+    "mekanism:waste_barrel_decay_blacklist": [
+      "mekanism:plutonium",
+      "mekanism:polonium"
+    ],
+    "mekanism:water_vapor": [
+      "mekanism:water_vapor",
+      "mekanism:steam"
+    ]
+  }
+}
+"#####;
