@@ -516,6 +516,7 @@ class Converter:
         self.write_declarations()
         self.write_transmitters()
         self.write_generated()
+        self.write_overrides()
         self.write_report()
 
     def keep_asset(self, rel: str) -> bool:
@@ -891,7 +892,7 @@ class Converter:
                 chemicals[f"{m.group(1)}:{m.group(2)}"] = load(src)
         chem_tags = {}
         for rel, src in sorted(self.data.items()):
-            m = re.match(r"(\w+)/tags/chemical/(.+)\.json$", rel)
+            m = re.match(r"(\w+)/tags/mekanism/chemical/(.+)\.json$", rel)
             if m:
                 chem_tags[f"{m.group(1)}:{m.group(2)}"] = load(src).get("values", [])
         dump(gen / "chemicals.json", {"chemicals": chemicals, "tags": chem_tags})
@@ -902,6 +903,8 @@ class Converter:
                 upgrades[f"{m.group(1)}:{m.group(2)}"] = load(src)
         dump(gen / "upgrades.json", upgrades)
         dump(gen / "blocks.json", {"classes": dict(sorted(self.block_class.items()))})
+        horizontal = sorted(b for b, d in self.blocks.items() if len(d.get("state_properties", {}).get("facing", {}).get("values", [])) == 4)
+        all_facing = sorted(b for b, d in self.blocks.items() if len(d.get("state_properties", {}).get("facing", {}).get("values", [])) == 6)
         rt = sorted(self.recipe_types)
         ct = sorted(self.component_types | set(self.stats.get("extra_components", [])))
         lines = [
@@ -917,8 +920,32 @@ class Converter:
             *[f"    \"{t}\"," for t in ct],
             "];",
             "",
+            "/// Blocks that face one of four ways, toward whoever placed them.",
+            f"pub const HORIZONTAL_FACING: [&str; {len(horizontal)}] = [",
+            *[f"    \"{t}\"," for t in horizontal],
+            "];",
+            "",
+            "/// Blocks that face any of six ways.",
+            f"pub const ALL_FACING: [&str; {len(all_facing)}] = [",
+            *[f"    \"{t}\"," for t in all_facing],
+            "];",
+            "",
         ]
         (gen / "tables.rs").write_text("\n".join(lines), encoding="utf-8")
+
+    def write_overrides(self) -> None:
+        """Hand-written files in tools/overrides/{assets,data} go over the converted ones."""
+        base = self.out / "tools" / "overrides"
+        for kind in ("assets", "data"):
+            root = base / kind
+            if not root.is_dir():
+                continue
+            for path in sorted(root.rglob("*")):
+                if path.is_file():
+                    dst = self.out / kind / path.relative_to(root)
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(path, dst)
+                    self.report.count("overrides")
 
     def write_report(self) -> None:
         r = self.report

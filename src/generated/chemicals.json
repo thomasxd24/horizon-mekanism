@@ -333,5 +333,70 @@
       "type": "mekanism:basic"
     }
   },
-  "tags": {}
+  "tags": {
+    "mekanism:bio": [
+      "mekanism:bio"
+    ],
+    "mekanism:carbon": [
+      "mekanism:carbon"
+    ],
+    "mekanism:clean": [
+      "mekanism:clean_iron",
+      "mekanism:clean_gold",
+      "mekanism:clean_osmium",
+      "mekanism:clean_copper",
+      "mekanism:clean_tin",
+      "mekanism:clean_lead",
+      "mekanism:clean_uranium"
+    ],
+    "mekanism:deuterium": [
+      "mekanismgenerators:deuterium"
+    ],
+    "mekanism:diamond": [
+      "mekanism:diamond"
+    ],
+    "mekanism:dirty": [
+      "mekanism:dirty_iron",
+      "mekanism:dirty_gold",
+      "mekanism:dirty_osmium",
+      "mekanism:dirty_copper",
+      "mekanism:dirty_tin",
+      "mekanism:dirty_lead",
+      "mekanism:dirty_uranium"
+    ],
+    "mekanism:fungi": [
+      "mekanism:fungi"
+    ],
+    "mekanism:fusion_fuel": [
+      "mekanismgenerators:fusion_fuel"
+    ],
+    "mekanism:gaseous": [
+      "mekanismgenerators:deuterium",
+      "mekanismgenerators:tritium",
+      "mekanismgenerators:fusion_fuel"
+    ],
+    "mekanism:gold": [
+      "mekanism:gold"
+    ],
+    "mekanism:redstone": [
+      "mekanism:redstone"
+    ],
+    "mekanism:refined_obsidian": [
+      "mekanism:refined_obsidian"
+    ],
+    "mekanism:tin": [
+      "mekanism:tin"
+    ],
+    "mekanism:tritium": [
+      "mekanismgenerators:tritium"
+    ],
+    "mekanism:waste_barrel_decay_blacklist": [
+      "mekanism:plutonium",
+      "mekanism:polonium"
+    ],
+    "mekanism:water_vapor": [
+      "mekanism:water_vapor",
+      "mekanism:steam"
+    ]
+  }
 }

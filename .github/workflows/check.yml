@@ -1,0 +1,43 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+      - uses: cargo-bins/cargo-binstall@main
+      - name: Install cargo-horizon-mod
+        run: cargo binstall -y --git https://github.com/horizon-rust/horizon cargo-horizon-mod
+      # The Mekanism commit the data was converted from (tools/MEKANISM_COMMIT).
+      - name: Converter is up to date
+        run: |
+          git init -q /tmp/mek
+          git -C /tmp/mek fetch -q --depth 1 https://github.com/mekanism/Mekanism "$(cat tools/MEKANISM_COMMIT)"
+          git -C /tmp/mek checkout -q FETCH_HEAD
+          python3 tools/convert.py --mekanism /tmp/mek
+          git status --porcelain
+          test -z "$(git status --porcelain)" || { echo "convert.py output differs from the committed files"; git status --short | head -50; exit 1; }
+      # Fetches the pinned SDK into .horizon/sdk and checks the mod against it.
+      - name: cargo horizon-mod check
+        run: cargo horizon-mod check
+      - name: cargo test
+        run: cargo test
+      - name: cargo clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Build the .hmod
+        run: |
+          cargo horizon-mod build
+          cargo horizon-mod check target/horizon-mod/mekanism.hmod
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mekanism.hmod
+          path: target/horizon-mod/mekanism.hmod

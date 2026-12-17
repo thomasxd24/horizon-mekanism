@@ -1,144 +1,1050 @@
 {
   "_comment": "Hand-maintained facts the converter can't read from Mekanism's data files (they live in its Java code). Sources: BlockTile, BlockBasicMultiblock, BlockResourceInfo, OreType, MekanismFluids, ChemicalConstants, the tools material defaults.",
   "classes": {
-    "tile": {"hardness": 3.5, "explosion_resistance": 16.0, "requires_tool": true},
-    "multiblock": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true},
-    "glass": {"hardness": 3.5, "explosion_resistance": 9.6, "requires_tool": true, "occludes": false}
+    "tile": {
+      "hardness": 3.5,
+      "explosion_resistance": 16.0,
+      "requires_tool": true
+    },
+    "multiblock": {
+      "hardness": 5.0,
+      "explosion_resistance": 9.0,
+      "requires_tool": true
+    },
+    "glass": {
+      "hardness": 3.5,
+      "explosion_resistance": 9.6,
+      "requires_tool": true,
+      "occludes": false
+    }
   },
   "resources": {
-    "osmium": [7.5, 12.0], "raw_osmium": [7.5, 12.0], "osmium_raw": [7.5, 12.0],
-    "tin": [5.0, 6.0], "raw_tin": [5.0, 6.0],
-    "lead": [5.0, 9.0], "raw_lead": [5.0, 9.0],
-    "uranium": [5.0, 9.0], "raw_uranium": [5.0, 9.0],
-    "charcoal": [5.0, 6.0], "fluorite": [5.0, 9.0], "bronze": [5.0, 9.0], "steel": [5.0, 9.0],
-    "refined_obsidian": [50.0, 2400.0], "refined_glowstone": [5.0, 6.0]
+    "osmium": [
+      7.5,
+      12.0
+    ],
+    "raw_osmium": [
+      7.5,
+      12.0
+    ],
+    "osmium_raw": [
+      7.5,
+      12.0
+    ],
+    "tin": [
+      5.0,
+      6.0
+    ],
+    "raw_tin": [
+      5.0,
+      6.0
+    ],
+    "lead": [
+      5.0,
+      9.0
+    ],
+    "raw_lead": [
+      5.0,
+      9.0
+    ],
+    "uranium": [
+      5.0,
+      9.0
+    ],
+    "raw_uranium": [
+      5.0,
+      9.0
+    ],
+    "charcoal": [
+      5.0,
+      6.0
+    ],
+    "fluorite": [
+      5.0,
+      9.0
+    ],
+    "bronze": [
+      5.0,
+      9.0
+    ],
+    "steel": [
+      5.0,
+      9.0
+    ],
+    "refined_obsidian": [
+      50.0,
+      2400.0
+    ],
+    "refined_glowstone": [
+      5.0,
+      6.0
+    ]
   },
   "template_properties": {
-    "minecraft:chorus_plant": ["north", "south", "east", "west", "up", "down"],
-    "minecraft:smooth_stone_slab": ["type", "waterlogged"],
-    "minecraft:stone_stairs": ["facing", "half", "shape", "waterlogged"],
-    "minecraft:nether_brick_fence": ["north", "south", "east", "west", "waterlogged"],
-    "minecraft:oak_fence_gate": ["facing", "in_wall", "open", "powered"],
-    "minecraft:tnt": ["unstable"]
+    "minecraft:chorus_plant": [
+      "north",
+      "south",
+      "east",
+      "west",
+      "up",
+      "down"
+    ],
+    "minecraft:smooth_stone_slab": [
+      "type",
+      "waterlogged"
+    ],
+    "minecraft:stone_stairs": [
+      "facing",
+      "half",
+      "shape",
+      "waterlogged"
+    ],
+    "minecraft:nether_brick_fence": [
+      "north",
+      "south",
+      "east",
+      "west",
+      "waterlogged"
+    ],
+    "minecraft:oak_fence_gate": [
+      "facing",
+      "in_wall",
+      "open",
+      "powered"
+    ],
+    "minecraft:tnt": [
+      "unstable"
+    ]
   },
   "blocks": {
-    "mekanism:bounding_block": {"class": "bounding", "decl": {"template": "minecraft:stone", "properties": {"hardness": 3.5, "explosion_resistance": 4.8, "render_shape": "INVISIBLE", "occludes": false, "requires_tool": true}}},
-    "mekanism:block_salt": {"class": "storage", "decl": {"template": "minecraft:clay", "properties": {"hardness": 0.5, "explosion_resistance": 0.5, "sounds": "minecraft:sand"}}},
-    "mekanism:block_bio_fuel": {"class": "storage", "decl": {"template": "minecraft:dried_kelp_block", "properties": {"hardness": 0.5, "explosion_resistance": 0.5, "sounds": "minecraft:grass_block"}}},
-    "mekanism:cardboard_box": {"class": "cardboard_box", "decl": {"template": "minecraft:oak_planks", "properties": {"hardness": 0.5, "explosion_resistance": 0.6}}},
-    "mekanism:structural_glass": {"class": "multiblock", "decl": {"template": "minecraft:glass", "properties": {"hardness": 3.5, "explosion_resistance": 9.6, "requires_tool": true, "occludes": false}}},
-    "mekanism:steel_casing": {"class": "simple", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 3.5, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanism:teleporter_frame": {"class": "simple", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 6.0, "requires_tool": true, "light": 10}}},
-    "mekanism:dynamic_tank": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanism:dynamic_valve": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanism:thermal_evaporation_block": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanism:thermal_evaporation_controller": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanism:thermal_evaporation_valve": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanism:induction_casing": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanism:induction_port": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanism:boiler_casing": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanism:boiler_valve": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanism:pressure_disperser": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 3.5, "explosion_resistance": 16.0, "requires_tool": true}}},
-    "mekanism:superheating_element": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 3.5, "explosion_resistance": 16.0, "requires_tool": true}}},
-    "mekanism:sps_casing": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanism:sps_port": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanism:supercharged_coil": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 3.5, "explosion_resistance": 16.0, "requires_tool": true}}},
-    "mekanism:basic_energy_cube": {"class": "energy_cube", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 2.0, "explosion_resistance": 2.4, "requires_tool": true}}},
-    "mekanism:advanced_energy_cube": {"class": "energy_cube", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 2.0, "explosion_resistance": 2.4, "requires_tool": true}}},
-    "mekanism:elite_energy_cube": {"class": "energy_cube", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 2.0, "explosion_resistance": 2.4, "requires_tool": true}}},
-    "mekanism:ultimate_energy_cube": {"class": "energy_cube", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 2.0, "explosion_resistance": 2.4, "requires_tool": true}}},
-    "mekanism:creative_energy_cube": {"class": "energy_cube", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 2.0, "explosion_resistance": 2.4, "requires_tool": true}}},
-    "mekanism:industrial_alarm": {"class": "machine", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 2.0, "explosion_resistance": 2.4, "map_color": 28}}},
-    "mekanismgenerators:reactor_glass": {"class": "multiblock", "decl": {"template": "minecraft:glass", "properties": {"hardness": 3.5, "explosion_resistance": 9.6, "requires_tool": true, "occludes": false}}},
-    "mekanismgenerators:laser_focus_matrix": {"class": "multiblock", "decl": {"template": "minecraft:glass", "properties": {"hardness": 3.5, "explosion_resistance": 9.6, "requires_tool": true, "occludes": false}}},
-    "mekanismgenerators:fission_reactor_casing": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanismgenerators:fission_reactor_port": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanismgenerators:fission_reactor_logic_adapter": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanismgenerators:fission_fuel_assembly": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanismgenerators:control_rod_assembly": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanismgenerators:fusion_reactor_controller": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanismgenerators:fusion_reactor_frame": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanismgenerators:fusion_reactor_port": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanismgenerators:fusion_reactor_logic_adapter": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanismgenerators:turbine_casing": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanismgenerators:turbine_valve": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanismgenerators:turbine_vent": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 5.0, "explosion_resistance": 9.0, "requires_tool": true}}},
-    "mekanismgenerators:turbine_rotor": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 3.5, "explosion_resistance": 16.0, "requires_tool": true}}},
-    "mekanismgenerators:rotational_complex": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 3.5, "explosion_resistance": 16.0, "requires_tool": true}}},
-    "mekanismgenerators:electromagnetic_coil": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 3.5, "explosion_resistance": 16.0, "requires_tool": true}}},
-    "mekanismgenerators:saturating_condenser": {"class": "multiblock", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 3.5, "explosion_resistance": 16.0, "requires_tool": true}}},
-    "mekanismgenerators:heat_generator": {"class": "generator", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 3.5, "explosion_resistance": 16.0, "requires_tool": true}}},
-    "mekanismgenerators:solar_generator": {"class": "generator", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 3.5, "explosion_resistance": 16.0, "requires_tool": true}}},
-    "mekanismgenerators:advanced_solar_generator": {"class": "generator", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 3.5, "explosion_resistance": 16.0, "requires_tool": true}}},
-    "mekanismgenerators:wind_generator": {"class": "generator", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 3.5, "explosion_resistance": 16.0, "requires_tool": true}}},
-    "mekanismgenerators:gas_burning_generator": {"class": "generator", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 3.5, "explosion_resistance": 16.0, "requires_tool": true}}},
-    "mekanismgenerators:bio_generator": {"class": "generator", "decl": {"template": "minecraft:iron_block", "properties": {"hardness": 3.5, "explosion_resistance": 16.0, "requires_tool": true}}},
-    "mekanismadditions:obsidian_tnt": {"class": "simple", "decl": {"template": "minecraft:tnt"}}
+    "mekanism:bounding_block": {
+      "class": "bounding",
+      "decl": {
+        "template": "minecraft:stone",
+        "properties": {
+          "hardness": 3.5,
+          "explosion_resistance": 4.8,
+          "render_shape": "INVISIBLE",
+          "occludes": false,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanism:block_salt": {
+      "class": "storage",
+      "decl": {
+        "template": "minecraft:clay",
+        "properties": {
+          "hardness": 0.5,
+          "explosion_resistance": 0.5,
+          "sounds": "minecraft:sand"
+        }
+      }
+    },
+    "mekanism:block_bio_fuel": {
+      "class": "storage",
+      "decl": {
+        "template": "minecraft:dried_kelp_block",
+        "properties": {
+          "hardness": 0.5,
+          "explosion_resistance": 0.5,
+          "sounds": "minecraft:grass_block"
+        }
+      }
+    },
+    "mekanism:cardboard_box": {
+      "class": "cardboard_box",
+      "decl": {
+        "template": "minecraft:oak_planks",
+        "properties": {
+          "hardness": 0.5,
+          "explosion_resistance": 0.6
+        }
+      }
+    },
+    "mekanism:structural_glass": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:glass",
+        "properties": {
+          "hardness": 3.5,
+          "explosion_resistance": 9.6,
+          "requires_tool": true,
+          "occludes": false
+        }
+      }
+    },
+    "mekanism:steel_casing": {
+      "class": "simple",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 3.5,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanism:teleporter_frame": {
+      "class": "simple",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 6.0,
+          "requires_tool": true,
+          "light": 10
+        }
+      }
+    },
+    "mekanism:dynamic_tank": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanism:dynamic_valve": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanism:thermal_evaporation_block": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanism:thermal_evaporation_controller": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanism:thermal_evaporation_valve": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanism:induction_casing": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanism:induction_port": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanism:boiler_casing": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanism:boiler_valve": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanism:pressure_disperser": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 3.5,
+          "explosion_resistance": 16.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanism:superheating_element": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 3.5,
+          "explosion_resistance": 16.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanism:sps_casing": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanism:sps_port": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanism:supercharged_coil": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 3.5,
+          "explosion_resistance": 16.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanism:basic_energy_cube": {
+      "class": "energy_cube",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 2.0,
+          "explosion_resistance": 2.4,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanism:advanced_energy_cube": {
+      "class": "energy_cube",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 2.0,
+          "explosion_resistance": 2.4,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanism:elite_energy_cube": {
+      "class": "energy_cube",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 2.0,
+          "explosion_resistance": 2.4,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanism:ultimate_energy_cube": {
+      "class": "energy_cube",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 2.0,
+          "explosion_resistance": 2.4,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanism:creative_energy_cube": {
+      "class": "energy_cube",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 2.0,
+          "explosion_resistance": 2.4,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanism:industrial_alarm": {
+      "class": "machine",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 2.0,
+          "explosion_resistance": 2.4,
+          "map_color": 28
+        }
+      }
+    },
+    "mekanismgenerators:reactor_glass": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:glass",
+        "properties": {
+          "hardness": 3.5,
+          "explosion_resistance": 9.6,
+          "requires_tool": true,
+          "occludes": false
+        }
+      }
+    },
+    "mekanismgenerators:laser_focus_matrix": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:glass",
+        "properties": {
+          "hardness": 3.5,
+          "explosion_resistance": 9.6,
+          "requires_tool": true,
+          "occludes": false
+        }
+      }
+    },
+    "mekanismgenerators:fission_reactor_casing": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismgenerators:fission_reactor_port": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismgenerators:fission_reactor_logic_adapter": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismgenerators:fission_fuel_assembly": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismgenerators:control_rod_assembly": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismgenerators:fusion_reactor_controller": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismgenerators:fusion_reactor_frame": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismgenerators:fusion_reactor_port": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismgenerators:fusion_reactor_logic_adapter": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismgenerators:turbine_casing": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismgenerators:turbine_valve": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismgenerators:turbine_vent": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 5.0,
+          "explosion_resistance": 9.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismgenerators:turbine_rotor": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 3.5,
+          "explosion_resistance": 16.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismgenerators:rotational_complex": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 3.5,
+          "explosion_resistance": 16.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismgenerators:electromagnetic_coil": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 3.5,
+          "explosion_resistance": 16.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismgenerators:saturating_condenser": {
+      "class": "multiblock",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 3.5,
+          "explosion_resistance": 16.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismgenerators:heat_generator": {
+      "class": "generator",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 3.5,
+          "explosion_resistance": 16.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismgenerators:solar_generator": {
+      "class": "generator",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 3.5,
+          "explosion_resistance": 16.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismgenerators:advanced_solar_generator": {
+      "class": "generator",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 3.5,
+          "explosion_resistance": 16.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismgenerators:wind_generator": {
+      "class": "generator",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 3.5,
+          "explosion_resistance": 16.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismgenerators:gas_burning_generator": {
+      "class": "generator",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 3.5,
+          "explosion_resistance": 16.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismgenerators:bio_generator": {
+      "class": "generator",
+      "decl": {
+        "template": "minecraft:iron_block",
+        "properties": {
+          "hardness": 3.5,
+          "explosion_resistance": 16.0,
+          "requires_tool": true
+        }
+      }
+    },
+    "mekanismadditions:obsidian_tnt": {
+      "class": "simple",
+      "decl": {
+        "template": "minecraft:tnt"
+      }
+    }
   },
   "fluids": {
-    "mekanism:hydrogen": {"tint": 4294967295},
-    "mekanism:oxygen": {"tint": 4285326079},
-    "mekanism:chlorine": {"tint": 4291815424},
-    "mekanism:sulfur_dioxide": {"tint": 4289306000},
-    "mekanism:sulfur_trioxide": {"tint": 4291718252},
-    "mekanism:sulfuric_acid": {"tint": 4286742571},
-    "mekanism:hydrogen_chloride": {"tint": 4289262057},
-    "mekanism:hydrofluoric_acid": {"tint": 4291217341},
-    "mekanism:uranium_oxide": {"tint": 4293063027},
-    "mekanism:uranium_hexafluoride": {"tint": 4286617952},
-    "mekanism:ethene": {"tint": 4293577977},
-    "mekanism:sodium": {"tint": 4293541620},
-    "mekanism:superheated_sodium": {"tint": 4291925097},
-    "mekanism:brine": {"tint": 4294897564},
-    "mekanism:lithium": {"tint": 4293633024},
-    "mekanism:steam": {"sprite": "mekanism:mek_liquid/steam"},
-    "mekanism:heavy_water": {"sprite": "minecraft:block/water_still", "tint": 4279047253},
-    "mekanism:nutritional_paste": {"tint": 4293618851},
-    "mekanismgenerators:bioethanol": {"tint": 4291750717},
-    "mekanismgenerators:deuterium": {"tint": 4294914610},
-    "mekanismgenerators:fusion_fuel": {"tint": 4286447741},
-    "mekanismgenerators:tritium": {"tint": 4284808048}
+    "mekanism:hydrogen": {
+      "tint": 4294967295
+    },
+    "mekanism:oxygen": {
+      "tint": 4285326079
+    },
+    "mekanism:chlorine": {
+      "tint": 4291815424
+    },
+    "mekanism:sulfur_dioxide": {
+      "tint": 4289306000
+    },
+    "mekanism:sulfur_trioxide": {
+      "tint": 4291718252
+    },
+    "mekanism:sulfuric_acid": {
+      "tint": 4286742571
+    },
+    "mekanism:hydrogen_chloride": {
+      "tint": 4289262057
+    },
+    "mekanism:hydrofluoric_acid": {
+      "tint": 4291217341
+    },
+    "mekanism:uranium_oxide": {
+      "tint": 4293063027
+    },
+    "mekanism:uranium_hexafluoride": {
+      "tint": 4286617952
+    },
+    "mekanism:ethene": {
+      "tint": 4293577977
+    },
+    "mekanism:sodium": {
+      "tint": 4293541620
+    },
+    "mekanism:superheated_sodium": {
+      "tint": 4291925097
+    },
+    "mekanism:brine": {
+      "tint": 4294897564
+    },
+    "mekanism:lithium": {
+      "tint": 4293633024
+    },
+    "mekanism:steam": {
+      "sprite": "mekanism:mek_liquid/steam"
+    },
+    "mekanism:heavy_water": {
+      "sprite": "minecraft:block/water_still",
+      "tint": 4279047253
+    },
+    "mekanism:nutritional_paste": {
+      "tint": 4293618851
+    },
+    "mekanismgenerators:bioethanol": {
+      "tint": 4291750717
+    },
+    "mekanismgenerators:deuterium": {
+      "tint": 4294914610
+    },
+    "mekanismgenerators:fusion_fuel": {
+      "tint": 4286447741
+    },
+    "mekanismgenerators:tritium": {
+      "tint": 4284808048
+    }
   },
-  "items": {},
+  "items": {
+    "mekanism:upgrade": {
+      "template": "minecraft:iron_ingot"
+    }
+  },
   "plain_item_prefixes": [
-    "ingot_", "nugget_", "dust_", "dirty_dust_", "clump_", "crystal_", "shard_", "raw_", "enriched_", "alloy_",
-    "pellet_", "hdpe_", "basic_control_circuit", "advanced_control_circuit", "elite_control_circuit", "ultimate_control_circuit",
-    "bio_fuel", "salt", "sawdust", "substrate", "fluorite_gem", "dye_base", "yellow_cake_uranium", "reprocessed_fissile_fragment",
-    "teleportation_core", "electrolytic_core", "dirty_netherite_scrap", "module_base", "qio_drive_base", "solar_panel",
-    "turbine_blade", "hohlraum", "plastic_", "balloon_"
+    "ingot_",
+    "nugget_",
+    "dust_",
+    "dirty_dust_",
+    "clump_",
+    "crystal_",
+    "shard_",
+    "raw_",
+    "enriched_",
+    "alloy_",
+    "pellet_",
+    "hdpe_",
+    "basic_control_circuit",
+    "advanced_control_circuit",
+    "elite_control_circuit",
+    "ultimate_control_circuit",
+    "bio_fuel",
+    "salt",
+    "sawdust",
+    "substrate",
+    "fluorite_gem",
+    "dye_base",
+    "yellow_cake_uranium",
+    "reprocessed_fissile_fragment",
+    "teleportation_core",
+    "electrolytic_core",
+    "dirty_netherite_scrap",
+    "module_base",
+    "qio_drive_base",
+    "solar_panel",
+    "turbine_blade",
+    "hohlraum",
+    "plastic_",
+    "balloon_"
   ],
   "tools": {
     "materials": {
-      "bronze": {"vanilla": "iron", "armor_vanilla": "iron", "durability": 375, "shield_durability": 403, "armor": {"helmet": 198, "chestplate": 288, "leggings": 270, "boots": 234}},
-      "lapis_lazuli": {"vanilla": "stone", "armor_vanilla": "chainmail", "durability": 128, "shield_durability": 224, "armor": {"helmet": 110, "chestplate": 160, "leggings": 150, "boots": 130}},
-      "osmium": {"vanilla": "diamond", "armor_vanilla": "diamond", "durability": 1024, "shield_durability": 672, "armor": {"helmet": 330, "chestplate": 480, "leggings": 450, "boots": 390}},
-      "refined_glowstone": {"vanilla": "iron", "armor_vanilla": "iron", "durability": 384, "shield_durability": 381, "armor": {"helmet": 187, "chestplate": 272, "leggings": 255, "boots": 221}},
-      "refined_obsidian": {"vanilla": "netherite", "armor_vanilla": "netherite", "durability": 4096, "shield_durability": 1680, "armor": {"helmet": 825, "chestplate": 1200, "leggings": 1125, "boots": 975}},
-      "steel": {"vanilla": "iron", "armor_vanilla": "iron", "durability": 500, "shield_durability": 448, "armor": {"helmet": 220, "chestplate": 320, "leggings": 300, "boots": 260}}
+      "bronze": {
+        "vanilla": "iron",
+        "armor_vanilla": "iron",
+        "durability": 375,
+        "shield_durability": 403,
+        "armor": {
+          "helmet": 198,
+          "chestplate": 288,
+          "leggings": 270,
+          "boots": 234
+        }
+      },
+      "lapis_lazuli": {
+        "vanilla": "stone",
+        "armor_vanilla": "chainmail",
+        "durability": 128,
+        "shield_durability": 224,
+        "armor": {
+          "helmet": 110,
+          "chestplate": 160,
+          "leggings": 150,
+          "boots": 130
+        }
+      },
+      "osmium": {
+        "vanilla": "diamond",
+        "armor_vanilla": "diamond",
+        "durability": 1024,
+        "shield_durability": 672,
+        "armor": {
+          "helmet": 330,
+          "chestplate": 480,
+          "leggings": 450,
+          "boots": 390
+        }
+      },
+      "refined_glowstone": {
+        "vanilla": "iron",
+        "armor_vanilla": "iron",
+        "durability": 384,
+        "shield_durability": 381,
+        "armor": {
+          "helmet": 187,
+          "chestplate": 272,
+          "leggings": 255,
+          "boots": 221
+        }
+      },
+      "refined_obsidian": {
+        "vanilla": "netherite",
+        "armor_vanilla": "netherite",
+        "durability": 4096,
+        "shield_durability": 1680,
+        "armor": {
+          "helmet": 825,
+          "chestplate": 1200,
+          "leggings": 1125,
+          "boots": 975
+        }
+      },
+      "steel": {
+        "vanilla": "iron",
+        "armor_vanilla": "iron",
+        "durability": 500,
+        "shield_durability": 448,
+        "armor": {
+          "helmet": 220,
+          "chestplate": 320,
+          "leggings": 300,
+          "boots": 260
+        }
+      }
     }
   },
   "ores": {
     "tin": [
-      {"name": "small", "per_chunk": 14, "discard": 0.0, "max_vein": 4, "shape": "trapezoid", "min": ["absolute", -20], "max": ["absolute", 94]},
-      {"name": "large", "per_chunk": 12, "discard": 0.0, "max_vein": 9, "shape": "trapezoid", "min": ["absolute", -32], "max": ["absolute", 72]}
+      {
+        "name": "small",
+        "per_chunk": 14,
+        "discard": 0.0,
+        "max_vein": 4,
+        "shape": "trapezoid",
+        "min": [
+          "absolute",
+          -20
+        ],
+        "max": [
+          "absolute",
+          94
+        ]
+      },
+      {
+        "name": "large",
+        "per_chunk": 12,
+        "discard": 0.0,
+        "max_vein": 9,
+        "shape": "trapezoid",
+        "min": [
+          "absolute",
+          -32
+        ],
+        "max": [
+          "absolute",
+          72
+        ]
+      }
     ],
     "osmium": [
-      {"name": "upper", "per_chunk": 65, "discard": 0.0, "max_vein": 7, "shape": "trapezoid", "min": ["absolute", 72], "max": ["below_top", -24], "plateau": 8},
-      {"name": "middle", "per_chunk": 6, "discard": 0.0, "max_vein": 9, "shape": "trapezoid", "min": ["absolute", -32], "max": ["absolute", 56]},
-      {"name": "small", "per_chunk": 8, "discard": 0.0, "max_vein": 4, "shape": "uniform", "min": ["above_bottom", 0], "max": ["absolute", 64]}
+      {
+        "name": "upper",
+        "per_chunk": 65,
+        "discard": 0.0,
+        "max_vein": 7,
+        "shape": "trapezoid",
+        "min": [
+          "absolute",
+          72
+        ],
+        "max": [
+          "below_top",
+          -24
+        ],
+        "plateau": 8
+      },
+      {
+        "name": "middle",
+        "per_chunk": 6,
+        "discard": 0.0,
+        "max_vein": 9,
+        "shape": "trapezoid",
+        "min": [
+          "absolute",
+          -32
+        ],
+        "max": [
+          "absolute",
+          56
+        ]
+      },
+      {
+        "name": "small",
+        "per_chunk": 8,
+        "discard": 0.0,
+        "max_vein": 4,
+        "shape": "uniform",
+        "min": [
+          "above_bottom",
+          0
+        ],
+        "max": [
+          "absolute",
+          64
+        ]
+      }
     ],
     "uranium": [
-      {"name": "small", "per_chunk": 4, "discard": 0.0, "max_vein": 4, "shape": "trapezoid", "min": ["above_bottom", 0], "max": ["absolute", 8]},
-      {"name": "buried", "per_chunk": 7, "discard": 0.75, "max_vein": 9, "shape": "trapezoid", "min": ["above_bottom", -24], "max": ["above_bottom", 56], "plateau": 16}
+      {
+        "name": "small",
+        "per_chunk": 4,
+        "discard": 0.0,
+        "max_vein": 4,
+        "shape": "trapezoid",
+        "min": [
+          "above_bottom",
+          0
+        ],
+        "max": [
+          "absolute",
+          8
+        ]
+      },
+      {
+        "name": "buried",
+        "per_chunk": 7,
+        "discard": 0.75,
+        "max_vein": 9,
+        "shape": "trapezoid",
+        "min": [
+          "above_bottom",
+          -24
+        ],
+        "max": [
+          "above_bottom",
+          56
+        ],
+        "plateau": 16
+      }
     ],
     "fluorite": [
-      {"name": "normal", "per_chunk": 5, "discard": 0.0, "max_vein": 5, "shape": "uniform", "min": ["above_bottom", 0], "max": ["absolute", 23]},
-      {"name": "buried", "per_chunk": 3, "discard": 1.0, "max_vein": 13, "shape": "trapezoid", "min": ["above_bottom", 0], "max": ["absolute", 4]}
+      {
+        "name": "normal",
+        "per_chunk": 5,
+        "discard": 0.0,
+        "max_vein": 5,
+        "shape": "uniform",
+        "min": [
+          "above_bottom",
+          0
+        ],
+        "max": [
+          "absolute",
+          23
+        ]
+      },
+      {
+        "name": "buried",
+        "per_chunk": 3,
+        "discard": 1.0,
+        "max_vein": 13,
+        "shape": "trapezoid",
+        "min": [
+          "above_bottom",
+          0
+        ],
+        "max": [
+          "absolute",
+          4
+        ]
+      }
     ],
     "lead": [
-      {"name": "normal", "per_chunk": 8, "discard": 0.25, "max_vein": 9, "shape": "trapezoid", "min": ["above_bottom", -24], "max": ["absolute", 64]}
+      {
+        "name": "normal",
+        "per_chunk": 8,
+        "discard": 0.25,
+        "max_vein": 9,
+        "shape": "trapezoid",
+        "min": [
+          "above_bottom",
+          -24
+        ],
+        "max": [
+          "absolute",
+          64
+        ]
+      }
     ]
   },
-  "salt": {"per_chunk": 2, "min_radius": 2, "max_radius": 3, "half_height": 1},
+  "salt": {
+    "per_chunk": 2,
+    "min_radius": 2,
+    "max_radius": 3,
+    "half_height": 1
+  },
   "extra_components": []
 }

@@ -1,0 +1,207 @@
+//! Mekanism's energy and upgrade math.
+//!
+//! Mekanism 10.8 (Minecraft 26.3) counts energy in joules with no conversion rate to NeoForge's
+//! energy: one joule is one unit of `ENERGY`. Horizon's block energy buffers hold an `i32`
+//! (`ModEnergyBuffer`), so a buffer is clamped to `i32::MAX` (see docs/API_GAPS.md,
+//! "64-bit energy").
+
+/// Mekanism's `general.maxUpgradeMultiplier` default.
+pub const MAX_UPGRADE_MULTIPLIER: f64 = 10.0;
+/// `AttributeEnergy.STORAGE_MULTIPLIER`: a machine stores at least this many ticks of usage.
+pub const STORAGE_MULTIPLIER: i64 = 4;
+/// How many of one upgrade a machine takes (every upgrade's `max` in Mekanism's data).
+pub const MAX_UPGRADES: u32 = 8;
+
+/// The upgrades a machine has installed, counted per kind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Upgrades {
+    pub speed: u32,
+    pub energy: u32,
+    pub chemical: u32,
+    pub muffling: u32,
+}
+
+impl Upgrades {
+    fn fraction(installed: u32) -> f64 {
+        f64::from(installed.min(MAX_UPGRADES)) / f64::from(MAX_UPGRADES)
+    }
+    pub fn speed_fraction(&self) -> f64 {
+        Self::fraction(self.speed)
+    }
+    pub fn energy_fraction(&self) -> f64 {
+        Self::fraction(self.energy)
+    }
+    pub fn chemical_fraction(&self) -> f64 {
+        Self::fraction(self.chemical)
+    }
+}
+
+/// `UpgradeUtils.getTicks`: the ticks one operation takes with speed upgrades.
+pub fn ticks_required(base_ticks: u32, upgrades: &Upgrades) -> u32 {
+    let ticks = f64::from(base_ticks) * MAX_UPGRADE_MULTIPLIER.powf(-upgrades.speed_fraction());
+    // Java's `MathUtils.clampToInt` truncates.
+    (ticks as i64).clamp(1, i64::from(i32::MAX)) as u32
+}
+
+/// `EnergyContainerBuilder.getEnergyPerTick`: the joules a running machine uses each tick.
+/// Speed upgrades cost energy twice as fast as they speed it up; energy upgrades cut usage.
+pub fn energy_per_tick(base_usage: u32, upgrades: &Upgrades) -> i64 {
+    let exponent = 2.0 * upgrades.speed_fraction() - upgrades.energy_fraction();
+    (f64::from(base_usage) * MAX_UPGRADE_MULTIPLIER.powf(exponent)).ceil() as i64
+}
+
+/// `AttributeEnergy.getMultiplier`: how many ticks of usage the buffer holds.
+pub fn storage_multiplier(ticks_required: u32, processes: u32) -> i64 {
+    i64::from(ticks_required).max(STORAGE_MULTIPLIER) * i64::from(processes.max(1))
+}
+
+/// A machine's buffer: one operation's worth of energy at the upgraded rate (at least four ticks).
+pub fn max_energy(base_usage: u32, base_ticks: u32, processes: u32, upgrades: &Upgrades) -> i64 {
+    energy_per_tick(base_usage, upgrades) * storage_multiplier(ticks_required(base_ticks, upgrades), processes)
+}
+
+/// The buffer as Horizon's `ModEnergyBuffer` holds it.
+pub fn clamp_i32(value: i64) -> i32 {
+    value.clamp(0, i64::from(i32::MAX)) as i32
+}
+
+/// `ChemicalUsageMultiplier.constantUse`: the chemical a per-tick recipe uses this tick, so an
+/// operation uses `base_total` units whatever its speed (Mekanism's chemical upgrades lower the
+/// base, speed upgrades spread it over fewer ticks).
+pub fn constant_use(base_total: u32, used_so_far: u32, ticks_required: u32, operating_ticks: u32) -> u32 {
+    let base_remaining = i64::from(base_total) - i64::from(used_so_far);
+    let remaining_ticks = i64::from(ticks_required) - i64::from(operating_ticks);
+    if remaining_ticks <= 0 || base_remaining < remaining_ticks {
+        return 0;
+    }
+    if base_remaining == remaining_ticks {
+        return 1;
+    }
+    ((base_remaining as f64 / remaining_ticks as f64) as i64).max(0) as u32
+}
+
+/// `UpgradeUtils.getBaseUsage` for machines that take chemical upgrades: the chemical one
+/// operation uses before it is spread over its ticks.
+pub fn base_chemical_usage(base: u32, upgrades: &Upgrades, takes_chemical_upgrades: bool) -> u32 {
+    if !takes_chemical_upgrades {
+        return base;
+    }
+    let exponent = upgrades.speed_fraction() - upgrades.chemical_fraction();
+    (f64::from(base) * MAX_UPGRADE_MULTIPLIER.powf(exponent)).round() as u32
+}
+
+/// Energy cube tiers (`EnergyCubeTier`): capacity and transfer per tick, in joules
+/// (Mekanism 10.8's defaults: the transfer rate is a tenth of the capacity).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CubeTier {
+    pub name: &'static str,
+    pub capacity: i64,
+    pub output: i64,
+}
+
+pub const ENERGY_CUBES: [CubeTier; 5] = [
+    CubeTier { name: "basic", capacity: 5_000, output: 500 },
+    CubeTier { name: "advanced", capacity: 10_000, output: 1_000 },
+    CubeTier { name: "elite", capacity: 25_000, output: 2_500 },
+    CubeTier { name: "ultimate", capacity: 75_000, output: i32::MAX as i64 },
+    CubeTier { name: "creative", capacity: i64::MAX, output: i32::MAX as i64 },
+];
+
+/// Universal cable tiers (`CableTier`): joules a cable carries each tick.
+pub const CABLE_CAPACITY: [(&str, i64); 4] = [
+    ("basic", 8_000),
+    ("advanced", 128_000),
+    ("elite", 1_024_000),
+    ("ultimate", 8_192_000),
+];
+
+/// Splits `amount` over `targets` receivers as evenly as possible (Mekanism's
+/// `EnergyAcceptorTarget` splitting): the first `amount % targets` get one more.
+pub fn split_evenly(amount: i64, targets: usize) -> Vec<i64> {
+    if targets == 0 {
+        return Vec::new();
+    }
+    let n = targets as i64;
+    let base = amount / n;
+    let extra = amount % n;
+    (0..n).map(|i| base + i64::from(i < extra)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_upgrades_keeps_base_values() {
+        let none = Upgrades::default();
+        assert_eq!(ticks_required(200, &none), 200);
+        assert_eq!(energy_per_tick(5, &none), 5);
+        // Enrichment chamber: 5 J/t for 200 ticks.
+        assert_eq!(max_energy(5, 200, 1, &none), 1_000);
+    }
+
+    #[test]
+    fn eight_speed_upgrades_are_ten_times_faster_and_hundred_times_hungrier() {
+        let up = Upgrades { speed: 8, ..Default::default() };
+        assert_eq!(ticks_required(200, &up), 20);
+        assert_eq!(energy_per_tick(5, &up), 500);
+        assert_eq!(max_energy(5, 200, 1, &up), 500 * 20);
+    }
+
+    #[test]
+    fn energy_upgrades_cut_usage() {
+        let up = Upgrades { energy: 8, ..Default::default() };
+        // 5 * 10^-1 = 0.5, rounded up.
+        assert_eq!(energy_per_tick(5, &up), 1);
+        assert_eq!(energy_per_tick(150, &up), 15);
+    }
+
+    #[test]
+    fn ticks_never_drop_below_one() {
+        let up = Upgrades { speed: 8, ..Default::default() };
+        assert_eq!(ticks_required(5, &up), 1);
+    }
+
+    #[test]
+    fn storage_has_at_least_four_ticks() {
+        assert_eq!(storage_multiplier(1, 1), 4);
+        assert_eq!(storage_multiplier(200, 3), 600);
+    }
+
+    #[test]
+    fn constant_use_spreads_the_total_over_the_operation() {
+        let mut used = 0;
+        for tick in 0..200 {
+            used += constant_use(200, used, 200, tick);
+        }
+        assert_eq!(used, 200);
+        // Ten times faster: still 200 in total.
+        let mut used = 0;
+        for tick in 0..20 {
+            used += constant_use(200, used, 20, tick);
+        }
+        assert_eq!(used, 200);
+    }
+
+    #[test]
+    fn chemical_usage_follows_speed_and_chemical_upgrades() {
+        let up = Upgrades { speed: 8, chemical: 8, ..Default::default() };
+        assert_eq!(base_chemical_usage(200, &up, true), 200);
+        let up = Upgrades { chemical: 8, ..Default::default() };
+        assert_eq!(base_chemical_usage(200, &up, true), 20);
+        assert_eq!(base_chemical_usage(200, &up, false), 200);
+    }
+
+    #[test]
+    fn split_is_even_and_complete() {
+        assert_eq!(split_evenly(10, 3), vec![4, 3, 3]);
+        assert_eq!(split_evenly(10, 0), Vec::<i64>::new());
+        assert_eq!(split_evenly(10, 3).iter().sum::<i64>(), 10);
+    }
+
+    #[test]
+    fn clamp_fits_horizons_buffer() {
+        assert_eq!(clamp_i32(i64::MAX), i32::MAX);
+        assert_eq!(clamp_i32(-5), 0);
+    }
+}
