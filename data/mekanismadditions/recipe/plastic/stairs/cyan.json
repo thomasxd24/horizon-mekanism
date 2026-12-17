@@ -1,0 +1,17 @@
+{
+  "category": "building",
+  "group": "mekanismadditions:plastic_stairs",
+  "key": {
+    "#": "mekanismadditions:cyan_plastic"
+  },
+  "pattern": [
+    "#  ",
+    "## ",
+    "###"
+  ],
+  "result": {
+    "count": 4,
+    "id": "mekanismadditions:cyan_plastic_stairs"
+  },
+  "type": "minecraft:crafting_shaped"
+}

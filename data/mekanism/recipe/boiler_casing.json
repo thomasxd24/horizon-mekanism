@@ -1,0 +1,17 @@
+{
+  "category": "building",
+  "key": {
+    "I": "#c:ingots/iron",
+    "S": "#c:ingots/steel"
+  },
+  "pattern": [
+    " S ",
+    "SIS",
+    " S "
+  ],
+  "result": {
+    "count": 4,
+    "id": "mekanism:boiler_casing"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,26 @@
+{
+  "pools": [
+    {
+      "condition": {
+        "type": "minecraft:survives_explosion"
+      },
+      "entries": [
+        {
+          "modifier": {
+            "include": [
+              "mekanism:redstone_control"
+            ],
+            "source": "block_entity",
+            "type": "minecraft:copy_components"
+          },
+          "name": "mekanism:industrial_alarm",
+          "type": "minecraft:item"
+        }
+      ],
+      "name": "main",
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "mekanism:blocks/industrial_alarm",
+  "type": "minecraft:block"
+}

@@ -1,0 +1,467 @@
+{
+  "credit": "Made by CyanideX using Blockbench",
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "texture": "#top",
+          "uv": [
+            0,
+            0,
+            16,
+            11
+          ]
+        },
+        "east": {
+          "cullface": "east",
+          "texture": "#side",
+          "uv": [
+            16,
+            0,
+            5,
+            4
+          ]
+        },
+        "south": {
+          "cullface": "south",
+          "texture": "#back",
+          "uv": [
+            0,
+            0,
+            16,
+            4
+          ]
+        },
+        "up": {
+          "cullface": "up",
+          "rotation": 180,
+          "texture": "#top",
+          "uv": [
+            0,
+            0,
+            16,
+            12
+          ]
+        },
+        "west": {
+          "cullface": "west",
+          "texture": "#side",
+          "uv": [
+            5,
+            0,
+            16,
+            4
+          ]
+        }
+      },
+      "from": [
+        0,
+        12,
+        4
+      ],
+      "name": "top",
+      "to": [
+        16,
+        16,
+        16
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "rotation": 180,
+          "texture": "#bottom",
+          "uv": [
+            1,
+            4,
+            15,
+            15
+          ]
+        },
+        "east": {
+          "texture": "#side",
+          "uv": [
+            15,
+            1,
+            4,
+            16
+          ]
+        },
+        "south": {
+          "texture": "#back",
+          "uv": [
+            1,
+            1,
+            15,
+            16
+          ]
+        },
+        "west": {
+          "texture": "#side",
+          "uv": [
+            4,
+            1,
+            15,
+            16
+          ]
+        }
+      },
+      "from": [
+        1,
+        0,
+        4
+      ],
+      "name": "body",
+      "to": [
+        15,
+        15,
+        15
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "rotation": 180,
+          "texture": "#bottom",
+          "uv": [
+            0,
+            0,
+            16,
+            4
+          ]
+        },
+        "east": {
+          "cullface": "east",
+          "texture": "#side",
+          "uv": [
+            4,
+            0,
+            0,
+            16
+          ]
+        },
+        "north": {
+          "cullface": "north",
+          "texture": "#front",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "south": {
+          "texture": "#top",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "up": {
+          "cullface": "up",
+          "rotation": 180,
+          "texture": "#top",
+          "uv": [
+            0,
+            12,
+            16,
+            16
+          ]
+        },
+        "west": {
+          "cullface": "west",
+          "texture": "#side",
+          "uv": [
+            0,
+            0,
+            4,
+            16
+          ]
+        }
+      },
+      "from": [
+        0,
+        0,
+        0
+      ],
+      "name": "front_panel",
+      "to": [
+        16,
+        16,
+        4
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "cullface": "south",
+          "texture": "#ports",
+          "uv": [
+            0,
+            7,
+            8,
+            9
+          ]
+        },
+        "east": {
+          "cullface": "south",
+          "texture": "#ports",
+          "uv": [
+            7,
+            0,
+            9,
+            8
+          ]
+        },
+        "south": {
+          "cullface": "south",
+          "texture": "#ports",
+          "uv": [
+            0,
+            0,
+            8,
+            8
+          ]
+        },
+        "up": {
+          "cullface": "south",
+          "texture": "#ports",
+          "uv": [
+            0,
+            7,
+            8,
+            9
+          ]
+        },
+        "west": {
+          "cullface": "south",
+          "texture": "#ports",
+          "uv": [
+            7,
+            0,
+            9,
+            8
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        14.02
+      ],
+      "name": "port",
+      "to": [
+        12,
+        12,
+        16.02
+      ]
+    },
+    {
+      "faces": {
+        "south": {
+          "cullface": "south",
+          "texture": "#ports_led",
+          "uv": [
+            8,
+            8,
+            16,
+            16
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        16.02
+      ],
+      "light_emission": 15,
+      "name": "port_led",
+      "to": [
+        12,
+        12,
+        16.02
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#ports",
+          "uv": [
+            1,
+            10,
+            6,
+            15
+          ]
+        },
+        "east": {
+          "cullface": "east",
+          "texture": "#side",
+          "uv": [
+            11,
+            4,
+            16,
+            15
+          ]
+        },
+        "north": {
+          "texture": "#side",
+          "uv": [
+            11,
+            4,
+            16,
+            15
+          ]
+        },
+        "south": {
+          "texture": "#side",
+          "uv": [
+            5,
+            4,
+            10,
+            15
+          ]
+        }
+      },
+      "from": [
+        11,
+        1,
+        5
+      ],
+      "name": "stack1",
+      "to": [
+        16,
+        12,
+        10
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#ports",
+          "uv": [
+            1,
+            10,
+            6,
+            15
+          ]
+        },
+        "north": {
+          "texture": "#side",
+          "uv": [
+            5,
+            4,
+            10,
+            15
+          ]
+        },
+        "south": {
+          "texture": "#side",
+          "uv": [
+            5,
+            4,
+            10,
+            15
+          ]
+        },
+        "west": {
+          "cullface": "west",
+          "texture": "#side",
+          "uv": [
+            5,
+            4,
+            10,
+            15
+          ]
+        }
+      },
+      "from": [
+        0,
+        1,
+        5
+      ],
+      "name": "stack2",
+      "to": [
+        5,
+        12,
+        10
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#ports",
+          "uv": [
+            1,
+            14,
+            2,
+            15
+          ]
+        },
+        "east": {
+          "cullface": "east",
+          "texture": "#side",
+          "uv": [
+            5,
+            4,
+            10,
+            15
+          ]
+        },
+        "north": {
+          "texture": "#side",
+          "uv": [
+            11,
+            4,
+            16,
+            15
+          ]
+        },
+        "south": {
+          "cullface": "south",
+          "texture": "#back",
+          "uv": [
+            16,
+            4,
+            0,
+            15
+          ]
+        },
+        "west": {
+          "cullface": "west",
+          "texture": "#side",
+          "uv": [
+            11,
+            4,
+            16,
+            15
+          ]
+        }
+      },
+      "from": [
+        0,
+        1,
+        11
+      ],
+      "name": "stack3",
+      "to": [
+        16,
+        12,
+        16
+      ]
+    }
+  ],
+  "textures": {
+    "back": "mekanism:block/factory/purifying/purifying_factory_back",
+    "bottom": "mekanism:block/factory/purifying/purifying_factory_bottom",
+    "front": "mekanism:block/factory/purifying/purifying_factory_front",
+    "particle": "mekanism:block/factory/purifying/purifying_factory_front",
+    "ports": "mekanism:block/models/ports",
+    "ports_led": "mekanism:block/models/ports_led",
+    "side": "mekanism:block/factory/purifying/purifying_factory_side",
+    "top": "mekanism:block/factory/purifying/purifying_factory_top"
+  }
+}

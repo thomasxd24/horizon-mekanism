@@ -1,0 +1,12 @@
+{
+  "group": "mekanism:redstone",
+  "input": {
+    "count": 1,
+    "ingredient": "#c:dusts/redstone"
+  },
+  "output": {
+    "amount": 10,
+    "id": "mekanism:redstone"
+  },
+  "type": "mekanism:chemical_conversion"
+}

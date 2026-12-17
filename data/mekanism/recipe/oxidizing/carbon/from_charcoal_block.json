@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "mekanism:carbon",
+  "input": {
+    "count": 1,
+    "ingredient": "#c:storage_blocks/charcoal"
+  },
+  "output": {
+    "amount": 180,
+    "id": "mekanism:carbon"
+  },
+  "type": "mekanism:oxidizing"
+}

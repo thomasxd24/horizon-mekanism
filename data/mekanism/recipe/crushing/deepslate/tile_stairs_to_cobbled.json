@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:deepslate_cobble_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:deepslate_tile_stairs"
+  },
+  "output": {
+    "id": "minecraft:cobbled_deepslate_stairs"
+  },
+  "type": "mekanism:crushing"
+}

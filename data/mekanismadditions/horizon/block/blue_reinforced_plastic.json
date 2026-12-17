@@ -1,0 +1,7 @@
+{
+  "properties": {
+    "explosion_resistance": 1200.0,
+    "hardness": 50.0
+  },
+  "template": "minecraft:stone"
+}

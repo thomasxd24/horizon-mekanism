@@ -1,0 +1,6 @@
+{
+  "components": {
+    "minecraft:max_damage": 2048
+  },
+  "template": "minecraft:diamond_pickaxe"
+}

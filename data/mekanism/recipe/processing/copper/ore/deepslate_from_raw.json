@@ -1,0 +1,17 @@
+{
+  "category": "building",
+  "experience": 1.4,
+  "extra_input": {
+    "count": 1,
+    "ingredient": "#c:cobblestones/deepslate"
+  },
+  "group": "copper_ore",
+  "main_input": {
+    "count": 20,
+    "ingredient": "#c:raw_materials/copper"
+  },
+  "output": {
+    "id": "minecraft:deepslate_copper_ore"
+  },
+  "type": "mekanism:combining"
+}

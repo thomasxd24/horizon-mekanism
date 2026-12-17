@@ -1,0 +1,26 @@
+{
+  "pools": [
+    {
+      "condition": {
+        "type": "minecraft:survives_explosion"
+      },
+      "entries": [
+        {
+          "condition": {
+            "blocks": "mekanismadditions:obsidian_tnt",
+            "state": {
+              "unstable": "false"
+            },
+            "type": "minecraft:match_block"
+          },
+          "name": "mekanismadditions:obsidian_tnt",
+          "type": "minecraft:item"
+        }
+      ],
+      "name": "main",
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "mekanismadditions:blocks/obsidian_tnt",
+  "type": "minecraft:block"
+}

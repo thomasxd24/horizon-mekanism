@@ -1,0 +1,15 @@
+{
+  "category": "equipment",
+  "key": {
+    "I": "#c:ingots/osmium"
+  },
+  "pattern": [
+    "I I",
+    "III",
+    "III"
+  ],
+  "result": {
+    "id": "mekanismtools:osmium_chestplate"
+  },
+  "type": "minecraft:crafting_shaped"
+}

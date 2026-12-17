@@ -1,0 +1,16 @@
+{
+  "category": "equipment",
+  "key": {
+    "C": "#c:circuits/basic",
+    "I": "#c:ingots/lead"
+  },
+  "pattern": [
+    " I ",
+    "ICI",
+    " I "
+  ],
+  "result": {
+    "id": "mekanism:geiger_counter"
+  },
+  "type": "minecraft:crafting_shaped"
+}

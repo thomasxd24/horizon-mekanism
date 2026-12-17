@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "fluidic_plenisher": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:fluidic_plenisher"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.plenisher.description"
+    },
+    "icon": {
+      "id": "mekanism:fluidic_plenisher"
+    },
+    "title": {
+      "translate": "advancements.mekanism.plenisher.title"
+    }
+  },
+  "parent": "mekanism:pump",
+  "requirements": [
+    [
+      "fluidic_plenisher"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

@@ -1,0 +1,18 @@
+{
+  "category": "building",
+  "group": "mekanismadditions:plastic",
+  "key": {
+    "#": "mekanism:hdpe_sheet",
+    "D": "#c:dyes/orange"
+  },
+  "pattern": [
+    " # ",
+    "#D#",
+    " # "
+  ],
+  "result": {
+    "count": 4,
+    "id": "mekanismadditions:orange_plastic"
+  },
+  "type": "minecraft:crafting_shaped"
+}

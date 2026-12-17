@@ -1,0 +1,14 @@
+{
+  "category": "efficiency",
+  "experience": 0.35,
+  "group": "mekanism:dust_tin",
+  "input": {
+    "count": 1,
+    "ingredient": "#c:ores/tin"
+  },
+  "output": {
+    "count": 2,
+    "id": "mekanism:dust_tin"
+  },
+  "type": "mekanism:enriching"
+}

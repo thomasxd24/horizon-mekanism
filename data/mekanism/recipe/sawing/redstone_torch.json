@@ -1,0 +1,15 @@
+{
+  "experience": 0.1,
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:redstone_torch"
+  },
+  "main_output": {
+    "id": "minecraft:stick"
+  },
+  "secondary_chance": 0.9,
+  "secondary_output": {
+    "id": "minecraft:redstone"
+  },
+  "type": "mekanism:sawing"
+}

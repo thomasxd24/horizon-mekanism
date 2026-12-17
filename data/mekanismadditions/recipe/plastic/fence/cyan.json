@@ -1,0 +1,16 @@
+{
+  "group": "mekanismadditions:plastic_fences",
+  "key": {
+    "#": "mekanismadditions:cyan_plastic",
+    "R": "#c:rods/plastic"
+  },
+  "pattern": [
+    "#R#",
+    "#R#"
+  ],
+  "result": {
+    "count": 3,
+    "id": "mekanismadditions:cyan_plastic_fence"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,17 @@
+{
+  "category": "building",
+  "key": {
+    "#": "#c:pellets/plutonium",
+    "A": "#c:pellets/polonium",
+    "P": "mekanism:hdpe_sheet"
+  },
+  "pattern": [
+    "PAP",
+    "A#A",
+    "PAP"
+  ],
+  "result": {
+    "id": "mekanism:sps_casing"
+  },
+  "type": "minecraft:crafting_shaped"
+}

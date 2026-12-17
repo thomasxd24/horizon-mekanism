@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "logistical_sorter": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:logistical_sorter"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.mekanism.logistical_sorter.description"
+    },
+    "frame": "goal",
+    "icon": {
+      "id": "mekanism:logistical_sorter"
+    },
+    "title": {
+      "translate": "advancements.mekanism.logistical_sorter.title"
+    }
+  },
+  "parent": "mekanism:item_transport",
+  "requirements": [
+    [
+      "logistical_sorter"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

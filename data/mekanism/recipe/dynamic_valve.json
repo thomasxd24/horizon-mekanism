@@ -1,0 +1,17 @@
+{
+  "category": "building",
+  "key": {
+    "#": "mekanism:dynamic_tank",
+    "C": "#c:circuits/basic"
+  },
+  "pattern": [
+    " # ",
+    "#C#",
+    " # "
+  ],
+  "result": {
+    "count": 2,
+    "id": "mekanism:dynamic_valve"
+  },
+  "type": "minecraft:crafting_shaped"
+}

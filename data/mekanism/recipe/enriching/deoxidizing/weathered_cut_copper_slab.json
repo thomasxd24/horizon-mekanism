@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "oxidized_to_weathered",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:oxidized_cut_copper_slab"
+  },
+  "output": {
+    "id": "minecraft:weathered_cut_copper_slab"
+  },
+  "type": "mekanism:enriching"
+}

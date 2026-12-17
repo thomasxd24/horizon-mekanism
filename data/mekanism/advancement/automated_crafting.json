@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "formulaic_assemblicator": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:formulaic_assemblicator"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.automated_crafting.description"
+    },
+    "icon": {
+      "id": "mekanism:formulaic_assemblicator"
+    },
+    "title": {
+      "translate": "advancements.mekanism.automated_crafting.title"
+    }
+  },
+  "parent": "mekanism:steel_casing",
+  "requirements": [
+    [
+      "formulaic_assemblicator"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

@@ -1,0 +1,8 @@
+{
+  "properties": {
+    "explosion_resistance": 0.5,
+    "hardness": 0.5,
+    "sounds": "minecraft:grass_block"
+  },
+  "template": "minecraft:dried_kelp_block"
+}

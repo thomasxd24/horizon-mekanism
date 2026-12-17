@@ -1,0 +1,60 @@
+{
+  "credit": "Made with Blockbench",
+  "elements": [
+    {
+      "faces": {
+        "east": {
+          "texture": "#shaft",
+          "uv": [
+            14,
+            4,
+            15,
+            8.5
+          ]
+        },
+        "north": {
+          "texture": "#shaft",
+          "uv": [
+            14,
+            4,
+            15,
+            8.5
+          ]
+        },
+        "south": {
+          "texture": "#shaft",
+          "uv": [
+            14,
+            4,
+            15,
+            8.5
+          ]
+        },
+        "west": {
+          "texture": "#shaft",
+          "uv": [
+            14,
+            4,
+            15,
+            8.5
+          ]
+        }
+      },
+      "from": [
+        0,
+        18,
+        0
+      ],
+      "name": "mixer_shaft",
+      "to": [
+        2,
+        27,
+        2
+      ]
+    }
+  ],
+  "textures": {
+    "particle": "mekanism:block/pigment_mixer/details",
+    "shaft": "mekanism:block/pigment_mixer/details"
+  }
+}

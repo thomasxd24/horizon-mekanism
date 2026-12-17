@@ -1,0 +1,12 @@
+{
+  "parent": "mekanism:block/machine",
+  "textures": {
+    "down": "mekanism:block/precision_sawmill/bottom",
+    "east": "mekanism:block/precision_sawmill/left",
+    "front": "mekanism:block/precision_sawmill/front",
+    "sides": "mekanism:block/precision_sawmill/right",
+    "south": "mekanism:block/precision_sawmill/back",
+    "up": "mekanism:block/precision_sawmill/top",
+    "west": "mekanism:block/precision_sawmill/right"
+  }
+}

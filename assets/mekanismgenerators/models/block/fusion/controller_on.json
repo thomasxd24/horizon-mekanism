@@ -1,0 +1,6 @@
+{
+  "parent": "mekanismgenerators:block/fusion/controller",
+  "textures": {
+    "up": "mekanismgenerators:block/fusion_reactor_controller_on"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "experience": 0.1,
+  "group": "black_dye",
+  "input": {
+    "count": 1,
+    "ingredient": {
+      "children": [
+        "#mekanism:colorable/banners",
+        "#c:dyed/black"
+      ],
+      "neoforge:ingredient_type": "neoforge:intersection"
+    }
+  },
+  "output": {
+    "amount": 64,
+    "id": "mekanism:black"
+  },
+  "type": "mekanism:pigment_extracting"
+}

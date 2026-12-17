@@ -1,0 +1,16 @@
+{
+  "category": "equipment",
+  "key": {
+    "I": "#c:ingots/osmium",
+    "R": "#c:rods/wooden"
+  },
+  "pattern": [
+    "I",
+    "I",
+    "R"
+  ],
+  "result": {
+    "id": "mekanismtools:osmium_sword"
+  },
+  "type": "minecraft:crafting_shaped"
+}

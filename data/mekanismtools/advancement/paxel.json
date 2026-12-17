@@ -1,0 +1,39 @@
+{
+  "criteria": {
+    "any_paxel": {
+      "conditions": {
+        "items": [
+          {
+            "items": [
+              "mekanismtools:bronze_paxel",
+              "mekanismtools:lapis_lazuli_paxel",
+              "mekanismtools:osmium_paxel",
+              "mekanismtools:refined_glowstone_paxel",
+              "mekanismtools:refined_obsidian_paxel",
+              "mekanismtools:steel_paxel"
+            ]
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.mekanismtools.paxel.description"
+    },
+    "icon": {
+      "id": "mekanismtools:diamond_paxel"
+    },
+    "title": {
+      "translate": "advancements.mekanismtools.paxel.title"
+    }
+  },
+  "parent": "mekanism:root",
+  "requirements": [
+    [
+      "any_paxel"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

@@ -1,0 +1,12 @@
+{
+  "experience": 0.00015,
+  "input": {
+    "amount": 10,
+    "ingredient": "#c:brine"
+  },
+  "output": {
+    "amount": 1,
+    "id": "mekanism:lithium"
+  },
+  "type": "mekanism:evaporating"
+}

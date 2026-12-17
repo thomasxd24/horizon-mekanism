@@ -1,0 +1,16 @@
+{
+  "category": "redstone",
+  "group": "mekanism:logistical_transporter",
+  "key": {
+    "#": "#c:circuits/basic",
+    "S": "#c:ingots/steel"
+  },
+  "pattern": [
+    "S#S"
+  ],
+  "result": {
+    "count": 8,
+    "id": "mekanism:basic_logistical_transporter"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,21 @@
+{
+  "chemical_input": {
+    "amount": 32,
+    "ingredient": "mekanism:light_gray"
+  },
+  "experience": 0.1,
+  "group": "mekanism:glass_painting",
+  "item_input": {
+    "count": 1,
+    "ingredient": {
+      "base": "#mekanism:colorable/glass",
+      "neoforge:ingredient_type": "neoforge:difference",
+      "subtracted": "minecraft:light_gray_stained_glass"
+    }
+  },
+  "output": {
+    "id": "minecraft:light_gray_stained_glass"
+  },
+  "per_tick_usage": false,
+  "type": "mekanism:painting"
+}

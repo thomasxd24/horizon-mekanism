@@ -1,0 +1,12 @@
+{
+  "parent": "mekanism:block/machine",
+  "textures": {
+    "down": "mekanism:block/enrichment_chamber/bottom",
+    "east": "mekanism:block/enrichment_chamber/left",
+    "front": "mekanism:block/enrichment_chamber/front",
+    "sides": "mekanism:block/enrichment_chamber/right",
+    "south": "mekanism:block/enrichment_chamber/back",
+    "up": "mekanism:block/enrichment_chamber/top",
+    "west": "mekanism:block/enrichment_chamber/right"
+  }
+}

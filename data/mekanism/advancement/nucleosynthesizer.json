@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "antiprotonic_nucleosynthesizer": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:antiprotonic_nucleosynthesizer"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.mekanism.nucleosynthesizer.description"
+    },
+    "frame": "challenge",
+    "icon": {
+      "id": "mekanism:antiprotonic_nucleosynthesizer"
+    },
+    "title": {
+      "translate": "advancements.mekanism.nucleosynthesizer.title"
+    }
+  },
+  "parent": "mekanism:antimatter",
+  "requirements": [
+    [
+      "antiprotonic_nucleosynthesizer"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

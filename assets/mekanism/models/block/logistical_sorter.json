@@ -1,0 +1,1547 @@
+{
+  "credit": "Model by CyanideX",
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "texture": "#all",
+          "uv": [
+            0,
+            15,
+            6,
+            15.5
+          ]
+        },
+        "east": {
+          "texture": "#all",
+          "uv": [
+            5.5,
+            9.5,
+            6,
+            15.5
+          ]
+        },
+        "north": {
+          "texture": "#all",
+          "uv": [
+            0,
+            9.5,
+            6,
+            15.5
+          ]
+        },
+        "south": {
+          "cullface": "south",
+          "texture": "#all",
+          "uv": [
+            0,
+            9.5,
+            6,
+            15.5
+          ]
+        },
+        "up": {
+          "texture": "#all",
+          "uv": [
+            0,
+            9,
+            6,
+            9.5
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            0,
+            9.5,
+            0.5,
+            15.5
+          ]
+        }
+      },
+      "from": [
+        2,
+        2,
+        15
+      ],
+      "name": "portBackLarge",
+      "to": [
+        14,
+        14,
+        16
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#all",
+          "uv": [
+            7,
+            1,
+            8,
+            1.5
+          ]
+        },
+        "up": {
+          "texture": "#all",
+          "uv": [
+            7,
+            1,
+            8,
+            1.5
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            7,
+            1,
+            8,
+            1.5
+          ]
+        }
+      },
+      "from": [
+        7,
+        10,
+        2
+      ],
+      "name": "pistonBrace1",
+      "to": [
+        9,
+        12,
+        3
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#all",
+          "uv": [
+            7,
+            1,
+            8,
+            1.5
+          ]
+        },
+        "east": {
+          "texture": "#all",
+          "uv": [
+            7,
+            1,
+            8,
+            1.5
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            7,
+            1,
+            8,
+            1.5
+          ]
+        }
+      },
+      "from": [
+        7,
+        4,
+        2
+      ],
+      "name": "pistonBrace2",
+      "to": [
+        9,
+        6,
+        3
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#all",
+          "uv": [
+            10,
+            8,
+            14,
+            8.5
+          ]
+        },
+        "east": {
+          "texture": "#all",
+          "uv": [
+            10,
+            4,
+            10.5,
+            8
+          ]
+        },
+        "north": {
+          "texture": "#all",
+          "uv": [
+            10,
+            4,
+            14,
+            8
+          ]
+        },
+        "up": {
+          "texture": "#all",
+          "uv": [
+            10,
+            3.5,
+            14,
+            4
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            13.5,
+            4,
+            14,
+            8
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        13
+      ],
+      "name": "ring1",
+      "to": [
+        12,
+        12,
+        14
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#all",
+          "uv": [
+            10,
+            8,
+            14,
+            8.5
+          ]
+        },
+        "east": {
+          "texture": "#all",
+          "uv": [
+            10,
+            4,
+            10.5,
+            8
+          ]
+        },
+        "north": {
+          "texture": "#all",
+          "uv": [
+            10,
+            4,
+            14,
+            8
+          ]
+        },
+        "south": {
+          "texture": "#all",
+          "uv": [
+            10,
+            4,
+            14,
+            8
+          ]
+        },
+        "up": {
+          "texture": "#all",
+          "uv": [
+            10,
+            3.5,
+            14,
+            4
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            13.5,
+            4,
+            14,
+            8
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        11
+      ],
+      "name": "ring2",
+      "to": [
+        12,
+        12,
+        12
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#all",
+          "uv": [
+            10,
+            8,
+            14,
+            8.5
+          ]
+        },
+        "east": {
+          "texture": "#all",
+          "uv": [
+            10,
+            4,
+            10.5,
+            8
+          ]
+        },
+        "north": {
+          "texture": "#all",
+          "uv": [
+            10,
+            4,
+            14,
+            8
+          ]
+        },
+        "south": {
+          "texture": "#all",
+          "uv": [
+            10,
+            4,
+            14,
+            8
+          ]
+        },
+        "up": {
+          "texture": "#all",
+          "uv": [
+            10,
+            3.5,
+            14,
+            4
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            13.5,
+            4,
+            14,
+            8
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        9
+      ],
+      "name": "ring3",
+      "to": [
+        12,
+        12,
+        10
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#all",
+          "uv": [
+            10,
+            8,
+            14,
+            8.5
+          ]
+        },
+        "east": {
+          "texture": "#all",
+          "uv": [
+            10,
+            4,
+            10.5,
+            8
+          ]
+        },
+        "north": {
+          "texture": "#all",
+          "uv": [
+            10,
+            4,
+            14,
+            8
+          ]
+        },
+        "south": {
+          "texture": "#all",
+          "uv": [
+            10,
+            4,
+            14,
+            8
+          ]
+        },
+        "up": {
+          "texture": "#all",
+          "uv": [
+            10,
+            3.5,
+            14,
+            4
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            13.5,
+            4,
+            14,
+            8
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        7
+      ],
+      "name": "ring4",
+      "to": [
+        12,
+        12,
+        8
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#all",
+          "uv": [
+            10,
+            8,
+            14,
+            8.5
+          ]
+        },
+        "east": {
+          "texture": "#all",
+          "uv": [
+            10,
+            4,
+            10.5,
+            8
+          ]
+        },
+        "north": {
+          "texture": "#all",
+          "uv": [
+            10,
+            4,
+            14,
+            8
+          ]
+        },
+        "south": {
+          "texture": "#all",
+          "uv": [
+            10,
+            4,
+            14,
+            8
+          ]
+        },
+        "up": {
+          "texture": "#all",
+          "uv": [
+            10,
+            3.5,
+            14,
+            4
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            13.5,
+            4,
+            14,
+            8
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        5
+      ],
+      "name": "ring5",
+      "to": [
+        12,
+        12,
+        6
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#all",
+          "uv": [
+            10,
+            8,
+            14,
+            8.5
+          ]
+        },
+        "east": {
+          "texture": "#all",
+          "uv": [
+            10,
+            4,
+            10.5,
+            8
+          ]
+        },
+        "north": {
+          "texture": "#all",
+          "uv": [
+            10,
+            4,
+            14,
+            8
+          ]
+        },
+        "south": {
+          "texture": "#all",
+          "uv": [
+            10,
+            4,
+            14,
+            8
+          ]
+        },
+        "up": {
+          "texture": "#all",
+          "uv": [
+            10,
+            3.5,
+            14,
+            4
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            13.5,
+            4,
+            14,
+            8
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        3
+      ],
+      "name": "ring6",
+      "to": [
+        12,
+        12,
+        4
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#all",
+          "uv": [
+            10,
+            8,
+            14,
+            8.5
+          ]
+        },
+        "east": {
+          "texture": "#all",
+          "uv": [
+            10,
+            4,
+            10.5,
+            8
+          ]
+        },
+        "south": {
+          "texture": "#all",
+          "uv": [
+            10,
+            4,
+            14,
+            8
+          ]
+        },
+        "up": {
+          "texture": "#all",
+          "uv": [
+            10,
+            3.5,
+            14,
+            4
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            13.5,
+            4,
+            14,
+            8
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        1
+      ],
+      "name": "ring7",
+      "to": [
+        12,
+        12,
+        2
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#all",
+          "uv": [
+            7,
+            1,
+            8,
+            2
+          ]
+        },
+        "north": {
+          "texture": "#all",
+          "uv": [
+            7,
+            1,
+            8,
+            2
+          ]
+        },
+        "up": {
+          "texture": "#all",
+          "uv": [
+            7,
+            1,
+            8,
+            1.5
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            7,
+            1,
+            8,
+            2
+          ]
+        }
+      },
+      "from": [
+        7,
+        11,
+        4
+      ],
+      "name": "pistonConnector1",
+      "to": [
+        9,
+        13,
+        5
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#all",
+          "uv": [
+            7,
+            1.5,
+            8,
+            2
+          ]
+        },
+        "east": {
+          "texture": "#all",
+          "uv": [
+            7,
+            1,
+            8,
+            2
+          ]
+        },
+        "north": {
+          "texture": "#all",
+          "uv": [
+            7,
+            1,
+            8,
+            2
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            7,
+            1,
+            8,
+            2
+          ]
+        }
+      },
+      "from": [
+        7,
+        3,
+        4
+      ],
+      "name": "pistonConnector2",
+      "to": [
+        9,
+        5,
+        5
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#all",
+          "uv": [
+            4.5,
+            8,
+            9.5,
+            8.5
+          ]
+        },
+        "east": {
+          "texture": "#all",
+          "uv": [
+            9,
+            3,
+            9.5,
+            8
+          ]
+        },
+        "north": {
+          "texture": "#all",
+          "uv": [
+            4.5,
+            3,
+            9.5,
+            8
+          ]
+        },
+        "up": {
+          "texture": "#all",
+          "uv": [
+            4.5,
+            2.5,
+            9.5,
+            3
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            4.5,
+            3,
+            5,
+            8
+          ]
+        }
+      },
+      "from": [
+        3,
+        3,
+        14
+      ],
+      "name": "connectorBack",
+      "to": [
+        13,
+        13,
+        15
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#all",
+          "uv": [
+            4.5,
+            1,
+            7,
+            2
+          ]
+        },
+        "up": {
+          "rotation": 90,
+          "texture": "#all",
+          "uv": [
+            4.5,
+            0,
+            7,
+            1
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            4.5,
+            1,
+            7,
+            2
+          ]
+        }
+      },
+      "from": [
+        7,
+        11,
+        9.01
+      ],
+      "name": "pistonBase1",
+      "to": [
+        9,
+        13,
+        14.01
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "rotation": 90,
+          "texture": "#all",
+          "uv": [
+            4.5,
+            0,
+            7,
+            1
+          ]
+        },
+        "east": {
+          "texture": "#all",
+          "uv": [
+            4.5,
+            2,
+            7,
+            1
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            4.5,
+            2,
+            7,
+            1
+          ]
+        }
+      },
+      "from": [
+        7,
+        3,
+        9.01
+      ],
+      "name": "pistonBase2",
+      "to": [
+        9,
+        5,
+        14.01
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#ports_large",
+          "uv": [
+            0,
+            5,
+            5,
+            5.5
+          ]
+        },
+        "east": {
+          "texture": "#ports_large",
+          "uv": [
+            0,
+            0,
+            0.5,
+            5
+          ]
+        },
+        "north": {
+          "cullface": "north",
+          "texture": "#ports_large",
+          "uv": [
+            0,
+            0,
+            5,
+            5
+          ]
+        },
+        "south": {
+          "texture": "#ports_large",
+          "uv": [
+            0,
+            5.5,
+            5,
+            10.5
+          ]
+        },
+        "up": {
+          "texture": "#ports_large",
+          "uv": [
+            0,
+            0,
+            5,
+            0.5
+          ]
+        },
+        "west": {
+          "texture": "#ports_large",
+          "uv": [
+            4.5,
+            0,
+            5,
+            5
+          ]
+        }
+      },
+      "from": [
+        3,
+        3,
+        0
+      ],
+      "name": "portFront",
+      "to": [
+        13,
+        13,
+        1
+      ]
+    },
+    {
+      "faces": {
+        "north": {
+          "cullface": "north",
+          "texture": "#3",
+          "uv": [
+            0,
+            0,
+            5,
+            5
+          ]
+        }
+      },
+      "from": [
+        3,
+        3,
+        0
+      ],
+      "light_emission": 15,
+      "name": "portFrontLED",
+      "to": [
+        13,
+        13,
+        0
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#all",
+          "uv": [
+            12,
+            9,
+            15,
+            16
+          ]
+        },
+        "east": {
+          "rotation": 90,
+          "texture": "#all",
+          "uv": [
+            9,
+            9,
+            12,
+            16
+          ]
+        },
+        "up": {
+          "texture": "#all",
+          "uv": [
+            6,
+            9,
+            9,
+            16
+          ]
+        },
+        "west": {
+          "rotation": 90,
+          "texture": "#all",
+          "uv": [
+            9,
+            9,
+            12,
+            16
+          ]
+        }
+      },
+      "from": [
+        5,
+        5,
+        1
+      ],
+      "name": "pipe",
+      "to": [
+        11,
+        11,
+        15
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "rotation": 90,
+          "texture": "#all",
+          "uv": [
+            10,
+            2,
+            12,
+            3
+          ]
+        },
+        "east": {
+          "texture": "#all",
+          "uv": [
+            10,
+            1.5,
+            12,
+            2
+          ]
+        },
+        "up": {
+          "rotation": 90,
+          "texture": "#all",
+          "uv": [
+            10,
+            0.5,
+            12,
+            1.5
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            10,
+            1.5,
+            12,
+            2
+          ]
+        }
+      },
+      "from": [
+        7,
+        12,
+        5
+      ],
+      "name": "pistonBar1",
+      "to": [
+        9,
+        13,
+        9
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "rotation": 90,
+          "texture": "#all",
+          "uv": [
+            12,
+            2,
+            14,
+            3
+          ]
+        },
+        "east": {
+          "texture": "#all",
+          "uv": [
+            12,
+            1.5,
+            14,
+            2
+          ]
+        },
+        "up": {
+          "rotation": 90,
+          "texture": "#all",
+          "uv": [
+            12,
+            0.5,
+            14,
+            1.5
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            12,
+            1.5,
+            14,
+            2
+          ]
+        }
+      },
+      "from": [
+        7,
+        3,
+        5
+      ],
+      "name": "pistonBar2",
+      "to": [
+        9,
+        4,
+        9
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "rotation": 90,
+          "texture": "#all",
+          "uv": [
+            0,
+            8,
+            3.5,
+            8.5
+          ]
+        },
+        "east": {
+          "texture": "#all",
+          "uv": [
+            0,
+            6.5,
+            3.5,
+            8
+          ]
+        },
+        "up": {
+          "rotation": 90,
+          "texture": "#all",
+          "uv": [
+            0,
+            6,
+            3.5,
+            6.5
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            0,
+            5.5,
+            3.5,
+            7
+          ]
+        }
+      },
+      "from": [
+        11.008,
+        6.5,
+        4
+      ],
+      "name": "panel1",
+      "to": [
+        12.008,
+        9.5,
+        11
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "rotation": 90,
+          "texture": "#all",
+          "uv": [
+            0,
+            8,
+            3.5,
+            8.5
+          ]
+        },
+        "east": {
+          "texture": "#all",
+          "uv": [
+            0,
+            5.5,
+            3.5,
+            7
+          ]
+        },
+        "up": {
+          "rotation": 90,
+          "texture": "#all",
+          "uv": [
+            0,
+            6,
+            3.5,
+            6.5
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            0,
+            6.5,
+            3.5,
+            8
+          ]
+        }
+      },
+      "from": [
+        3.992,
+        6.5,
+        4
+      ],
+      "name": "panel2",
+      "to": [
+        4.992,
+        9.5,
+        11
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#ports",
+          "uv": [
+            0,
+            15,
+            8,
+            16
+          ]
+        },
+        "east": {
+          "texture": "#ports",
+          "uv": [
+            7,
+            8,
+            8,
+            16
+          ]
+        },
+        "south": {
+          "cullface": "south",
+          "texture": "#ports",
+          "uv": [
+            0,
+            8,
+            8,
+            16
+          ]
+        },
+        "up": {
+          "texture": "#ports",
+          "uv": [
+            0,
+            8,
+            8,
+            9
+          ]
+        },
+        "west": {
+          "texture": "#ports",
+          "uv": [
+            0,
+            8,
+            1,
+            16
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        16
+      ],
+      "name": "portBack",
+      "to": [
+        12,
+        12,
+        17
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#leds",
+          "uv": [
+            2,
+            0,
+            3,
+            1
+          ]
+        },
+        "east": {
+          "texture": "#leds",
+          "uv": [
+            2,
+            0,
+            3,
+            1
+          ]
+        },
+        "north": {
+          "texture": "#leds",
+          "uv": [
+            2,
+            0,
+            3,
+            1
+          ]
+        },
+        "south": {
+          "texture": "#leds",
+          "uv": [
+            2,
+            0,
+            3,
+            1
+          ]
+        },
+        "up": {
+          "texture": "#leds",
+          "uv": [
+            2,
+            0,
+            3,
+            1
+          ]
+        }
+      },
+      "from": [
+        11.5,
+        7.5,
+        8
+      ],
+      "name": "bulb1",
+      "shade_direction_override": "up",
+      "to": [
+        12.5,
+        8.5,
+        9
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#leds",
+          "uv": [
+            2,
+            0,
+            3,
+            1
+          ]
+        },
+        "north": {
+          "texture": "#leds",
+          "uv": [
+            2,
+            0,
+            3,
+            1
+          ]
+        },
+        "south": {
+          "texture": "#leds",
+          "uv": [
+            2,
+            0,
+            3,
+            1
+          ]
+        },
+        "up": {
+          "texture": "#leds",
+          "uv": [
+            2,
+            0,
+            3,
+            1
+          ]
+        },
+        "west": {
+          "texture": "#leds",
+          "uv": [
+            2,
+            0,
+            3,
+            1
+          ]
+        }
+      },
+      "from": [
+        3.5,
+        7.5,
+        8
+      ],
+      "name": "bulb2",
+      "shade_direction_override": "up",
+      "to": [
+        4.5,
+        8.5,
+        9
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#leds",
+          "uv": [
+            2,
+            0,
+            3,
+            1
+          ]
+        },
+        "north": {
+          "texture": "#leds",
+          "uv": [
+            2,
+            0,
+            3,
+            1
+          ]
+        },
+        "south": {
+          "texture": "#leds",
+          "uv": [
+            2,
+            0,
+            3,
+            1
+          ]
+        },
+        "up": {
+          "texture": "#leds",
+          "uv": [
+            2,
+            0,
+            3,
+            1
+          ]
+        },
+        "west": {
+          "texture": "#leds",
+          "uv": [
+            2,
+            0,
+            3,
+            1
+          ]
+        }
+      },
+      "from": [
+        3.5,
+        7.5,
+        6
+      ],
+      "name": "bulb3",
+      "shade_direction_override": "up",
+      "to": [
+        4.5,
+        8.5,
+        7
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#leds",
+          "uv": [
+            2,
+            0,
+            3,
+            1
+          ]
+        },
+        "east": {
+          "texture": "#leds",
+          "uv": [
+            2,
+            0,
+            3,
+            1
+          ]
+        },
+        "north": {
+          "texture": "#leds",
+          "uv": [
+            2,
+            0,
+            3,
+            1
+          ]
+        },
+        "south": {
+          "texture": "#leds",
+          "uv": [
+            2,
+            0,
+            3,
+            1
+          ]
+        },
+        "up": {
+          "texture": "#leds",
+          "uv": [
+            2,
+            0,
+            3,
+            1
+          ]
+        }
+      },
+      "from": [
+        11.5,
+        7.5,
+        6
+      ],
+      "name": "bulb4",
+      "shade_direction_override": "up",
+      "to": [
+        12.5,
+        8.5,
+        7
+      ]
+    }
+  ],
+  "parent": "block/cube_all",
+  "textures": {
+    "3": "mekanism:block/models/ports_large_led",
+    "all": "mekanism:block/models/logistical_sorter",
+    "leds": "mekanism:block/models/leds",
+    "particle": "mekanism:block/models/logistical_sorter",
+    "ports": "mekanism:block/models/ports",
+    "ports_large": "mekanism:block/models/ports_large"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "category": "equipment",
+  "key": {
+    "I": "#c:ingots/refined_obsidian",
+    "R": "#c:rods/wooden"
+  },
+  "pattern": [
+    "I",
+    "I",
+    "R"
+  ],
+  "result": {
+    "id": "mekanismtools:refined_obsidian_sword"
+  },
+  "type": "minecraft:crafting_shaped"
+}

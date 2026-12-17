@@ -1,0 +1,13 @@
+{
+  "category": "efficiency",
+  "experience": 0.5,
+  "group": "mekanism:dirty_dust_gold",
+  "input": {
+    "count": 1,
+    "ingredient": "#mekanism:clumps/gold"
+  },
+  "output": {
+    "id": "mekanism:dirty_dust_gold"
+  },
+  "type": "mekanism:crushing"
+}

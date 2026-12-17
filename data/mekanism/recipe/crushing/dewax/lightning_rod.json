@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "unaffected",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:waxed_lightning_rod"
+  },
+  "output": {
+    "id": "minecraft:lightning_rod"
+  },
+  "type": "mekanism:crushing"
+}

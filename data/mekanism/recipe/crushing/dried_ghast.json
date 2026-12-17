@@ -1,0 +1,13 @@
+{
+  "category": "efficiency",
+  "experience": 0.65,
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:dried_ghast"
+  },
+  "output": {
+    "count": 3,
+    "id": "minecraft:ghast_tear"
+  },
+  "type": "mekanism:crushing"
+}

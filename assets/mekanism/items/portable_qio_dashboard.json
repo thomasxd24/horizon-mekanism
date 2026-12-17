@@ -1,0 +1,16 @@
+{
+  "model": {
+    "model": "mekanism:item/portable_qio_dashboard",
+    "tints": [
+      {
+        "model": "minecraft:item/barrier",
+        "type": "minecraft:model"
+      },
+      {
+        "model": "minecraft:item/barrier",
+        "type": "minecraft:model"
+      }
+    ],
+    "type": "minecraft:model"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "parent": "mekanism:block/machine",
+  "textures": {
+    "down": "mekanism:block/combiner/bottom",
+    "east": "mekanism:block/combiner/left",
+    "front": "mekanism:block/combiner/front",
+    "sides": "mekanism:block/combiner/right",
+    "south": "mekanism:block/combiner/back",
+    "up": "mekanism:block/combiner/top",
+    "west": "mekanism:block/combiner/right"
+  }
+}

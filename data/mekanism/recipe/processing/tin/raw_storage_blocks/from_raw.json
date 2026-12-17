@@ -1,0 +1,16 @@
+{
+  "category": "building",
+  "key": {
+    "#": "#c:raw_materials/tin",
+    "P": "mekanism:raw_tin"
+  },
+  "pattern": [
+    "###",
+    "#P#",
+    "###"
+  ],
+  "result": {
+    "id": "mekanism:block_raw_tin"
+  },
+  "type": "minecraft:crafting_shaped"
+}

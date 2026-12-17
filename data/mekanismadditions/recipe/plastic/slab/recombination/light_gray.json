@@ -1,0 +1,15 @@
+{
+  "category": "building",
+  "group": "mekanismadditions:plastic_recombination",
+  "key": {
+    "#": "mekanismadditions:light_gray_plastic_slab"
+  },
+  "pattern": [
+    "#",
+    "#"
+  ],
+  "result": {
+    "id": "mekanismadditions:light_gray_plastic"
+  },
+  "type": "minecraft:crafting_shaped"
+}

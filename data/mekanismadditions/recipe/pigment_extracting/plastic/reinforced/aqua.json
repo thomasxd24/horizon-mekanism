@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "aqua",
+  "input": {
+    "count": 1,
+    "ingredient": "mekanismadditions:aqua_reinforced_plastic"
+  },
+  "output": {
+    "amount": 42,
+    "id": "mekanism:aqua"
+  },
+  "type": "mekanism:pigment_extracting"
+}

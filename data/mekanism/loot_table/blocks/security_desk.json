@@ -1,0 +1,31 @@
+{
+  "pools": [
+    {
+      "entries": [
+        {
+          "modifier": [
+            {
+              "source": "block_entity",
+              "type": "minecraft:copy_name"
+            },
+            {
+              "include": [
+                "mekanism:owner",
+                "mekanism:security",
+                "mekanism:items"
+              ],
+              "source": "block_entity",
+              "type": "minecraft:copy_components"
+            }
+          ],
+          "name": "mekanism:security_desk",
+          "type": "minecraft:item"
+        }
+      ],
+      "name": "main",
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "mekanism:blocks/security_desk",
+  "type": "minecraft:block"
+}

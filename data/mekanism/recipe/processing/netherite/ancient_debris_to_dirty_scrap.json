@@ -1,0 +1,13 @@
+{
+  "category": "efficiency",
+  "experience": 1.0,
+  "input": {
+    "count": 1,
+    "ingredient": "#c:ores/netherite_scrap"
+  },
+  "output": {
+    "count": 3,
+    "id": "mekanism:dirty_netherite_scrap"
+  },
+  "type": "mekanism:crushing"
+}

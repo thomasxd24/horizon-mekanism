@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:chiseled_blackstone_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:polished_blackstone_bricks"
+  },
+  "output": {
+    "id": "minecraft:chiseled_polished_blackstone"
+  },
+  "type": "mekanism:enriching"
+}

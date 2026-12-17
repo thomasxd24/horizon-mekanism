@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "exposed_to_unaffected",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:exposed_lightning_rod"
+  },
+  "output": {
+    "id": "minecraft:lightning_rod"
+  },
+  "type": "mekanism:enriching"
+}

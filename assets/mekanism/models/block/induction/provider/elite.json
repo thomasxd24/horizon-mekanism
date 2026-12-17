@@ -1,0 +1,9 @@
+{
+  "parent": "mekanism:block/template/cube_all_led_glow",
+  "textures": {
+    "all": "mekanism:block/elite_induction_provider",
+    "glow": "mekanism:block/induction_provider_glow",
+    "led": "mekanism:block/elite_induction_provider_led",
+    "particle": "mekanism:block/elite_induction_provider"
+  }
+}

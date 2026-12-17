@@ -1,0 +1,20 @@
+{
+  "category": "building",
+  "group": "mekanismadditions:glow_panels",
+  "key": {
+    "D": "#c:dyes/brown",
+    "G": "#c:dusts/glowstone",
+    "H": "mekanism:hdpe_sheet",
+    "P": "#c:glass_panes"
+  },
+  "pattern": [
+    "PHP",
+    "HDH",
+    "GHG"
+  ],
+  "result": {
+    "count": 2,
+    "id": "mekanismadditions:brown_glow_panel"
+  },
+  "type": "minecraft:crafting_shaped"
+}

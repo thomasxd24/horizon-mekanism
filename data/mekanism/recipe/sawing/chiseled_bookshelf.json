@@ -1,0 +1,17 @@
+{
+  "experience": 0.1,
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:chiseled_bookshelf"
+  },
+  "main_output": {
+    "count": 6,
+    "id": "minecraft:oak_planks"
+  },
+  "secondary_chance": 0.75,
+  "secondary_output": {
+    "count": 3,
+    "id": "minecraft:oak_slab"
+  },
+  "type": "mekanism:sawing"
+}

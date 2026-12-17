@@ -1,0 +1,19 @@
+{
+  "experience": 0.1,
+  "group": "green_dye",
+  "input": {
+    "count": 1,
+    "ingredient": {
+      "children": [
+        "#mekanism:colorable/concrete",
+        "#c:dyed/green"
+      ],
+      "neoforge:ingredient_type": "neoforge:intersection"
+    }
+  },
+  "output": {
+    "amount": 24,
+    "id": "mekanism:green"
+  },
+  "type": "mekanism:pigment_extracting"
+}

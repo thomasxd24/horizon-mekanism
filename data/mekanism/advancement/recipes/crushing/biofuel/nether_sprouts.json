@@ -1,0 +1,32 @@
+{
+  "criteria": {
+    "has_nether_sprouts": {
+      "conditions": {
+        "items": [
+          {
+            "items": "minecraft:nether_sprouts"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    },
+    "has_the_recipe": {
+      "conditions": {
+        "recipes": "mekanism:crushing/biofuel/nether_sprouts"
+      },
+      "trigger": "minecraft:recipe_unlocked"
+    }
+  },
+  "parent": "minecraft:recipes/root",
+  "requirements": [
+    [
+      "has_the_recipe",
+      "has_nether_sprouts"
+    ]
+  ],
+  "rewards": {
+    "recipes": [
+      "mekanism:crushing/biofuel/nether_sprouts"
+    ]
+  }
+}

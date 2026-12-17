@@ -1,0 +1,34 @@
+{
+  "criteria": {
+    "chemical_injection_chamber": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:chemical_injection_chamber"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.injection_chamber.description"
+    },
+    "frame": "goal",
+    "icon": {
+      "id": "mekanism:chemical_injection_chamber"
+    },
+    "title": {
+      "translate": "advancements.mekanism.injection_chamber.title"
+    }
+  },
+  "parent": "mekanism:purification_chamber",
+  "requirements": [
+    [
+      "chemical_injection_chamber"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

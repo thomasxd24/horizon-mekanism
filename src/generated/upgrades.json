@@ -1,0 +1,82 @@
+{
+  "mekanism:anchor": {
+    "color": "green",
+    "description": {
+      "translate": "upgrade.mekanism.anchor.description"
+    },
+    "display_name": {
+      "translate": "upgrade.mekanism.anchor"
+    },
+    "max": 1
+  },
+  "mekanism:chemical": {
+    "color": "yellow",
+    "description": {
+      "translate": "upgrade.mekanism.chemical.description"
+    },
+    "display_name": {
+      "translate": "upgrade.mekanism.chemical"
+    },
+    "max": 8
+  },
+  "mekanism:energy": {
+    "color": "lime",
+    "description": {
+      "translate": "upgrade.mekanism.energy.description"
+    },
+    "display_name": {
+      "translate": "upgrade.mekanism.energy"
+    },
+    "max": 8
+  },
+  "mekanism:filter": {
+    "color": "cyan",
+    "description": {
+      "translate": "upgrade.mekanism.filter.description"
+    },
+    "display_name": {
+      "translate": "upgrade.mekanism.filter"
+    },
+    "max": 1
+  },
+  "mekanism:muffling": {
+    "color": "light_blue",
+    "description": {
+      "translate": "upgrade.mekanism.muffling.description"
+    },
+    "display_name": {
+      "translate": "upgrade.mekanism.muffling"
+    },
+    "max": 1
+  },
+  "mekanism:speed": {
+    "color": "red",
+    "description": {
+      "translate": "upgrade.mekanism.speed.description"
+    },
+    "display_name": {
+      "translate": "upgrade.mekanism.speed"
+    },
+    "max": 8
+  },
+  "mekanism:stone_generator": {
+    "color": "orange",
+    "description": {
+      "translate": "upgrade.mekanism.stone_generator.description"
+    },
+    "display_name": {
+      "translate": "upgrade.mekanism.stone_generator"
+    },
+    "max": 1
+  },
+  "mekanism:xp_containment": {
+    "color": "lime",
+    "description": {
+      "translate": "upgrade.mekanism.xp_containment.description"
+    },
+    "display_name": {
+      "translate": "upgrade.mekanism.xp_containment"
+    },
+    "max": 1
+  }
+}

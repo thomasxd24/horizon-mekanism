@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:deepslate_tile_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:polished_deepslate_slab"
+  },
+  "output": {
+    "id": "minecraft:deepslate_tile_slab"
+  },
+  "type": "mekanism:enriching"
+}

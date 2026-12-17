@@ -1,0 +1,9 @@
+{
+  "parent": "mekanism:block/transmitter/small/small",
+  "textures": {
+    "center_down": "mekanism:block/models/multipart/ultimate_universal_cable",
+    "center_opaque": "mekanism:block/models/multipart/ultimate_universal_cable",
+    "side": "mekanism:block/models/multipart/ultimate_universal_cable_vertical",
+    "side_opaque": "mekanism:block/models/multipart/opaque/ultimate_universal_cable_vertical"
+  }
+}

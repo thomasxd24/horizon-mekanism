@@ -1,0 +1,14 @@
+{
+  "category": "equipment",
+  "key": {
+    "I": "#c:gems/lapis"
+  },
+  "pattern": [
+    "III",
+    "I I"
+  ],
+  "result": {
+    "id": "mekanismtools:lapis_lazuli_helmet"
+  },
+  "type": "minecraft:crafting_shaped"
+}

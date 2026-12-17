@@ -1,0 +1,236 @@
+{
+  "credit": "Made with Blockbench",
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "texture": "#free_runners",
+          "uv": [
+            11.5,
+            0,
+            9.5,
+            1.5
+          ]
+        },
+        "east": {
+          "texture": "#free_runners",
+          "uv": [
+            6,
+            1.5,
+            7.5,
+            2.5
+          ]
+        },
+        "north": {
+          "texture": "#free_runners",
+          "uv": [
+            7.5,
+            1.5,
+            9.5,
+            2.5
+          ]
+        },
+        "south": {
+          "texture": "#free_runners",
+          "uv": [
+            11,
+            2.5,
+            13,
+            1.5
+          ]
+        },
+        "up": {
+          "texture": "#free_runners",
+          "uv": [
+            9.5,
+            1.5,
+            7.5,
+            0
+          ]
+        },
+        "west": {
+          "texture": "#free_runners",
+          "uv": [
+            9.5,
+            2.5,
+            11,
+            1.5
+          ]
+        }
+      },
+      "from": [
+        3.8,
+        7,
+        7.2
+      ],
+      "name": "brace",
+      "rotation": {
+        "origin": [
+          8,
+          8.44194,
+          8.08101
+        ],
+        "x": -180
+      },
+      "to": [
+        7.8,
+        9,
+        10.2
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#free_runners",
+          "uv": [
+            3,
+            0,
+            2,
+            1
+          ]
+        },
+        "east": {
+          "texture": "#free_runners",
+          "uv": [
+            0,
+            3,
+            1,
+            1
+          ]
+        },
+        "north": {
+          "texture": "#free_runners",
+          "uv": [
+            1,
+            3,
+            2,
+            1
+          ]
+        },
+        "south": {
+          "texture": "#free_runners",
+          "uv": [
+            3,
+            3,
+            4,
+            1
+          ]
+        },
+        "up": {
+          "texture": "#free_runners",
+          "uv": [
+            2,
+            1,
+            1,
+            0
+          ]
+        },
+        "west": {
+          "texture": "#free_runners",
+          "uv": [
+            2,
+            3,
+            3,
+            1
+          ]
+        }
+      },
+      "from": [
+        5,
+        6.32583,
+        9.48781
+      ],
+      "name": "support",
+      "rotation": {
+        "origin": [
+          8,
+          8.44194,
+          8.08101
+        ],
+        "x": -163
+      },
+      "to": [
+        7,
+        10.32583,
+        11.48781
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#free_runners",
+          "uv": [
+            4,
+            3.5,
+            4.5,
+            0.5
+          ]
+        },
+        "north": {
+          "texture": "#free_runners",
+          "uv": [
+            4.5,
+            3.5,
+            5,
+            0.5
+          ]
+        },
+        "south": {
+          "texture": "#free_runners",
+          "uv": [
+            5.5,
+            3.5,
+            6,
+            0.5
+          ]
+        },
+        "up": {
+          "texture": "#free_runners",
+          "uv": [
+            5,
+            0.5,
+            4.5,
+            0
+          ]
+        },
+        "west": {
+          "texture": "#free_runners",
+          "uv": [
+            5,
+            3.5,
+            5.5,
+            0.5
+          ]
+        }
+      },
+      "from": [
+        5.5,
+        7.09804,
+        10.03268
+      ],
+      "name": "spring",
+      "rotation": {
+        "origin": [
+          8,
+          8.44194,
+          8.08101
+        ],
+        "x": -174
+      },
+      "to": [
+        6.5,
+        13.09804,
+        11.03268
+      ]
+    }
+  ],
+  "format_version": "26.3",
+  "texture_size": [
+    32,
+    32
+  ],
+  "textures": {
+    "free_runners": "mekanism:item/free_runners",
+    "particle": "#free_runners"
+  }
+}

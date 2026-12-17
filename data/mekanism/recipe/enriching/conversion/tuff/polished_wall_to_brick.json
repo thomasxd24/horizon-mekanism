@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:tuff_brick_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:polished_tuff_wall"
+  },
+  "output": {
+    "id": "minecraft:tuff_brick_wall"
+  },
+  "type": "mekanism:enriching"
+}

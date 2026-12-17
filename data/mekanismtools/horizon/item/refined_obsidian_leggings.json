@@ -1,0 +1,10 @@
+{
+  "components": {
+    "minecraft:equippable": {
+      "asset_id": "mekanismtools:refined_obsidian",
+      "slot": "legs"
+    },
+    "minecraft:max_damage": 1125
+  },
+  "template": "minecraft:netherite_leggings"
+}

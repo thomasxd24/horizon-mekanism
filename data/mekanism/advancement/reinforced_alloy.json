@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "alloy_reinforced": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:alloy_reinforced"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.reinforced_alloy.description"
+    },
+    "icon": {
+      "id": "mekanism:alloy_reinforced"
+    },
+    "title": {
+      "translate": "advancements.mekanism.reinforced_alloy.title"
+    }
+  },
+  "parent": "mekanism:infused_alloy",
+  "requirements": [
+    [
+      "alloy_reinforced"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

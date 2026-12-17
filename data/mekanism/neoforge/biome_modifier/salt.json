@@ -1,0 +1,6 @@
+{
+  "biomes": "#mekanism:spawn_ores",
+  "features": "mekanism:salt",
+  "step": "underground_ores",
+  "type": "neoforge:add_features"
+}

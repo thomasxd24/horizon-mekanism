@@ -1,0 +1,36 @@
+{
+  "pools": [
+    {
+      "entries": [
+        {
+          "modifier": [
+            {
+              "source": "block_entity",
+              "type": "minecraft:copy_name"
+            },
+            {
+              "include": [
+                "mekanism:energy_usage",
+                "mekanism:owner",
+                "mekanism:redstone_control",
+                "mekanism:security",
+                "mekanism:upgrades",
+                "mekanism:energy",
+                "mekanism:items",
+                "mekanism:heat"
+              ],
+              "source": "block_entity",
+              "type": "minecraft:copy_components"
+            }
+          ],
+          "name": "mekanism:resistive_heater",
+          "type": "minecraft:item"
+        }
+      ],
+      "name": "main",
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "mekanism:blocks/resistive_heater",
+  "type": "minecraft:block"
+}

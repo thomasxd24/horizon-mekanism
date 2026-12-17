@@ -1,0 +1,12 @@
+{
+  "experience": 0.1,
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:composter"
+  },
+  "main_output": {
+    "count": 7,
+    "id": "minecraft:oak_slab"
+  },
+  "type": "mekanism:sawing"
+}

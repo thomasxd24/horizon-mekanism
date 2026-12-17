@@ -1,0 +1,33 @@
+{
+  "pools": [
+    {
+      "condition": {
+        "type": "minecraft:survives_explosion"
+      },
+      "entries": [
+        {
+          "modifier": [
+            {
+              "source": "block_entity",
+              "type": "minecraft:copy_name"
+            },
+            {
+              "include": [
+                "mekanismgenerators:active_cooled",
+                "mekanismgenerators:fusion_logic"
+              ],
+              "source": "block_entity",
+              "type": "minecraft:copy_components"
+            }
+          ],
+          "name": "mekanismgenerators:fusion_reactor_logic_adapter",
+          "type": "minecraft:item"
+        }
+      ],
+      "name": "main",
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "mekanismgenerators:blocks/fusion_reactor_logic_adapter",
+  "type": "minecraft:block"
+}

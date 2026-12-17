@@ -1,0 +1,17 @@
+{
+  "category": "building",
+  "chemical_input": {
+    "amount": 1,
+    "ingredient": "#mekanism:water_vapor"
+  },
+  "experience": 0.15,
+  "item_input": {
+    "count": 1,
+    "ingredient": "minecraft:dirt"
+  },
+  "output": {
+    "id": "minecraft:mud"
+  },
+  "per_tick_usage": true,
+  "type": "mekanism:injecting"
+}

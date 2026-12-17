@@ -1,0 +1,15 @@
+{
+  "experience": 0.15,
+  "group": "mekanism:bio_fuel",
+  "input": {
+    "count": 1,
+    "ingredient": [
+      "minecraft:bush",
+      "minecraft:red_shrub"
+    ]
+  },
+  "output": {
+    "id": "mekanism:bio_fuel"
+  },
+  "type": "mekanism:crushing"
+}

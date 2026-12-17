@@ -1,0 +1,62 @@
+{
+  "multipart": [
+    {
+      "apply": {
+        "model": "mekanism:block/transmitter_gen/basic_universal_cable_core"
+      }
+    },
+    {
+      "apply": {
+        "model": "mekanism:block/transmitter_gen/basic_universal_cable_arm"
+      },
+      "when": {
+        "north": "true"
+      }
+    },
+    {
+      "apply": {
+        "model": "mekanism:block/transmitter_gen/basic_universal_cable_arm",
+        "y": 90
+      },
+      "when": {
+        "east": "true"
+      }
+    },
+    {
+      "apply": {
+        "model": "mekanism:block/transmitter_gen/basic_universal_cable_arm",
+        "y": 180
+      },
+      "when": {
+        "south": "true"
+      }
+    },
+    {
+      "apply": {
+        "model": "mekanism:block/transmitter_gen/basic_universal_cable_arm",
+        "y": 270
+      },
+      "when": {
+        "west": "true"
+      }
+    },
+    {
+      "apply": {
+        "model": "mekanism:block/transmitter_gen/basic_universal_cable_arm",
+        "x": 270
+      },
+      "when": {
+        "up": "true"
+      }
+    },
+    {
+      "apply": {
+        "model": "mekanism:block/transmitter_gen/basic_universal_cable_arm",
+        "x": 90
+      },
+      "when": {
+        "down": "true"
+      }
+    }
+  ]
+}

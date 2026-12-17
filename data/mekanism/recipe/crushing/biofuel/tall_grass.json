@@ -1,0 +1,16 @@
+{
+  "experience": 0.15,
+  "group": "mekanism:bio_fuel",
+  "input": {
+    "count": 1,
+    "ingredient": [
+      "minecraft:tall_dry_grass",
+      "minecraft:tall_grass"
+    ]
+  },
+  "output": {
+    "count": 2,
+    "id": "mekanism:bio_fuel"
+  },
+  "type": "mekanism:crushing"
+}

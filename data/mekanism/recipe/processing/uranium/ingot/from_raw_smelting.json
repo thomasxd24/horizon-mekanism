@@ -1,0 +1,10 @@
+{
+  "cookingtime": 200,
+  "experience": 1.25,
+  "group": "mekanism:ingot_uranium",
+  "ingredient": "mekanism:raw_uranium",
+  "result": {
+    "id": "mekanism:ingot_uranium"
+  },
+  "type": "minecraft:smelting"
+}

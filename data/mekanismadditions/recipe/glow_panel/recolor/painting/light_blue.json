@@ -1,0 +1,21 @@
+{
+  "chemical_input": {
+    "amount": 64,
+    "ingredient": "mekanism:light_blue"
+  },
+  "experience": 0.1,
+  "group": "mekanismadditions:glow_panels_painting",
+  "item_input": {
+    "count": 1,
+    "ingredient": {
+      "base": "#mekanismadditions:glow_panels",
+      "neoforge:ingredient_type": "neoforge:difference",
+      "subtracted": "mekanismadditions:light_blue_glow_panel"
+    }
+  },
+  "output": {
+    "id": "mekanismadditions:light_blue_glow_panel"
+  },
+  "per_tick_usage": false,
+  "type": "mekanism:painting"
+}

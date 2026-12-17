@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:polished_andesite_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:andesite_stairs"
+  },
+  "output": {
+    "id": "minecraft:polished_andesite_stairs"
+  },
+  "type": "mekanism:enriching"
+}

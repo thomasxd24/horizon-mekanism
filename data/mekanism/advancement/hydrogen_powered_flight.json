@@ -1,0 +1,32 @@
+{
+  "criteria": {
+    "jetpack": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:jetpack"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.mekanism.hydrogen_powered_flight.description"
+    },
+    "icon": {
+      "id": "mekanism:jetpack"
+    },
+    "title": {
+      "translate": "advancements.mekanism.hydrogen_powered_flight.title"
+    }
+  },
+  "parent": "mekanism:chemical_tank",
+  "requirements": [
+    [
+      "jetpack"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

@@ -1,0 +1,17 @@
+{
+  "category": "wood_type",
+  "experience": 0.1,
+  "group": "mekanism:chest_boat",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:bamboo_chest_raft"
+  },
+  "main_output": {
+    "id": "minecraft:bamboo_raft"
+  },
+  "secondary_chance": 1.0,
+  "secondary_output": {
+    "id": "minecraft:chest"
+  },
+  "type": "mekanism:sawing"
+}

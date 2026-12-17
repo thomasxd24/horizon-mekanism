@@ -1,0 +1,19 @@
+{
+  "category": "wood_type",
+  "experience": 0.1,
+  "group": "mekanism:fence_gate",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:warped_fence_gate"
+  },
+  "main_output": {
+    "count": 2,
+    "id": "minecraft:warped_planks"
+  },
+  "secondary_chance": 1.0,
+  "secondary_output": {
+    "count": 4,
+    "id": "minecraft:stick"
+  },
+  "type": "mekanism:sawing"
+}

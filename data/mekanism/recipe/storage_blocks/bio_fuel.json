@@ -1,0 +1,16 @@
+{
+  "category": "building",
+  "key": {
+    "#": "#c:fuels/bio",
+    "P": "mekanism:bio_fuel"
+  },
+  "pattern": [
+    "###",
+    "#P#",
+    "###"
+  ],
+  "result": {
+    "id": "mekanism:block_bio_fuel"
+  },
+  "type": "minecraft:crafting_shaped"
+}

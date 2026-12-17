@@ -1,0 +1,20 @@
+{
+  "chemical_input": {
+    "amount": 1,
+    "ingredient": "mekanism:sulfur_trioxide"
+  },
+  "chemical_output": {
+    "amount": 1,
+    "id": "mekanism:sulfur_trioxide"
+  },
+  "experience": 0.000100000005,
+  "fluid_input": {
+    "amount": 1,
+    "ingredient": "#c:sulfur_trioxide"
+  },
+  "fluid_output": {
+    "amount": 1,
+    "id": "mekanism:sulfur_trioxide"
+  },
+  "type": "mekanism:rotary"
+}

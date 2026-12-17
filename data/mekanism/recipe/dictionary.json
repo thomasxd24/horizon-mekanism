@@ -1,0 +1,15 @@
+{
+  "category": "equipment",
+  "key": {
+    "#": "minecraft:book",
+    "C": "#c:circuits/basic"
+  },
+  "pattern": [
+    "C",
+    "#"
+  ],
+  "result": {
+    "id": "mekanism:dictionary"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,12 @@
+{
+  "experience": 0.1,
+  "input": {
+    "count": 1,
+    "ingredient": "#c:dusts/lithium"
+  },
+  "output": {
+    "amount": 100,
+    "id": "mekanism:lithium"
+  },
+  "type": "mekanism:oxidizing"
+}

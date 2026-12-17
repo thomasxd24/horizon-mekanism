@@ -1,0 +1,39 @@
+{
+  "pools": [
+    {
+      "condition": {
+        "type": "minecraft:survives_explosion"
+      },
+      "entries": [
+        {
+          "modifier": [
+            {
+              "source": "block_entity",
+              "type": "minecraft:copy_name"
+            },
+            {
+              "include": [
+                "mekanism:auto",
+                "mekanism:color",
+                "mekanism:filters",
+                "mekanism:owner",
+                "mekanism:qio_frequency",
+                "mekanism:redstone_control",
+                "mekanism:security",
+                "mekanism:upgrades"
+              ],
+              "source": "block_entity",
+              "type": "minecraft:copy_components"
+            }
+          ],
+          "name": "mekanism:qio_importer",
+          "type": "minecraft:item"
+        }
+      ],
+      "name": "main",
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "mekanism:blocks/qio_importer",
+  "type": "minecraft:block"
+}

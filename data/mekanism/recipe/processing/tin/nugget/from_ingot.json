@@ -1,0 +1,10 @@
+{
+  "ingredients": [
+    "mekanism:ingot_tin"
+  ],
+  "result": {
+    "count": 9,
+    "id": "mekanism:nugget_tin"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

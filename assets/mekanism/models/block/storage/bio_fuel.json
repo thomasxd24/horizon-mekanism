@@ -1,0 +1,9 @@
+{
+  "parent": "block/cube_bottom_top",
+  "textures": {
+    "bottom": "mekanism:block/bio_fuel_block_bottom",
+    "particle": "mekanism:block/bio_fuel_block_top",
+    "side": "mekanism:block/bio_fuel_block_side",
+    "top": "mekanism:block/bio_fuel_block_top"
+  }
+}

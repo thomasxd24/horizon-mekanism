@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "has_conductor": {
+      "conditions": {
+        "items": [
+          {
+            "items": "#mekanism:transmitters/heat"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.heat_transport.description"
+    },
+    "icon": {
+      "id": "mekanism:basic_thermodynamic_conductor"
+    },
+    "title": {
+      "translate": "advancements.mekanism.heat_transport.title"
+    }
+  },
+  "parent": "mekanism:steel_ingot",
+  "requirements": [
+    [
+      "has_conductor"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

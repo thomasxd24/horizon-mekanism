@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:stone_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:cracked_stone_bricks"
+  },
+  "output": {
+    "id": "minecraft:stone"
+  },
+  "type": "mekanism:crushing"
+}

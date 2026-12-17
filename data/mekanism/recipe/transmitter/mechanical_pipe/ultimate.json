@@ -1,0 +1,18 @@
+{
+  "category": "redstone",
+  "group": "mekanism:mechanical_pipe",
+  "key": {
+    "A": "#mekanism:alloys/atomic",
+    "P": "mekanism:elite_mechanical_pipe"
+  },
+  "pattern": [
+    "PPP",
+    "PAP",
+    "PPP"
+  ],
+  "result": {
+    "count": 8,
+    "id": "mekanism:ultimate_mechanical_pipe"
+  },
+  "type": "minecraft:crafting_shaped"
+}

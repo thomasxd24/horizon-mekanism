@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "mekanism:string",
+  "input": {
+    "count": 1,
+    "ingredient": "#minecraft:cushions"
+  },
+  "output": {
+    "count": 6,
+    "id": "minecraft:string"
+  },
+  "type": "mekanism:crushing"
+}

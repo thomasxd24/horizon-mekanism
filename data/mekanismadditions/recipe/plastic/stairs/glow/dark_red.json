@@ -1,0 +1,17 @@
+{
+  "category": "building",
+  "group": "mekanismadditions:glow_plastic_stairs",
+  "key": {
+    "#": "mekanismadditions:dark_red_plastic_glow"
+  },
+  "pattern": [
+    "#  ",
+    "## ",
+    "###"
+  ],
+  "result": {
+    "count": 4,
+    "id": "mekanismadditions:dark_red_plastic_glow_stairs"
+  },
+  "type": "minecraft:crafting_shaped"
+}

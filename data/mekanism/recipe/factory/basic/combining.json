@@ -1,0 +1,18 @@
+{
+  "group": "mekanism:combining",
+  "key": {
+    "A": "#mekanism:alloys/basic",
+    "C": "#c:circuits/basic",
+    "I": "#c:ingots/iron",
+    "P": "mekanism:combiner"
+  },
+  "pattern": [
+    "ACA",
+    "IPI",
+    "ACA"
+  ],
+  "result": {
+    "id": "mekanism:basic_combining_factory"
+  },
+  "type": "minecraft:crafting_shaped"
+}

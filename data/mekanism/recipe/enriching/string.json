@@ -1,0 +1,12 @@
+{
+  "experience": 0.1,
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:cobweb"
+  },
+  "output": {
+    "count": 9,
+    "id": "minecraft:string"
+  },
+  "type": "mekanism:enriching"
+}

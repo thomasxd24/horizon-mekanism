@@ -1,0 +1,19 @@
+{
+  "pools": [
+    {
+      "condition": {
+        "type": "minecraft:survives_explosion"
+      },
+      "entries": [
+        {
+          "name": "mekanismadditions:brown_plastic",
+          "type": "minecraft:item"
+        }
+      ],
+      "name": "main",
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "mekanismadditions:blocks/brown_plastic",
+  "type": "minecraft:block"
+}

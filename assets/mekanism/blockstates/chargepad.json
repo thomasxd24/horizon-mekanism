@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=east": {
+      "model": "mekanism:block/chargepad",
+      "y": 90
+    },
+    "facing=north": {
+      "model": "mekanism:block/chargepad"
+    },
+    "facing=south": {
+      "model": "mekanism:block/chargepad",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "mekanism:block/chargepad",
+      "y": -90
+    }
+  }
+}

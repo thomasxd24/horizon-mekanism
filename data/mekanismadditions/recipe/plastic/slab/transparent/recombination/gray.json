@@ -1,0 +1,15 @@
+{
+  "category": "building",
+  "group": "mekanismadditions:transparent_plastic_recombination",
+  "key": {
+    "#": "mekanismadditions:gray_plastic_transparent_slab"
+  },
+  "pattern": [
+    "#",
+    "#"
+  ],
+  "result": {
+    "id": "mekanismadditions:gray_plastic_transparent"
+  },
+  "type": "minecraft:crafting_shaped"
+}

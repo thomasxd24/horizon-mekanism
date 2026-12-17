@@ -1,0 +1,16 @@
+{
+  "category": "equipment",
+  "key": {
+    "I": "#c:ingots/bronze",
+    "R": "#c:rods/wooden"
+  },
+  "pattern": [
+    "  I",
+    " R ",
+    "R  "
+  ],
+  "result": {
+    "id": "mekanismtools:bronze_spear"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,10 @@
+{
+  "components": {
+    "minecraft:equippable": {
+      "asset_id": "mekanismtools:refined_glowstone",
+      "slot": "feet"
+    },
+    "minecraft:max_damage": 221
+  },
+  "template": "minecraft:iron_boots"
+}

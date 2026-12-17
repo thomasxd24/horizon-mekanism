@@ -1,0 +1,23 @@
+{
+  "category": "equipment",
+  "key": {
+    "#": "#c:bars/iron",
+    "A": "#c:alloys/elite",
+    "C": "#c:circuits/elite",
+    "H": "#c:pellets/polonium",
+    "P": "mekanism:module_base"
+  },
+  "pattern": [
+    "A#A",
+    "CPC",
+    "HHH"
+  ],
+  "result": {
+    "components": {
+      "mekanism:module_type": "mekanism:magnetic_attraction_unit",
+      "minecraft:rarity": "rare"
+    },
+    "id": "mekanism:module"
+  },
+  "type": "minecraft:crafting_shaped"
+}

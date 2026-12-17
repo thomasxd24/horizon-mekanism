@@ -1,0 +1,17 @@
+{
+  "category": "building",
+  "experience": 4.0,
+  "extra_input": {
+    "count": 1,
+    "ingredient": "minecraft:basalt"
+  },
+  "group": "ancient_debris",
+  "main_input": {
+    "count": 2,
+    "ingredient": "#c:dusts/netherite"
+  },
+  "output": {
+    "id": "minecraft:ancient_debris"
+  },
+  "type": "mekanism:combining"
+}

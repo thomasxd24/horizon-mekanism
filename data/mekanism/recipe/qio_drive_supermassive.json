@@ -1,0 +1,17 @@
+{
+  "group": "mekanism:qio_drive",
+  "key": {
+    "#": "#c:pellets/antimatter",
+    "I": "#c:pellets/polonium",
+    "P": "mekanism:qio_drive_time_dilating"
+  },
+  "pattern": [
+    "IPI",
+    "P#P",
+    "IPI"
+  ],
+  "result": {
+    "id": "mekanism:qio_drive_supermassive"
+  },
+  "type": "minecraft:crafting_shaped"
+}

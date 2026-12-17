@@ -1,0 +1,10 @@
+{
+  "components": {
+    "minecraft:equippable": {
+      "asset_id": "mekanismtools:refined_glowstone",
+      "slot": "head"
+    },
+    "minecraft:max_damage": 187
+  },
+  "template": "minecraft:iron_helmet"
+}

@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "mekanism:tin",
+  "input": {
+    "count": 1,
+    "ingredient": "#c:dusts/tin"
+  },
+  "output": {
+    "amount": 10,
+    "id": "mekanism:tin"
+  },
+  "type": "mekanism:oxidizing"
+}

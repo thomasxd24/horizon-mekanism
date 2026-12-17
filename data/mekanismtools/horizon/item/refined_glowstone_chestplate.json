@@ -1,0 +1,10 @@
+{
+  "components": {
+    "minecraft:equippable": {
+      "asset_id": "mekanismtools:refined_glowstone",
+      "slot": "chest"
+    },
+    "minecraft:max_damage": 272
+  },
+  "template": "minecraft:iron_chestplate"
+}

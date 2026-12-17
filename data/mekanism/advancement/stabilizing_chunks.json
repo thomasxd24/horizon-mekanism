@@ -1,0 +1,48 @@
+{
+  "criteria": {
+    "anchor": {
+      "conditions": {
+        "items": [
+          {
+            "predicates": {
+              "mekanism:upgrades": "mekanism:anchor"
+            }
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    },
+    "dimensional_stabilizer": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:dimensional_stabilizer"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.mekanism.stabilizing_chunks.description"
+    },
+    "frame": "challenge",
+    "icon": {
+      "id": "mekanism:dimensional_stabilizer"
+    },
+    "title": {
+      "translate": "advancements.mekanism.stabilizing_chunks.title"
+    }
+  },
+  "parent": "mekanism:ultimate_control_circuit",
+  "requirements": [
+    [
+      "dimensional_stabilizer"
+    ],
+    [
+      "anchor"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

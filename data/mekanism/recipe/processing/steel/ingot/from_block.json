@@ -1,0 +1,11 @@
+{
+  "group": "mekanism:ingot_steel",
+  "ingredients": [
+    "mekanism:block_steel"
+  ],
+  "result": {
+    "count": 9,
+    "id": "mekanism:ingot_steel"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

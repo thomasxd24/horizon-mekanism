@@ -1,0 +1,12 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:nether_bricks"
+  },
+  "output": {
+    "id": "minecraft:chiseled_nether_bricks"
+  },
+  "type": "mekanism:enriching"
+}

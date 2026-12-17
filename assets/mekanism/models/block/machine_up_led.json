@@ -1,0 +1,119 @@
+{
+  "credit": "Made with love by CyanideX using Blockbench",
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "texture": "#down",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "east": {
+          "cullface": "east",
+          "texture": "#east",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "north": {
+          "cullface": "north",
+          "texture": "#north",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "south": {
+          "cullface": "south",
+          "texture": "#south",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "up": {
+          "cullface": "up",
+          "rotation": 180,
+          "texture": "#up",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "west": {
+          "cullface": "west",
+          "texture": "#west",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        }
+      },
+      "from": [
+        0,
+        0,
+        0
+      ],
+      "name": "machine",
+      "to": [
+        16,
+        16,
+        16
+      ]
+    },
+    {
+      "faces": {
+        "up": {
+          "cullface": "up",
+          "rotation": 180,
+          "texture": "#up_led",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        }
+      },
+      "from": [
+        0,
+        16.02,
+        0
+      ],
+      "light_emission": 15,
+      "name": "machine_up_led",
+      "to": [
+        16,
+        16.02,
+        16
+      ]
+    }
+  ],
+  "parent": "block/cube_all",
+  "textures": {
+    "down": "#sides",
+    "east": "#sides",
+    "north": "#front",
+    "particle": "#sides",
+    "south": "#sides",
+    "up": "#sides",
+    "up_led": "#up_led",
+    "west": "#sides"
+  }
+}

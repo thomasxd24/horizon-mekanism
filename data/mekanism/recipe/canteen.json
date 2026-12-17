@@ -1,0 +1,15 @@
+{
+  "key": {
+    "#": "minecraft:bowl",
+    "I": "#c:ingots/tin"
+  },
+  "pattern": [
+    " I ",
+    "I#I",
+    " I "
+  ],
+  "result": {
+    "id": "mekanism:canteen"
+  },
+  "type": "minecraft:crafting_shaped"
+}

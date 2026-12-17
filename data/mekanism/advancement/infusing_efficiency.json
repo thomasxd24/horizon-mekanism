@@ -1,0 +1,32 @@
+{
+  "criteria": {
+    "enriched_material": {
+      "conditions": {
+        "items": [
+          {
+            "items": "#mekanism:enriched"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.mekanism.infusing_efficiency.description"
+    },
+    "icon": {
+      "id": "mekanism:enriched_redstone"
+    },
+    "title": {
+      "translate": "advancements.mekanism.infusing_efficiency.title"
+    }
+  },
+  "parent": "mekanism:enricher",
+  "requirements": [
+    [
+      "enriched_material"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

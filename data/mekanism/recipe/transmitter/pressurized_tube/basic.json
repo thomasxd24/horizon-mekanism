@@ -1,0 +1,16 @@
+{
+  "category": "redstone",
+  "group": "mekanism:pressurized_tube",
+  "key": {
+    "#": "#c:glass_blocks/cheap",
+    "S": "#c:ingots/steel"
+  },
+  "pattern": [
+    "S#S"
+  ],
+  "result": {
+    "count": 8,
+    "id": "mekanism:basic_pressurized_tube"
+  },
+  "type": "minecraft:crafting_shaped"
+}

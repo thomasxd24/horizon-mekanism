@@ -1,0 +1,16 @@
+{
+  "category": "building",
+  "key": {
+    "#": "#c:gems/fluorite",
+    "P": "mekanism:fluorite_gem"
+  },
+  "pattern": [
+    "###",
+    "#P#",
+    "###"
+  ],
+  "result": {
+    "id": "mekanism:block_fluorite"
+  },
+  "type": "minecraft:crafting_shaped"
+}

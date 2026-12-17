@@ -1,0 +1,237 @@
+{
+  "credit": "Model by CyanideX",
+  "display": {
+    "firstperson_lefthand": {
+      "rotation": [
+        0,
+        225,
+        0
+      ],
+      "scale": [
+        0.4,
+        0.4,
+        0.4
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        0,
+        45,
+        0
+      ],
+      "scale": [
+        0.4,
+        0.4,
+        0.4
+      ]
+    },
+    "fixed": {
+      "scale": [
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    "ground": {
+      "scale": [
+        0.25,
+        0.25,
+        0.25
+      ],
+      "translation": [
+        0,
+        3,
+        0
+      ]
+    },
+    "gui": {
+      "rotation": [
+        30,
+        225,
+        0
+      ],
+      "scale": [
+        0.625,
+        0.625,
+        0.625
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        75,
+        45,
+        0
+      ],
+      "scale": [
+        0.375,
+        0.375,
+        0.375
+      ],
+      "translation": [
+        0,
+        2.5,
+        0
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        75,
+        45,
+        0
+      ],
+      "scale": [
+        0.375,
+        0.375,
+        0.375
+      ],
+      "translation": [
+        0,
+        2.5,
+        0
+      ]
+    }
+  },
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "texture": "#barrel",
+          "uv": [
+            1,
+            9,
+            7,
+            15
+          ]
+        },
+        "east": {
+          "texture": "#barrel",
+          "uv": [
+            9,
+            8,
+            15,
+            16
+          ]
+        },
+        "north": {
+          "texture": "#barrel",
+          "uv": [
+            1,
+            0,
+            7,
+            8
+          ]
+        },
+        "south": {
+          "texture": "#barrel",
+          "uv": [
+            9,
+            8,
+            15,
+            16
+          ]
+        },
+        "up": {
+          "cullface": "up",
+          "texture": "#barrel",
+          "uv": [
+            9,
+            1,
+            15,
+            7
+          ]
+        },
+        "west": {
+          "texture": "#barrel",
+          "uv": [
+            9,
+            8,
+            15,
+            16
+          ]
+        }
+      },
+      "from": [
+        2,
+        0,
+        2
+      ],
+      "name": "barrel_outside",
+      "to": [
+        14,
+        16,
+        14
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "cullface": "up",
+          "texture": "#barrel",
+          "uv": [
+            1.5,
+            9.5,
+            6.5,
+            9
+          ]
+        },
+        "north": {
+          "cullface": "up",
+          "texture": "#barrel",
+          "uv": [
+            1.5,
+            9.5,
+            6.5,
+            9
+          ]
+        },
+        "south": {
+          "cullface": "up",
+          "texture": "#barrel",
+          "uv": [
+            1.5,
+            9.5,
+            6.5,
+            9
+          ]
+        },
+        "up": {
+          "cullface": "up",
+          "texture": "#barrel",
+          "uv": [
+            6.5,
+            9.5,
+            1.5,
+            14.5
+          ]
+        },
+        "west": {
+          "cullface": "up",
+          "texture": "#barrel",
+          "uv": [
+            1.5,
+            9.5,
+            6.5,
+            9
+          ]
+        }
+      },
+      "from": [
+        13.02,
+        16,
+        13.02
+      ],
+      "name": "barrel_inside",
+      "to": [
+        2.98,
+        15,
+        2.98
+      ]
+    }
+  ],
+  "parent": "block/block",
+  "textures": {
+    "barrel": "mekanism:block/models/radioactive_waste_barrel",
+    "particle": "mekanism:block/models/radioactive_waste_barrel"
+  }
+}

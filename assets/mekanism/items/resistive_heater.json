@@ -1,0 +1,6 @@
+{
+  "model": {
+    "model": "mekanism:block/resistive_heater",
+    "type": "minecraft:model"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "criteria": {
+    "metallurgic_infuser": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:metallurgic_infuser"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.mekanism.metallurgic_infuser.description"
+    },
+    "icon": {
+      "id": "mekanism:metallurgic_infuser"
+    },
+    "title": {
+      "translate": "advancements.mekanism.metallurgic_infuser.title"
+    }
+  },
+  "parent": "mekanism:materials",
+  "requirements": [
+    [
+      "metallurgic_infuser"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

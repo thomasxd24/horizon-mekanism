@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "painting_machine": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:painting_machine"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.painting_machine.description"
+    },
+    "icon": {
+      "id": "mekanism:painting_machine"
+    },
+    "title": {
+      "translate": "advancements.mekanism.painting_machine.title"
+    }
+  },
+  "parent": "mekanism:advanced_control_circuit",
+  "requirements": [
+    [
+      "painting_machine"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

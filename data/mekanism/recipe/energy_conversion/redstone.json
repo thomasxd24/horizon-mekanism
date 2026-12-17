@@ -1,0 +1,8 @@
+{
+  "input": {
+    "count": 1,
+    "ingredient": "#c:dusts/redstone"
+  },
+  "output": 10000,
+  "type": "mekanism:energy_conversion"
+}

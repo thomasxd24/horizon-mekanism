@@ -1,0 +1,10 @@
+{
+  "ingredients": [
+    "mekanism:ingot_osmium"
+  ],
+  "result": {
+    "count": 9,
+    "id": "mekanism:nugget_osmium"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

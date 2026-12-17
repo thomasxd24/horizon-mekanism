@@ -1,0 +1,22 @@
+{
+  "model": {
+    "cases": [
+      {
+        "model": {
+          "model": "mekanism:item/meka_tool_left",
+          "type": "minecraft:model"
+        },
+        "when": [
+          "firstperson_lefthand",
+          "thirdperson_lefthand"
+        ]
+      }
+    ],
+    "fallback": {
+      "model": "mekanism:item/meka_tool_default",
+      "type": "minecraft:model"
+    },
+    "property": "minecraft:display_context",
+    "type": "minecraft:select"
+  }
+}

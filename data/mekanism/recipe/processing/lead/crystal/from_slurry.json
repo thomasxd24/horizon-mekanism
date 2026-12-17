@@ -1,0 +1,16 @@
+{
+  "category": "efficiency",
+  "experience": 0.5,
+  "input": {
+    "amount": 200,
+    "ingredient": "mekanism:clean_lead"
+  },
+  "output": {
+    "id": "mekanism:crystal_lead"
+  },
+  "type": "mekanism:crystallizing",
+  "typeDisplay": {
+    "tag": "#c:ores/lead",
+    "type": "minecraft:tag"
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "texture": "#center"
+        },
+        "east": {
+          "texture": "#center"
+        },
+        "north": {
+          "texture": "#center"
+        },
+        "south": {
+          "texture": "#center"
+        },
+        "up": {
+          "texture": "#center"
+        },
+        "west": {
+          "texture": "#center"
+        }
+      },
+      "from": [
+        5.0,
+        5.0,
+        5.0
+      ],
+      "to": [
+        11.0,
+        11.0,
+        11.0
+      ]
+    }
+  ],
+  "parent": "minecraft:block/block",
+  "textures": {
+    "center": "mekanism:block/models/multipart/advanced_thermodynamic_conductor",
+    "particle": "mekanism:block/models/multipart/advanced_thermodynamic_conductor",
+    "side": "mekanism:block/models/multipart/advanced_thermodynamic_conductor_vertical"
+  }
+}

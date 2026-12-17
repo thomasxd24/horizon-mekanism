@@ -1,0 +1,17 @@
+{
+  "group": "mekanism:bin",
+  "key": {
+    "A": "#mekanism:alloys/basic",
+    "C": "#c:circuits/basic",
+    "_": "#mekanism:stone_crafting_materials"
+  },
+  "pattern": [
+    "_C_",
+    "A A",
+    "___"
+  ],
+  "result": {
+    "id": "mekanism:basic_bin"
+  },
+  "type": "minecraft:crafting_shaped"
+}

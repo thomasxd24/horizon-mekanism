@@ -1,0 +1,7 @@
+{
+  "parent": "mekanism:block/energized_smelter",
+  "textures": {
+    "down": "mekanism:block/energized_smelter/bottom_active",
+    "front": "mekanism:block/energized_smelter/front_active"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "category": "efficiency",
+  "experience": 0.35,
+  "group": "mekanism:dirty_dust_copper",
+  "input": {
+    "count": 1,
+    "ingredient": "#mekanism:clumps/copper"
+  },
+  "output": {
+    "id": "mekanism:dirty_dust_copper"
+  },
+  "type": "mekanism:crushing"
+}

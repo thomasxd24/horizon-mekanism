@@ -1,0 +1,14 @@
+{
+  "category": "building",
+  "key": {
+    "#": "#c:dusts/salt"
+  },
+  "pattern": [
+    "##",
+    "##"
+  ],
+  "result": {
+    "id": "mekanism:block_salt"
+  },
+  "type": "minecraft:crafting_shaped"
+}

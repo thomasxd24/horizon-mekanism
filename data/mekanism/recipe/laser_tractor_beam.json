@@ -1,0 +1,15 @@
+{
+  "category": "redstone",
+  "key": {
+    "#": "mekanism:laser_amplifier",
+    "P": "#mekanism:personal_storage"
+  },
+  "pattern": [
+    "P",
+    "#"
+  ],
+  "result": {
+    "id": "mekanism:laser_tractor_beam"
+  },
+  "type": "minecraft:crafting_shaped"
+}

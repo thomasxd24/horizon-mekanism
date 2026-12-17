@@ -1,0 +1,9 @@
+{
+  "properties": {
+    "explosion_resistance": 9.6,
+    "hardness": 3.5,
+    "occludes": false,
+    "requires_tool": true
+  },
+  "template": "minecraft:glass"
+}

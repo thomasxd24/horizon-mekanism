@@ -1,0 +1,958 @@
+#!/usr/bin/env python3
+"""Convert Mekanism's resources and generated data into Horizon's content format.
+
+Usage: python3 tools/convert.py --mekanism /path/to/Mekanism [--out .]
+
+Mekanism (branch 26.3) already targets Minecraft 26.3, so most files are copied as they are.
+What the converter adds or rewrites:
+
+* `data/<ns>/horizon/block/*.json` and `item/*.json`: one declaration per Mekanism block and
+  item, starting from a vanilla template (Horizon has no Java classes to copy), with the state
+  properties read from Mekanism's blockstates, shapes computed from the block models, and stats
+  from the table in `tools/overrides/stats.json`.
+* `data/<ns>/horizon/fluid/*.json`: Mekanism's liquids, with their bucket and block.
+* `data/<ns>/horizon/creative_tab/*.json`: one creative tab per module.
+* Worldgen: Mekanism's configurable ore placements resolved to vanilla ones with its default
+  config values; retrogen variants dropped.
+* Recipes: `mekanism:mek_data` and `mekanismtools:paxel` become `minecraft:crafting_shaped`
+  (the data-copying part is the native code's job); Mekanism's machine recipe types are kept
+  and registered by the native code (`src/generated/recipe_types.rs`).
+* Item model and blockstate nodes of Mekanism's own types (drawn by Java code) fall back to
+  their base model; transmitters get generated multipart models.
+* `src/generated/`: tables the native code needs (recipe types, component types, chemicals,
+  block classes, fluids), written as Rust and JSON.
+
+The output is deterministic: files are written with sorted keys and stable ordering.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+
+MODULES = [
+    ("mekanism", "main"),
+    ("mekanismgenerators", "generators"),
+    ("mekanismadditions", "additions"),
+    ("mekanismtools", "tools"),
+]
+OWN = {ns for ns, _ in MODULES}
+TIERS = ["basic", "advanced", "elite", "ultimate", "creative"]
+COLORS = [
+    "black", "red", "green", "brown", "blue", "purple", "cyan", "light_gray", "gray", "pink",
+    "lime", "yellow", "light_blue", "magenta", "orange", "white", "dark_red", "aqua",
+]
+
+# Asset folders copied from a module's own namespace. Others (shaders, render, texts,
+# female_gender_mod) belong to Java renderers or other mods' integrations.
+ASSET_DIRS = {"blockstates", "models", "items", "textures", "lang", "sounds", "particles", "equipment", "atlases"}
+ASSET_FILES = {"sounds.json"}
+SKIP_SUFFIXES = (".blend", ".blend1", ".bbmodel", ".py", ".txt", ".md")
+# Data folders copied from a module's own namespace.
+DATA_DIRS = {"recipe", "loot_table", "tags", "advancement", "worldgen", "neoforge", "damage_type", "trim_material"}
+# Tag folders Horizon reads (registries it knows); Mekanism's own registries (chemical...) go to src/generated.
+TAG_REGISTRIES = {"block", "item", "fluid", "entity_type", "worldgen", "damage_type", "enchantment", "banner_pattern", "painting_variant", "instrument", "point_of_interest_type", "game_event"}
+
+VANILLA_ITEM_MODEL_TYPES = {
+    "minecraft:empty", "minecraft:model", "minecraft:composite", "minecraft:condition", "minecraft:select",
+    "minecraft:range_dispatch", "minecraft:special", "minecraft:bundle/selected_item", "neoforge:fluid_container",
+}
+VANILLA_SPECIAL_TYPES = {
+    "minecraft:bed", "minecraft:banner", "minecraft:chest", "minecraft:conduit", "minecraft:copper_golem_statue",
+    "minecraft:decorated_pot", "minecraft:end_cube", "minecraft:head", "minecraft:player_head",
+    "minecraft:shield", "minecraft:shulker_box", "minecraft:standing_sign", "minecraft:hanging_sign",
+    "minecraft:trident",
+}
+SUPPORTED_LOADERS = {"neoforge:composite", "neoforge:obj"}
+
+
+def die(msg: str) -> None:
+    print(f"convert: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def load(path: Path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def dump(path: Path, value) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(value, f, indent=2, sort_keys=True, ensure_ascii=False)
+        f.write("\n")
+
+
+class Report:
+    def __init__(self) -> None:
+        self.counts: dict[str, int] = {}
+        self.notes: dict[str, list[str]] = {}
+
+    def count(self, key: str, n: int = 1) -> None:
+        self.counts[key] = self.counts.get(key, 0) + n
+
+    def note(self, key: str, item: str) -> None:
+        self.notes.setdefault(key, []).append(item)
+
+
+class Converter:
+    def __init__(self, mek: Path, out: Path) -> None:
+        self.mek = mek
+        self.src = mek / "src"
+        self.out = out
+        self.report = Report()
+        self.stats = load(out / "tools" / "overrides" / "stats.json")
+        # Layered views of every module's assets and data: (namespace, relative path) -> source file.
+        self.assets: dict[str, Path] = {}
+        self.data: dict[str, Path] = {}
+        self.blocks: dict[str, dict] = {}  # "ns:name" -> declaration
+        self.block_class: dict[str, str] = {}  # "ns:name" -> class used by the native code
+        self.items: dict[str, dict] = {}
+        self.fluids: dict[str, dict] = {}
+        self.models_cache: dict[str, dict | None] = {}
+        self.recipe_types: set[str] = set()
+        self.component_types: set[str] = set()
+        self.lang_order: dict[str, list[str]] = {}
+
+    # ------------------------------------------------------------------ inputs
+    def collect(self) -> None:
+        for ns, module in MODULES:
+            # Hand-written resources first, then datagen output over them (as Gradle merges them).
+            roots = [self.src / module / "resources", self.src / "datagen" / "generated" / ns]
+            for root in roots:
+                if not root.is_dir():
+                    continue
+                for kind, table in (("assets", self.assets), ("data", self.data)):
+                    base = root / kind
+                    if not base.is_dir():
+                        continue
+                    for path in sorted(base.rglob("*")):
+                        if path.is_file():
+                            table[path.relative_to(base).as_posix()] = path
+
+    def lang(self, ns: str) -> dict[str, str]:
+        return load(self.assets[f"{ns}/lang/en_us.json"])
+
+    # ------------------------------------------------------------------ models
+    def model(self, ident: str) -> dict | None:
+        """A block or item model by id, resolved through its parents (elements and textures)."""
+        if ident in self.models_cache:
+            return self.models_cache[ident]
+        ns, _, path = ident.partition(":") if ":" in ident else ("minecraft", "", ident)
+        src = self.assets.get(f"{ns}/models/{path}.json")
+        result = None
+        if src is not None:
+            raw = load(src)
+            result = {"elements": raw.get("elements"), "loader": raw.get("loader"), "parent": raw.get("parent"), "children": raw.get("children")}
+            parent = raw.get("parent")
+            if result["elements"] is None and parent and not parent.startswith("minecraft:") and ":" in parent:
+                inherited = self.model(parent)
+                if inherited:
+                    result["elements"] = inherited.get("elements")
+                    result["loader"] = result["loader"] or inherited.get("loader")
+                    result["children"] = result["children"] or inherited.get("children")
+            if result["elements"] is None and result.get("children"):
+                elements = []
+                children = result["children"]
+                values = children.values() if isinstance(children, dict) else children
+                for child in values:
+                    if isinstance(child, dict):
+                        if "elements" in child:
+                            elements.extend(child["elements"])
+                        elif "parent" in child:
+                            sub = self.model(child["parent"])
+                            if sub and sub.get("elements"):
+                                elements.extend(sub["elements"])
+                result["elements"] = elements or None
+        self.models_cache[ident] = result
+        return result
+
+    @staticmethod
+    def full_cube(elements) -> bool:
+        if not elements:
+            return True
+        for e in elements:
+            if e.get("from") == [0, 0, 0] and e.get("to") == [16, 16, 16]:
+                return True
+        return False
+
+    @staticmethod
+    def rotate_box(box, x: int, y: int):
+        x0, y0, z0, x1, y1, z1 = box
+        pts = [(x0, y0, z0), (x1, y1, z1)]
+        for _ in range((x // 90) % 4):
+            pts = [(px, pz, 16 - py) for px, py, pz in pts]
+        for _ in range((y // 90) % 4):
+            pts = [(16 - pz, py, px) for px, py, pz in pts]
+        (ax, ay, az), (bx, by, bz) = pts
+        return [min(ax, bx), min(ay, by), min(az, bz), max(ax, bx), max(ay, by), max(az, bz)]
+
+    def boxes_for(self, model_id: str, x: int = 0, y: int = 0):
+        m = self.model(model_id)
+        if not m or not m.get("elements"):
+            return None
+        elements = m["elements"]
+        if self.full_cube(elements):
+            return None
+        boxes = []
+        for e in elements:
+            f, t = e.get("from"), e.get("to")
+            if not f or not t:
+                continue
+            box = [max(0.0, min(16.0, float(v))) for v in (*f, *t)]
+            box = [min(box[0], box[3]), min(box[1], box[4]), min(box[2], box[5]), max(box[0], box[3]), max(box[1], box[4]), max(box[2], box[5])]
+            # Thin decorations (flat planes) don't make a useful outline.
+            if box[3] - box[0] < 0.5 and box[4] - box[1] < 0.5 or box[3] - box[0] < 0.01 or box[4] - box[1] < 0.01 or box[5] - box[2] < 0.01:
+                continue
+            boxes.append(self.rotate_box(box, x, y))
+        if not boxes:
+            return None
+        if len(boxes) > 24:
+            # Too many parts: use their bounding box.
+            boxes = [[min(b[i] for b in boxes) for i in range(3)] + [max(b[i] for b in boxes) for i in range(3, 6)]]
+        return [[round(v / 16, 5) for v in b] for b in boxes]
+
+    # ------------------------------------------------------------------ blockstates
+    def blockstate_info(self, ns: str, name: str):
+        """(properties {name: [values]}, variant list [(props dict, model, x, y)])."""
+        path = self.assets.get(f"{ns}/blockstates/{name}.json")
+        if path is None:
+            return {}, []
+        d = load(path)
+        props: dict[str, list[str]] = {}
+        variants = []
+
+        def add(p, v):
+            values = props.setdefault(p, [])
+            if v not in values:
+                values.append(v)
+
+        def pick(v):
+            if isinstance(v, list):
+                v = v[0]
+            if v.get("type") and v.get("type") != "minecraft:model":
+                for key in ("model", "tier_model"):
+                    if isinstance(v.get(key), dict):
+                        v = v[key]
+                        break
+            return v
+
+        for key, v in d.get("variants", {}).items():
+            state = {}
+            if key:
+                for kv in key.split(","):
+                    p, val = kv.split("=")
+                    add(p, val)
+                    state[p] = val
+            v = pick(v)
+            variants.append((state, v.get("model"), v.get("x", 0), v.get("y", 0)))
+        for part in d.get("multipart", []):
+            when = part.get("when", {})
+            conds = when.get("OR") or when.get("AND") or [when]
+            for c in conds:
+                for p, val in c.items():
+                    for vv in str(val).split("|"):
+                        add(p, vv)
+        return props, variants
+
+    # ------------------------------------------------------------------ blocks
+    def stat(self, key: str):
+        return self.stats["classes"][key]
+
+    def classify_block(self, ns: str, name: str, props: dict[str, list[str]]) -> tuple[str, dict]:
+        """The block's class (what the native code does with it) and its declaration skeleton."""
+        s = self.stats
+        decl: dict = {}
+        cls = "simple"
+        full = f"{ns}:{name}"
+        if full in s["blocks"]:
+            entry = s["blocks"][full]
+            cls = entry["class"]
+            decl = copy.deepcopy(entry.get("decl", {}))
+        elif name.endswith("_ore"):
+            deep = name.startswith("deepslate_")
+            coal = "fluorite" in name
+            decl = {"template": f"minecraft:{'deepslate_' if deep else ''}{'coal' if coal else 'iron'}_ore"}
+            cls = "ore"
+        elif name.startswith("block_raw_"):
+            res = name[len("block_raw_"):]
+            h, r = s["resources"][res]
+            decl = {"template": "minecraft:raw_iron_block", "properties": {"hardness": h, "explosion_resistance": r}}
+            cls = "storage"
+        elif name.startswith("block_") and name[6:] in s["resources"]:
+            h, r = s["resources"][name[6:]]
+            decl = {"template": "minecraft:iron_block", "properties": {"hardness": h, "explosion_resistance": r}}
+            if name == "block_refined_glowstone":
+                decl["properties"]["light"] = 15
+            if name == "block_refined_obsidian":
+                decl["properties"]["light"] = 8
+                decl["properties"]["push_reaction"] = "IMMOVEABLE"
+            cls = "storage"
+        elif ns == "mekanismadditions" and "plastic" in name or name.endswith("_glow_panel"):
+            cls, decl = self.classify_plastic(name)
+        elif re.search(r"_(universal_cable|mechanical_pipe|pressurized_tube|logistical_transporter|thermodynamic_conductor)$", name) or name in ("restrictive_transporter", "diversion_transporter"):
+            kind = re.sub(r"^(basic|advanced|elite|ultimate)_", "", name)
+            if name.endswith("_transporter"):
+                kind = "logistical_transporter"
+            large = kind in ("mechanical_pipe", "logistical_transporter")
+            decl = {
+                "template": "minecraft:chorus_plant",
+                "connects_to": f"#mekanism:transmitter_connects/{kind}",
+                "thickness": 8 if large else 6,
+                "properties": {"hardness": 1.0, "explosion_resistance": 6.0, "sounds": "minecraft:iron_block", "push_reaction": "IMMOVEABLE"},
+            }
+            cls = f"transmitter:{kind}"
+        else:
+            cls = "machine"
+            decl = {"template": "minecraft:iron_block", "properties": dict(self.stat("tile"))}
+        return cls, decl
+
+    def classify_plastic(self, name: str) -> tuple[str, dict]:
+        base = {"hardness": 5.0, "explosion_resistance": 6.0}
+        if name.endswith("_glow_panel"):
+            return "glow_panel", {"template": "minecraft:stone", "properties": {"hardness": 1.0, "explosion_resistance": 6.0, "light": 15, "occludes": False, "sounds": "minecraft:glass"}}
+        light = 10 if "_glow" in name else None
+        if "reinforced" in name:
+            base = {"hardness": 50.0, "explosion_resistance": 1200.0}
+        props = dict(base)
+        if light:
+            props["light"] = light
+        if name.endswith("_slab"):
+            return "plastic", {"template": "minecraft:smooth_stone_slab", "properties": props}
+        if name.endswith("_stairs"):
+            return "plastic", {"template": "minecraft:stone_stairs", "properties": props}
+        if name.endswith("_fence_gate"):
+            return "plastic", {"template": "minecraft:oak_fence_gate", "properties": props}
+        if name.endswith("_fence"):
+            return "plastic", {"template": "minecraft:nether_brick_fence", "properties": props}
+        if "transparent" in name:
+            props["occludes"] = False
+            return "plastic", {"template": "minecraft:glass", "properties": props}
+        if "slick" in name:
+            props["friction"] = 0.98
+        if "road" in name:
+            return "plastic_road", {"template": "minecraft:stone", "properties": props}
+        return "plastic", {"template": "minecraft:stone", "properties": props}
+
+    def build_blocks(self) -> None:
+        template_props = self.stats["template_properties"]
+        for ns, _ in MODULES:
+            lang = self.lang(ns)
+            names = [k.split(".", 2)[2] for k in lang if k.startswith(f"block.{ns}.") and k.count(".") == 2]
+            for name in sorted(names):
+                full = f"{ns}:{name}"
+                if full in self.fluids_by_block:
+                    continue
+                props, variants = self.blockstate_info(ns, name)
+                cls, decl = self.classify_block(ns, name, props)
+                template = decl["template"]
+                inherited = set(template_props.get(template, []))
+                state_props = {}
+                for p, values in props.items():
+                    if p in inherited:
+                        continue
+                    if set(values) <= {"true", "false"}:
+                        state_props[p] = {"type": "boolean"}
+                    else:
+                        state_props[p] = {"type": "enum", "values": self.order_values(p, values)}
+                if state_props:
+                    decl.setdefault("state_properties", {}).update(state_props)
+                    defaults = {}
+                    for p in state_props:
+                        if p == "facing":
+                            defaults[p] = "north"
+                    if defaults:
+                        decl["default_state"] = defaults
+                # Shapes from the block's models, for blocks that aren't full cubes.
+                if not template.endswith(("_slab", "_stairs", "_fence", "_fence_gate", "chorus_plant", "glass")):
+                    shape = self.shape_table(variants, decl.get("state_properties", {}))
+                    if shape:
+                        decl["shapes"] = shape
+                        decl.setdefault("properties", {})["occludes"] = False
+                if not self.assets.get(f"{ns}/items/{name}.json"):
+                    decl["item"] = False
+                if decl.get("properties") == {}:
+                    del decl["properties"]
+                self.blocks[full] = decl
+                self.block_class[full] = cls
+                self.report.count(f"blocks.{ns}")
+                self.report.count(f"blocks.class.{cls.split(':')[0]}")
+
+    @staticmethod
+    def order_values(prop: str, values: list[str]) -> list[str]:
+        if prop == "facing":
+            order = ["north", "south", "west", "east", "up", "down"]
+            return [v for v in order if v in values] + sorted(v for v in values if v not in order)
+        return sorted(values)
+
+    def shape_table(self, variants, state_props) -> dict | None:
+        if not variants:
+            return None
+        keys = [p for p in sorted({p for st, *_ in variants for p in st}) if p in state_props]
+        values = {}
+        any_shape = False
+        for state, model, x, y in variants:
+            if not model:
+                continue
+            boxes = self.boxes_for(model, x, y)
+            if boxes is None:
+                boxes = [[0, 0, 0, 1, 1, 1]]
+            else:
+                any_shape = True
+            if keys:
+                key = ",".join(state.get(p, "") for p in keys)
+                if "" in key.split(","):
+                    continue
+                values[key] = boxes
+            else:
+                values["*"] = boxes
+        if not any_shape:
+            return None
+        if not keys:
+            return {"default": values["*"]}
+        # Collapse identical entries into a default.
+        first = next(iter(values.values()))
+        if all(v == first for v in values.values()):
+            return {"default": first}
+        return {"properties": keys, "values": dict(sorted(values.items())), "default": [[0, 0, 0, 1, 1, 1]]}
+
+    # ------------------------------------------------------------------ fluids
+    def build_fluids(self) -> None:
+        self.fluids_by_block: set[str] = set()
+        for ns, _ in MODULES:
+            lang = self.lang(ns)
+            buckets = sorted(k.split(".", 2)[2] for k in lang if k.startswith(f"item.{ns}.") and k.endswith("_bucket") and k.count(".") == 2)
+            for bucket in buckets:
+                name = bucket[: -len("_bucket")]
+                info = self.stats["fluids"].get(f"{ns}:{name}", {})
+                decl = {"world": {}}
+                decl["sprite"] = info.get("sprite", "mekanism:mek_liquid/liquid")
+                if "tint" in info:
+                    decl["tint"] = info["tint"]
+                self.fluids[f"{ns}:{name}"] = decl
+                self.fluids_by_block.add(f"{ns}:{name}")
+                self.report.count("fluids")
+
+    # ------------------------------------------------------------------ items
+    def classify_item(self, ns: str, name: str) -> dict:
+        s = self.stats
+        full = f"{ns}:{name}"
+        if full in s["items"]:
+            return copy.deepcopy(s["items"][full])
+        if ns == "mekanismtools":
+            return self.tool_item(name)
+        if name.endswith("_spawn_egg"):
+            vanilla = name[len("baby_"):] if name.startswith("baby_") else name
+            if vanilla == "parched_spawn_egg":
+                vanilla = "husk_spawn_egg"
+            self.report.note("spawn eggs spawn the adult vanilla mob (no baby mob entity types yet)", full)
+            return {"template": f"minecraft:{vanilla}"}
+        for prefix in s["plain_item_prefixes"]:
+            if name.startswith(prefix):
+                return {"template": "minecraft:iron_ingot"}
+        return {"template": "minecraft:stick", "max_stack_size": 1}
+
+    def tool_item(self, name: str) -> dict:
+        tools = self.stats["tools"]
+        for material, mat in tools["materials"].items():
+            if not name.startswith(material + "_"):
+                continue
+            kind = name[len(material) + 1:]
+            if kind == "paxel":
+                return {
+                    "template": f"minecraft:{mat['vanilla']}_pickaxe",
+                    "components": {"minecraft:max_damage": mat["durability"] * 2},
+                }
+            if kind in ("sword", "pickaxe", "axe", "shovel", "hoe"):
+                return {"template": f"minecraft:{mat['vanilla']}_{kind}", "components": {"minecraft:max_damage": mat["durability"]}}
+            if kind in ("helmet", "chestplate", "leggings", "boots"):
+                slot = {"helmet": "head", "chestplate": "chest", "leggings": "legs", "boots": "feet"}[kind]
+                return {
+                    "template": f"minecraft:{mat['armor_vanilla']}_{kind}",
+                    "components": {
+                        "minecraft:max_damage": mat["armor"][kind],
+                        "minecraft:equippable": {"slot": slot, "asset_id": f"mekanismtools:{material}"},
+                    },
+                }
+            if kind == "spear":
+                return {"template": f"minecraft:{mat['vanilla']}_spear", "components": {"minecraft:max_damage": mat["durability"]}}
+            if kind in ("horse_armor", "nautilus_armor"):
+                vanilla = "diamond" if mat["armor_vanilla"] in ("diamond", "netherite") else "iron"
+                self.report.note("horse and nautilus armor drawn with the vanilla armor texture (an equippable asset needs the whole component)", name)
+                return {"template": f"minecraft:{vanilla}_{kind}"}
+            if kind == "shield":
+                return {"template": "minecraft:shield", "components": {"minecraft:max_damage": mat["shield_durability"]}}
+        # Vanilla-material paxels (wood, stone, iron, gold, diamond, netherite).
+        m = re.match(r"(wood|stone|copper|iron|gold|diamond|netherite)_paxel$", name)
+        if m:
+            vanilla = {"wood": "wooden", "gold": "golden"}.get(m.group(1), m.group(1))
+            return {"template": f"minecraft:{vanilla}_pickaxe"}
+        self.report.note("tool items with no stats (plain item)", name)
+        return {"template": "minecraft:stick", "max_stack_size": 1}
+
+    def build_items(self) -> None:
+        for ns, _ in MODULES:
+            lang = self.lang(ns)
+            names = [k.split(".", 2)[2] for k in lang if k.startswith(f"item.{ns}.") and k.count(".") == 2]
+            for name in sorted(names):
+                if name.endswith("_bucket") and f"{ns}:{name[:-7]}" in self.fluids:
+                    continue
+                self.items[f"{ns}:{name}"] = self.classify_item(ns, name)
+                self.report.count(f"items.{ns}")
+
+    # ------------------------------------------------------------------ writing
+    def write(self) -> None:
+        for d in ("assets", "data"):
+            shutil.rmtree(self.out / d, ignore_errors=True)
+        gen = self.out / "src" / "generated"
+        shutil.rmtree(gen, ignore_errors=True)
+        self.write_assets()
+        self.write_data()
+        self.write_declarations()
+        self.write_transmitters()
+        self.write_generated()
+        self.write_report()
+
+    def keep_asset(self, rel: str) -> bool:
+        parts = rel.split("/")
+        ns = parts[0]
+        if rel.endswith(SKIP_SUFFIXES):
+            return False
+        if ns == "minecraft":
+            return parts[1] == "atlases"
+        if ns not in OWN:
+            return False
+        if len(parts) == 2:
+            return parts[1] in ASSET_FILES
+        return parts[1] in ASSET_DIRS
+
+    def write_assets(self) -> None:
+        for rel, src in sorted(self.assets.items()):
+            if not self.keep_asset(rel):
+                if rel.split("/")[0] in OWN | {"minecraft"}:
+                    self.report.count("assets.skipped")
+                continue
+            parts = rel.split("/")
+            if parts[1] == "lang":
+                # Horizon resource paths are lowercase (`ry_UA.json` is vanilla's `ry_ua`).
+                rel = rel.lower()
+            dst = self.out / "assets" / rel
+            if parts[1] == "items" and rel.endswith(".json"):
+                d = load(src)
+                d["model"] = self.fix_item_model(d["model"], rel)
+                self.collect_components(d)
+                dump(dst, d)
+            elif parts[1] == "blockstates" and rel.endswith(".json"):
+                dump(dst, self.fix_blockstate(load(src), rel))
+            elif parts[1] == "models" and rel.endswith(".json"):
+                dump(dst, self.fix_model(load(src), rel))
+            else:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, dst)
+            self.report.count("assets.files")
+
+    def fix_item_model(self, node, rel):
+        if isinstance(node, list):
+            return [self.fix_item_model(n, rel) for n in node]
+        if not isinstance(node, dict):
+            return node
+        kind = node.get("type")
+        if kind == "minecraft:special":
+            special = node.get("model", {}).get("type")
+            if special not in VANILLA_SPECIAL_TYPES:
+                self.report.note("item models drawn by Java renderers (static base model for now)", f"{rel} ({special})")
+                return {"type": "minecraft:model", "model": node["base"]}
+        elif kind and kind not in VANILLA_ITEM_MODEL_TYPES:
+            model = node.get("model") if isinstance(node.get("model"), str) else node.get("base")
+            if model is None:
+                found = self.find_model_string(node)
+                model = found or "minecraft:item/barrier"
+            self.report.note("item models drawn by Java renderers (static base model for now)", f"{rel} ({kind})")
+            return {"type": "minecraft:model", "model": model}
+        return {k: self.fix_item_model(v, rel) for k, v in node.items()}
+
+    def find_model_string(self, node):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if k == "model" and isinstance(v, str):
+                    return v
+                r = self.find_model_string(v)
+                if r:
+                    return r
+        if isinstance(node, list):
+            for v in node:
+                r = self.find_model_string(v)
+                if r:
+                    return r
+        return None
+
+    def fix_blockstate(self, d, rel):
+        for key, v in list(d.get("variants", {}).items()):
+            vs = v if isinstance(v, list) else [v]
+            fixed = []
+            for var in vs:
+                if var.get("type") and var["type"] != "minecraft:model":
+                    inner = None
+                    for k in ("tier_model",):
+                        if isinstance(var.get(k), dict):
+                            inner = var[k]
+                    if inner is None:
+                        inner = {k: val for k, val in var.items() if k in ("model", "x", "y", "uvlock", "weight")}
+                    self.report.note("blockstate variants drawn by Java code (plain model for now)", f"{rel} ({var['type']})")
+                    var = inner
+                fixed.append(var)
+            d["variants"][key] = fixed if isinstance(v, list) else fixed[0]
+        return d
+
+    def fix_model(self, d, rel):
+        loader = d.get("loader")
+        if loader and loader not in SUPPORTED_LOADERS:
+            self.report.note("models with a Java loader (loader dropped)", f"{rel} ({loader})")
+            d = {k: v for k, v in d.items() if k != "loader"}
+            if "parent" not in d and "elements" not in d:
+                d["parent"] = "minecraft:block/cube_all"
+        return d
+
+    def collect_components(self, node):
+        if isinstance(node, dict):
+            if node.get("property") in ("minecraft:component", "minecraft:has_component") and isinstance(node.get("component"), str):
+                self.add_component(node["component"])
+            for k, v in node.items():
+                if k == "components" and isinstance(v, dict):
+                    for c in v:
+                        self.add_component(c.lstrip("!"))
+                self.collect_components(v)
+        elif isinstance(node, list):
+            for v in node:
+                self.collect_components(v)
+
+    def add_component(self, ident: str) -> None:
+        if ident.split(":")[0] in OWN:
+            self.component_types.add(ident)
+
+    def keep_data(self, rel: str) -> bool:
+        parts = rel.split("/")
+        ns = parts[0]
+        if rel.endswith(SKIP_SUFFIXES):
+            return False
+        if ns in ("minecraft", "c"):
+            return len(parts) > 2 and parts[1] == "tags" and parts[2] in TAG_REGISTRIES
+        if ns not in OWN:
+            return False
+        if len(parts) < 3 or parts[1] not in DATA_DIRS:
+            return False
+        if parts[1] == "tags" and parts[2] not in TAG_REGISTRIES:
+            return False
+        if parts[1] == "neoforge" and parts[2] != "biome_modifier":
+            return False
+        return True
+
+    def write_data(self) -> None:
+        for rel, src in sorted(self.data.items()):
+            if not self.keep_data(rel):
+                self.report.count("data.skipped")
+                continue
+            parts = rel.split("/")
+            dst = self.out / "data" / rel
+            if not rel.endswith(".json"):
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, dst)
+                continue
+            d = load(src)
+            if parts[1] == "recipe":
+                d = self.fix_recipe(d, rel)
+            elif parts[1] == "advancement":
+                d = self.fix_advancement(d, rel)
+            elif parts[1] == "worldgen":
+                d = self.fix_worldgen(d, rel)
+            elif parts[1] == "neoforge":
+                d = self.fix_biome_modifier(d, rel)
+            elif parts[1] == "tags":
+                d = self.fix_tag(d, rel)
+            if d is None:
+                continue
+            self.collect_components(d)
+            dump(dst, d)
+            self.report.count(f"data.{parts[1]}")
+        self.write_extra_tags()
+
+    def fix_recipe(self, d, rel):
+        kind = d.get("type", "")
+        conds = d.get("neoforge:conditions", [])
+        for c in conds:
+            if c.get("type") == "neoforge:mod_loaded" and c.get("modid") not in OWN:
+                self.report.count("recipes.dropped_other_mod")
+                return None
+        if kind in ("mekanism:mek_data", "mekanismtools:paxel"):
+            self.report.count(f"recipes.rewritten.{kind}")
+            d = dict(d)
+            d["type"] = "minecraft:crafting_shaped"
+            return d
+        if kind in ("mekanism:clear_configuration", "mekanism:bin_insert", "mekanism:bin_extract"):
+            self.report.note("special crafting recipes not ported yet", rel)
+            return None
+        if kind.split(":")[0] in OWN:
+            self.recipe_types.add(kind)
+        return d
+
+    def fix_advancement(self, d, rel):
+        triggers = {c.get("trigger", "") for c in d.get("criteria", {}).values()}
+        if any(not t.startswith("minecraft:") for t in triggers):
+            self.report.note("advancements with Mekanism triggers (left out)", rel)
+            return None
+        return d
+
+    def ore_config(self, ore: dict):
+        ores = self.stats["ores"]
+        cfg = ores[ore["type"]][ore["index"]]
+        return cfg
+
+    @staticmethod
+    def anchor(a):
+        kind, value = a
+        return {kind: value}
+
+    def fix_worldgen(self, d, rel):
+        name = rel.rsplit("/", 1)[1][:-5]
+        if name.endswith("_retrogen"):
+            self.report.count("worldgen.retrogen_dropped")
+            return None
+        kind = d.get("type") or ("placed" if "feature" in d and "placement" in d else None)
+        if d.get("type") == "mekanism:ore":
+            cfg = self.ore_config(d["ore_type"])
+            return {"type": "minecraft:ore", "targets": d["targets"], "size": cfg["max_vein"], "discard_chance_on_air_exposure": cfg["discard"]}
+        if d.get("type") == "mekanism:disk":
+            salt = self.stats["salt"]
+            return {
+                "type": "minecraft:disk",
+                "state_provider": d["state_provider"],
+                "target": d["target"],
+                "radius": {"type": "minecraft:uniform", "min_inclusive": salt["min_radius"], "max_inclusive": salt["max_radius"]},
+                "half_height": salt["half_height"],
+            }
+        if kind == "placed":
+            placement = []
+            ore = None
+            for p in d["placement"]:
+                t = p.get("type")
+                if t == "mekanism:disableable":
+                    ore = p.get("ore_type")
+                    continue
+                if t == "minecraft:count" and isinstance(p.get("count"), dict) and p["count"].get("type") == "mekanism:configurable_constant" and "ore_type" in p["count"]:
+                    cfg = self.ore_config(p["count"]["ore_type"])
+                    placement.append({"type": "minecraft:count", "count": cfg["per_chunk"]})
+                    continue
+                if t == "minecraft:count" and isinstance(p.get("count"), dict) and p["count"].get("type", "").startswith("mekanism:"):
+                    salt = self.stats["salt"]
+                    placement.append({"type": "minecraft:count", "count": salt["per_chunk"]})
+                    continue
+                if t == "minecraft:height_range" and p["height"].get("type") == "mekanism:configurable":
+                    cfg = self.ore_config(p["height"]["ore_type"])
+                    h = {"type": f"minecraft:{cfg['shape']}", "min_inclusive": self.anchor(cfg["min"]), "max_inclusive": self.anchor(cfg["max"])}
+                    if cfg["shape"] == "trapezoid" and cfg.get("plateau"):
+                        h["plateau"] = cfg["plateau"]
+                    placement.append({"type": "minecraft:height_range", "height": h})
+                    continue
+                if str(t).startswith("mekanism:"):
+                    self.report.note("worldgen placements with Mekanism types (dropped)", f"{rel} ({t})")
+                    continue
+                placement.append(p)
+            return {"feature": d["feature"], "placement": placement}
+        return d
+
+    def fix_biome_modifier(self, d, rel):
+        feats = d.get("features")
+        if isinstance(feats, list):
+            d["features"] = [f for f in feats if not f.endswith("_retrogen")]
+        return d
+
+    def fix_tag(self, d, rel):
+        # Drop optional entries that point at other mods: Horizon drops unknown ids anyway, but
+        # keeping them noisy helps nobody.
+        values = []
+        for v in d.get("values", []):
+            ident = v["id"] if isinstance(v, dict) else v
+            ns = ident.lstrip("#").split(":")[0]
+            if ns not in OWN | {"minecraft", "c"}:
+                continue
+            values.append(v)
+        d["values"] = values
+        return d
+
+    def write_extra_tags(self) -> None:
+        """Tags the generated declarations need: what each transmitter kind connects to."""
+        machines = sorted(b for b, c in self.block_class.items() if c in ("machine", "generator", "energy_cube", "multiblock"))
+        kinds = sorted({c.split(":")[1] for c in self.block_class.values() if c.startswith("transmitter:")})
+        for kind in kinds:
+            members = sorted(b for b, c in self.block_class.items() if c == f"transmitter:{kind}")
+            dump(self.out / "data" / "mekanism" / "tags" / "block" / "transmitter_connects" / f"{kind}.json", {"values": members + machines})
+
+    def write_declarations(self) -> None:
+        for full, decl in sorted(self.blocks.items()):
+            ns, name = full.split(":")
+            dump(self.out / "data" / ns / "horizon" / "block" / f"{name}.json", decl)
+        for full, decl in sorted(self.items.items()):
+            ns, name = full.split(":")
+            dump(self.out / "data" / ns / "horizon" / "item" / f"{name}.json", decl)
+        for full, decl in sorted(self.fluids.items()):
+            ns, name = full.split(":")
+            dump(self.out / "data" / ns / "horizon" / "fluid" / f"{name}.json", decl)
+        # One creative tab per module, items in the order of Mekanism's language file.
+        titles = {"mekanism": "Mekanism", "mekanismgenerators": "Mekanism: Generators", "mekanismadditions": "Mekanism: Additions", "mekanismtools": "Mekanism: Tools"}
+        icons = {"mekanism": "mekanism:atomic_disassembler", "mekanismgenerators": "mekanismgenerators:heat_generator", "mekanismadditions": "mekanismadditions:black_plastic", "mekanismtools": "mekanismtools:refined_obsidian_pickaxe"}
+        for ns, _ in MODULES:
+            entries = [b for b, d in sorted(self.blocks.items()) if b.startswith(ns + ":") and d.get("item", True)]
+            entries += [i for i in sorted(self.items) if i.startswith(ns + ":")]
+            entries += [f"{f}_bucket" for f in sorted(self.fluids) if f.startswith(ns + ":")]
+            dump(self.out / "data" / ns / "horizon" / "creative_tab" / f"{ns}.json", {"title": titles[ns], "icon": icons[ns], "items": entries})
+
+    # ------------------------------------------------------------------ transmitters
+    def write_transmitters(self) -> None:
+        """Multipart models for transmitters: a core and an arm per joined side (Mekanism draws
+        them with an OBJ model and Java code choosing parts from its block entity)."""
+        for full, cls in sorted(self.block_class.items()):
+            if not cls.startswith("transmitter:"):
+                continue
+            ns, name = full.split(":")
+            kind = cls.split(":")[1]
+            size = 8 if kind in ("mechanical_pipe", "logistical_transporter") else 6
+            lo, hi = 8 - size / 2, 8 + size / 2
+            tex = self.transmitter_textures(name)
+            core = {
+                "parent": "minecraft:block/block",
+                "textures": {"particle": tex["center"], "center": tex["center"], "side": tex["side"]},
+                "elements": [{"from": [lo, lo, lo], "to": [hi, hi, hi], "faces": {f: {"texture": "#center"} for f in ("north", "south", "east", "west", "up", "down")}}],
+            }
+            arm = {
+                "parent": "minecraft:block/block",
+                "textures": {"particle": tex["center"], "side": tex["side"]},
+                "elements": [{
+                    "from": [lo, lo, 0], "to": [hi, hi, lo],
+                    "faces": {
+                        "north": {"texture": "#side"},
+                        "east": {"texture": "#side", "uv": [0, 0, lo, 16], "rotation": 90},
+                        "west": {"texture": "#side", "uv": [0, 0, lo, 16], "rotation": 90},
+                        "up": {"texture": "#side", "uv": [0, 0, 16, lo]},
+                        "down": {"texture": "#side", "uv": [0, 0, 16, lo]},
+                    },
+                }],
+            }
+            dump(self.out / "assets" / ns / "models" / "block" / "transmitter_gen" / f"{name}_core.json", core)
+            dump(self.out / "assets" / ns / "models" / "block" / "transmitter_gen" / f"{name}_arm.json", arm)
+            rot = {"north": (0, 0), "east": (0, 90), "south": (0, 180), "west": (0, 270), "up": (270, 0), "down": (90, 0)}
+            parts = [{"apply": {"model": f"{ns}:block/transmitter_gen/{name}_core"}}]
+            for side, (x, y) in rot.items():
+                apply = {"model": f"{ns}:block/transmitter_gen/{name}_arm"}
+                if x:
+                    apply["x"] = x
+                if y:
+                    apply["y"] = y
+                parts.append({"when": {side: "true"}, "apply": apply})
+            dump(self.out / "assets" / ns / "blockstates" / f"{name}.json", {"multipart": parts})
+            self.report.count("transmitter_models")
+
+    def transmitter_textures(self, name: str) -> dict:
+        tier = name.split("_")[0] if name.split("_")[0] in TIERS else None
+        kind = re.sub(r"^(basic|advanced|elite|ultimate)_", "", name)
+        base = "mekanism:block/models/multipart"
+        candidates = {
+            "center": [f"{base}/{name}", f"{base}/{kind}_{tier}" if tier else f"{base}/{kind}", f"{base}/{kind}"],
+            "side": [f"{base}/{name}_vertical", f"{base}/{kind}_vertical", f"{base}/{name}"],
+        }
+        if kind.endswith("transporter"):
+            candidates["center"] = [f"{base}/logistical_transporter_glass", f"{base}/{kind}", f"{base}/logistical_transporter"] + candidates["center"]
+            candidates["side"] = [f"{base}/logistical_transporter_vertical", f"{base}/{kind}_vertical"] + candidates["side"]
+        out = {}
+        for key, options in candidates.items():
+            for opt in options:
+                ns, path = opt.split(":")
+                if f"{ns}/textures/{path}.png" in self.assets:
+                    out[key] = opt
+                    break
+            else:
+                out[key] = "mekanism:block/models/multipart/basic_universal_cable"
+                self.report.note("transmitter textures not found (placeholder used)", f"{name} {key}")
+        return out
+
+    # ------------------------------------------------------------------ generated code
+    def write_generated(self) -> None:
+        gen = self.out / "src" / "generated"
+        gen.mkdir(parents=True, exist_ok=True)
+        # Chemicals: Mekanism's datapack registry, read by the native code.
+        chemicals = {}
+        for rel, src in sorted(self.data.items()):
+            m = re.match(r"(mekanism\w*)/mekanism/chemical/(.+)\.json$", rel)
+            if m:
+                chemicals[f"{m.group(1)}:{m.group(2)}"] = load(src)
+        chem_tags = {}
+        for rel, src in sorted(self.data.items()):
+            m = re.match(r"(\w+)/tags/chemical/(.+)\.json$", rel)
+            if m:
+                chem_tags[f"{m.group(1)}:{m.group(2)}"] = load(src).get("values", [])
+        dump(gen / "chemicals.json", {"chemicals": chemicals, "tags": chem_tags})
+        upgrades = {}
+        for rel, src in sorted(self.data.items()):
+            m = re.match(r"(mekanism\w*)/mekanism/upgrade/(.+)\.json$", rel)
+            if m:
+                upgrades[f"{m.group(1)}:{m.group(2)}"] = load(src)
+        dump(gen / "upgrades.json", upgrades)
+        dump(gen / "blocks.json", {"classes": dict(sorted(self.block_class.items()))})
+        rt = sorted(self.recipe_types)
+        ct = sorted(self.component_types | set(self.stats.get("extra_components", [])))
+        lines = [
+            "// Generated by tools/convert.py from Mekanism's data: do not edit.",
+            "",
+            "/// Mekanism's machine recipe types, registered so their recipes load and the machines read them.",
+            f"pub const RECIPE_TYPES: [&str; {len(rt)}] = [",
+            *[f"    \"{t}\"," for t in rt],
+            "];",
+            "",
+            "/// Item component types Mekanism's data uses, registered so items, recipes and models load.",
+            f"pub const COMPONENT_TYPES: [&str; {len(ct)}] = [",
+            *[f"    \"{t}\"," for t in ct],
+            "];",
+            "",
+        ]
+        (gen / "tables.rs").write_text("\n".join(lines), encoding="utf-8")
+
+    def write_report(self) -> None:
+        r = self.report
+        lines = ["# Converter report", "", "Generated by `tools/convert.py`: what was converted, and what was left out or simplified.", "", "## Counts", "", "| What | Count |", "| --- | ---: |"]
+        for k, v in sorted(r.counts.items()):
+            lines.append(f"| {k} | {v} |")
+        lines += ["", "## Simplified or left out", ""]
+        for k, items in sorted(r.notes.items()):
+            lines.append(f"### {k} ({len(items)})")
+            lines.append("")
+            for it in sorted(set(items))[:400]:
+                lines.append(f"- `{it}`")
+            lines.append("")
+        (self.out / "docs").mkdir(exist_ok=True)
+        (self.out / "docs" / "CONVERTER_REPORT.md").write_text("\n".join(lines), encoding="utf-8")
+
+    def run(self) -> None:
+        self.collect()
+        self.build_fluids()
+        self.build_blocks()
+        self.build_items()
+        self.write()
+        print("convert: " + ", ".join(f"{k}={v}" for k, v in sorted(self.report.counts.items()) if not k.startswith("assets.files")))
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--mekanism", required=True, type=Path, help="a Mekanism checkout, branch 26.3")
+    ap.add_argument("--out", default=Path(__file__).resolve().parent.parent, type=Path)
+    args = ap.parse_args()
+    if not (args.mekanism / "src" / "datagen" / "generated").is_dir():
+        die(f"{args.mekanism} is not a Mekanism checkout (no src/datagen/generated)")
+    Converter(args.mekanism, args.out).run()
+
+
+if __name__ == "__main__":
+    main()

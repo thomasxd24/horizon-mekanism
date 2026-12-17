@@ -1,0 +1,466 @@
+{
+  "credit": "Made by CyanideX using Blockbench",
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "rotation": 180,
+          "texture": "#bottom",
+          "uv": [
+            0,
+            0,
+            16,
+            4
+          ]
+        },
+        "east": {
+          "cullface": "east",
+          "texture": "#side",
+          "uv": [
+            4,
+            0,
+            0,
+            16
+          ]
+        },
+        "north": {
+          "cullface": "north",
+          "texture": "#front",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "south": {
+          "texture": "#front",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "up": {
+          "cullface": "up",
+          "rotation": 180,
+          "texture": "#top",
+          "uv": [
+            0,
+            12,
+            16,
+            16
+          ]
+        },
+        "west": {
+          "cullface": "west",
+          "texture": "#side",
+          "uv": [
+            0,
+            0,
+            4,
+            16
+          ]
+        }
+      },
+      "from": [
+        0,
+        0,
+        0
+      ],
+      "name": "front_panel",
+      "to": [
+        16,
+        16,
+        4
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "rotation": 180,
+          "texture": "#bottom",
+          "uv": [
+            0,
+            12,
+            16,
+            16
+          ]
+        },
+        "east": {
+          "cullface": "east",
+          "texture": "#side",
+          "uv": [
+            16,
+            0,
+            12,
+            16
+          ]
+        },
+        "north": {
+          "texture": "#back",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "south": {
+          "cullface": "south",
+          "texture": "#back",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "up": {
+          "cullface": "up",
+          "rotation": 180,
+          "texture": "#top",
+          "uv": [
+            0,
+            0,
+            16,
+            4
+          ]
+        },
+        "west": {
+          "cullface": "west",
+          "texture": "#side",
+          "uv": [
+            12,
+            0,
+            16,
+            16
+          ]
+        }
+      },
+      "from": [
+        0,
+        0,
+        12
+      ],
+      "name": "vent",
+      "to": [
+        16,
+        16,
+        16
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "rotation": 180,
+          "texture": "#back",
+          "uv": [
+            0,
+            6,
+            16,
+            14
+          ]
+        },
+        "east": {
+          "cullface": "east",
+          "texture": "#side",
+          "uv": [
+            11,
+            0,
+            4,
+            4
+          ]
+        },
+        "south": {
+          "texture": "#top",
+          "uv": [
+            0,
+            5,
+            16,
+            9
+          ]
+        },
+        "up": {
+          "cullface": "up",
+          "rotation": 180,
+          "texture": "#top",
+          "uv": [
+            0,
+            5,
+            16,
+            12
+          ]
+        },
+        "west": {
+          "cullface": "west",
+          "texture": "#side",
+          "uv": [
+            4,
+            0,
+            11,
+            4
+          ]
+        }
+      },
+      "from": [
+        0,
+        12,
+        4
+      ],
+      "name": "top",
+      "to": [
+        16,
+        16,
+        11
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "rotation": 180,
+          "texture": "#bottom",
+          "uv": [
+            0,
+            4,
+            16,
+            11
+          ]
+        },
+        "east": {
+          "cullface": "east",
+          "texture": "#side",
+          "uv": [
+            11,
+            12,
+            4,
+            16
+          ]
+        },
+        "south": {
+          "texture": "#top",
+          "uv": [
+            0,
+            5,
+            16,
+            9
+          ]
+        },
+        "up": {
+          "rotation": 180,
+          "texture": "#top",
+          "uv": [
+            0,
+            5,
+            16,
+            12
+          ]
+        },
+        "west": {
+          "cullface": "west",
+          "texture": "#side",
+          "uv": [
+            4,
+            12,
+            11,
+            16
+          ]
+        }
+      },
+      "from": [
+        0,
+        0,
+        4
+      ],
+      "name": "base",
+      "to": [
+        16,
+        4,
+        11
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "rotation": 180,
+          "texture": "#bottom",
+          "uv": [
+            1,
+            4,
+            15,
+            12
+          ]
+        },
+        "east": {
+          "texture": "#side",
+          "uv": [
+            12,
+            1,
+            4,
+            16
+          ]
+        },
+        "up": {
+          "rotation": 180,
+          "texture": "#top",
+          "uv": [
+            1,
+            4,
+            15,
+            12
+          ]
+        },
+        "west": {
+          "texture": "#side",
+          "uv": [
+            4,
+            1,
+            12,
+            16
+          ]
+        }
+      },
+      "from": [
+        1,
+        0,
+        4
+      ],
+      "name": "core",
+      "to": [
+        15,
+        15,
+        12
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "rotation": 180,
+          "texture": "#back",
+          "uv": [
+            0,
+            6,
+            16,
+            13
+          ]
+        },
+        "east": {
+          "cullface": "east",
+          "texture": "#side",
+          "uv": [
+            12,
+            5,
+            5,
+            11
+          ]
+        },
+        "north": {
+          "texture": "#back",
+          "uv": [
+            0,
+            6,
+            16,
+            12
+          ]
+        },
+        "up": {
+          "rotation": 180,
+          "texture": "#back",
+          "uv": [
+            0,
+            5,
+            16,
+            12
+          ]
+        },
+        "west": {
+          "cullface": "west",
+          "texture": "#side",
+          "uv": [
+            5,
+            5,
+            12,
+            11
+          ]
+        }
+      },
+      "from": [
+        0,
+        5,
+        5
+      ],
+      "name": "window",
+      "to": [
+        16,
+        11,
+        12
+      ]
+    },
+    {
+      "faces": {
+        "south": {
+          "cullface": "south",
+          "texture": "#ports",
+          "uv": [
+            0,
+            8,
+            8,
+            16
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        16.01
+      ],
+      "name": "port",
+      "to": [
+        12,
+        12,
+        16.01
+      ]
+    },
+    {
+      "faces": {
+        "south": {
+          "cullface": "south",
+          "texture": "#ports_led",
+          "uv": [
+            8,
+            8,
+            16,
+            16
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        16.01
+      ],
+      "light_emission": 15,
+      "name": "port_led",
+      "to": [
+        12,
+        12,
+        16.01
+      ]
+    }
+  ],
+  "textures": {
+    "back": "mekanism:block/factory/compressing/compressing_factory_back",
+    "bottom": "mekanism:block/factory/compressing/compressing_factory_bottom",
+    "front": "mekanism:block/factory/compressing/compressing_factory_front",
+    "particle": "mekanism:block/factory/compressing/compressing_factory_front",
+    "ports": "mekanism:block/models/ports",
+    "ports_led": "mekanism:block/models/ports_led",
+    "side": "mekanism:block/factory/compressing/compressing_factory_side",
+    "top": "mekanism:block/factory/compressing/compressing_factory_top"
+  }
+}

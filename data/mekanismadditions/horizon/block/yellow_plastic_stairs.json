@@ -1,0 +1,7 @@
+{
+  "properties": {
+    "explosion_resistance": 6.0,
+    "hardness": 5.0
+  },
+  "template": "minecraft:stone_stairs"
+}

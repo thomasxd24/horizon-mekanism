@@ -1,0 +1,559 @@
+{
+  "children": {
+    "armored": {
+      "elements": [
+        {
+          "faces": {
+            "down": {
+              "texture": "#free_runners",
+              "uv": [
+                0.5,
+                6,
+                2,
+                6.5
+              ]
+            },
+            "east": {
+              "rotation": 180,
+              "texture": "#free_runners",
+              "uv": [
+                2.5,
+                6,
+                2,
+                7
+              ]
+            },
+            "north": {
+              "rotation": 180,
+              "texture": "#free_runners",
+              "uv": [
+                2,
+                6,
+                0.5,
+                7
+              ]
+            },
+            "south": {
+              "rotation": 180,
+              "texture": "#free_runners",
+              "uv": [
+                2,
+                6,
+                0.5,
+                7
+              ]
+            },
+            "up": {
+              "texture": "#free_runners",
+              "uv": [
+                2,
+                6,
+                3.5,
+                5.5
+              ]
+            },
+            "west": {
+              "rotation": 180,
+              "texture": "#free_runners",
+              "uv": [
+                0.5,
+                6,
+                0,
+                7
+              ]
+            }
+          },
+          "from": [
+            8.5,
+            10,
+            5
+          ],
+          "name": "plate1",
+          "rotation": {
+            "origin": [
+              8,
+              8.44194,
+              8.08101
+            ],
+            "x": -180
+          },
+          "to": [
+            11.5,
+            12,
+            6
+          ]
+        },
+        {
+          "faces": {
+            "down": {
+              "texture": "#free_runners",
+              "uv": [
+                2,
+                3.5,
+                3.5,
+                4
+              ]
+            },
+            "east": {
+              "texture": "#free_runners",
+              "uv": [
+                2.5,
+                4,
+                2,
+                4.5
+              ]
+            },
+            "north": {
+              "texture": "#free_runners",
+              "uv": [
+                2,
+                4,
+                0.5,
+                4.5
+              ]
+            },
+            "west": {
+              "texture": "#free_runners",
+              "uv": [
+                0.5,
+                4,
+                0,
+                4.5
+              ]
+            }
+          },
+          "from": [
+            8.5,
+            6,
+            5
+          ],
+          "name": "plate2",
+          "rotation": {
+            "origin": [
+              8,
+              8.44194,
+              8.08101
+            ],
+            "x": -180
+          },
+          "to": [
+            11.5,
+            7,
+            6
+          ]
+        },
+        {
+          "faces": {
+            "north": {
+              "texture": "#free_runners",
+              "uv": [
+                11.5,
+                7,
+                12,
+                6
+              ]
+            },
+            "south": {
+              "texture": "#free_runners",
+              "uv": [
+                12.5,
+                7,
+                13,
+                6
+              ]
+            },
+            "up": {
+              "texture": "#free_runners",
+              "uv": [
+                12,
+                6,
+                11.5,
+                5.5
+              ]
+            }
+          },
+          "from": [
+            9.5,
+            7,
+            5
+          ],
+          "light_emission": 15,
+          "name": "battery",
+          "rotation": {
+            "origin": [
+              8,
+              8.44194,
+              8.08101
+            ],
+            "x": -180
+          },
+          "to": [
+            10.5,
+            9,
+            6
+          ]
+        },
+        {
+          "faces": {
+            "east": {
+              "texture": "#free_runners",
+              "uv": [
+                5.5,
+                4,
+                5,
+                5.5
+              ]
+            },
+            "north": {
+              "texture": "#free_runners",
+              "uv": [
+                5,
+                4,
+                4.5,
+                5.5
+              ]
+            },
+            "south": {
+              "texture": "#free_runners",
+              "uv": [
+                6,
+                5.5,
+                5.5,
+                4
+              ]
+            },
+            "west": {
+              "texture": "#free_runners",
+              "uv": [
+                4.5,
+                4,
+                4,
+                5.5
+              ]
+            }
+          },
+          "from": [
+            10.5,
+            7,
+            5
+          ],
+          "name": "connection1",
+          "rotation": {
+            "origin": [
+              8,
+              8.44194,
+              8.08101
+            ],
+            "x": -180
+          },
+          "to": [
+            11.5,
+            10,
+            6
+          ]
+        },
+        {
+          "faces": {
+            "east": {
+              "texture": "#free_runners",
+              "uv": [
+                5.5,
+                4,
+                5,
+                5.5
+              ]
+            },
+            "north": {
+              "texture": "#free_runners",
+              "uv": [
+                5,
+                4,
+                4.5,
+                5.5
+              ]
+            },
+            "south": {
+              "texture": "#free_runners",
+              "uv": [
+                6,
+                5.5,
+                5.5,
+                4
+              ]
+            },
+            "west": {
+              "texture": "#free_runners",
+              "uv": [
+                4.5,
+                4,
+                4,
+                5.5
+              ]
+            }
+          },
+          "from": [
+            8.5,
+            7,
+            5
+          ],
+          "name": "connection2",
+          "rotation": {
+            "origin": [
+              8,
+              8.44194,
+              8.08101
+            ],
+            "x": -180
+          },
+          "to": [
+            9.5,
+            10,
+            6
+          ]
+        },
+        {
+          "faces": {
+            "down": {
+              "texture": "#free_runners",
+              "uv": [
+                9.5,
+                6,
+                7.5,
+                6.5
+              ]
+            },
+            "east": {
+              "texture": "#free_runners",
+              "uv": [
+                5,
+                6.5,
+                5.5,
+                7
+              ]
+            },
+            "north": {
+              "texture": "#free_runners",
+              "uv": [
+                5.5,
+                6.5,
+                7.5,
+                7
+              ]
+            },
+            "south": {
+              "texture": "#free_runners",
+              "uv": [
+                8,
+                7,
+                10,
+                6.5
+              ]
+            },
+            "up": {
+              "texture": "#free_runners",
+              "uv": [
+                7.5,
+                6.5,
+                5.5,
+                6
+              ]
+            },
+            "west": {
+              "texture": "#free_runners",
+              "uv": [
+                7.5,
+                6.5,
+                8,
+                7
+              ]
+            }
+          },
+          "from": [
+            8.2,
+            6,
+            5.7
+          ],
+          "name": "armored_brace1",
+          "rotation": {
+            "origin": [
+              8,
+              8.44194,
+              8.08101
+            ],
+            "x": -180
+          },
+          "to": [
+            12.2,
+            7,
+            6.7
+          ]
+        },
+        {
+          "faces": {
+            "down": {
+              "texture": "#free_runners",
+              "uv": [
+                8.5,
+                5,
+                6.5,
+                5.5
+              ]
+            },
+            "east": {
+              "texture": "#free_runners",
+              "uv": [
+                4,
+                5.5,
+                4.5,
+                6
+              ]
+            },
+            "north": {
+              "texture": "#free_runners",
+              "uv": [
+                4.5,
+                5.5,
+                6.5,
+                6
+              ]
+            },
+            "south": {
+              "texture": "#free_runners",
+              "uv": [
+                7,
+                6,
+                9,
+                5.5
+              ]
+            },
+            "up": {
+              "texture": "#free_runners",
+              "uv": [
+                8.5,
+                5.5,
+                6.5,
+                5
+              ]
+            },
+            "west": {
+              "texture": "#free_runners",
+              "uv": [
+                6.5,
+                5.5,
+                7,
+                6
+              ]
+            }
+          },
+          "from": [
+            8.2,
+            10,
+            5.7
+          ],
+          "name": "armored_brace2",
+          "rotation": {
+            "origin": [
+              8,
+              8.44194,
+              8.08101
+            ],
+            "x": -180
+          },
+          "to": [
+            12.2,
+            11,
+            6.7
+          ]
+        },
+        {
+          "faces": {
+            "down": {
+              "texture": "#free_runners",
+              "uv": [
+                7.5,
+                3.5,
+                8.5,
+                4
+              ]
+            },
+            "east": {
+              "texture": "#free_runners",
+              "uv": [
+                8,
+                4,
+                7.5,
+                5
+              ]
+            },
+            "north": {
+              "texture": "#free_runners",
+              "uv": [
+                7.5,
+                4,
+                6.5,
+                5
+              ]
+            },
+            "south": {
+              "texture": "#free_runners",
+              "uv": [
+                9,
+                5,
+                8,
+                4
+              ]
+            },
+            "up": {
+              "texture": "#free_runners",
+              "uv": [
+                6.5,
+                4,
+                7.5,
+                3.5
+              ]
+            },
+            "west": {
+              "texture": "#free_runners",
+              "uv": [
+                6.5,
+                4,
+                6,
+                5
+              ]
+            }
+          },
+          "from": [
+            9,
+            7.47962,
+            3.92569
+          ],
+          "name": "top_plate",
+          "rotation": {
+            "origin": [
+              8,
+              8.44194,
+              8.08101
+            ],
+            "x": 135
+          },
+          "to": [
+            11,
+            9.47962,
+            4.92569
+          ]
+        }
+      ],
+      "textures": {
+        "free_runners": "mekanism:item/free_runners",
+        "particle": "#free_runners"
+      }
+    },
+    "base": {
+      "parent": "mekanism:item/left_free_runner"
+    }
+  },
+  "loader": "neoforge:composite",
+  "textures": {
+    "particle": "mekanism:item/free_runners"
+  }
+}

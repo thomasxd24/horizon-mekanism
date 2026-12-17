@@ -1,0 +1,19 @@
+{
+  "experience": 0.1,
+  "group": "light_gray_dye",
+  "input": {
+    "count": 1,
+    "ingredient": {
+      "children": [
+        "#mekanism:colorable/wool",
+        "#c:dyed/light_gray"
+      ],
+      "neoforge:ingredient_type": "neoforge:intersection"
+    }
+  },
+  "output": {
+    "amount": 192,
+    "id": "mekanism:light_gray"
+  },
+  "type": "mekanism:pigment_extracting"
+}

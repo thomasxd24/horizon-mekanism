@@ -1,0 +1,12 @@
+{
+  "parent": "mekanism:block/machine_back_port",
+  "textures": {
+    "back": "mekanism:block/pigment_extractor/back",
+    "down": "mekanism:block/pigment_extractor/bottom",
+    "east": "mekanism:block/pigment_extractor/left",
+    "front": "mekanism:block/pigment_extractor/front",
+    "sides": "mekanism:block/pigment_extractor/right",
+    "up": "mekanism:block/pigment_extractor/top",
+    "west": "mekanism:block/pigment_extractor/right"
+  }
+}

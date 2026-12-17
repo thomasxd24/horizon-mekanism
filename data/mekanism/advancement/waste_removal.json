@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "radioactive_waste_barrel": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:radioactive_waste_barrel"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.waste_removal.description"
+    },
+    "icon": {
+      "id": "mekanism:radioactive_waste_barrel"
+    },
+    "title": {
+      "translate": "advancements.mekanism.waste_removal.title"
+    }
+  },
+  "parent": "mekanism:chemical_tank",
+  "requirements": [
+    [
+      "radioactive_waste_barrel"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

@@ -1,0 +1,8 @@
+{
+  "parent": "mekanism:block/machine",
+  "textures": {
+    "front": "mekanismgenerators:block/fusion_reactor_frame",
+    "sides": "mekanismgenerators:block/fusion_reactor_frame",
+    "up": "mekanismgenerators:block/fusion_reactor_controller"
+  }
+}

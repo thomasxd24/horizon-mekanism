@@ -1,0 +1,18 @@
+{
+  "category": "wood_type",
+  "experience": 0.1,
+  "group": "mekanism:pressure_plate",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:acacia_pressure_plate"
+  },
+  "main_output": {
+    "id": "minecraft:acacia_planks"
+  },
+  "secondary_chance": 0.25,
+  "secondary_output": {
+    "count": 2,
+    "id": "mekanism:sawdust"
+  },
+  "type": "mekanism:sawing"
+}

@@ -1,0 +1,8 @@
+{
+  "flip_v": true,
+  "loader": "neoforge:obj",
+  "model": "mekanismgenerators:models/entity/mekasuit_modules.obj",
+  "textures": {
+    "mekasuit_armor_helmet": "mekanism:entity/armor/mekasuit_armor_helmet"
+  }
+}

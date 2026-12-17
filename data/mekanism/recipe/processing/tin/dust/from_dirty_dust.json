@@ -1,0 +1,13 @@
+{
+  "category": "efficiency",
+  "experience": 0.35,
+  "group": "mekanism:dust_tin",
+  "input": {
+    "count": 1,
+    "ingredient": "#mekanism:dirty_dusts/tin"
+  },
+  "output": {
+    "id": "mekanism:dust_tin"
+  },
+  "type": "mekanism:enriching"
+}

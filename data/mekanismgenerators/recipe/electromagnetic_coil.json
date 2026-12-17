@@ -1,0 +1,17 @@
+{
+  "category": "building",
+  "key": {
+    "E": "mekanism:energy_tablet",
+    "I": "#c:ingots/gold",
+    "S": "#c:ingots/steel"
+  },
+  "pattern": [
+    "SIS",
+    "IEI",
+    "SIS"
+  ],
+  "result": {
+    "id": "mekanismgenerators:electromagnetic_coil"
+  },
+  "type": "minecraft:crafting_shaped"
+}

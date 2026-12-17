@@ -1,0 +1,16 @@
+{
+  "chemical_input": {
+    "amount": 20,
+    "ingredient": "#mekanism:redstone"
+  },
+  "experience": 0.2,
+  "item_input": {
+    "count": 1,
+    "ingredient": "#c:ingots/osmium"
+  },
+  "output": {
+    "id": "mekanism:basic_control_circuit"
+  },
+  "per_tick_usage": false,
+  "type": "mekanism:metallurgic_infusing"
+}

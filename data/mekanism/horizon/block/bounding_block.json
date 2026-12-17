@@ -1,0 +1,11 @@
+{
+  "item": false,
+  "properties": {
+    "explosion_resistance": 4.8,
+    "hardness": 3.5,
+    "occludes": false,
+    "render_shape": "INVISIBLE",
+    "requires_tool": true
+  },
+  "template": "minecraft:stone"
+}

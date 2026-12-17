@@ -1,0 +1,6 @@
+{
+  "model": {
+    "model": "mekanism:block/thermal_evaporation/controller",
+    "type": "minecraft:model"
+  }
+}

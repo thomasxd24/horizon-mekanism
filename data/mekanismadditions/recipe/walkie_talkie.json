@@ -1,0 +1,16 @@
+{
+  "key": {
+    "C": "#c:circuits/basic",
+    "O": "#c:ingots/osmium",
+    "S": "#c:ingots/steel"
+  },
+  "pattern": [
+    "  O",
+    "SCS",
+    " S "
+  ],
+  "result": {
+    "id": "mekanismadditions:walkie_talkie"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:polished_andesite_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:andesite"
+  },
+  "output": {
+    "id": "minecraft:polished_andesite"
+  },
+  "type": "mekanism:enriching"
+}

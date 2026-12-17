@@ -1,0 +1,17 @@
+{
+  "chemical_input": {
+    "amount": 3,
+    "ingredient": "#mekanism:water_vapor"
+  },
+  "experience": 0.089999996,
+  "group": "mekanism:coral_revival",
+  "item_input": {
+    "count": 1,
+    "ingredient": "minecraft:dead_brain_coral"
+  },
+  "output": {
+    "id": "minecraft:brain_coral"
+  },
+  "per_tick_usage": true,
+  "type": "mekanism:injecting"
+}

@@ -1,0 +1,34 @@
+{
+  "criteria": {
+    "alloy_atomic": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:alloy_atomic"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.atomic_alloy.description"
+    },
+    "frame": "goal",
+    "icon": {
+      "id": "mekanism:alloy_atomic"
+    },
+    "title": {
+      "translate": "advancements.mekanism.atomic_alloy.title"
+    }
+  },
+  "parent": "mekanism:reinforced_alloy",
+  "requirements": [
+    [
+      "alloy_atomic"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

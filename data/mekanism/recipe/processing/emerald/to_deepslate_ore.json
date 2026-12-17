@@ -1,0 +1,17 @@
+{
+  "category": "building",
+  "experience": 2.0,
+  "extra_input": {
+    "count": 1,
+    "ingredient": "#c:cobblestones/deepslate"
+  },
+  "group": "emerald_ore",
+  "main_input": {
+    "count": 5,
+    "ingredient": "#c:dusts/emerald"
+  },
+  "output": {
+    "id": "minecraft:deepslate_emerald_ore"
+  },
+  "type": "mekanism:combining"
+}

@@ -1,0 +1,12 @@
+{
+  "model": {
+    "model": "mekanismadditions:block/plastic/transparent_slab",
+    "tints": [
+      {
+        "model": "minecraft:item/barrier",
+        "type": "minecraft:model"
+      }
+    ],
+    "type": "minecraft:model"
+  }
+}

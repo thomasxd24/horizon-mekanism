@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanismadditions:slick_plastic_enriching",
+  "input": {
+    "count": 1,
+    "ingredient": "mekanismadditions:aqua_plastic"
+  },
+  "output": {
+    "id": "mekanismadditions:aqua_slick_plastic"
+  },
+  "type": "mekanism:enriching"
+}

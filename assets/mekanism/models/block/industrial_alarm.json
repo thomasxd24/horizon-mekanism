@@ -1,0 +1,337 @@
+{
+  "display": {
+    "firstperson_lefthand": {
+      "rotation": [
+        0,
+        20,
+        25
+      ],
+      "scale": [
+        0.6,
+        0.6,
+        0.6
+      ],
+      "translation": [
+        0,
+        2.5,
+        0
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        15,
+        45,
+        0
+      ],
+      "scale": [
+        0.6,
+        0.6,
+        0.6
+      ],
+      "translation": [
+        0,
+        3.75,
+        1.5
+      ]
+    },
+    "fixed": {
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "translation": [
+        0,
+        8,
+        0
+      ]
+    },
+    "ground": {
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "translation": [
+        0,
+        4,
+        0
+      ]
+    },
+    "gui": {
+      "rotation": [
+        30,
+        225,
+        0
+      ],
+      "scale": [
+        1.25,
+        1.25,
+        1.25
+      ],
+      "translation": [
+        0,
+        5,
+        0
+      ]
+    },
+    "head": {
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "translation": [
+        0,
+        17.5,
+        0
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        65,
+        45,
+        0
+      ],
+      "scale": [
+        0.5625,
+        0.5625,
+        0.5625
+      ],
+      "translation": [
+        0,
+        2.5,
+        3
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        65,
+        45,
+        0
+      ],
+      "scale": [
+        0.5625,
+        0.5625,
+        0.5625
+      ],
+      "translation": [
+        0,
+        2.5,
+        3
+      ]
+    }
+  },
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "texture": "#1",
+          "uv": [
+            9,
+            4.5,
+            6,
+            7.5
+          ]
+        },
+        "east": {
+          "texture": "#1",
+          "uv": [
+            0,
+            7.5,
+            3,
+            7.5
+          ]
+        },
+        "north": {
+          "texture": "#1",
+          "uv": [
+            3,
+            7.5,
+            6,
+            7.5
+          ]
+        },
+        "south": {
+          "texture": "#1",
+          "uv": [
+            9,
+            7.5,
+            12,
+            7.5
+          ]
+        },
+        "up": {
+          "texture": "#1",
+          "uv": [
+            6,
+            7.5,
+            3,
+            4.5
+          ]
+        },
+        "west": {
+          "texture": "#1",
+          "uv": [
+            6,
+            7.5,
+            9,
+            7.5
+          ]
+        }
+      },
+      "from": [
+        5,
+        0,
+        5
+      ],
+      "name": "base",
+      "to": [
+        11,
+        1,
+        11
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#1",
+          "uv": [
+            8,
+            1,
+            9,
+            2.5
+          ]
+        },
+        "north": {
+          "texture": "#1",
+          "uv": [
+            9,
+            1,
+            10,
+            2.5
+          ]
+        },
+        "south": {
+          "texture": "#1",
+          "uv": [
+            11,
+            1,
+            12,
+            2.5
+          ]
+        },
+        "up": {
+          "texture": "#1",
+          "uv": [
+            10,
+            1.5,
+            9,
+            0.5
+          ]
+        },
+        "west": {
+          "texture": "#1",
+          "uv": [
+            10,
+            1,
+            11,
+            2.5
+          ]
+        }
+      },
+      "from": [
+        7,
+        1,
+        7
+      ],
+      "name": "bulb",
+      "to": [
+        9,
+        4,
+        9
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#1",
+          "uv": [
+            0,
+            2,
+            2,
+            4
+          ]
+        },
+        "north": {
+          "texture": "#1",
+          "uv": [
+            2,
+            2,
+            4,
+            4
+          ]
+        },
+        "south": {
+          "texture": "#1",
+          "uv": [
+            6,
+            2,
+            8,
+            4
+          ]
+        },
+        "up": {
+          "texture": "#1",
+          "uv": [
+            4,
+            2,
+            2,
+            0
+          ]
+        },
+        "west": {
+          "texture": "#1",
+          "uv": [
+            4,
+            2,
+            6,
+            4
+          ]
+        }
+      },
+      "from": [
+        6,
+        1,
+        6
+      ],
+      "name": "light_box",
+      "to": [
+        10,
+        5,
+        10
+      ]
+    }
+  ],
+  "gui_light": "side",
+  "textures": {
+    "1": "mekanism:block/models/industrial_alarm",
+    "particle": "mekanism:block/steel_casing"
+  }
+}

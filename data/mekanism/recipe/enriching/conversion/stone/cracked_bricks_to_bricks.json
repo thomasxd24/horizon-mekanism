@@ -1,0 +1,12 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:cracked_stone_bricks"
+  },
+  "output": {
+    "id": "minecraft:stone_bricks"
+  },
+  "type": "mekanism:enriching"
+}

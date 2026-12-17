@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "oxidized",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:waxed_oxidized_copper_chest"
+  },
+  "output": {
+    "id": "minecraft:oxidized_copper_chest"
+  },
+  "type": "mekanism:crushing"
+}

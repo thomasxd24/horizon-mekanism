@@ -1,0 +1,18 @@
+{
+  "category": "dye",
+  "chemical_input": {
+    "amount": 256,
+    "ingredient": "mekanism:pink"
+  },
+  "experience": 0.15,
+  "group": "pink_dye",
+  "item_input": {
+    "count": 1,
+    "ingredient": "mekanism:dye_base"
+  },
+  "output": {
+    "id": "minecraft:pink_dye"
+  },
+  "per_tick_usage": false,
+  "type": "mekanism:painting"
+}

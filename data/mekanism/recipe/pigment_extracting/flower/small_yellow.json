@@ -1,0 +1,17 @@
+{
+  "experience": 0.1,
+  "group": "yellow_dye",
+  "input": {
+    "count": 1,
+    "ingredient": [
+      "minecraft:dandelion",
+      "minecraft:golden_dandelion",
+      "minecraft:wildflowers"
+    ]
+  },
+  "output": {
+    "amount": 768,
+    "id": "mekanism:yellow"
+  },
+  "type": "mekanism:pigment_extracting"
+}

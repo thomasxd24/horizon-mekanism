@@ -1,0 +1,32 @@
+{
+  "criteria": {
+    "free_runners": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:free_runners"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.mekanism.running_free.description"
+    },
+    "icon": {
+      "id": "mekanism:free_runners"
+    },
+    "title": {
+      "translate": "advancements.mekanism.running_free.title"
+    }
+  },
+  "parent": "mekanism:basic_control_circuit",
+  "requirements": [
+    [
+      "free_runners"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

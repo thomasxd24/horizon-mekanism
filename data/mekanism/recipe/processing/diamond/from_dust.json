@@ -1,0 +1,12 @@
+{
+  "experience": 0.5,
+  "group": "diamond",
+  "input": {
+    "count": 1,
+    "ingredient": "#c:dusts/diamond"
+  },
+  "output": {
+    "id": "minecraft:diamond"
+  },
+  "type": "mekanism:enriching"
+}

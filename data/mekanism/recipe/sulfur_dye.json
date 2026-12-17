@@ -1,0 +1,10 @@
+{
+  "group": "yellow_dye",
+  "ingredients": [
+    "mekanism:dust_sulfur"
+  ],
+  "result": {
+    "id": "minecraft:yellow_dye"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

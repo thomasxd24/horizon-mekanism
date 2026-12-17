@@ -1,0 +1,19 @@
+{
+  "category": "efficiency",
+  "chemical_input": {
+    "amount": 1,
+    "ingredient": "mekanism:sulfuric_acid"
+  },
+  "experience": 0.5,
+  "group": "mekanism:dirty_gold",
+  "item_input": {
+    "count": 1,
+    "ingredient": "#c:ores/gold"
+  },
+  "output": {
+    "amount": 1000,
+    "id": "mekanism:dirty_gold"
+  },
+  "per_tick_usage": true,
+  "type": "mekanism:dissolution"
+}

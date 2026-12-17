@@ -1,0 +1,14 @@
+{
+  "category": "decorative",
+  "experience": 0.1,
+  "group": "light_blue_dye",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:blue_orchid"
+  },
+  "output": {
+    "count": 2,
+    "id": "minecraft:light_blue_dye"
+  },
+  "type": "mekanism:enriching"
+}

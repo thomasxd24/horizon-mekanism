@@ -1,0 +1,320 @@
+{
+  "credit": "Made with love by CyanideX using Blockbench",
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "texture": "#tank_frame_top",
+          "uv": [
+            14,
+            14,
+            2,
+            2
+          ]
+        },
+        "east": {
+          "texture": "#tank_frame",
+          "uv": [
+            14,
+            16,
+            2,
+            0
+          ]
+        },
+        "north": {
+          "texture": "#tank_frame",
+          "uv": [
+            14,
+            16,
+            2,
+            0
+          ]
+        },
+        "south": {
+          "texture": "#tank_frame",
+          "uv": [
+            14,
+            16,
+            2,
+            0
+          ]
+        },
+        "up": {
+          "cullface": "up",
+          "texture": "#tank_frame_top",
+          "uv": [
+            14,
+            14,
+            2,
+            2
+          ]
+        },
+        "west": {
+          "texture": "#tank_frame",
+          "uv": [
+            14,
+            16,
+            2,
+            0
+          ]
+        }
+      },
+      "from": [
+        2,
+        0,
+        2
+      ],
+      "name": "tank_frame",
+      "to": [
+        14,
+        16,
+        14
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "cullface": "north",
+          "rotation": 90,
+          "texture": "#tank_frame_top",
+          "uv": [
+            1,
+            12,
+            15,
+            4
+          ]
+        },
+        "east": {
+          "cullface": "north",
+          "texture": "#tank_frame",
+          "uv": [
+            15,
+            2,
+            1,
+            14
+          ]
+        },
+        "up": {
+          "cullface": "north",
+          "rotation": 90,
+          "texture": "#tank_frame_top",
+          "uv": [
+            1,
+            12,
+            15,
+            4
+          ]
+        },
+        "west": {
+          "cullface": "north",
+          "texture": "#tank_frame",
+          "uv": [
+            15,
+            2,
+            1,
+            14
+          ]
+        }
+      },
+      "from": [
+        12.02,
+        14.02,
+        15
+      ],
+      "name": "tank_frame inverted",
+      "to": [
+        3.98,
+        1.98,
+        1
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "cullface": "north",
+          "texture": "#tank_frame",
+          "uv": [
+            1,
+            14,
+            15,
+            6
+          ]
+        },
+        "north": {
+          "cullface": "north",
+          "texture": "#tank_frame",
+          "uv": [
+            15,
+            2,
+            1,
+            14
+          ]
+        },
+        "south": {
+          "cullface": "north",
+          "texture": "#tank_frame",
+          "uv": [
+            15,
+            2,
+            1,
+            14
+          ]
+        },
+        "up": {
+          "cullface": "north",
+          "rotation": 180,
+          "texture": "#tank_frame",
+          "uv": [
+            1,
+            14,
+            15,
+            6
+          ]
+        }
+      },
+      "from": [
+        15,
+        14.02,
+        12.02
+      ],
+      "name": "tank_frame inverted",
+      "to": [
+        1,
+        1.98,
+        3.98
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#glass",
+          "tintindex": 0,
+          "uv": [
+            2,
+            0,
+            14,
+            12
+          ]
+        },
+        "north": {
+          "texture": "#glass",
+          "tintindex": 0,
+          "uv": [
+            2,
+            0,
+            14,
+            12
+          ]
+        },
+        "south": {
+          "texture": "#glass",
+          "tintindex": 0,
+          "uv": [
+            2,
+            0,
+            14,
+            12
+          ]
+        },
+        "west": {
+          "texture": "#glass",
+          "tintindex": 0,
+          "uv": [
+            2,
+            0,
+            14,
+            12
+          ]
+        }
+      },
+      "from": [
+        2,
+        2,
+        2
+      ],
+      "name": "glass",
+      "to": [
+        14,
+        14,
+        14
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#ports_led",
+          "uv": [
+            5,
+            0,
+            0,
+            5
+          ]
+        },
+        "up": {
+          "cullface": "up",
+          "texture": "#ports_led",
+          "uv": [
+            5,
+            5,
+            0,
+            0
+          ]
+        }
+      },
+      "from": [
+        3,
+        14.02,
+        3
+      ],
+      "light_emission": 15,
+      "name": "port_top_led",
+      "to": [
+        13,
+        16,
+        13
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "texture": "#ports_led",
+          "uv": [
+            5,
+            0,
+            0,
+            5
+          ]
+        },
+        "up": {
+          "texture": "#ports_led",
+          "uv": [
+            5,
+            5,
+            0,
+            0
+          ]
+        }
+      },
+      "from": [
+        3,
+        0,
+        3
+      ],
+      "light_emission": 15,
+      "name": "port_bottom_led",
+      "to": [
+        13,
+        1.98,
+        13
+      ]
+    }
+  ],
+  "textures": {
+    "particle": "#glass",
+    "ports_led": "mekanism:block/models/ports_large_led",
+    "tank_frame": "mekanism:block/models/fluid_tank",
+    "tank_frame_top": "mekanism:block/models/fluid_tank_top"
+  }
+}

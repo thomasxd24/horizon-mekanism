@@ -1,0 +1,32 @@
+{
+  "experience": 0.1,
+  "group": "mekanism:fungi",
+  "input": {
+    "count": 1,
+    "ingredient": {
+      "type": "neoforge:or",
+      "values": [
+        {
+          "type": "neoforge:or",
+          "values": [
+            "#c:mushrooms"
+          ]
+        },
+        {
+          "type": "neoforge:or",
+          "values": [
+            [
+              "minecraft:crimson_fungus",
+              "minecraft:warped_fungus"
+            ]
+          ]
+        }
+      ]
+    }
+  },
+  "output": {
+    "amount": 10,
+    "id": "mekanism:fungi"
+  },
+  "type": "mekanism:oxidizing"
+}

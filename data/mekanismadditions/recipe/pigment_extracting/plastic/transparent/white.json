@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "white_dye",
+  "input": {
+    "count": 1,
+    "ingredient": "mekanismadditions:white_plastic_transparent"
+  },
+  "output": {
+    "amount": 24,
+    "id": "mekanism:white"
+  },
+  "type": "mekanism:pigment_extracting"
+}

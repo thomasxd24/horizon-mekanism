@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "qio_drive_time_dilating": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:qio_drive_time_dilating"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.elite_qio_drive.description"
+    },
+    "icon": {
+      "id": "mekanism:qio_drive_time_dilating"
+    },
+    "title": {
+      "translate": "advancements.mekanism.elite_qio_drive.title"
+    }
+  },
+  "parent": "mekanism:advanced_qio_drive",
+  "requirements": [
+    [
+      "qio_drive_time_dilating"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

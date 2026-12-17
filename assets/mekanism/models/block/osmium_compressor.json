@@ -1,0 +1,12 @@
+{
+  "parent": "mekanism:block/machine",
+  "textures": {
+    "down": "mekanism:block/osmium_compressor/bottom",
+    "east": "mekanism:block/osmium_compressor/left",
+    "front": "mekanism:block/osmium_compressor/front",
+    "sides": "mekanism:block/osmium_compressor/right",
+    "south": "mekanism:block/osmium_compressor/back",
+    "up": "mekanism:block/osmium_compressor/top",
+    "west": "mekanism:block/osmium_compressor/right"
+  }
+}

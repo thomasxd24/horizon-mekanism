@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:granite_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:polished_granite"
+  },
+  "output": {
+    "id": "minecraft:granite"
+  },
+  "type": "mekanism:crushing"
+}

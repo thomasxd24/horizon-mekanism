@@ -1,0 +1,64 @@
+{
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "texture": "#side",
+          "uv": [
+            0,
+            0,
+            16,
+            4.0
+          ]
+        },
+        "east": {
+          "rotation": 90,
+          "texture": "#side",
+          "uv": [
+            0,
+            0,
+            4.0,
+            16
+          ]
+        },
+        "north": {
+          "texture": "#side"
+        },
+        "up": {
+          "texture": "#side",
+          "uv": [
+            0,
+            0,
+            16,
+            4.0
+          ]
+        },
+        "west": {
+          "rotation": 90,
+          "texture": "#side",
+          "uv": [
+            0,
+            0,
+            4.0,
+            16
+          ]
+        }
+      },
+      "from": [
+        4.0,
+        4.0,
+        0
+      ],
+      "to": [
+        12.0,
+        12.0,
+        4.0
+      ]
+    }
+  ],
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "mekanism:block/models/multipart/basic_mechanical_pipe",
+    "side": "mekanism:block/models/multipart/basic_mechanical_pipe_vertical"
+  }
+}

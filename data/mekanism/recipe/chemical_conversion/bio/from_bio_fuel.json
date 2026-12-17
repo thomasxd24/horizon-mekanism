@@ -1,0 +1,12 @@
+{
+  "group": "mekanism:bio",
+  "input": {
+    "count": 1,
+    "ingredient": "#c:fuels/bio"
+  },
+  "output": {
+    "amount": 5,
+    "id": "mekanism:bio"
+  },
+  "type": "mekanism:chemical_conversion"
+}

@@ -1,0 +1,6 @@
+{
+  "components": {
+    "minecraft:max_damage": 4096
+  },
+  "template": "minecraft:netherite_spear"
+}

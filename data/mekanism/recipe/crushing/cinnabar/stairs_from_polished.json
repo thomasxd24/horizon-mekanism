@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:cinnabar_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:polished_cinnabar_stairs"
+  },
+  "output": {
+    "id": "minecraft:cinnabar_stairs"
+  },
+  "type": "mekanism:crushing"
+}

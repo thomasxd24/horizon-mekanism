@@ -1,0 +1,54 @@
+{
+  "model": {
+    "cases": [
+      {
+        "model": {
+          "model": "mekanism:item/geiger_counter_0",
+          "type": "minecraft:model"
+        },
+        "when": "NONE"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/geiger_counter_1",
+          "type": "minecraft:model"
+        },
+        "when": "LOW"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/geiger_counter_2",
+          "type": "minecraft:model"
+        },
+        "when": "MEDIUM"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/geiger_counter_3",
+          "type": "minecraft:model"
+        },
+        "when": "ELEVATED"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/geiger_counter_4",
+          "type": "minecraft:model"
+        },
+        "when": "HIGH"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/geiger_counter_5",
+          "type": "minecraft:model"
+        },
+        "when": "EXTREME"
+      }
+    ],
+    "fallback": {
+      "model": "mekanism:item/geiger_counter",
+      "type": "minecraft:model"
+    },
+    "property": "mekanism:client_radiation",
+    "type": "minecraft:select"
+  }
+}

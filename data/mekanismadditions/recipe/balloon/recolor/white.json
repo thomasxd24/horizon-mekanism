@@ -1,0 +1,15 @@
+{
+  "group": "mekanismadditions:balloon_recolor",
+  "ingredients": [
+    {
+      "base": "#mekanismadditions:balloons",
+      "neoforge:ingredient_type": "neoforge:difference",
+      "subtracted": "mekanismadditions:white_balloon"
+    },
+    "#c:dyes/white"
+  ],
+  "result": {
+    "id": "mekanismadditions:white_balloon"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

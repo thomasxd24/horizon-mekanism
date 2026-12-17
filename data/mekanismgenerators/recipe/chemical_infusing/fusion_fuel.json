@@ -1,0 +1,16 @@
+{
+  "experience": 0.00035,
+  "left_input": {
+    "amount": 1,
+    "ingredient": "mekanismgenerators:deuterium"
+  },
+  "output": {
+    "amount": 2,
+    "id": "mekanismgenerators:fusion_fuel"
+  },
+  "right_input": {
+    "amount": 1,
+    "ingredient": "mekanismgenerators:tritium"
+  },
+  "type": "mekanism:chemical_infusing"
+}

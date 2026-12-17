@@ -1,0 +1,18 @@
+{
+  "chemical_input": {
+    "amount": 1,
+    "ingredient": "mekanism:oxygen"
+  },
+  "experience": 0.5,
+  "group": "mekanism:clump_gold",
+  "item_input": {
+    "count": 1,
+    "ingredient": "#c:ores/gold"
+  },
+  "output": {
+    "count": 3,
+    "id": "mekanism:clump_gold"
+  },
+  "per_tick_usage": true,
+  "type": "mekanism:purifying"
+}

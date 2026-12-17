@@ -1,0 +1,9 @@
+{
+  "parent": "mekanism:block/transmitter/large/large",
+  "textures": {
+    "center_down": "mekanism:block/models/multipart/advanced_mechanical_pipe",
+    "center_opaque": "mekanism:block/models/multipart/opaque/advanced_mechanical_pipe",
+    "side": "mekanism:block/models/multipart/advanced_mechanical_pipe_vertical",
+    "side_opaque": "mekanism:block/models/multipart/opaque/advanced_mechanical_pipe_vertical"
+  }
+}

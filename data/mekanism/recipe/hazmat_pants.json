@@ -1,0 +1,16 @@
+{
+  "category": "equipment",
+  "key": {
+    "D": "#c:dyes/orange",
+    "I": "#c:ingots/lead"
+  },
+  "pattern": [
+    "III",
+    "IDI",
+    "I I"
+  ],
+  "result": {
+    "id": "mekanism:hazmat_pants"
+  },
+  "type": "minecraft:crafting_shaped"
+}

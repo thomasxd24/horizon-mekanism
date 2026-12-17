@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "nutritional_liquifier": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:nutritional_liquifier"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.liquifier.description"
+    },
+    "icon": {
+      "id": "mekanism:nutritional_liquifier"
+    },
+    "title": {
+      "translate": "advancements.mekanism.liquifier.title"
+    }
+  },
+  "parent": "mekanism:steel_casing",
+  "requirements": [
+    [
+      "nutritional_liquifier"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:chiseled_quartz_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:quartz_bricks"
+  },
+  "output": {
+    "id": "minecraft:chiseled_quartz_block"
+  },
+  "type": "mekanism:crushing"
+}

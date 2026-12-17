@@ -1,0 +1,19 @@
+{
+  "pools": [
+    {
+      "condition": {
+        "type": "minecraft:survives_explosion"
+      },
+      "entries": [
+        {
+          "name": "mekanismgenerators:turbine_casing",
+          "type": "minecraft:item"
+        }
+      ],
+      "name": "main",
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "mekanismgenerators:blocks/turbine_casing",
+  "type": "minecraft:block"
+}

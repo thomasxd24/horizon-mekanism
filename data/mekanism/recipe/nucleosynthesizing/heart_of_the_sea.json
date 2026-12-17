@@ -1,0 +1,17 @@
+{
+  "chemical_input": {
+    "amount": 5,
+    "ingredient": "mekanism:antimatter"
+  },
+  "duration": 1250,
+  "experience": 1.5,
+  "item_input": {
+    "count": 1,
+    "ingredient": "#c:nether_stars"
+  },
+  "output": {
+    "id": "minecraft:heart_of_the_sea"
+  },
+  "per_tick_usage": false,
+  "type": "mekanism:nucleosynthesizing"
+}

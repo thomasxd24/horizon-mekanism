@@ -1,0 +1,17 @@
+{
+  "category": "building",
+  "experience": 0.4,
+  "extra_input": {
+    "count": 1,
+    "ingredient": "#c:cobblestones/deepslate"
+  },
+  "group": "lapis_ore",
+  "main_input": {
+    "count": 27,
+    "ingredient": "#c:dusts/lapis"
+  },
+  "output": {
+    "id": "minecraft:deepslate_lapis_ore"
+  },
+  "type": "mekanism:combining"
+}

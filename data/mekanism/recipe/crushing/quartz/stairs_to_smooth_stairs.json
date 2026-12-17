@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:smooth_quartz_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:quartz_stairs"
+  },
+  "output": {
+    "id": "minecraft:smooth_quartz_stairs"
+  },
+  "type": "mekanism:crushing"
+}

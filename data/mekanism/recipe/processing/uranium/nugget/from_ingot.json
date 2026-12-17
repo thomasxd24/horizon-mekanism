@@ -1,0 +1,10 @@
+{
+  "ingredients": [
+    "mekanism:ingot_uranium"
+  ],
+  "result": {
+    "count": 9,
+    "id": "mekanism:nugget_uranium"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

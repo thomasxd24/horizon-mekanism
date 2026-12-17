@@ -1,0 +1,733 @@
+{
+  "credit": "Model by CyanideX",
+  "display": {
+    "firstperson_lefthand": {
+      "rotation": [
+        0,
+        45,
+        0
+      ],
+      "scale": [
+        0.4,
+        0.4,
+        0.4
+      ],
+      "translation": [
+        0,
+        2.25,
+        0
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        0,
+        45,
+        0
+      ],
+      "scale": [
+        0.4,
+        0.4,
+        0.4
+      ],
+      "translation": [
+        0,
+        2.25,
+        0
+      ]
+    },
+    "fixed": {
+      "rotation": [
+        -90,
+        0,
+        0
+      ],
+      "scale": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "translation": [
+        0,
+        0,
+        -1
+      ]
+    },
+    "ground": {
+      "scale": [
+        0.25,
+        0.25,
+        0.25
+      ],
+      "translation": [
+        0,
+        3,
+        0
+      ]
+    },
+    "gui": {
+      "rotation": [
+        30,
+        225,
+        0
+      ],
+      "scale": [
+        0.625,
+        0.625,
+        0.625
+      ]
+    },
+    "head": {
+      "translation": [
+        0,
+        9.5,
+        0
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        75,
+        45,
+        0
+      ],
+      "scale": [
+        0.375,
+        0.375,
+        0.375
+      ],
+      "translation": [
+        0,
+        2.5,
+        0
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        75,
+        45,
+        0
+      ],
+      "scale": [
+        0.375,
+        0.375,
+        0.375
+      ],
+      "translation": [
+        0,
+        2.5,
+        0
+      ]
+    }
+  },
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "texture": "#all",
+          "uv": [
+            8,
+            0,
+            16,
+            8
+          ]
+        },
+        "east": {
+          "cullface": "east",
+          "texture": "#all",
+          "uv": [
+            0,
+            8,
+            8,
+            9
+          ]
+        },
+        "north": {
+          "cullface": "north",
+          "texture": "#all",
+          "uv": [
+            0,
+            8,
+            8,
+            9
+          ]
+        },
+        "south": {
+          "cullface": "south",
+          "texture": "#all",
+          "uv": [
+            0,
+            8,
+            8,
+            9
+          ]
+        },
+        "up": {
+          "texture": "#all",
+          "uv": [
+            0,
+            0,
+            8,
+            8
+          ]
+        },
+        "west": {
+          "cullface": "west",
+          "texture": "#all",
+          "uv": [
+            0,
+            8,
+            8,
+            9
+          ]
+        }
+      },
+      "from": [
+        0,
+        6,
+        0
+      ],
+      "name": "solarPanel",
+      "to": [
+        16,
+        8,
+        16
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "texture": "#1",
+          "uv": [
+            0,
+            0,
+            8,
+            8
+          ]
+        },
+        "east": {
+          "texture": "#all",
+          "uv": [
+            8,
+            11.5,
+            12,
+            12
+          ]
+        },
+        "north": {
+          "texture": "#all",
+          "uv": [
+            8,
+            11.5,
+            12,
+            12
+          ]
+        },
+        "south": {
+          "texture": "#all",
+          "uv": [
+            8,
+            11.5,
+            12,
+            12
+          ]
+        },
+        "up": {
+          "texture": "#all",
+          "uv": [
+            8,
+            8,
+            12,
+            12
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            8,
+            11.5,
+            12,
+            12
+          ]
+        }
+      },
+      "from": [
+        4,
+        0,
+        4
+      ],
+      "name": "solarPanelPort",
+      "to": [
+        12,
+        1,
+        12
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "texture": "#2",
+          "uv": [
+            8,
+            8,
+            16,
+            16
+          ]
+        }
+      },
+      "from": [
+        4,
+        0,
+        4
+      ],
+      "light_emission": 15,
+      "name": "solarPanelPortLed",
+      "to": [
+        12,
+        0,
+        12
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#all",
+          "uv": [
+            12,
+            13,
+            14,
+            15
+          ]
+        },
+        "east": {
+          "texture": "#all",
+          "uv": [
+            12,
+            14.5,
+            14,
+            15
+          ]
+        },
+        "north": {
+          "texture": "#all",
+          "uv": [
+            12,
+            14.5,
+            14,
+            15
+          ]
+        },
+        "south": {
+          "texture": "#all",
+          "uv": [
+            12,
+            14.5,
+            14,
+            15
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            12,
+            14.5,
+            14,
+            15
+          ]
+        }
+      },
+      "from": [
+        6,
+        4,
+        6
+      ],
+      "name": "solarPanelConnector",
+      "to": [
+        10,
+        6,
+        10
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#all",
+          "uv": [
+            7,
+            12,
+            8,
+            13
+          ]
+        },
+        "north": {
+          "texture": "#all",
+          "uv": [
+            7,
+            12,
+            8,
+            13
+          ]
+        },
+        "south": {
+          "texture": "#all",
+          "uv": [
+            7,
+            12,
+            8,
+            13
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            7,
+            12,
+            8,
+            13
+          ]
+        }
+      },
+      "from": [
+        7,
+        2,
+        7
+      ],
+      "name": "solarPanelRod1",
+      "to": [
+        9,
+        4,
+        9
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#all",
+          "uv": [
+            7,
+            9,
+            7.5,
+            11.5
+          ]
+        },
+        "north": {
+          "texture": "#all",
+          "uv": [
+            7,
+            9,
+            7.5,
+            11.5
+          ]
+        },
+        "south": {
+          "texture": "#all",
+          "uv": [
+            7,
+            9,
+            7.5,
+            11.5
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            7,
+            9,
+            7.5,
+            11.5
+          ]
+        }
+      },
+      "from": [
+        5,
+        1,
+        5
+      ],
+      "name": "solarPanelRod2",
+      "to": [
+        6,
+        5,
+        6
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#all",
+          "uv": [
+            7,
+            9,
+            7.5,
+            11.5
+          ]
+        },
+        "north": {
+          "texture": "#all",
+          "uv": [
+            7,
+            9,
+            7.5,
+            11.5
+          ]
+        },
+        "south": {
+          "texture": "#all",
+          "uv": [
+            7,
+            9,
+            7.5,
+            11.5
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            7,
+            9,
+            7.5,
+            11.5
+          ]
+        }
+      },
+      "from": [
+        10,
+        1,
+        5
+      ],
+      "name": "solarPanelRod3",
+      "to": [
+        11,
+        5,
+        6
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#all",
+          "uv": [
+            7,
+            9,
+            7.5,
+            11.5
+          ]
+        },
+        "north": {
+          "texture": "#all",
+          "uv": [
+            7,
+            9,
+            7.5,
+            11.5
+          ]
+        },
+        "south": {
+          "texture": "#all",
+          "uv": [
+            7,
+            9,
+            7.5,
+            11.5
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            7,
+            9,
+            7.5,
+            11.5
+          ]
+        }
+      },
+      "from": [
+        5,
+        1,
+        10
+      ],
+      "name": "solarPanelRod3",
+      "to": [
+        6,
+        5,
+        11
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#all",
+          "uv": [
+            7,
+            9,
+            7.5,
+            11.5
+          ]
+        },
+        "north": {
+          "texture": "#all",
+          "uv": [
+            7,
+            9,
+            7.5,
+            11.5
+          ]
+        },
+        "south": {
+          "texture": "#all",
+          "uv": [
+            7,
+            9,
+            7.5,
+            11.5
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            7,
+            9,
+            7.5,
+            11.5
+          ]
+        }
+      },
+      "from": [
+        10,
+        1,
+        10
+      ],
+      "name": "solarPanelRod4",
+      "to": [
+        11,
+        5,
+        11
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#all",
+          "uv": [
+            12,
+            13,
+            14,
+            13.5
+          ]
+        },
+        "north": {
+          "texture": "#all",
+          "uv": [
+            12,
+            13,
+            14,
+            13.5
+          ]
+        },
+        "south": {
+          "texture": "#all",
+          "uv": [
+            12,
+            13,
+            14,
+            13.5
+          ]
+        },
+        "up": {
+          "texture": "#all",
+          "uv": [
+            12,
+            13,
+            14,
+            15
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            12,
+            13,
+            14,
+            13.5
+          ]
+        }
+      },
+      "from": [
+        6,
+        1,
+        6
+      ],
+      "name": "solarPanelPipeBase",
+      "to": [
+        10,
+        2,
+        10
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#all",
+          "uv": [
+            0,
+            9,
+            7,
+            16
+          ]
+        },
+        "east": {
+          "texture": "#all",
+          "uv": [
+            0,
+            15.5,
+            7,
+            16
+          ]
+        },
+        "north": {
+          "texture": "#all",
+          "uv": [
+            0,
+            9,
+            7,
+            9.5
+          ]
+        },
+        "south": {
+          "texture": "#all",
+          "uv": [
+            0,
+            9,
+            7,
+            9.5
+          ]
+        },
+        "west": {
+          "texture": "#all",
+          "uv": [
+            0,
+            15.5,
+            7,
+            16
+          ]
+        }
+      },
+      "from": [
+        1,
+        5,
+        1
+      ],
+      "name": "solarPanelBottom",
+      "to": [
+        15,
+        6,
+        15
+      ]
+    }
+  ],
+  "textures": {
+    "1": "mekanism:block/models/ports",
+    "2": "mekanism:block/models/ports_led",
+    "all": "mekanismgenerators:block/model/solar_generator",
+    "particle": "mekanismgenerators:block/model/solar_generator"
+  }
+}

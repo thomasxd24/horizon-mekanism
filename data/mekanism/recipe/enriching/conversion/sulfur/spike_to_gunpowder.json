@@ -1,0 +1,11 @@
+{
+  "experience": 0.45,
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:sulfur_spike"
+  },
+  "output": {
+    "id": "minecraft:gunpowder"
+  },
+  "type": "mekanism:enriching"
+}

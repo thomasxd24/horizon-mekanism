@@ -1,0 +1,9 @@
+{
+  "properties": {
+    "explosion_resistance": 2400.0,
+    "hardness": 50.0,
+    "light": 8,
+    "push_reaction": "IMMOVEABLE"
+  },
+  "template": "minecraft:iron_block"
+}

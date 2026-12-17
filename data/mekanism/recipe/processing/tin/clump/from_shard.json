@@ -1,0 +1,17 @@
+{
+  "chemical_input": {
+    "amount": 1,
+    "ingredient": "mekanism:oxygen"
+  },
+  "experience": 0.35,
+  "group": "mekanism:clump_tin",
+  "item_input": {
+    "count": 1,
+    "ingredient": "#mekanism:shards/tin"
+  },
+  "output": {
+    "id": "mekanism:clump_tin"
+  },
+  "per_tick_usage": true,
+  "type": "mekanism:purifying"
+}

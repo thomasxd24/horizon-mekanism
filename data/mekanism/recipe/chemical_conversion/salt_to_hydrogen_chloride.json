@@ -1,0 +1,11 @@
+{
+  "input": {
+    "count": 1,
+    "ingredient": "#c:dusts/salt"
+  },
+  "output": {
+    "amount": 2,
+    "id": "mekanism:hydrogen_chloride"
+  },
+  "type": "mekanism:chemical_conversion"
+}

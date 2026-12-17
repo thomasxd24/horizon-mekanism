@@ -1,0 +1,17 @@
+{
+  "category": "building",
+  "key": {
+    "I": "#c:ingots/lead",
+    "X": "mekanism:steel_casing"
+  },
+  "pattern": [
+    " I ",
+    "IXI",
+    " I "
+  ],
+  "result": {
+    "count": 4,
+    "id": "mekanismgenerators:fission_reactor_casing"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,17 @@
+{
+  "key": {
+    "#": "minecraft:flint",
+    "C": "#c:circuits/basic",
+    "R": "#c:dusts/redstone",
+    "X": "mekanism:steel_casing"
+  },
+  "pattern": [
+    "RCR",
+    "#X#",
+    "RCR"
+  ],
+  "result": {
+    "id": "mekanism:pigment_extractor"
+  },
+  "type": "minecraft:crafting_shaped"
+}

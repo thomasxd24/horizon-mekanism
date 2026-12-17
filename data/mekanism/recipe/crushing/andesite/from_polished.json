@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:andesite_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:polished_andesite"
+  },
+  "output": {
+    "id": "minecraft:andesite"
+  },
+  "type": "mekanism:crushing"
+}

@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "basic_bin": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:basic_bin"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.simple_mass_storage.description"
+    },
+    "icon": {
+      "id": "mekanism:basic_bin"
+    },
+    "title": {
+      "translate": "advancements.mekanism.simple_mass_storage.title"
+    }
+  },
+  "parent": "mekanism:basic_control_circuit",
+  "requirements": [
+    [
+      "basic_bin"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

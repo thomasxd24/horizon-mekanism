@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:tuff_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:polished_tuff"
+  },
+  "output": {
+    "id": "minecraft:tuff"
+  },
+  "type": "mekanism:crushing"
+}

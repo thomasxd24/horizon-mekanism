@@ -1,0 +1,19 @@
+{
+  "category": "efficiency",
+  "chemical_input": {
+    "amount": 2,
+    "ingredient": "mekanism:hydrogen_chloride"
+  },
+  "experience": 0.5,
+  "group": "mekanism:shard_lead",
+  "item_input": {
+    "count": 1,
+    "ingredient": "#c:storage_blocks/raw_lead"
+  },
+  "output": {
+    "count": 24,
+    "id": "mekanism:shard_lead"
+  },
+  "per_tick_usage": true,
+  "type": "mekanism:injecting"
+}

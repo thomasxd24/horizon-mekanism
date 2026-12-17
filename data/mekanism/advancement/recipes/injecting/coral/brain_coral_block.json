@@ -1,0 +1,36 @@
+{
+  "criteria": {
+    "has_the_recipe": {
+      "conditions": {
+        "recipes": "mekanism:injecting/coral/brain_coral_block"
+      },
+      "trigger": "minecraft:recipe_unlocked"
+    },
+    "in_warm_ocean": {
+      "conditions": {
+        "player": {
+          "entity": "this",
+          "predicate": {
+            "minecraft:location": {
+              "biomes": "#minecraft:has_structure/ocean_ruin_warm"
+            }
+          },
+          "type": "minecraft:entity_properties"
+        }
+      },
+      "trigger": "minecraft:location"
+    }
+  },
+  "parent": "minecraft:recipes/root",
+  "requirements": [
+    [
+      "has_the_recipe",
+      "in_warm_ocean"
+    ]
+  ],
+  "rewards": {
+    "recipes": [
+      "mekanism:injecting/coral/brain_coral_block"
+    ]
+  }
+}

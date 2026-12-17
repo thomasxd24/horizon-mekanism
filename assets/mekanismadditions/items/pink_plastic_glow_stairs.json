@@ -1,0 +1,12 @@
+{
+  "model": {
+    "model": "mekanismadditions:block/plastic/glow_stairs",
+    "tints": [
+      {
+        "model": "minecraft:item/barrier",
+        "type": "minecraft:model"
+      }
+    ],
+    "type": "minecraft:model"
+  }
+}

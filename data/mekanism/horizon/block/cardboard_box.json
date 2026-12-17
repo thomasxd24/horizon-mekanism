@@ -1,0 +1,12 @@
+{
+  "properties": {
+    "explosion_resistance": 0.6,
+    "hardness": 0.5
+  },
+  "state_properties": {
+    "storage": {
+      "type": "boolean"
+    }
+  },
+  "template": "minecraft:oak_planks"
+}

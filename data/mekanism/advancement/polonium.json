@@ -1,0 +1,32 @@
+{
+  "criteria": {
+    "pellet_polonium": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:pellet_polonium"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.mekanism.polonium.description"
+    },
+    "icon": {
+      "id": "mekanism:pellet_polonium"
+    },
+    "title": {
+      "translate": "advancements.mekanism.polonium.title"
+    }
+  },
+  "parent": "mekanism:waste_removal",
+  "requirements": [
+    [
+      "pellet_polonium"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

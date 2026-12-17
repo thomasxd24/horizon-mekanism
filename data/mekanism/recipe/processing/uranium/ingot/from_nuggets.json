@@ -1,0 +1,16 @@
+{
+  "group": "mekanism:ingot_uranium",
+  "key": {
+    "#": "#c:nuggets/uranium",
+    "P": "mekanism:nugget_uranium"
+  },
+  "pattern": [
+    "###",
+    "#P#",
+    "###"
+  ],
+  "result": {
+    "id": "mekanism:ingot_uranium"
+  },
+  "type": "minecraft:crafting_shaped"
+}

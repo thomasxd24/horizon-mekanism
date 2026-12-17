@@ -1,0 +1,34 @@
+{
+  "variants": {
+    "active=false,facing=east": {
+      "model": "mekanism:block/qio_drive_array_offline",
+      "y": 90
+    },
+    "active=false,facing=north": {
+      "model": "mekanism:block/qio_drive_array_offline"
+    },
+    "active=false,facing=south": {
+      "model": "mekanism:block/qio_drive_array_offline",
+      "y": 180
+    },
+    "active=false,facing=west": {
+      "model": "mekanism:block/qio_drive_array_offline",
+      "y": 270
+    },
+    "active=true,facing=east": {
+      "model": "mekanism:block/qio_drive_array",
+      "y": 90
+    },
+    "active=true,facing=north": {
+      "model": "mekanism:block/qio_drive_array"
+    },
+    "active=true,facing=south": {
+      "model": "mekanism:block/qio_drive_array",
+      "y": 180
+    },
+    "active=true,facing=west": {
+      "model": "mekanism:block/qio_drive_array",
+      "y": 270
+    }
+  }
+}

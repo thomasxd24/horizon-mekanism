@@ -1,0 +1,114 @@
+{
+  "criteria": {
+    "baby_bogged": {
+      "conditions": {
+        "entity": {
+          "entity": "this",
+          "predicate": {
+            "minecraft:entity_type": "mekanismadditions:baby_bogged"
+          },
+          "type": "minecraft:entity_properties"
+        }
+      },
+      "trigger": "minecraft:player_killed_entity"
+    },
+    "baby_creeper": {
+      "conditions": {
+        "entity": {
+          "entity": "this",
+          "predicate": {
+            "minecraft:entity_type": "mekanismadditions:baby_creeper"
+          },
+          "type": "minecraft:entity_properties"
+        }
+      },
+      "trigger": "minecraft:player_killed_entity"
+    },
+    "baby_enderman": {
+      "conditions": {
+        "entity": {
+          "entity": "this",
+          "predicate": {
+            "minecraft:entity_type": "mekanismadditions:baby_enderman"
+          },
+          "type": "minecraft:entity_properties"
+        }
+      },
+      "trigger": "minecraft:player_killed_entity"
+    },
+    "baby_parched": {
+      "conditions": {
+        "entity": {
+          "entity": "this",
+          "predicate": {
+            "minecraft:entity_type": "mekanismadditions:baby_parched"
+          },
+          "type": "minecraft:entity_properties"
+        }
+      },
+      "trigger": "minecraft:player_killed_entity"
+    },
+    "baby_skeleton": {
+      "conditions": {
+        "entity": {
+          "entity": "this",
+          "predicate": {
+            "minecraft:entity_type": "mekanismadditions:baby_skeleton"
+          },
+          "type": "minecraft:entity_properties"
+        }
+      },
+      "trigger": "minecraft:player_killed_entity"
+    },
+    "baby_stray": {
+      "conditions": {
+        "entity": {
+          "entity": "this",
+          "predicate": {
+            "minecraft:entity_type": "mekanismadditions:baby_stray"
+          },
+          "type": "minecraft:entity_properties"
+        }
+      },
+      "trigger": "minecraft:player_killed_entity"
+    },
+    "baby_wither_skeleton": {
+      "conditions": {
+        "entity": {
+          "entity": "this",
+          "predicate": {
+            "minecraft:entity_type": "mekanismadditions:baby_wither_skeleton"
+          },
+          "type": "minecraft:entity_properties"
+        }
+      },
+      "trigger": "minecraft:player_killed_entity"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanismadditions.not_the_babies.description"
+    },
+    "frame": "goal",
+    "icon": {
+      "id": "minecraft:wither_skeleton_skull"
+    },
+    "title": {
+      "translate": "advancements.mekanismadditions.not_the_babies.title"
+    }
+  },
+  "parent": "mekanism:root",
+  "requirements": [
+    [
+      "baby_bogged",
+      "baby_creeper",
+      "baby_enderman",
+      "baby_parched",
+      "baby_skeleton",
+      "baby_stray",
+      "baby_wither_skeleton"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

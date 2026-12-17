@@ -1,0 +1,11 @@
+{
+  "experience": 0.35,
+  "input": {
+    "count": 3,
+    "ingredient": "mekanism:hdpe_pellet"
+  },
+  "output": {
+    "id": "mekanism:hdpe_sheet"
+  },
+  "type": "mekanism:enriching"
+}

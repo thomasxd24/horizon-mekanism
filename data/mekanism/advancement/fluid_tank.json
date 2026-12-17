@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "basic_fluid_tank": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:basic_fluid_tank"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.fluid_tank.description"
+    },
+    "icon": {
+      "id": "mekanism:basic_fluid_tank"
+    },
+    "title": {
+      "translate": "advancements.mekanism.fluid_tank.title"
+    }
+  },
+  "parent": "mekanism:infused_alloy",
+  "requirements": [
+    [
+      "basic_fluid_tank"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

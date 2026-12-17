@@ -1,0 +1,19 @@
+{
+  "experience": 0.1,
+  "group": "yellow_dye",
+  "input": {
+    "count": 1,
+    "ingredient": {
+      "children": [
+        "#mekanism:colorable/concrete/stairs",
+        "#c:dyed/yellow"
+      ],
+      "neoforge:ingredient_type": "neoforge:intersection"
+    }
+  },
+  "output": {
+    "amount": 24,
+    "id": "mekanism:yellow"
+  },
+  "type": "mekanism:pigment_extracting"
+}

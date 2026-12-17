@@ -1,0 +1,33 @@
+{
+  "pools": [
+    {
+      "entries": [
+        {
+          "modifier": [
+            {
+              "source": "block_entity",
+              "type": "minecraft:copy_name"
+            },
+            {
+              "include": [
+                "mekanism:owner",
+                "mekanism:security"
+              ],
+              "source": "block_entity",
+              "type": "minecraft:copy_components"
+            },
+            {
+              "type": "mekanism:personal_storage_contents"
+            }
+          ],
+          "name": "mekanism:personal_chest",
+          "type": "minecraft:item"
+        }
+      ],
+      "name": "main",
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "mekanism:blocks/personal_chest",
+  "type": "minecraft:block"
+}

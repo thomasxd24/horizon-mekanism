@@ -1,0 +1,32 @@
+{
+  "criteria": {
+    "steel_casing": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:steel_casing"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.mekanism.steel_casing.description"
+    },
+    "icon": {
+      "id": "mekanism:steel_casing"
+    },
+    "title": {
+      "translate": "advancements.mekanism.steel_casing.title"
+    }
+  },
+  "parent": "mekanism:steel_ingot",
+  "requirements": [
+    [
+      "steel_casing"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

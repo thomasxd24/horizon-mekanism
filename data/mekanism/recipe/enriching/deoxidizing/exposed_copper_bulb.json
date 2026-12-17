@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "weathered_to_exposed",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:weathered_copper_bulb"
+  },
+  "output": {
+    "id": "minecraft:exposed_copper_bulb"
+  },
+  "type": "mekanism:enriching"
+}

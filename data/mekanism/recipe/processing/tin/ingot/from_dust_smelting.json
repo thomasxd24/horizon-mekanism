@@ -1,0 +1,10 @@
+{
+  "cookingtime": 200,
+  "experience": 0.35,
+  "group": "mekanism:ingot_tin",
+  "ingredient": "mekanism:dust_tin",
+  "result": {
+    "id": "mekanism:ingot_tin"
+  },
+  "type": "minecraft:smelting"
+}

@@ -1,0 +1,16 @@
+{
+  "group": "mekanism:ingot_steel",
+  "key": {
+    "#": "#c:nuggets/steel",
+    "P": "mekanism:nugget_steel"
+  },
+  "pattern": [
+    "###",
+    "#P#",
+    "###"
+  ],
+  "result": {
+    "id": "mekanism:ingot_steel"
+  },
+  "type": "minecraft:crafting_shaped"
+}

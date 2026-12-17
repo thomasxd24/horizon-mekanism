@@ -1,0 +1,13 @@
+{
+  "category": "efficiency",
+  "experience": 0.2,
+  "input": {
+    "count": 1,
+    "ingredient": "#c:ores/quartz"
+  },
+  "output": {
+    "count": 2,
+    "id": "minecraft:quartz"
+  },
+  "type": "mekanism:enriching"
+}

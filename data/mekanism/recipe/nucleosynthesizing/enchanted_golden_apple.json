@@ -1,0 +1,17 @@
+{
+  "chemical_input": {
+    "amount": 3,
+    "ingredient": "mekanism:antimatter"
+  },
+  "duration": 750,
+  "experience": 1.5,
+  "item_input": {
+    "count": 1,
+    "ingredient": "minecraft:golden_apple"
+  },
+  "output": {
+    "id": "minecraft:enchanted_golden_apple"
+  },
+  "per_tick_usage": false,
+  "type": "mekanism:nucleosynthesizing"
+}

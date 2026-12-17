@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "security_desk": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:security_desk"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.machine_security.description"
+    },
+    "icon": {
+      "id": "mekanism:security_desk"
+    },
+    "title": {
+      "translate": "advancements.mekanism.machine_security.title"
+    }
+  },
+  "parent": "mekanism:elite_control_circuit",
+  "requirements": [
+    [
+      "security_desk"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

@@ -1,0 +1,42 @@
+{
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "texture": "#center"
+        },
+        "east": {
+          "texture": "#center"
+        },
+        "north": {
+          "texture": "#center"
+        },
+        "south": {
+          "texture": "#center"
+        },
+        "up": {
+          "texture": "#center"
+        },
+        "west": {
+          "texture": "#center"
+        }
+      },
+      "from": [
+        5.0,
+        5.0,
+        5.0
+      ],
+      "to": [
+        11.0,
+        11.0,
+        11.0
+      ]
+    }
+  ],
+  "parent": "minecraft:block/block",
+  "textures": {
+    "center": "mekanism:block/models/multipart/ultimate_pressurized_tube",
+    "particle": "mekanism:block/models/multipart/ultimate_pressurized_tube",
+    "side": "mekanism:block/models/multipart/ultimate_pressurized_tube_vertical"
+  }
+}

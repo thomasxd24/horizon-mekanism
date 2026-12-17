@@ -1,0 +1,10 @@
+{
+  "cookingtime": 100,
+  "experience": 0.5,
+  "group": "mekanism:ingot_bronze",
+  "ingredient": "mekanism:dust_bronze",
+  "result": {
+    "id": "mekanism:ingot_bronze"
+  },
+  "type": "minecraft:blasting"
+}

@@ -1,0 +1,40 @@
+{
+  "pools": [
+    {
+      "condition": {
+        "type": "minecraft:survives_explosion"
+      },
+      "entries": [
+        {
+          "modifier": [
+            {
+              "source": "block_entity",
+              "type": "minecraft:copy_name"
+            },
+            {
+              "include": [
+                "mekanism:color",
+                "mekanism:eject",
+                "mekanism:filters",
+                "mekanism:owner",
+                "mekanism:redstone_control",
+                "mekanism:round_robin",
+                "mekanism:security",
+                "mekanism:single",
+                "mekanism:upgrades"
+              ],
+              "source": "block_entity",
+              "type": "minecraft:copy_components"
+            }
+          ],
+          "name": "mekanism:logistical_sorter",
+          "type": "minecraft:item"
+        }
+      ],
+      "name": "main",
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "mekanism:blocks/logistical_sorter",
+  "type": "minecraft:block"
+}

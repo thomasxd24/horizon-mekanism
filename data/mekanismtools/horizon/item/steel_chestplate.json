@@ -1,0 +1,10 @@
+{
+  "components": {
+    "minecraft:equippable": {
+      "asset_id": "mekanismtools:steel",
+      "slot": "chest"
+    },
+    "minecraft:max_damage": 320
+  },
+  "template": "minecraft:iron_chestplate"
+}

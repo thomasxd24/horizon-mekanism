@@ -1,0 +1,761 @@
+{
+  "display": {
+    "firstperson_lefthand": {
+      "rotation": [
+        0,
+        45,
+        0
+      ],
+      "scale": [
+        0.4,
+        0.4,
+        0.4
+      ],
+      "translation": [
+        0,
+        1.25,
+        0
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        0,
+        45,
+        0
+      ],
+      "scale": [
+        0.4,
+        0.4,
+        0.4
+      ],
+      "translation": [
+        0,
+        1.25,
+        0
+      ]
+    },
+    "fixed": {
+      "scale": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "translation": [
+        0,
+        0,
+        -0.5
+      ]
+    },
+    "ground": {
+      "scale": [
+        0.25,
+        0.25,
+        0.25
+      ],
+      "translation": [
+        0,
+        3,
+        0
+      ]
+    },
+    "gui": {
+      "rotation": [
+        30,
+        225,
+        0
+      ],
+      "scale": [
+        0.625,
+        0.625,
+        0.625
+      ]
+    },
+    "head": {
+      "translation": [
+        0,
+        14.25,
+        0
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        75,
+        45,
+        0
+      ],
+      "scale": [
+        0.375,
+        0.375,
+        0.375
+      ],
+      "translation": [
+        0,
+        1.75,
+        1.75
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        75,
+        45,
+        0
+      ],
+      "scale": [
+        0.375,
+        0.375,
+        0.375
+      ],
+      "translation": [
+        0,
+        1.75,
+        1.75
+      ]
+    }
+  },
+  "elements": [
+    {
+      "faces": {
+        "east": {
+          "texture": "#coil",
+          "uv": [
+            8,
+            6,
+            14,
+            15
+          ]
+        },
+        "north": {
+          "texture": "#coil",
+          "uv": [
+            8,
+            6,
+            14,
+            15
+          ]
+        },
+        "south": {
+          "texture": "#coil",
+          "uv": [
+            8,
+            6,
+            14,
+            15
+          ]
+        },
+        "up": {
+          "texture": "#coil",
+          "uv": [
+            8,
+            0,
+            14,
+            6
+          ]
+        },
+        "west": {
+          "texture": "#coil",
+          "uv": [
+            8,
+            6,
+            14,
+            15
+          ]
+        }
+      },
+      "from": [
+        5,
+        1,
+        5
+      ],
+      "name": "body",
+      "to": [
+        11,
+        10,
+        11
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#coil",
+          "uv": [
+            7,
+            8,
+            8,
+            13
+          ]
+        },
+        "north": {
+          "texture": "#coil",
+          "uv": [
+            7,
+            8,
+            8,
+            13
+          ]
+        },
+        "south": {
+          "texture": "#coil",
+          "uv": [
+            7,
+            8,
+            8,
+            13
+          ]
+        },
+        "up": {
+          "texture": "#coil",
+          "uv": [
+            7,
+            8,
+            8,
+            9
+          ]
+        },
+        "west": {
+          "texture": "#coil",
+          "uv": [
+            7,
+            8,
+            8,
+            13
+          ]
+        }
+      },
+      "from": [
+        4.992,
+        8,
+        7
+      ],
+      "name": "wire1",
+      "to": [
+        5.992,
+        13,
+        8
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#coil",
+          "uv": [
+            7,
+            8,
+            8,
+            13
+          ]
+        },
+        "north": {
+          "texture": "#coil",
+          "uv": [
+            7,
+            8,
+            8,
+            13
+          ]
+        },
+        "south": {
+          "texture": "#coil",
+          "uv": [
+            7,
+            8,
+            8,
+            13
+          ]
+        },
+        "up": {
+          "texture": "#coil",
+          "uv": [
+            7,
+            8,
+            8,
+            9
+          ]
+        },
+        "west": {
+          "texture": "#coil",
+          "uv": [
+            7,
+            8,
+            8,
+            13
+          ]
+        }
+      },
+      "from": [
+        10.008,
+        8,
+        8
+      ],
+      "name": "wire2",
+      "to": [
+        11.008,
+        13,
+        9
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#coil",
+          "uv": [
+            4,
+            11,
+            6,
+            12
+          ]
+        },
+        "north": {
+          "texture": "#coil",
+          "uv": [
+            4,
+            11,
+            6,
+            12
+          ]
+        },
+        "south": {
+          "texture": "#coil",
+          "uv": [
+            4,
+            11,
+            6,
+            12
+          ]
+        },
+        "up": {
+          "cullface": "up",
+          "texture": "#coil",
+          "uv": [
+            4,
+            8,
+            7,
+            11
+          ]
+        },
+        "west": {
+          "texture": "#coil",
+          "uv": [
+            4,
+            11,
+            6,
+            12
+          ]
+        }
+      },
+      "from": [
+        7,
+        15,
+        7
+      ],
+      "name": "center",
+      "to": [
+        9,
+        16,
+        9
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "texture": "#2",
+          "uv": [
+            0,
+            0,
+            8,
+            8
+          ]
+        },
+        "east": {
+          "texture": "#2",
+          "uv": [
+            0,
+            0,
+            8,
+            1
+          ]
+        },
+        "north": {
+          "texture": "#2",
+          "uv": [
+            0,
+            0,
+            8,
+            1
+          ]
+        },
+        "south": {
+          "texture": "#2",
+          "uv": [
+            0,
+            0,
+            8,
+            1
+          ]
+        },
+        "up": {
+          "texture": "#2",
+          "uv": [
+            8,
+            0,
+            16,
+            8
+          ]
+        },
+        "west": {
+          "texture": "#2",
+          "uv": [
+            0,
+            0,
+            8,
+            1
+          ]
+        }
+      },
+      "from": [
+        4,
+        0,
+        4
+      ],
+      "name": "port",
+      "to": [
+        12,
+        1,
+        12
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "texture": "#3",
+          "uv": [
+            8,
+            8,
+            16,
+            16
+          ]
+        }
+      },
+      "from": [
+        4,
+        0,
+        4
+      ],
+      "light_emission": 15,
+      "name": "port_led",
+      "to": [
+        12,
+        0,
+        12
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            9,
+            4,
+            14
+          ]
+        },
+        "north": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            8,
+            4,
+            13
+          ]
+        },
+        "south": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            8,
+            4,
+            13
+          ]
+        },
+        "up": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            12,
+            4,
+            16
+          ]
+        },
+        "west": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            9,
+            4,
+            14
+          ]
+        }
+      },
+      "from": [
+        6,
+        10,
+        6
+      ],
+      "name": "coil_large",
+      "to": [
+        10,
+        15,
+        10
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            11,
+            2,
+            13
+          ]
+        },
+        "east": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            8,
+            2,
+            13
+          ]
+        },
+        "north": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            8,
+            2,
+            13
+          ]
+        },
+        "up": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            8,
+            2,
+            10
+          ]
+        },
+        "west": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            8,
+            2,
+            13
+          ]
+        }
+      },
+      "from": [
+        7,
+        3,
+        4
+      ],
+      "name": "coil_1",
+      "to": [
+        9,
+        8,
+        6
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            11,
+            2,
+            13
+          ]
+        },
+        "east": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            8,
+            2,
+            13
+          ]
+        },
+        "south": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            8,
+            2,
+            13
+          ]
+        },
+        "up": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            8,
+            2,
+            10
+          ]
+        },
+        "west": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            8,
+            2,
+            13
+          ]
+        }
+      },
+      "from": [
+        7,
+        3,
+        10
+      ],
+      "name": "coil_2",
+      "to": [
+        9,
+        8,
+        12
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            11,
+            2,
+            13
+          ]
+        },
+        "north": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            8,
+            2,
+            13
+          ]
+        },
+        "south": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            8,
+            2,
+            13
+          ]
+        },
+        "up": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            8,
+            2,
+            10
+          ]
+        },
+        "west": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            8,
+            2,
+            13
+          ]
+        }
+      },
+      "from": [
+        4,
+        3,
+        7
+      ],
+      "name": "coil_3",
+      "to": [
+        6,
+        8,
+        9
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            11,
+            2,
+            13
+          ]
+        },
+        "east": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            8,
+            2,
+            13
+          ]
+        },
+        "north": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            8,
+            2,
+            13
+          ]
+        },
+        "south": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            8,
+            2,
+            13
+          ]
+        },
+        "up": {
+          "texture": "#coil",
+          "uv": [
+            0,
+            8,
+            2,
+            10
+          ]
+        }
+      },
+      "from": [
+        10,
+        3,
+        7
+      ],
+      "name": "coil_4",
+      "to": [
+        12,
+        8,
+        9
+      ]
+    }
+  ],
+  "parent": "block/block",
+  "textures": {
+    "2": "mekanism:block/models/ports",
+    "3": "mekanism:block/models/ports_led",
+    "coil": "mekanism:block/models/supercharged_coil",
+    "particle": "mekanism:block/steel_casing"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "model": {
+    "on_false": {
+      "model": "mekanism:item/hdpe_elytra",
+      "type": "minecraft:model"
+    },
+    "on_true": {
+      "model": "mekanism:item/hdpe_elytra_broken",
+      "type": "minecraft:model"
+    },
+    "property": "minecraft:broken",
+    "type": "minecraft:condition"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:cracked_blackstone_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:polished_blackstone"
+  },
+  "output": {
+    "id": "minecraft:cracked_polished_blackstone_bricks"
+  },
+  "type": "mekanism:enriching"
+}

@@ -1,0 +1,18 @@
+{
+  "category": "building",
+  "key": {
+    "#": "mekanism:thermal_evaporation_block",
+    "B": "#c:buckets/empty",
+    "C": "#c:circuits/advanced",
+    "G": "#c:glass_panes"
+  },
+  "pattern": [
+    "CGC",
+    "#B#",
+    "###"
+  ],
+  "result": {
+    "id": "mekanism:thermal_evaporation_controller"
+  },
+  "type": "minecraft:crafting_shaped"
+}

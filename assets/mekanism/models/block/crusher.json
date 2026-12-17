@@ -1,0 +1,12 @@
+{
+  "parent": "mekanism:block/machine",
+  "textures": {
+    "down": "mekanism:block/crusher/bottom",
+    "east": "mekanism:block/crusher/side",
+    "front": "mekanism:block/crusher/front",
+    "sides": "mekanism:block/crusher/side",
+    "south": "mekanism:block/crusher/back",
+    "up": "mekanism:block/crusher/top",
+    "west": "mekanism:block/crusher/side"
+  }
+}

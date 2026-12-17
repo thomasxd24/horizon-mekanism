@@ -1,0 +1,16 @@
+{
+  "key": {
+    "A": "#mekanism:alloys/infused",
+    "I": "#c:ingots/gold",
+    "R": "#c:dusts/redstone"
+  },
+  "pattern": [
+    "RIR",
+    "AIA",
+    "RIR"
+  ],
+  "result": {
+    "id": "mekanism:energy_tablet"
+  },
+  "type": "minecraft:crafting_shaped"
+}

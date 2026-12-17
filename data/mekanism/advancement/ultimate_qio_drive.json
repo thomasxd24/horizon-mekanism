@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "qio_drive_supermassive": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:qio_drive_supermassive"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.mekanism.ultimate_qio_drive.description"
+    },
+    "frame": "challenge",
+    "icon": {
+      "id": "mekanism:qio_drive_supermassive"
+    },
+    "title": {
+      "translate": "advancements.mekanism.ultimate_qio_drive.title"
+    }
+  },
+  "parent": "mekanism:elite_qio_drive",
+  "requirements": [
+    [
+      "qio_drive_supermassive"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

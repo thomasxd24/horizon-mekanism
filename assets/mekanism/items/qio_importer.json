@@ -1,0 +1,16 @@
+{
+  "model": {
+    "model": "mekanism:block/qio_importer",
+    "tints": [
+      {
+        "model": "minecraft:item/barrier",
+        "type": "minecraft:model"
+      },
+      {
+        "model": "minecraft:item/barrier",
+        "type": "minecraft:model"
+      }
+    ],
+    "type": "minecraft:model"
+  }
+}

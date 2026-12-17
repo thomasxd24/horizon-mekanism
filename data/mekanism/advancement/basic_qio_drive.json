@@ -1,0 +1,32 @@
+{
+  "criteria": {
+    "qio_drive_base": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:qio_drive_base"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.mekanism.basic_qio_drive.description"
+    },
+    "icon": {
+      "id": "mekanism:qio_drive_base"
+    },
+    "title": {
+      "translate": "advancements.mekanism.basic_qio_drive.title"
+    }
+  },
+  "parent": "mekanism:qio_drive_array",
+  "requirements": [
+    [
+      "qio_drive_base"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

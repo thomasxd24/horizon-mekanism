@@ -1,0 +1,1004 @@
+{
+  "children": {
+    "armored": {
+      "elements": [
+        {
+          "faces": {
+            "down": {
+              "texture": "#jetpack",
+              "uv": [
+                2.75,
+                7.5,
+                2,
+                8.25
+              ]
+            },
+            "east": {
+              "texture": "#jetpack",
+              "uv": [
+                1.25,
+                8.25,
+                2,
+                9
+              ]
+            },
+            "north": {
+              "texture": "#jetpack",
+              "uv": [
+                2,
+                8.25,
+                2.75,
+                9
+              ]
+            },
+            "south": {
+              "texture": "#jetpack",
+              "uv": [
+                3.5,
+                8.25,
+                4.25,
+                9
+              ]
+            },
+            "up": {
+              "texture": "#jetpack",
+              "uv": [
+                3.5,
+                8.25,
+                2.75,
+                7.5
+              ]
+            },
+            "west": {
+              "texture": "#jetpack",
+              "uv": [
+                2.75,
+                8.25,
+                3.5,
+                9
+              ]
+            }
+          },
+          "from": [
+            13.80619,
+            7.08329,
+            8.92868
+          ],
+          "name": "armored_left_thruster",
+          "rotation": {
+            "origin": [
+              8.48063,
+              8.25048,
+              8.57977
+            ],
+            "x": -135,
+            "y": 41,
+            "z": -20
+          },
+          "to": [
+            16.80619,
+            10.08329,
+            11.92868
+          ]
+        },
+        {
+          "faces": {
+            "down": {
+              "texture": "#jetpack",
+              "uv": [
+                11.5,
+                5.75,
+                9.5,
+                6.25
+              ]
+            },
+            "east": {
+              "rotation": 180,
+              "texture": "#jetpack",
+              "uv": [
+                7,
+                6.25,
+                7.5,
+                6.75
+              ]
+            },
+            "north": {
+              "texture": "#jetpack",
+              "uv": [
+                7.5,
+                6.25,
+                9.5,
+                6.75
+              ]
+            },
+            "south": {
+              "texture": "#jetpack",
+              "uv": [
+                10,
+                6.25,
+                12,
+                6.75
+              ]
+            },
+            "up": {
+              "texture": "#jetpack",
+              "uv": [
+                9.5,
+                6.25,
+                7.5,
+                5.75
+              ]
+            }
+          },
+          "from": [
+            9.20619,
+            7.58329,
+            9.42868
+          ],
+          "name": "armored_left_thruster_fuel",
+          "rotation": {
+            "origin": [
+              8.48063,
+              8.25048,
+              8.57977
+            ],
+            "x": -135,
+            "y": 41,
+            "z": -20
+          },
+          "to": [
+            17.20619,
+            9.58329,
+            11.42868
+          ]
+        },
+        {
+          "faces": {
+            "down": {
+              "texture": "#jetpack",
+              "uv": [
+                2.75,
+                7.5,
+                2,
+                8.25
+              ]
+            },
+            "east": {
+              "texture": "#jetpack",
+              "uv": [
+                1.25,
+                8.25,
+                2,
+                9
+              ]
+            },
+            "north": {
+              "texture": "#jetpack",
+              "uv": [
+                2,
+                8.25,
+                2.75,
+                9
+              ]
+            },
+            "south": {
+              "texture": "#jetpack",
+              "uv": [
+                3.5,
+                8.25,
+                4.25,
+                9
+              ]
+            },
+            "up": {
+              "texture": "#jetpack",
+              "uv": [
+                2.75,
+                8.25,
+                3.5,
+                7.5
+              ]
+            },
+            "west": {
+              "texture": "#jetpack",
+              "uv": [
+                2.75,
+                8.25,
+                3.5,
+                9
+              ]
+            }
+          },
+          "from": [
+            -0.52665,
+            6.43178,
+            8.74211
+          ],
+          "name": "armored_right_thruster",
+          "rotation": {
+            "origin": [
+              8.48063,
+              8.25048,
+              8.57977
+            ],
+            "x": -135,
+            "y": -41,
+            "z": 20
+          },
+          "to": [
+            2.47335,
+            9.43178,
+            11.74211
+          ]
+        },
+        {
+          "faces": {
+            "down": {
+              "texture": "#jetpack",
+              "uv": [
+                11.5,
+                5.75,
+                9.5,
+                6.25
+              ]
+            },
+            "north": {
+              "texture": "#jetpack",
+              "uv": [
+                7.5,
+                6.25,
+                9.5,
+                6.75
+              ]
+            },
+            "south": {
+              "texture": "#jetpack",
+              "uv": [
+                10,
+                6.25,
+                12,
+                6.75
+              ]
+            },
+            "up": {
+              "texture": "#jetpack",
+              "uv": [
+                9.5,
+                6.25,
+                7.5,
+                5.75
+              ]
+            },
+            "west": {
+              "rotation": 90,
+              "texture": "#jetpack",
+              "uv": [
+                9.5,
+                6.25,
+                10,
+                6.75
+              ]
+            }
+          },
+          "from": [
+            -0.92665,
+            6.93178,
+            9.24211
+          ],
+          "name": "armored_right_thruster_fuel",
+          "rotation": {
+            "origin": [
+              8.48063,
+              8.25048,
+              8.57977
+            ],
+            "x": -135,
+            "y": -41,
+            "z": 20
+          },
+          "to": [
+            7.07335,
+            8.93178,
+            11.24211
+          ]
+        },
+        {
+          "faces": {
+            "east": {
+              "texture": "#jetpack",
+              "uv": [
+                4.25,
+                0.25,
+                4.5,
+                1
+              ]
+            },
+            "north": {
+              "texture": "#jetpack",
+              "uv": [
+                4.5,
+                0.25,
+                4.75,
+                1
+              ]
+            },
+            "up": {
+              "texture": "#jetpack",
+              "uv": [
+                4.75,
+                0.25,
+                4.5,
+                0
+              ]
+            },
+            "west": {
+              "texture": "#jetpack",
+              "uv": [
+                4.75,
+                0.25,
+                5,
+                1
+              ]
+            }
+          },
+          "from": [
+            5,
+            8,
+            2.4375
+          ],
+          "light_emission": 15,
+          "name": "armored_light1",
+          "rotation": {
+            "origin": [
+              8.48063,
+              8.25048,
+              8.57977
+            ],
+            "x": -180
+          },
+          "to": [
+            6,
+            11,
+            3.4375
+          ]
+        },
+        {
+          "faces": {
+            "east": {
+              "texture": "#jetpack",
+              "uv": [
+                4.25,
+                0.25,
+                4.5,
+                1
+              ]
+            },
+            "north": {
+              "texture": "#jetpack",
+              "uv": [
+                4.5,
+                0.25,
+                4.75,
+                1
+              ]
+            },
+            "up": {
+              "texture": "#jetpack",
+              "uv": [
+                4.75,
+                0.25,
+                4.5,
+                0
+              ]
+            },
+            "west": {
+              "texture": "#jetpack",
+              "uv": [
+                4.75,
+                0.25,
+                5,
+                1
+              ]
+            }
+          },
+          "from": [
+            10,
+            8,
+            2.4375
+          ],
+          "light_emission": 15,
+          "name": "armored_light2",
+          "rotation": {
+            "origin": [
+              8.48063,
+              8.25048,
+              8.57977
+            ],
+            "x": -180
+          },
+          "to": [
+            11,
+            11,
+            3.4375
+          ]
+        },
+        {
+          "faces": {
+            "down": {
+              "texture": "#jetpack",
+              "uv": [
+                14.75,
+                5.5,
+                12.75,
+                6.25
+              ]
+            },
+            "east": {
+              "rotation": 180,
+              "texture": "#jetpack",
+              "uv": [
+                12.75,
+                6.25,
+                13.5,
+                7.25
+              ]
+            },
+            "north": {
+              "rotation": 180,
+              "texture": "#jetpack",
+              "uv": [
+                10.75,
+                6.25,
+                12.75,
+                7.25
+              ]
+            },
+            "south": {
+              "rotation": 180,
+              "texture": "#jetpack",
+              "uv": [
+                13.5,
+                6.25,
+                15.5,
+                7.25
+              ]
+            },
+            "up": {
+              "texture": "#jetpack",
+              "uv": [
+                12.75,
+                6.25,
+                10.75,
+                5.5
+              ]
+            },
+            "west": {
+              "rotation": 180,
+              "texture": "#jetpack",
+              "uv": [
+                10,
+                6.25,
+                10.75,
+                7.25
+              ]
+            }
+          },
+          "from": [
+            4,
+            6.17085,
+            2.52334
+          ],
+          "name": "chestplate",
+          "rotation": {
+            "origin": [
+              8.48063,
+              8.25048,
+              8.57977
+            ],
+            "x": 159
+          },
+          "to": [
+            12,
+            10.17085,
+            5.52334
+          ]
+        },
+        {
+          "faces": {
+            "down": {
+              "rotation": 180,
+              "texture": "#jetpack",
+              "uv": [
+                9.5,
+                5,
+                8.75,
+                5.75
+              ]
+            },
+            "east": {
+              "rotation": 180,
+              "texture": "#jetpack",
+              "uv": [
+                7.25,
+                5.75,
+                8,
+                7
+              ]
+            },
+            "north": {
+              "rotation": 180,
+              "texture": "#jetpack",
+              "uv": [
+                8,
+                5.75,
+                8.75,
+                7
+              ]
+            },
+            "south": {
+              "rotation": 180,
+              "texture": "#jetpack",
+              "uv": [
+                9.5,
+                5.75,
+                10.25,
+                7
+              ]
+            },
+            "up": {
+              "rotation": 180,
+              "texture": "#jetpack",
+              "uv": [
+                8.75,
+                5.75,
+                8,
+                5
+              ]
+            },
+            "west": {
+              "rotation": 180,
+              "texture": "#jetpack",
+              "uv": [
+                8.75,
+                5.75,
+                9.5,
+                7
+              ]
+            }
+          },
+          "from": [
+            6.5,
+            6.75144,
+            1.71961
+          ],
+          "name": "plate_middle",
+          "rotation": {
+            "origin": [
+              8.48063,
+              8.25048,
+              8.57977
+            ],
+            "x": -168
+          },
+          "to": [
+            9.5,
+            11.75144,
+            4.71961
+          ]
+        },
+        {
+          "faces": {
+            "east": {
+              "texture": "#jetpack",
+              "uv": [
+                5.75,
+                8.25,
+                6.25,
+                9.25
+              ]
+            },
+            "north": {
+              "texture": "#jetpack",
+              "uv": [
+                6.25,
+                8.25,
+                7,
+                9.25
+              ]
+            },
+            "south": {
+              "texture": "#jetpack",
+              "uv": [
+                7.5,
+                8.25,
+                8.25,
+                9.25
+              ]
+            },
+            "up": {
+              "texture": "#jetpack",
+              "uv": [
+                7,
+                8.25,
+                6.25,
+                7.75
+              ]
+            },
+            "west": {
+              "texture": "#jetpack",
+              "uv": [
+                7,
+                8.25,
+                7.5,
+                9.25
+              ]
+            }
+          },
+          "from": [
+            8.95,
+            6.75144,
+            2.91961
+          ],
+          "name": "plate_middle_left_guard",
+          "rotation": {
+            "origin": [
+              8.48063,
+              8.25048,
+              8.57977
+            ],
+            "x": -168
+          },
+          "to": [
+            11.95,
+            10.75144,
+            4.91961
+          ]
+        },
+        {
+          "faces": {
+            "east": {
+              "texture": "#jetpack",
+              "uv": [
+                5.75,
+                8.25,
+                6.25,
+                9.25
+              ]
+            },
+            "north": {
+              "texture": "#jetpack",
+              "uv": [
+                6.25,
+                8.25,
+                7,
+                9.25
+              ]
+            },
+            "south": {
+              "texture": "#jetpack",
+              "uv": [
+                7.5,
+                8.25,
+                8.25,
+                9.25
+              ]
+            },
+            "up": {
+              "texture": "#jetpack",
+              "uv": [
+                7,
+                8.25,
+                6.25,
+                7.75
+              ]
+            },
+            "west": {
+              "texture": "#jetpack",
+              "uv": [
+                7,
+                8.25,
+                7.5,
+                9.25
+              ]
+            }
+          },
+          "from": [
+            4.05,
+            6.75144,
+            2.91961
+          ],
+          "name": "plate_middle_right_guard",
+          "rotation": {
+            "origin": [
+              8.48063,
+              8.25048,
+              8.57977
+            ],
+            "x": -168
+          },
+          "to": [
+            7.05,
+            10.75144,
+            4.91961
+          ]
+        },
+        {
+          "faces": {
+            "down": {
+              "texture": "#jetpack",
+              "uv": [
+                6.5,
+                7.5,
+                6,
+                8
+              ]
+            },
+            "east": {
+              "rotation": 180,
+              "texture": "#jetpack",
+              "uv": [
+                5,
+                8,
+                5.5,
+                8.5
+              ]
+            },
+            "north": {
+              "texture": "#jetpack",
+              "uv": [
+                5.5,
+                8,
+                6,
+                8.5
+              ]
+            },
+            "south": {
+              "texture": "#jetpack",
+              "uv": [
+                6.5,
+                8,
+                7,
+                8.5
+              ]
+            },
+            "up": {
+              "texture": "#jetpack",
+              "uv": [
+                6,
+                8,
+                5.5,
+                7.5
+              ]
+            },
+            "west": {
+              "texture": "#jetpack",
+              "uv": [
+                6,
+                8,
+                6.5,
+                8.5
+              ]
+            }
+          },
+          "from": [
+            9.5,
+            9.2177,
+            2.60867
+          ],
+          "name": "bottom_left_guard",
+          "rotation": {
+            "origin": [
+              8.48063,
+              8.25048,
+              8.57977
+            ],
+            "x": -153
+          },
+          "to": [
+            11.5,
+            11.2177,
+            4.60867
+          ]
+        },
+        {
+          "faces": {
+            "down": {
+              "texture": "#jetpack",
+              "uv": [
+                6.5,
+                7.5,
+                6,
+                8
+              ]
+            },
+            "east": {
+              "texture": "#jetpack",
+              "uv": [
+                6,
+                8,
+                6.5,
+                8.5
+              ]
+            },
+            "north": {
+              "rotation": 180,
+              "texture": "#jetpack",
+              "uv": [
+                5.5,
+                8,
+                6,
+                8.5
+              ]
+            },
+            "south": {
+              "texture": "#jetpack",
+              "uv": [
+                6.5,
+                8,
+                7,
+                8.5
+              ]
+            },
+            "up": {
+              "texture": "#jetpack",
+              "uv": [
+                6,
+                8,
+                5.5,
+                7.5
+              ]
+            },
+            "west": {
+              "texture": "#jetpack",
+              "uv": [
+                5,
+                8,
+                5.5,
+                8.5
+              ]
+            }
+          },
+          "from": [
+            4.5,
+            9.2177,
+            2.60867
+          ],
+          "name": "bottom_right_guard",
+          "rotation": {
+            "origin": [
+              8.48063,
+              8.25048,
+              8.57977
+            ],
+            "x": -153
+          },
+          "to": [
+            6.5,
+            11.2177,
+            4.60867
+          ]
+        }
+      ],
+      "textures": {
+        "jetpack": "mekanism:item/jetpack",
+        "particle": "#jetpack"
+      }
+    },
+    "base": {
+      "parent": "mekanism:item/jetpack_no_thrusters"
+    }
+  },
+  "display": {
+    "firstperson_lefthand": {
+      "rotation": [
+        15,
+        15,
+        0
+      ],
+      "scale": [
+        0.75,
+        0.75,
+        0.75
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        15,
+        15,
+        0
+      ],
+      "scale": [
+        0.75,
+        0.75,
+        0.75
+      ]
+    },
+    "fixed": {
+      "scale": [
+        0.7,
+        0.7,
+        0.7
+      ],
+      "translation": [
+        -0.5,
+        0,
+        -3.5
+      ]
+    },
+    "gui": {
+      "rotation": [
+        -30,
+        130,
+        25
+      ],
+      "scale": [
+        0.75,
+        0.75,
+        0.75
+      ],
+      "translation": [
+        0.75,
+        0,
+        0
+      ]
+    },
+    "head": {
+      "rotation": [
+        -40,
+        -180,
+        0
+      ],
+      "translation": [
+        0,
+        9.75,
+        -7
+      ]
+    },
+    "on_shelf": {
+      "rotation": [
+        0,
+        180,
+        -90
+      ],
+      "scale": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "translation": [
+        0,
+        0,
+        2.75
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        75,
+        0,
+        0
+      ],
+      "scale": [
+        0.75,
+        0.75,
+        0.75
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        75,
+        0,
+        0
+      ],
+      "scale": [
+        0.75,
+        0.75,
+        0.75
+      ]
+    }
+  },
+  "gui_light": "front",
+  "loader": "neoforge:composite",
+  "textures": {
+    "particle": "mekanism:item/jetpack"
+  }
+}

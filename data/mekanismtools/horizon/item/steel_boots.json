@@ -1,0 +1,10 @@
+{
+  "components": {
+    "minecraft:equippable": {
+      "asset_id": "mekanismtools:steel",
+      "slot": "feet"
+    },
+    "minecraft:max_damage": 260
+  },
+  "template": "minecraft:iron_boots"
+}

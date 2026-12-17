@@ -1,0 +1,17 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "extra_input": {
+    "count": 1,
+    "ingredient": "minecraft:honeycomb"
+  },
+  "group": "wax_weathered",
+  "main_input": {
+    "count": 1,
+    "ingredient": "minecraft:weathered_lightning_rod"
+  },
+  "output": {
+    "id": "minecraft:waxed_weathered_lightning_rod"
+  },
+  "type": "mekanism:combining"
+}

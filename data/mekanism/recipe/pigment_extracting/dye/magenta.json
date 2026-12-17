@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "magenta_dye",
+  "input": {
+    "count": 1,
+    "ingredient": "#c:dyes/magenta"
+  },
+  "output": {
+    "amount": 256,
+    "id": "mekanism:magenta"
+  },
+  "type": "mekanism:pigment_extracting"
+}

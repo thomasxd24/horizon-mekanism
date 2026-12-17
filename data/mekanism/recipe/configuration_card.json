@@ -1,0 +1,16 @@
+{
+  "category": "equipment",
+  "key": {
+    "A": "#mekanism:alloys/infused",
+    "C": "#c:circuits/basic"
+  },
+  "pattern": [
+    " A ",
+    "ACA",
+    " A "
+  ],
+  "result": {
+    "id": "mekanism:configuration_card"
+  },
+  "type": "minecraft:crafting_shaped"
+}

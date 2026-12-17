@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:polished_sulfur_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:sulfur_slab"
+  },
+  "output": {
+    "id": "minecraft:polished_sulfur_slab"
+  },
+  "type": "mekanism:enriching"
+}

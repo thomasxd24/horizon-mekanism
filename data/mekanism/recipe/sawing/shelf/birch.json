@@ -1,0 +1,13 @@
+{
+  "category": "wood_type",
+  "experience": 0.1,
+  "group": "mekanism:shelf",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:birch_shelf"
+  },
+  "main_output": {
+    "id": "minecraft:stripped_birch_log"
+  },
+  "type": "mekanism:sawing"
+}

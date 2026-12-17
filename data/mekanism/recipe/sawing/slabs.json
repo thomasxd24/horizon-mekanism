@@ -1,0 +1,17 @@
+{
+  "experience": 0.1,
+  "group": "mekanism:sticks_and_dust",
+  "input": {
+    "count": 1,
+    "ingredient": "#minecraft:wooden_slabs"
+  },
+  "main_output": {
+    "count": 3,
+    "id": "minecraft:stick"
+  },
+  "secondary_chance": 0.125,
+  "secondary_output": {
+    "id": "mekanism:sawdust"
+  },
+  "type": "mekanism:sawing"
+}

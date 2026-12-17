@@ -1,0 +1,18 @@
+{
+  "key": {
+    "C": "#c:ingots/copper",
+    "F": "#c:player_workstations/furnaces",
+    "I": "#c:ingots/iron",
+    "O": "#c:ingots/osmium",
+    "W": "#minecraft:planks"
+  },
+  "pattern": [
+    "III",
+    "WOW",
+    "CFC"
+  ],
+  "result": {
+    "id": "mekanismgenerators:heat_generator"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:cobble_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:stone_stairs"
+  },
+  "output": {
+    "id": "minecraft:cobblestone_stairs"
+  },
+  "type": "mekanism:crushing"
+}

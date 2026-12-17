@@ -1,0 +1,12 @@
+{
+  "experience": 0.000100000005,
+  "input": {
+    "amount": 10,
+    "ingredient": "#minecraft:water"
+  },
+  "output": {
+    "amount": 1,
+    "id": "mekanism:brine"
+  },
+  "type": "mekanism:evaporating"
+}

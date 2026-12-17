@@ -1,0 +1,21 @@
+{
+  "chemical_input": {
+    "amount": 256,
+    "ingredient": "mekanism:yellow"
+  },
+  "experience": 0.1,
+  "group": "mekanism:wool_painting",
+  "item_input": {
+    "count": 1,
+    "ingredient": {
+      "base": "#mekanism:colorable/wool",
+      "neoforge:ingredient_type": "neoforge:difference",
+      "subtracted": "minecraft:yellow_wool"
+    }
+  },
+  "output": {
+    "id": "minecraft:yellow_wool"
+  },
+  "per_tick_usage": false,
+  "type": "mekanism:painting"
+}

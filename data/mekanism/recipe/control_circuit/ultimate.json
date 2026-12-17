@@ -1,0 +1,14 @@
+{
+  "group": "mekanism:circuit_upgrade",
+  "key": {
+    "A": "#mekanism:alloys/atomic",
+    "C": "#c:circuits/elite"
+  },
+  "pattern": [
+    "ACA"
+  ],
+  "result": {
+    "id": "mekanism:ultimate_control_circuit"
+  },
+  "type": "minecraft:crafting_shaped"
+}

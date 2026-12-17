@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "mekanism:string",
+  "input": {
+    "count": 1,
+    "ingredient": "#minecraft:wool"
+  },
+  "output": {
+    "count": 4,
+    "id": "minecraft:string"
+  },
+  "type": "mekanism:crushing"
+}

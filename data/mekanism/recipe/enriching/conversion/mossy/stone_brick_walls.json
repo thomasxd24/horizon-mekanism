@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:mossy_stone_brick_removal",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:mossy_stone_brick_wall"
+  },
+  "output": {
+    "id": "minecraft:stone_brick_wall"
+  },
+  "type": "mekanism:enriching"
+}

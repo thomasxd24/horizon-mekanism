@@ -1,0 +1,12 @@
+{
+  "category": "efficiency",
+  "experience": 0.5,
+  "input": {
+    "count": 1,
+    "ingredient": "#c:dusts/gold"
+  },
+  "output": {
+    "id": "mekanism:enriched_gold"
+  },
+  "type": "mekanism:enriching"
+}

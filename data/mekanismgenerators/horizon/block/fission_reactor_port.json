@@ -1,0 +1,18 @@
+{
+  "properties": {
+    "explosion_resistance": 9.0,
+    "hardness": 5.0,
+    "requires_tool": true
+  },
+  "state_properties": {
+    "mode": {
+      "type": "enum",
+      "values": [
+        "input",
+        "output_coolant",
+        "output_waste"
+      ]
+    }
+  },
+  "template": "minecraft:iron_block"
+}

@@ -1,0 +1,14 @@
+{
+  "category": "equipment",
+  "key": {
+    "I": "#c:ingots/steel"
+  },
+  "pattern": [
+    "III",
+    "I I"
+  ],
+  "result": {
+    "id": "mekanismtools:steel_helmet"
+  },
+  "type": "minecraft:crafting_shaped"
+}

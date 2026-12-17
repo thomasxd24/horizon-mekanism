@@ -1,0 +1,18 @@
+{
+  "category": "wood_type",
+  "experience": 0.1,
+  "group": "mekanism:log",
+  "input": {
+    "count": 1,
+    "ingredient": "#minecraft:jungle_logs"
+  },
+  "main_output": {
+    "count": 6,
+    "id": "minecraft:jungle_planks"
+  },
+  "secondary_chance": 0.25,
+  "secondary_output": {
+    "id": "mekanism:sawdust"
+  },
+  "type": "mekanism:sawing"
+}

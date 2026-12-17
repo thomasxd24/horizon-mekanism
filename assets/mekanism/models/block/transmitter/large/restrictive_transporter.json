@@ -1,0 +1,9 @@
+{
+  "parent": "mekanism:block/transmitter/large/large",
+  "textures": {
+    "center_down": "mekanism:block/models/multipart/restrictive_transporter",
+    "center_opaque": "mekanism:block/models/multipart/opaque/restrictive_transporter",
+    "side": "mekanism:block/models/multipart/restrictive_transporter_vertical",
+    "side_opaque": "mekanism:block/models/multipart/opaque/restrictive_transporter_vertical"
+  }
+}

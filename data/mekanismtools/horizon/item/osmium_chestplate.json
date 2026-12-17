@@ -1,0 +1,10 @@
+{
+  "components": {
+    "minecraft:equippable": {
+      "asset_id": "mekanismtools:osmium",
+      "slot": "chest"
+    },
+    "minecraft:max_damage": 480
+  },
+  "template": "minecraft:diamond_chestplate"
+}

@@ -1,0 +1,17 @@
+{
+  "category": "building",
+  "experience": 2.0,
+  "extra_input": {
+    "count": 1,
+    "ingredient": "#c:cobblestones/normal"
+  },
+  "group": "mekanism:lead_ore",
+  "main_input": {
+    "count": 8,
+    "ingredient": "#c:raw_materials/lead"
+  },
+  "output": {
+    "id": "mekanism:lead_ore"
+  },
+  "type": "mekanism:combining"
+}

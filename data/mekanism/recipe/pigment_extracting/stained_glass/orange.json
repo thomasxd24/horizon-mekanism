@@ -1,0 +1,19 @@
+{
+  "experience": 0.1,
+  "group": "orange_dye",
+  "input": {
+    "count": 1,
+    "ingredient": {
+      "children": [
+        "#mekanism:colorable/glass",
+        "#c:dyed/orange"
+      ],
+      "neoforge:ingredient_type": "neoforge:intersection"
+    }
+  },
+  "output": {
+    "amount": 16,
+    "id": "mekanism:orange"
+  },
+  "type": "mekanism:pigment_extracting"
+}

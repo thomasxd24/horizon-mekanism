@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:diorite_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:polished_diorite_slab"
+  },
+  "output": {
+    "id": "minecraft:diorite_slab"
+  },
+  "type": "mekanism:crushing"
+}

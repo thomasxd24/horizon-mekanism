@@ -1,0 +1,10 @@
+{
+  "components": {
+    "minecraft:equippable": {
+      "asset_id": "mekanismtools:refined_obsidian",
+      "slot": "feet"
+    },
+    "minecraft:max_damage": 975
+  },
+  "template": "minecraft:netherite_boots"
+}

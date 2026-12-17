@@ -1,0 +1,16 @@
+{
+  "category": "efficiency",
+  "experience": 0.625,
+  "input": {
+    "amount": 200,
+    "ingredient": "mekanism:clean_uranium"
+  },
+  "output": {
+    "id": "mekanism:crystal_uranium"
+  },
+  "type": "mekanism:crystallizing",
+  "typeDisplay": {
+    "tag": "#c:ores/uranium",
+    "type": "minecraft:tag"
+  }
+}

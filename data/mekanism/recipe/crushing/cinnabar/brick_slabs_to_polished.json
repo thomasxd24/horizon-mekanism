@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:polished_cinnabar_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:cinnabar_brick_slab"
+  },
+  "output": {
+    "id": "minecraft:polished_cinnabar_slab"
+  },
+  "type": "mekanism:crushing"
+}

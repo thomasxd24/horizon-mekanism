@@ -1,0 +1,11 @@
+{
+  "experience": 0.1,
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:flint"
+  },
+  "output": {
+    "id": "minecraft:gunpowder"
+  },
+  "type": "mekanism:crushing"
+}

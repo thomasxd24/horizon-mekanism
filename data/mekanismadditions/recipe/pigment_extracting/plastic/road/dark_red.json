@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "dark_red",
+  "input": {
+    "count": 1,
+    "ingredient": "mekanismadditions:dark_red_plastic_road"
+  },
+  "output": {
+    "amount": 42,
+    "id": "mekanism:dark_red"
+  },
+  "type": "mekanism:pigment_extracting"
+}

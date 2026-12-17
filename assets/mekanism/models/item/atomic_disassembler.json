@@ -1,0 +1,1177 @@
+{
+  "credit": "Made with Blockbench",
+  "display": {
+    "firstperson_lefthand": {
+      "translation": [
+        8,
+        -4,
+        0
+      ]
+    },
+    "firstperson_righthand": {
+      "translation": [
+        8,
+        -4,
+        0
+      ]
+    },
+    "fixed": {
+      "rotation": [
+        0,
+        -90,
+        0
+      ],
+      "scale": [
+        0.65,
+        0.65,
+        0.65
+      ]
+    },
+    "ground": {
+      "scale": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "translation": [
+        0,
+        7.7,
+        0
+      ]
+    },
+    "gui": {
+      "rotation": [
+        -90,
+        45,
+        90
+      ],
+      "scale": [
+        0.6,
+        0.6,
+        0.6
+      ],
+      "translation": [
+        1.25,
+        -0.75,
+        0
+      ]
+    },
+    "head": {
+      "rotation": [
+        -90,
+        20,
+        -90
+      ],
+      "translation": [
+        -7,
+        16,
+        0
+      ]
+    },
+    "on_shelf": {
+      "rotation": [
+        0,
+        -90,
+        0
+      ]
+    },
+    "thirdperson_lefthand": {
+      "translation": [
+        0.5,
+        2,
+        2.25
+      ]
+    },
+    "thirdperson_righthand": {
+      "translation": [
+        -0.5,
+        2,
+        2.25
+      ]
+    }
+  },
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "texture": "#disassembler",
+          "uv": [
+            10,
+            0,
+            9.75,
+            0.5
+          ]
+        },
+        "east": {
+          "texture": "#disassembler",
+          "uv": [
+            9.25,
+            0.5,
+            9.5,
+            2.5
+          ]
+        },
+        "south": {
+          "texture": "#disassembler",
+          "uv": [
+            10,
+            0.5,
+            10.25,
+            2.5
+          ]
+        },
+        "up": {
+          "texture": "#disassembler",
+          "uv": [
+            9.75,
+            0.5,
+            9.5,
+            0
+          ]
+        },
+        "west": {
+          "texture": "#disassembler",
+          "uv": [
+            9.75,
+            0.5,
+            10,
+            2.5
+          ]
+        }
+      },
+      "from": [
+        8,
+        12,
+        7
+      ],
+      "name": "handleTopBack",
+      "to": [
+        9,
+        16,
+        8
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#disassembler",
+          "uv": [
+            0,
+            5.5,
+            0.25,
+            13.5
+          ]
+        },
+        "north": {
+          "texture": "#disassembler",
+          "uv": [
+            0.25,
+            5.5,
+            0.5,
+            13.5
+          ]
+        },
+        "south": {
+          "texture": "#disassembler",
+          "uv": [
+            0.75,
+            5.5,
+            1,
+            13.5
+          ]
+        },
+        "west": {
+          "texture": "#disassembler",
+          "uv": [
+            0.5,
+            5.5,
+            0.75,
+            13.5
+          ]
+        }
+      },
+      "from": [
+        8,
+        -1,
+        6
+      ],
+      "name": "handle",
+      "to": [
+        9,
+        15,
+        7
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#disassembler",
+          "uv": [
+            10,
+            4.5,
+            9.5,
+            5.5
+          ]
+        },
+        "east": {
+          "texture": "#disassembler",
+          "uv": [
+            8.5,
+            5.5,
+            9,
+            8
+          ]
+        },
+        "north": {
+          "texture": "#disassembler",
+          "uv": [
+            9,
+            5.5,
+            9.5,
+            8
+          ]
+        },
+        "south": {
+          "texture": "#disassembler",
+          "uv": [
+            10,
+            5.5,
+            10.5,
+            8
+          ]
+        },
+        "up": {
+          "texture": "#disassembler",
+          "uv": [
+            9.5,
+            5.5,
+            9,
+            4.5
+          ]
+        },
+        "west": {
+          "texture": "#disassembler",
+          "uv": [
+            9.5,
+            5.5,
+            10,
+            8
+          ]
+        }
+      },
+      "from": [
+        7.5,
+        12.5,
+        5.5
+      ],
+      "name": "handleTop",
+      "to": [
+        9.5,
+        17.5,
+        7.5
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#disassembler",
+          "uv": [
+            13.5,
+            0,
+            13.25,
+            5
+          ]
+        },
+        "east": {
+          "texture": "#disassembler",
+          "uv": [
+            10.5,
+            5,
+            13,
+            6
+          ]
+        },
+        "north": {
+          "texture": "#disassembler",
+          "uv": [
+            13,
+            5,
+            13.25,
+            6
+          ]
+        },
+        "south": {
+          "texture": "#disassembler",
+          "uv": [
+            15.75,
+            5,
+            16,
+            6
+          ]
+        },
+        "up": {
+          "texture": "#disassembler",
+          "uv": [
+            13.25,
+            5,
+            13,
+            0
+          ]
+        },
+        "west": {
+          "texture": "#disassembler",
+          "uv": [
+            13.25,
+            5,
+            15.75,
+            6
+          ]
+        }
+      },
+      "from": [
+        8,
+        16,
+        5
+      ],
+      "light_emission": 15,
+      "name": "bladeBack",
+      "to": [
+        9,
+        18,
+        15
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#disassembler",
+          "uv": [
+            9,
+            0,
+            8.25,
+            3
+          ]
+        },
+        "east": {
+          "texture": "#disassembler",
+          "uv": [
+            6,
+            3,
+            7.5,
+            4.5
+          ]
+        },
+        "north": {
+          "texture": "#disassembler",
+          "uv": [
+            7.5,
+            3,
+            8.25,
+            4.5
+          ]
+        },
+        "south": {
+          "texture": "#disassembler",
+          "uv": [
+            9.75,
+            3,
+            10.5,
+            4.5
+          ]
+        },
+        "up": {
+          "texture": "#disassembler",
+          "uv": [
+            8.25,
+            3,
+            7.5,
+            0
+          ]
+        },
+        "west": {
+          "texture": "#disassembler",
+          "uv": [
+            8.25,
+            3,
+            9.75,
+            4.5
+          ]
+        }
+      },
+      "from": [
+        18.26345,
+        6.23554,
+        3.5
+      ],
+      "name": "head",
+      "rotation": {
+        "angle": 45,
+        "axis": "z",
+        "origin": [
+          0,
+          0,
+          0
+        ]
+      },
+      "to": [
+        21.26345,
+        9.23554,
+        9.5
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#disassembler",
+          "uv": [
+            3,
+            0,
+            2.5,
+            4
+          ]
+        },
+        "east": {
+          "texture": "#disassembler",
+          "uv": [
+            0,
+            4,
+            2,
+            5
+          ]
+        },
+        "north": {
+          "texture": "#disassembler",
+          "uv": [
+            2,
+            4,
+            2.5,
+            5
+          ]
+        },
+        "south": {
+          "texture": "#disassembler",
+          "uv": [
+            4.5,
+            4,
+            5,
+            5
+          ]
+        },
+        "up": {
+          "texture": "#disassembler",
+          "uv": [
+            2.5,
+            4,
+            2,
+            0
+          ]
+        },
+        "west": {
+          "texture": "#disassembler",
+          "uv": [
+            2.5,
+            4,
+            4.5,
+            5
+          ]
+        }
+      },
+      "from": [
+        7.5,
+        18,
+        2
+      ],
+      "name": "neck",
+      "to": [
+        9.5,
+        20,
+        10
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#disassembler",
+          "uv": [
+            15,
+            0.5,
+            15.25,
+            2
+          ]
+        },
+        "north": {
+          "texture": "#disassembler",
+          "uv": [
+            15.25,
+            0.5,
+            15.5,
+            2
+          ]
+        },
+        "south": {
+          "texture": "#disassembler",
+          "uv": [
+            15.75,
+            0.5,
+            16,
+            2
+          ]
+        },
+        "up": {
+          "texture": "#disassembler",
+          "uv": [
+            15.5,
+            0.5,
+            15.25,
+            0
+          ]
+        },
+        "west": {
+          "texture": "#disassembler",
+          "uv": [
+            15.5,
+            0.5,
+            15.75,
+            2
+          ]
+        }
+      },
+      "from": [
+        8.01,
+        14.22538,
+        -13.12001
+      ],
+      "light_emission": 15,
+      "name": "bladeFrontUpper",
+      "rotation": {
+        "angle": 45,
+        "axis": "x",
+        "origin": [
+          0,
+          0,
+          0
+        ]
+      },
+      "to": [
+        8.99,
+        16.87538,
+        -12.12001
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#disassembler",
+          "uv": [
+            15.5,
+            0,
+            15.25,
+            1
+          ]
+        },
+        "east": {
+          "texture": "#disassembler",
+          "uv": [
+            14.5,
+            1,
+            15,
+            3.5
+          ]
+        },
+        "north": {
+          "texture": "#disassembler",
+          "uv": [
+            15,
+            1,
+            15.25,
+            3.5
+          ]
+        },
+        "south": {
+          "texture": "#disassembler",
+          "uv": [
+            15.75,
+            1,
+            16,
+            3.5
+          ]
+        },
+        "up": {
+          "texture": "#disassembler",
+          "uv": [
+            15.25,
+            1,
+            15,
+            0
+          ]
+        },
+        "west": {
+          "texture": "#disassembler",
+          "uv": [
+            15.25,
+            1,
+            15.75,
+            3.5
+          ]
+        }
+      },
+      "from": [
+        8,
+        8.11553,
+        12.26345
+      ],
+      "light_emission": 15,
+      "name": "bladeFrontLower",
+      "rotation": {
+        "angle": -45,
+        "axis": "x",
+        "origin": [
+          0,
+          0,
+          0
+        ]
+      },
+      "to": [
+        9,
+        13.11553,
+        14.26345
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#disassembler",
+          "uv": [
+            4.25,
+            0,
+            3.75,
+            0.5
+          ]
+        },
+        "east": {
+          "texture": "#disassembler",
+          "uv": [
+            3,
+            0.5,
+            3.25,
+            1
+          ]
+        },
+        "north": {
+          "texture": "#disassembler",
+          "uv": [
+            3.25,
+            0.5,
+            3.75,
+            1
+          ]
+        },
+        "up": {
+          "texture": "#disassembler",
+          "uv": [
+            3.75,
+            0.5,
+            3.25,
+            0
+          ]
+        },
+        "west": {
+          "texture": "#disassembler",
+          "uv": [
+            3.75,
+            0.5,
+            4,
+            1
+          ]
+        }
+      },
+      "from": [
+        7.51,
+        10.73553,
+        13.76345
+      ],
+      "name": "neckAngled",
+      "rotation": {
+        "angle": -45,
+        "axis": "x",
+        "origin": [
+          0,
+          0,
+          0
+        ]
+      },
+      "to": [
+        9.49,
+        11.73553,
+        14.76345
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#disassembler",
+          "uv": [
+            15,
+            0,
+            14.75,
+            1.5
+          ]
+        },
+        "east": {
+          "texture": "#disassembler",
+          "uv": [
+            13.75,
+            1.5,
+            14.5,
+            2.5
+          ]
+        },
+        "up": {
+          "texture": "#disassembler",
+          "uv": [
+            14.75,
+            1.5,
+            14.5,
+            0
+          ]
+        },
+        "west": {
+          "texture": "#disassembler",
+          "uv": [
+            14.75,
+            1.5,
+            15.5,
+            2.5
+          ]
+        }
+      },
+      "from": [
+        8.01,
+        14.44,
+        2.93
+      ],
+      "light_emission": 15,
+      "name": "bladeFrontConnector",
+      "to": [
+        8.99,
+        16.44,
+        5.93
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#disassembler",
+          "uv": [
+            11.75,
+            7,
+            11.25,
+            7.5
+          ]
+        },
+        "east": {
+          "texture": "#disassembler",
+          "uv": [
+            10.5,
+            7.5,
+            10.75,
+            8
+          ]
+        },
+        "north": {
+          "texture": "#disassembler",
+          "uv": [
+            10.75,
+            7.5,
+            11.25,
+            8
+          ]
+        },
+        "south": {
+          "texture": "#disassembler",
+          "uv": [
+            11.5,
+            7.5,
+            12,
+            8
+          ]
+        },
+        "up": {
+          "texture": "#disassembler",
+          "uv": [
+            11.25,
+            7.5,
+            10.75,
+            7
+          ]
+        },
+        "west": {
+          "texture": "#disassembler",
+          "uv": [
+            11.25,
+            7.5,
+            11.5,
+            8
+          ]
+        }
+      },
+      "from": [
+        7.5,
+        17.5,
+        12.5
+      ],
+      "name": "bladeHolderBack",
+      "to": [
+        9.5,
+        18.5,
+        13.5
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#disassembler",
+          "uv": [
+            9.5,
+            8,
+            9,
+            10
+          ]
+        },
+        "east": {
+          "texture": "#disassembler",
+          "uv": [
+            7.5,
+            10,
+            8.5,
+            10.5
+          ]
+        },
+        "south": {
+          "texture": "#disassembler",
+          "uv": [
+            10,
+            10,
+            10.5,
+            10.5
+          ]
+        },
+        "up": {
+          "texture": "#disassembler",
+          "uv": [
+            9,
+            10,
+            8.5,
+            8
+          ]
+        },
+        "west": {
+          "texture": "#disassembler",
+          "uv": [
+            9,
+            10,
+            10,
+            10.5
+          ]
+        }
+      },
+      "from": [
+        7.5,
+        16.5,
+        7.5
+      ],
+      "name": "bladeHolderMain",
+      "to": [
+        9.5,
+        17.5,
+        11.5
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#disassembler",
+          "uv": [
+            10.5,
+            6.5,
+            10.75,
+            7
+          ]
+        },
+        "north": {
+          "texture": "#disassembler",
+          "uv": [
+            10.75,
+            6.5,
+            11.25,
+            7
+          ]
+        },
+        "south": {
+          "texture": "#disassembler",
+          "uv": [
+            11.5,
+            6.5,
+            12,
+            7
+          ]
+        },
+        "up": {
+          "texture": "#disassembler",
+          "uv": [
+            11.25,
+            6.5,
+            10.75,
+            6
+          ]
+        },
+        "west": {
+          "texture": "#disassembler",
+          "uv": [
+            11.25,
+            6.5,
+            11.5,
+            7
+          ]
+        }
+      },
+      "from": [
+        7.5,
+        17.5,
+        10.5
+      ],
+      "name": "bladeHolderFront",
+      "to": [
+        9.5,
+        18.5,
+        11.5
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#disassembler",
+          "uv": [
+            3.25,
+            5,
+            3,
+            8.5
+          ]
+        },
+        "east": {
+          "texture": "#disassembler",
+          "uv": [
+            1,
+            8.5,
+            2.75,
+            9
+          ]
+        },
+        "south": {
+          "texture": "#disassembler",
+          "uv": [
+            4.75,
+            8.5,
+            5,
+            9
+          ]
+        },
+        "up": {
+          "texture": "#disassembler",
+          "uv": [
+            3,
+            8.5,
+            2.75,
+            5
+          ]
+        },
+        "west": {
+          "texture": "#disassembler",
+          "uv": [
+            3,
+            8.5,
+            4.75,
+            9
+          ]
+        }
+      },
+      "from": [
+        8,
+        18.3,
+        9
+      ],
+      "name": "rearBar",
+      "to": [
+        9,
+        19.3,
+        16
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#disassembler",
+          "uv": [
+            15.75,
+            0,
+            15.5,
+            0.5
+          ]
+        },
+        "east": {
+          "texture": "#disassembler",
+          "uv": [
+            15,
+            0.5,
+            15.25,
+            1
+          ]
+        },
+        "south": {
+          "texture": "#disassembler",
+          "uv": [
+            15.75,
+            0.5,
+            16,
+            1
+          ]
+        },
+        "up": {
+          "texture": "#disassembler",
+          "uv": [
+            15.5,
+            0.5,
+            15.25,
+            0
+          ]
+        },
+        "west": {
+          "texture": "#disassembler",
+          "uv": [
+            15.5,
+            0.5,
+            15.75,
+            1
+          ]
+        }
+      },
+      "from": [
+        8,
+        17,
+        15
+      ],
+      "light_emission": 15,
+      "name": "bladeBackSmall",
+      "to": [
+        9,
+        18,
+        16
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#disassembler",
+          "uv": [
+            8,
+            4.5,
+            7.5,
+            5.5
+          ]
+        },
+        "east": {
+          "texture": "#disassembler",
+          "uv": [
+            6.5,
+            5.5,
+            7,
+            7.5
+          ]
+        },
+        "north": {
+          "texture": "#disassembler",
+          "uv": [
+            7,
+            5.5,
+            7.5,
+            7.5
+          ]
+        },
+        "south": {
+          "texture": "#disassembler",
+          "uv": [
+            8,
+            5.5,
+            8.5,
+            7.5
+          ]
+        },
+        "up": {
+          "texture": "#disassembler",
+          "uv": [
+            7.5,
+            5.5,
+            7,
+            4.5
+          ]
+        },
+        "west": {
+          "texture": "#disassembler",
+          "uv": [
+            7.5,
+            5.5,
+            8,
+            7.5
+          ]
+        }
+      },
+      "from": [
+        7.5,
+        -5,
+        5.5
+      ],
+      "name": "handleBase",
+      "to": [
+        9.5,
+        -1,
+        7.5
+      ]
+    }
+  ],
+  "format_version": "26.3",
+  "groups": [
+    {
+      "children": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "color": 0,
+      "name": "disassembler",
+      "origin": [
+        15.50031,
+        20.49071,
+        9.58283
+      ],
+      "scope": 0
+    }
+  ],
+  "gui_light": "front",
+  "textures": {
+    "disassembler": "mekanism:item/atomic_disassembler",
+    "particle": "mekanism:block/block_steel"
+  }
+}

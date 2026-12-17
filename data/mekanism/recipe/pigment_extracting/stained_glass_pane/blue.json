@@ -1,0 +1,19 @@
+{
+  "experience": 0.1,
+  "group": "blue_dye",
+  "input": {
+    "count": 1,
+    "ingredient": {
+      "children": [
+        "#mekanism:colorable/glass_panes",
+        "#c:dyed/blue"
+      ],
+      "neoforge:ingredient_type": "neoforge:intersection"
+    }
+  },
+  "output": {
+    "amount": 6,
+    "id": "mekanism:blue"
+  },
+  "type": "mekanism:pigment_extracting"
+}

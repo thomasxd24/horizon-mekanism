@@ -1,0 +1,17 @@
+{
+  "group": "mekanism:qio_drive",
+  "key": {
+    "#": "#c:pellets/polonium",
+    "I": "#c:pellets/plutonium",
+    "P": "mekanism:qio_drive_hyper_dense"
+  },
+  "pattern": [
+    "IPI",
+    "P#P",
+    "IPI"
+  ],
+  "result": {
+    "id": "mekanism:qio_drive_time_dilating"
+  },
+  "type": "minecraft:crafting_shaped"
+}

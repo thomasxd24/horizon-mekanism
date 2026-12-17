@@ -1,0 +1,9 @@
+{
+  "parent": "mekanism:block/bin/base",
+  "textures": {
+    "back": "mekanism:block/bin/elite_back",
+    "led": "mekanism:block/bin/elite_led",
+    "side": "mekanism:block/bin/elite_side",
+    "top": "mekanism:block/bin/elite_top"
+  }
+}

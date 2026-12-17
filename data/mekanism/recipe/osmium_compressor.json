@@ -1,0 +1,18 @@
+{
+  "group": "mekanism:compressing",
+  "key": {
+    "A": "#mekanism:alloys/infused",
+    "B": "#c:buckets/empty",
+    "C": "#c:circuits/advanced",
+    "X": "mekanism:steel_casing"
+  },
+  "pattern": [
+    "ACA",
+    "BXB",
+    "ACA"
+  ],
+  "result": {
+    "id": "mekanism:osmium_compressor"
+  },
+  "type": "minecraft:crafting_shaped"
+}

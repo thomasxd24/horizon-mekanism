@@ -1,0 +1,16 @@
+{
+  "group": "mekanism:ingot_refined_glowstone",
+  "key": {
+    "#": "#c:nuggets/refined_glowstone",
+    "P": "mekanism:nugget_refined_glowstone"
+  },
+  "pattern": [
+    "###",
+    "#P#",
+    "###"
+  ],
+  "result": {
+    "id": "mekanism:ingot_refined_glowstone"
+  },
+  "type": "minecraft:crafting_shaped"
+}

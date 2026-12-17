@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "blue_dye",
+  "input": {
+    "count": 1,
+    "ingredient": "mekanismadditions:blue_plastic"
+  },
+  "output": {
+    "amount": 48,
+    "id": "mekanism:blue"
+  },
+  "type": "mekanism:pigment_extracting"
+}

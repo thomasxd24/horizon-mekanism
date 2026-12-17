@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:deepslate_tile_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:cracked_deepslate_tiles"
+  },
+  "output": {
+    "id": "minecraft:deepslate_tiles"
+  },
+  "type": "mekanism:enriching"
+}

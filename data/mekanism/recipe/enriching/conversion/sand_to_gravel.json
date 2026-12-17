@@ -1,0 +1,12 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "input": {
+    "count": 1,
+    "ingredient": "#c:sands"
+  },
+  "output": {
+    "id": "minecraft:gravel"
+  },
+  "type": "mekanism:enriching"
+}

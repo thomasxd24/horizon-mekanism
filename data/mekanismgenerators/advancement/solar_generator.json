@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "solar_generator": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanismgenerators:solar_generator"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanismgenerators.solar_generator.description"
+    },
+    "icon": {
+      "id": "mekanismgenerators:solar_generator"
+    },
+    "title": {
+      "translate": "advancements.mekanismgenerators.solar_generator.title"
+    }
+  },
+  "parent": "mekanismgenerators:heat_generator",
+  "requirements": [
+    [
+      "solar_generator"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

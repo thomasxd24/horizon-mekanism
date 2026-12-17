@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "light_gray_dye",
+  "input": {
+    "count": 1,
+    "ingredient": "mekanismadditions:light_gray_plastic_glow_slab"
+  },
+  "output": {
+    "amount": 21,
+    "id": "mekanism:light_gray"
+  },
+  "type": "mekanism:pigment_extracting"
+}

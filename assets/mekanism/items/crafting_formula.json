@@ -1,0 +1,26 @@
+{
+  "model": {
+    "cases": [
+      {
+        "model": {
+          "model": "mekanism:item/crafting_formula_invalid",
+          "type": "minecraft:model"
+        },
+        "when": "invalid"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/crafting_formula_encoded",
+          "type": "minecraft:model"
+        },
+        "when": "encoded"
+      }
+    ],
+    "fallback": {
+      "model": "mekanism:item/crafting_formula",
+      "type": "minecraft:model"
+    },
+    "property": "mekanism:crafting_formula",
+    "type": "minecraft:select"
+  }
+}

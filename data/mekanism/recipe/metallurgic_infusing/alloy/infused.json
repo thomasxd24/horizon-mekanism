@@ -1,0 +1,16 @@
+{
+  "chemical_input": {
+    "amount": 10,
+    "ingredient": "#mekanism:redstone"
+  },
+  "experience": 0.2,
+  "item_input": {
+    "count": 1,
+    "ingredient": "#c:ingots/copper"
+  },
+  "output": {
+    "id": "mekanism:alloy_infused"
+  },
+  "per_tick_usage": false,
+  "type": "mekanism:metallurgic_infusing"
+}

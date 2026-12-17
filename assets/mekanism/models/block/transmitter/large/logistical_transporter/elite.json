@@ -1,0 +1,9 @@
+{
+  "parent": "mekanism:block/transmitter/large/logistical_transporter/transporter",
+  "textures": {
+    "center_down": "mekanism:block/models/multipart/elite_logistical_transporter",
+    "center_opaque": "mekanism:block/models/multipart/opaque/elite_logistical_transporter",
+    "side": "mekanism:block/models/multipart/elite_logistical_transporter_vertical",
+    "side_opaque": "mekanism:block/models/multipart/opaque/elite_logistical_transporter_vertical"
+  }
+}

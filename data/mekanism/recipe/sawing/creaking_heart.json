@@ -1,0 +1,16 @@
+{
+  "experience": 0.1,
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:creaking_heart"
+  },
+  "main_output": {
+    "count": 2,
+    "id": "minecraft:pale_oak_log"
+  },
+  "secondary_chance": 0.9,
+  "secondary_output": {
+    "id": "minecraft:resin_block"
+  },
+  "type": "mekanism:sawing"
+}

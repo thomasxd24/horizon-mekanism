@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "gray_dye",
+  "input": {
+    "count": 1,
+    "ingredient": "mekanismadditions:gray_reinforced_plastic"
+  },
+  "output": {
+    "amount": 42,
+    "id": "mekanism:gray"
+  },
+  "type": "mekanism:pigment_extracting"
+}

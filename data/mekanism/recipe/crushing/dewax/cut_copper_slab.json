@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "unaffected",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:waxed_cut_copper_slab"
+  },
+  "output": {
+    "id": "minecraft:cut_copper_slab"
+  },
+  "type": "mekanism:crushing"
+}

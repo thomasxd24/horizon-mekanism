@@ -1,0 +1,497 @@
+{
+  "credit": "Made by CyanideX using Blockbench",
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "rotation": 180,
+          "texture": "#bottom",
+          "uv": [
+            0,
+            0,
+            16,
+            4
+          ]
+        },
+        "east": {
+          "cullface": "east",
+          "texture": "#side",
+          "uv": [
+            4,
+            0,
+            0,
+            16
+          ]
+        },
+        "north": {
+          "cullface": "north",
+          "texture": "#front",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "south": {
+          "texture": "#back_panel",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "up": {
+          "cullface": "up",
+          "rotation": 180,
+          "texture": "#top",
+          "uv": [
+            0,
+            12,
+            16,
+            16
+          ]
+        },
+        "west": {
+          "cullface": "west",
+          "texture": "#side",
+          "uv": [
+            0,
+            0,
+            4,
+            16
+          ]
+        }
+      },
+      "from": [
+        0,
+        0,
+        0
+      ],
+      "name": "front_panel",
+      "to": [
+        16,
+        16,
+        4
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "rotation": 180,
+          "texture": "#bottom",
+          "uv": [
+            2,
+            7,
+            14,
+            12
+          ]
+        },
+        "east": {
+          "texture": "#side",
+          "uv": [
+            12,
+            12,
+            7,
+            16
+          ]
+        },
+        "up": {
+          "rotation": 90,
+          "texture": "#back_panel",
+          "uv": [
+            4,
+            4,
+            5,
+            11
+          ]
+        },
+        "west": {
+          "texture": "#side",
+          "uv": [
+            7,
+            12,
+            12,
+            16
+          ]
+        }
+      },
+      "from": [
+        2,
+        0,
+        7
+      ],
+      "name": "base",
+      "to": [
+        14,
+        4,
+        12
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "rotation": 270,
+          "texture": "#side",
+          "uv": [
+            7,
+            4,
+            12,
+            16
+          ]
+        },
+        "east": {
+          "texture": "#side",
+          "uv": [
+            12,
+            4,
+            7,
+            6
+          ]
+        },
+        "up": {
+          "rotation": 270,
+          "texture": "#side",
+          "uv": [
+            7,
+            4,
+            12,
+            16
+          ]
+        },
+        "west": {
+          "texture": "#side",
+          "uv": [
+            7,
+            4,
+            12,
+            6
+          ]
+        }
+      },
+      "from": [
+        2,
+        10,
+        7
+      ],
+      "name": "bracket",
+      "to": [
+        14,
+        12,
+        12
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#side",
+          "uv": [
+            12,
+            4,
+            7,
+            12
+          ]
+        },
+        "west": {
+          "texture": "#side",
+          "uv": [
+            7,
+            4,
+            12,
+            12
+          ]
+        }
+      },
+      "from": [
+        3,
+        4,
+        7
+      ],
+      "name": "shaft",
+      "to": [
+        13,
+        12,
+        12
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#top",
+          "uv": [
+            0,
+            0,
+            16,
+            12
+          ]
+        },
+        "east": {
+          "cullface": "east",
+          "texture": "#side",
+          "uv": [
+            16,
+            0,
+            4,
+            4
+          ]
+        },
+        "south": {
+          "cullface": "south",
+          "texture": "#back_panel",
+          "uv": [
+            0,
+            0,
+            16,
+            4
+          ]
+        },
+        "up": {
+          "cullface": "up",
+          "rotation": 180,
+          "texture": "#top",
+          "uv": [
+            0,
+            0,
+            16,
+            12
+          ]
+        },
+        "west": {
+          "cullface": "west",
+          "texture": "#side",
+          "uv": [
+            4,
+            0,
+            16,
+            4
+          ]
+        }
+      },
+      "from": [
+        0,
+        12,
+        4
+      ],
+      "name": "top",
+      "to": [
+        16,
+        16,
+        16
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "texture": "#bottom",
+          "uv": [
+            1,
+            4,
+            15,
+            7
+          ]
+        },
+        "east": {
+          "texture": "#side",
+          "uv": [
+            15,
+            4,
+            12,
+            16
+          ]
+        },
+        "south": {
+          "texture": "#back_panel",
+          "uv": [
+            1,
+            4,
+            15,
+            16
+          ]
+        },
+        "west": {
+          "texture": "#side",
+          "uv": [
+            4,
+            4,
+            7,
+            16
+          ]
+        }
+      },
+      "from": [
+        1,
+        0,
+        4
+      ],
+      "name": "leg1",
+      "to": [
+        15,
+        12,
+        7
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "texture": "#bottom",
+          "uv": [
+            1,
+            12,
+            15,
+            15
+          ]
+        },
+        "east": {
+          "texture": "#side",
+          "uv": [
+            7,
+            4,
+            4,
+            16
+          ]
+        },
+        "north": {
+          "texture": "#back_panel",
+          "uv": [
+            1,
+            4,
+            15,
+            16
+          ]
+        },
+        "south": {
+          "texture": "#back_panel",
+          "uv": [
+            1,
+            4,
+            15,
+            16
+          ]
+        },
+        "west": {
+          "texture": "#side",
+          "uv": [
+            12,
+            4,
+            15,
+            16
+          ]
+        }
+      },
+      "from": [
+        1,
+        0,
+        12
+      ],
+      "name": "leg2",
+      "to": [
+        15,
+        12,
+        15
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#ports",
+          "uv": [
+            0,
+            7,
+            8,
+            9
+          ]
+        },
+        "east": {
+          "texture": "#ports",
+          "uv": [
+            7,
+            0,
+            9,
+            8
+          ]
+        },
+        "south": {
+          "cullface": "south",
+          "texture": "#ports",
+          "uv": [
+            0,
+            0,
+            8,
+            8
+          ]
+        },
+        "up": {
+          "cullface": "south",
+          "texture": "#ports",
+          "uv": [
+            0,
+            7,
+            8,
+            9
+          ]
+        },
+        "west": {
+          "texture": "#ports",
+          "uv": [
+            7,
+            0,
+            9,
+            8
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        14
+      ],
+      "name": "port",
+      "to": [
+        12,
+        12,
+        16
+      ]
+    },
+    {
+      "faces": {
+        "south": {
+          "cullface": "south",
+          "texture": "#ports_led",
+          "uv": [
+            8,
+            8,
+            16,
+            16
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        16
+      ],
+      "light_emission": 15,
+      "name": "port_led",
+      "to": [
+        12,
+        12,
+        16
+      ]
+    }
+  ],
+  "textures": {
+    "back_panel": "mekanism:block/factory/crushing/crushing_factory_back",
+    "bottom": "mekanism:block/factory/crushing/crushing_factory_bottom",
+    "front": "mekanism:block/factory/crushing/crushing_factory_front",
+    "particle": "mekanism:block/factory/crushing/crushing_factory_front",
+    "ports": "mekanism:block/models/ports",
+    "ports_led": "mekanism:block/models/ports_led",
+    "side": "mekanism:block/factory/crushing/crushing_factory_side",
+    "top": "mekanism:block/factory/crushing/crushing_factory_top"
+  }
+}

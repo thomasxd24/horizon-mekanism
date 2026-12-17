@@ -1,0 +1,17 @@
+{
+  "chemical_input": {
+    "amount": 5,
+    "ingredient": "#mekanism:water_vapor"
+  },
+  "experience": 0.14999999,
+  "group": "mekanism:coral_revival",
+  "item_input": {
+    "count": 1,
+    "ingredient": "minecraft:dead_bubble_coral_block"
+  },
+  "output": {
+    "id": "minecraft:bubble_coral_block"
+  },
+  "per_tick_usage": true,
+  "type": "mekanism:injecting"
+}

@@ -1,0 +1,119 @@
+{
+  "criteria": {
+    "baby_bogged": {
+      "conditions": {
+        "damage": {
+          "blocked": false,
+          "source_entity": {
+            "minecraft:entity_type": "mekanismadditions:baby_bogged"
+          }
+        }
+      },
+      "trigger": "minecraft:entity_hurt_player"
+    },
+    "baby_creeper": {
+      "conditions": {
+        "damage": {
+          "blocked": false,
+          "source_entity": {
+            "minecraft:entity_type": "mekanismadditions:baby_creeper"
+          }
+        }
+      },
+      "trigger": "minecraft:entity_hurt_player"
+    },
+    "baby_enderman": {
+      "conditions": {
+        "damage": {
+          "blocked": false,
+          "source_entity": {
+            "minecraft:entity_type": "mekanismadditions:baby_enderman"
+          }
+        }
+      },
+      "trigger": "minecraft:entity_hurt_player"
+    },
+    "baby_parched": {
+      "conditions": {
+        "damage": {
+          "blocked": false,
+          "source_entity": {
+            "minecraft:entity_type": "mekanismadditions:baby_parched"
+          }
+        }
+      },
+      "trigger": "minecraft:entity_hurt_player"
+    },
+    "baby_skeleton": {
+      "conditions": {
+        "damage": {
+          "blocked": false,
+          "source_entity": {
+            "minecraft:entity_type": "mekanismadditions:baby_skeleton"
+          }
+        }
+      },
+      "trigger": "minecraft:entity_hurt_player"
+    },
+    "baby_stray": {
+      "conditions": {
+        "damage": {
+          "blocked": false,
+          "source_entity": {
+            "minecraft:entity_type": "mekanismadditions:baby_stray"
+          }
+        }
+      },
+      "trigger": "minecraft:entity_hurt_player"
+    },
+    "baby_wither_skeleton": {
+      "conditions": {
+        "damage": {
+          "blocked": false,
+          "source_entity": {
+            "minecraft:entity_type": "mekanismadditions:baby_wither_skeleton"
+          }
+        }
+      },
+      "trigger": "minecraft:entity_hurt_player"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.mekanismadditions.hurt_by_babies.description"
+    },
+    "frame": "goal",
+    "hidden": true,
+    "icon": {
+      "id": "minecraft:creeper_head"
+    },
+    "title": {
+      "translate": "advancements.mekanismadditions.hurt_by_babies.title"
+    }
+  },
+  "parent": "mekanism:root",
+  "requirements": [
+    [
+      "baby_bogged"
+    ],
+    [
+      "baby_creeper"
+    ],
+    [
+      "baby_enderman"
+    ],
+    [
+      "baby_parched"
+    ],
+    [
+      "baby_skeleton"
+    ],
+    [
+      "baby_stray"
+    ],
+    [
+      "baby_wither_skeleton"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

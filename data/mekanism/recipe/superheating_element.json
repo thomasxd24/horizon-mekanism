@@ -1,0 +1,17 @@
+{
+  "category": "building",
+  "key": {
+    "A": "#mekanism:alloys/basic",
+    "I": "minecraft:copper_chain",
+    "X": "mekanism:steel_casing"
+  },
+  "pattern": [
+    "AIA",
+    "IXI",
+    "AIA"
+  ],
+  "result": {
+    "id": "mekanism:superheating_element"
+  },
+  "type": "minecraft:crafting_shaped"
+}

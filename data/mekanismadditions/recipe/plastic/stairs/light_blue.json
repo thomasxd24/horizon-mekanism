@@ -1,0 +1,17 @@
+{
+  "category": "building",
+  "group": "mekanismadditions:plastic_stairs",
+  "key": {
+    "#": "mekanismadditions:light_blue_plastic"
+  },
+  "pattern": [
+    "#  ",
+    "## ",
+    "###"
+  ],
+  "result": {
+    "count": 4,
+    "id": "mekanismadditions:light_blue_plastic_stairs"
+  },
+  "type": "minecraft:crafting_shaped"
+}

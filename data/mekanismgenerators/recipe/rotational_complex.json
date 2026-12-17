@@ -1,0 +1,17 @@
+{
+  "category": "building",
+  "key": {
+    "A": "#mekanism:alloys/infused",
+    "C": "#c:circuits/advanced",
+    "S": "#c:ingots/steel"
+  },
+  "pattern": [
+    "SAS",
+    "CAC",
+    "SAS"
+  ],
+  "result": {
+    "id": "mekanismgenerators:rotational_complex"
+  },
+  "type": "minecraft:crafting_shaped"
+}

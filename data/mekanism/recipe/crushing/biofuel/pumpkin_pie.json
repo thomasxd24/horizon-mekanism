@@ -1,0 +1,13 @@
+{
+  "experience": 0.15,
+  "group": "mekanism:bio_fuel",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:pumpkin_pie"
+  },
+  "output": {
+    "count": 7,
+    "id": "mekanism:bio_fuel"
+  },
+  "type": "mekanism:crushing"
+}

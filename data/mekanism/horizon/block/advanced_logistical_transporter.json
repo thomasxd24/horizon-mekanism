@@ -1,0 +1,11 @@
+{
+  "connects_to": "#mekanism:transmitter_connects/logistical_transporter",
+  "properties": {
+    "explosion_resistance": 6.0,
+    "hardness": 1.0,
+    "push_reaction": "IMMOVEABLE",
+    "sounds": "minecraft:iron_block"
+  },
+  "template": "minecraft:chorus_plant",
+  "thickness": 8
+}

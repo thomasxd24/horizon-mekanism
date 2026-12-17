@@ -1,0 +1,19 @@
+{
+  "energy_multiplier": 2,
+  "experience": 0.00020000001,
+  "input": {
+    "amount": 2,
+    "ingredient": "#c:heavy_water"
+  },
+  "output": {
+    "left": {
+      "amount": 2,
+      "id": "mekanismgenerators:deuterium"
+    },
+    "right": {
+      "amount": 1,
+      "id": "mekanism:oxygen"
+    }
+  },
+  "type": "mekanism:separating"
+}

@@ -1,0 +1,13 @@
+{
+  "experience": 0.15,
+  "group": "mekanism:bio_fuel",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:kelp"
+  },
+  "output": {
+    "count": 2,
+    "id": "mekanism:bio_fuel"
+  },
+  "type": "mekanism:crushing"
+}

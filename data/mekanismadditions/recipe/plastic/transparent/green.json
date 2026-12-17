@@ -1,0 +1,18 @@
+{
+  "category": "building",
+  "group": "mekanismadditions:transparent_plastic",
+  "key": {
+    "#": "mekanism:hdpe_sheet",
+    "D": "#c:dyes/green"
+  },
+  "pattern": [
+    "###",
+    "#D#",
+    "###"
+  ],
+  "result": {
+    "count": 8,
+    "id": "mekanismadditions:green_plastic_transparent"
+  },
+  "type": "minecraft:crafting_shaped"
+}

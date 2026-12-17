@@ -1,0 +1,15 @@
+{
+  "key": {
+    "I": "#c:ingots/lead",
+    "S": "#c:ingots/steel"
+  },
+  "pattern": [
+    "SIS",
+    "I I",
+    "SIS"
+  ],
+  "result": {
+    "id": "mekanism:radioactive_waste_barrel"
+  },
+  "type": "minecraft:crafting_shaped"
+}

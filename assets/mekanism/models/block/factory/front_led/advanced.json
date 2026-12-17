@@ -1,0 +1,43 @@
+{
+  "elements": [
+    {
+      "faces": {
+        "north": {
+          "cullface": "north",
+          "texture": "#led",
+          "uv": [
+            0,
+            1,
+            6,
+            2
+          ]
+        },
+        "up": {
+          "cullface": "up",
+          "rotation": 180,
+          "texture": "#led",
+          "uv": [
+            0,
+            1,
+            6,
+            2
+          ]
+        }
+      },
+      "from": [
+        4.98,
+        14.99,
+        0.01
+      ],
+      "name": "front_panel_led",
+      "to": [
+        11.02,
+        15.99,
+        1.01
+      ]
+    }
+  ],
+  "textures": {
+    "led": "mekanism:block/factory/led"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "pools": [
+    {
+      "condition": {
+        "type": "minecraft:survives_explosion"
+      },
+      "entries": [
+        {
+          "modifier": {
+            "source": "block_entity",
+            "type": "minecraft:copy_components"
+          },
+          "name": "mekanism:radioactive_waste_barrel",
+          "type": "minecraft:item"
+        }
+      ],
+      "name": "main",
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "mekanism:blocks/radioactive_waste_barrel",
+  "type": "minecraft:block"
+}

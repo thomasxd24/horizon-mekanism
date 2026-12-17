@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:sulfur_brick_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:polished_sulfur"
+  },
+  "output": {
+    "id": "minecraft:sulfur_bricks"
+  },
+  "type": "mekanism:enriching"
+}

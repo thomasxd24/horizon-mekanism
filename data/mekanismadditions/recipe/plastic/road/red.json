@@ -1,0 +1,18 @@
+{
+  "category": "building",
+  "group": "mekanismadditions:plastic_road",
+  "key": {
+    "#": "mekanismadditions:red_slick_plastic",
+    "S": "#c:sands"
+  },
+  "pattern": [
+    "SSS",
+    "###",
+    "SSS"
+  ],
+  "result": {
+    "count": 3,
+    "id": "mekanismadditions:red_plastic_road"
+  },
+  "type": "minecraft:crafting_shaped"
+}

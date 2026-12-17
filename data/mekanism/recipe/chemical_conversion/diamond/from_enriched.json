@@ -1,0 +1,12 @@
+{
+  "group": "mekanism:diamond",
+  "input": {
+    "count": 1,
+    "ingredient": "#mekanism:enriched/diamond"
+  },
+  "output": {
+    "amount": 80,
+    "id": "mekanism:diamond"
+  },
+  "type": "mekanism:chemical_conversion"
+}

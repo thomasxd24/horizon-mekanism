@@ -1,0 +1,13 @@
+{
+  "category": "efficiency",
+  "experience": 0.625,
+  "group": "mekanism:dirty_dust_uranium",
+  "input": {
+    "count": 1,
+    "ingredient": "#mekanism:clumps/uranium"
+  },
+  "output": {
+    "id": "mekanism:dirty_dust_uranium"
+  },
+  "type": "mekanism:crushing"
+}

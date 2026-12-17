@@ -1,0 +1,12 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:purpur_block"
+  },
+  "output": {
+    "id": "minecraft:purpur_pillar"
+  },
+  "type": "mekanism:enriching"
+}

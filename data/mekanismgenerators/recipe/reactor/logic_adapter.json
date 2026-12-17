@@ -1,0 +1,17 @@
+{
+  "category": "redstone",
+  "group": "mekanismgenerators:logic_adapter",
+  "key": {
+    "F": "mekanismgenerators:fusion_reactor_frame",
+    "R": "#c:dusts/redstone"
+  },
+  "pattern": [
+    " R ",
+    "RFR",
+    " R "
+  ],
+  "result": {
+    "id": "mekanismgenerators:fusion_reactor_logic_adapter"
+  },
+  "type": "minecraft:crafting_shaped"
+}

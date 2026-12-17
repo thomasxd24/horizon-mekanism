@@ -1,0 +1,19 @@
+{
+  "experience": 0.1,
+  "group": "magenta_dye",
+  "input": {
+    "count": 1,
+    "ingredient": {
+      "children": [
+        "#mekanism:colorable/candle",
+        "#c:dyed/magenta"
+      ],
+      "neoforge:ingredient_type": "neoforge:intersection"
+    }
+  },
+  "output": {
+    "amount": 224,
+    "id": "mekanism:magenta"
+  },
+  "type": "mekanism:pigment_extracting"
+}

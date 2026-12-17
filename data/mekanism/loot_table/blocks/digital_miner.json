@@ -1,0 +1,45 @@
+{
+  "pools": [
+    {
+      "entries": [
+        {
+          "modifier": [
+            {
+              "source": "block_entity",
+              "type": "minecraft:copy_name"
+            },
+            {
+              "include": [
+                "mekanism:eject",
+                "mekanism:filters",
+                "mekanism:inverse",
+                "mekanism:inverse_replace",
+                "mekanism:max_y",
+                "mekanism:min_y",
+                "mekanism:overflow",
+                "mekanism:owner",
+                "mekanism:pull",
+                "mekanism:radius",
+                "mekanism:redstone_control",
+                "mekanism:replace_stack",
+                "mekanism:security",
+                "mekanism:silk_touch",
+                "mekanism:upgrades",
+                "mekanism:energy",
+                "mekanism:items"
+              ],
+              "source": "block_entity",
+              "type": "minecraft:copy_components"
+            }
+          ],
+          "name": "mekanism:digital_miner",
+          "type": "minecraft:item"
+        }
+      ],
+      "name": "main",
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "mekanism:blocks/digital_miner",
+  "type": "minecraft:block"
+}

@@ -1,0 +1,14 @@
+{
+  "category": "efficiency",
+  "experience": 0.35,
+  "group": "mekanism:dust_iron",
+  "input": {
+    "count": 1,
+    "ingredient": "#c:ores/iron"
+  },
+  "output": {
+    "count": 2,
+    "id": "mekanism:dust_iron"
+  },
+  "type": "mekanism:enriching"
+}

@@ -1,0 +1,17 @@
+{
+  "experience": 0.1,
+  "group": "mekanism:sticks_and_dust",
+  "input": {
+    "count": 1,
+    "ingredient": "#minecraft:planks"
+  },
+  "main_output": {
+    "count": 6,
+    "id": "minecraft:stick"
+  },
+  "secondary_chance": 0.25,
+  "secondary_output": {
+    "id": "mekanism:sawdust"
+  },
+  "type": "mekanism:sawing"
+}

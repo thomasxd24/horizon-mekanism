@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "orange_dye",
+  "input": {
+    "count": 1,
+    "ingredient": "mekanismadditions:orange_plastic_glow_slab"
+  },
+  "output": {
+    "amount": 21,
+    "id": "mekanism:orange"
+  },
+  "type": "mekanism:pigment_extracting"
+}

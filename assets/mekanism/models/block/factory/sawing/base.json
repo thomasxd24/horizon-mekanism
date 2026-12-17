@@ -1,0 +1,447 @@
+{
+  "credit": "Made by CyanideX using Blockbench",
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "rotation": 180,
+          "texture": "#bottom",
+          "uv": [
+            0,
+            0,
+            16,
+            4
+          ]
+        },
+        "east": {
+          "cullface": "east",
+          "texture": "#side",
+          "uv": [
+            4,
+            0,
+            0,
+            16
+          ]
+        },
+        "north": {
+          "cullface": "north",
+          "texture": "#front",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "south": {
+          "rotation": 180,
+          "texture": "#bottom",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "up": {
+          "cullface": "up",
+          "rotation": 180,
+          "texture": "#top",
+          "uv": [
+            0,
+            12,
+            16,
+            16
+          ]
+        },
+        "west": {
+          "cullface": "west",
+          "texture": "#side",
+          "uv": [
+            0,
+            0,
+            4,
+            16
+          ]
+        }
+      },
+      "from": [
+        0,
+        0,
+        0
+      ],
+      "name": "front_panel",
+      "to": [
+        16,
+        16,
+        4
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "cullface": "south",
+          "texture": "#ports",
+          "uv": [
+            0,
+            7,
+            8,
+            9
+          ]
+        },
+        "east": {
+          "texture": "#ports",
+          "uv": [
+            7,
+            0,
+            9,
+            8
+          ]
+        },
+        "south": {
+          "cullface": "south",
+          "texture": "#ports",
+          "uv": [
+            0,
+            8,
+            8,
+            16
+          ]
+        },
+        "up": {
+          "texture": "#ports",
+          "uv": [
+            0,
+            7,
+            8,
+            9
+          ]
+        },
+        "west": {
+          "texture": "#ports",
+          "uv": [
+            7,
+            0,
+            9,
+            8
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        14.02
+      ],
+      "name": "port",
+      "to": [
+        12,
+        12,
+        16.02
+      ]
+    },
+    {
+      "faces": {
+        "south": {
+          "cullface": "south",
+          "texture": "#ports_led",
+          "uv": [
+            8,
+            8,
+            16,
+            16
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        16.02
+      ],
+      "light_emission": 15,
+      "name": "port_led",
+      "to": [
+        12,
+        12,
+        16.02
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "rotation": 180,
+          "texture": "#back",
+          "uv": [
+            0,
+            0,
+            7,
+            11
+          ]
+        },
+        "east": {
+          "texture": "#side",
+          "uv": [
+            5,
+            0,
+            16,
+            11
+          ]
+        },
+        "north": {
+          "rotation": 180,
+          "texture": "#back",
+          "uv": [
+            9,
+            0,
+            16,
+            11
+          ]
+        },
+        "south": {
+          "cullface": "south",
+          "texture": "#back",
+          "uv": [
+            0,
+            0,
+            7,
+            11
+          ]
+        },
+        "up": {
+          "cullface": "up",
+          "rotation": 180,
+          "texture": "#top",
+          "uv": [
+            9,
+            0,
+            16,
+            11
+          ]
+        },
+        "west": {
+          "cullface": "west",
+          "texture": "#side",
+          "uv": [
+            5,
+            0,
+            16,
+            11
+          ]
+        }
+      },
+      "from": [
+        0,
+        5,
+        5
+      ],
+      "name": "saw2",
+      "to": [
+        7,
+        16,
+        16
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "rotation": 180,
+          "texture": "#back",
+          "uv": [
+            0,
+            0,
+            7,
+            11
+          ]
+        },
+        "east": {
+          "cullface": "east",
+          "texture": "#side",
+          "uv": [
+            5,
+            0,
+            16,
+            11
+          ]
+        },
+        "north": {
+          "rotation": 180,
+          "texture": "#back",
+          "uv": [
+            0,
+            0,
+            7,
+            11
+          ]
+        },
+        "south": {
+          "cullface": "south",
+          "texture": "#back",
+          "uv": [
+            9,
+            0,
+            16,
+            11
+          ]
+        },
+        "up": {
+          "cullface": "up",
+          "rotation": 180,
+          "texture": "#top",
+          "uv": [
+            0,
+            0,
+            7,
+            11
+          ]
+        },
+        "west": {
+          "texture": "#side",
+          "uv": [
+            5,
+            0,
+            16,
+            11
+          ]
+        }
+      },
+      "from": [
+        9,
+        5,
+        5
+      ],
+      "name": "saw1",
+      "to": [
+        16,
+        16,
+        16
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "rotation": 180,
+          "texture": "#bottom",
+          "uv": [
+            0,
+            4,
+            16,
+            16
+          ]
+        },
+        "east": {
+          "cullface": "east",
+          "texture": "#side",
+          "uv": [
+            16,
+            12,
+            4,
+            16
+          ]
+        },
+        "south": {
+          "cullface": "south",
+          "texture": "#back",
+          "uv": [
+            0,
+            12,
+            16,
+            16
+          ]
+        },
+        "up": {
+          "texture": "#bottom",
+          "uv": [
+            0,
+            4,
+            16,
+            16
+          ]
+        },
+        "west": {
+          "cullface": "west",
+          "texture": "#side",
+          "uv": [
+            4,
+            12,
+            16,
+            16
+          ]
+        }
+      },
+      "from": [
+        0,
+        0,
+        4
+      ],
+      "name": "base",
+      "to": [
+        16,
+        4,
+        16
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#side",
+          "uv": [
+            15,
+            1,
+            4,
+            12
+          ]
+        },
+        "south": {
+          "texture": "#back",
+          "uv": [
+            1,
+            1,
+            15,
+            12
+          ]
+        },
+        "up": {
+          "rotation": 180,
+          "texture": "#top",
+          "uv": [
+            1,
+            1,
+            15,
+            12
+          ]
+        },
+        "west": {
+          "texture": "#side",
+          "uv": [
+            4,
+            1,
+            15,
+            12
+          ]
+        }
+      },
+      "from": [
+        1,
+        4,
+        4
+      ],
+      "name": "core",
+      "to": [
+        15,
+        15,
+        15
+      ]
+    }
+  ],
+  "textures": {
+    "back": "mekanism:block/factory/sawing/sawing_factory_back",
+    "bottom": "mekanism:block/factory/sawing/sawing_factory_bottom",
+    "front": "mekanism:block/factory/sawing/sawing_factory_front",
+    "particle": "mekanism:block/factory/sawing/sawing_factory_front",
+    "ports": "mekanism:block/models/ports",
+    "ports_led": "mekanism:block/models/ports_led",
+    "side": "mekanism:block/factory/sawing/sawing_factory_side",
+    "top": "mekanism:block/factory/sawing/sawing_factory_top"
+  }
+}

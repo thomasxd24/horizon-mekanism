@@ -1,0 +1,15 @@
+{
+  "category": "equipment",
+  "key": {
+    "D": "#c:dyes/orange",
+    "I": "#c:ingots/lead"
+  },
+  "pattern": [
+    "III",
+    "IDI"
+  ],
+  "result": {
+    "id": "mekanism:hazmat_mask"
+  },
+  "type": "minecraft:crafting_shaped"
+}

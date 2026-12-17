@@ -1,0 +1,18 @@
+{
+  "category": "building",
+  "group": "mekanismadditions:plastic",
+  "key": {
+    "#": "mekanism:hdpe_sheet",
+    "D": "#c:dyes/white"
+  },
+  "pattern": [
+    " # ",
+    "#D#",
+    " # "
+  ],
+  "result": {
+    "count": 4,
+    "id": "mekanismadditions:white_plastic"
+  },
+  "type": "minecraft:crafting_shaped"
+}

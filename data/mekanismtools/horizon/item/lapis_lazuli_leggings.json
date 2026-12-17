@@ -1,0 +1,10 @@
+{
+  "components": {
+    "minecraft:equippable": {
+      "asset_id": "mekanismtools:lapis_lazuli",
+      "slot": "legs"
+    },
+    "minecraft:max_damage": 150
+  },
+  "template": "minecraft:chainmail_leggings"
+}

@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:sulfur_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:polished_sulfur_wall"
+  },
+  "output": {
+    "id": "minecraft:sulfur_wall"
+  },
+  "type": "mekanism:crushing"
+}

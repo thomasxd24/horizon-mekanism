@@ -1,0 +1,17 @@
+{
+  "experience": 0.1,
+  "group": "pink_dye",
+  "input": {
+    "count": 1,
+    "ingredient": [
+      "minecraft:cactus_flower",
+      "minecraft:pink_tulip",
+      "minecraft:pink_petals"
+    ]
+  },
+  "output": {
+    "amount": 768,
+    "id": "mekanism:pink"
+  },
+  "type": "mekanism:pigment_extracting"
+}

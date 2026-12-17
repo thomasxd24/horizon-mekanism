@@ -1,0 +1,20 @@
+{
+  "chemical_input": {
+    "amount": 1,
+    "ingredient": "#mekanism:deuterium"
+  },
+  "chemical_output": {
+    "amount": 1,
+    "id": "mekanismgenerators:deuterium"
+  },
+  "experience": 0.000100000005,
+  "fluid_input": {
+    "amount": 1,
+    "ingredient": "#c:deuterium"
+  },
+  "fluid_output": {
+    "amount": 1,
+    "id": "mekanismgenerators:deuterium"
+  },
+  "type": "mekanism:rotary"
+}

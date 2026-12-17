@@ -1,0 +1,14 @@
+{
+  "category": "efficiency",
+  "experience": 0.35,
+  "group": "mekanism:dust_osmium",
+  "input": {
+    "count": 3,
+    "ingredient": "#c:raw_materials/osmium"
+  },
+  "output": {
+    "count": 4,
+    "id": "mekanism:dust_osmium"
+  },
+  "type": "mekanism:enriching"
+}

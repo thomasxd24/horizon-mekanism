@@ -1,0 +1,18 @@
+{
+  "category": "efficiency",
+  "chemical_input": {
+    "amount": 1,
+    "ingredient": "mekanism:hydrogen_chloride"
+  },
+  "experience": 0.5,
+  "group": "mekanism:shard_gold",
+  "item_input": {
+    "count": 1,
+    "ingredient": "#mekanism:crystals/gold"
+  },
+  "output": {
+    "id": "mekanism:shard_gold"
+  },
+  "per_tick_usage": true,
+  "type": "mekanism:injecting"
+}

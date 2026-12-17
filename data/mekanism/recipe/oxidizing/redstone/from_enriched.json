@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "mekanism:redstone",
+  "input": {
+    "count": 1,
+    "ingredient": "#mekanism:enriched/redstone"
+  },
+  "output": {
+    "amount": 80,
+    "id": "mekanism:redstone"
+  },
+  "type": "mekanism:oxidizing"
+}

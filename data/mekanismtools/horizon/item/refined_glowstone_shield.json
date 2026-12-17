@@ -1,0 +1,6 @@
+{
+  "components": {
+    "minecraft:max_damage": 381
+  },
+  "template": "minecraft:shield"
+}

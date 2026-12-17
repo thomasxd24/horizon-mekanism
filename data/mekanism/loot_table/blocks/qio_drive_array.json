@@ -1,0 +1,33 @@
+{
+  "pools": [
+    {
+      "entries": [
+        {
+          "modifier": [
+            {
+              "source": "block_entity",
+              "type": "minecraft:copy_name"
+            },
+            {
+              "include": [
+                "mekanism:color",
+                "mekanism:owner",
+                "mekanism:qio_frequency",
+                "mekanism:security",
+                "mekanism:items"
+              ],
+              "source": "block_entity",
+              "type": "minecraft:copy_components"
+            }
+          ],
+          "name": "mekanism:qio_drive_array",
+          "type": "minecraft:item"
+        }
+      ],
+      "name": "main",
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "mekanism:blocks/qio_drive_array",
+  "type": "minecraft:block"
+}

@@ -1,0 +1,7 @@
+{
+  "parent": "mekanism:block/machine",
+  "textures": {
+    "front": "mekanism:block/thermal_evaporation_controller",
+    "sides": "mekanism:block/thermal_evaporation_block"
+  }
+}

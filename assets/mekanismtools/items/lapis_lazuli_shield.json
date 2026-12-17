@@ -1,0 +1,38 @@
+{
+  "model": {
+    "on_false": {
+      "model": "mekanismtools:item/lapis_lazuli_shield",
+      "type": "minecraft:model"
+    },
+    "on_true": {
+      "model": "mekanismtools:item/lapis_lazuli_shield_blocking",
+      "type": "minecraft:model"
+    },
+    "property": "minecraft:using_item",
+    "transformation": {
+      "left_rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "right_rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        -1.0,
+        -1.0
+      ],
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "type": "minecraft:condition"
+  }
+}

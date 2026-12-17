@@ -1,0 +1,19 @@
+{
+  "experience": 0.1,
+  "group": "light_blue_dye",
+  "input": {
+    "count": 1,
+    "ingredient": {
+      "children": [
+        "#mekanism:colorable/wool_stairs",
+        "#c:dyed/light_blue"
+      ],
+      "neoforge:ingredient_type": "neoforge:intersection"
+    }
+  },
+  "output": {
+    "amount": 288,
+    "id": "mekanism:light_blue"
+  },
+  "type": "mekanism:pigment_extracting"
+}

@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:deepslate_brick_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:cracked_deepslate_bricks"
+  },
+  "output": {
+    "id": "minecraft:deepslate_bricks"
+  },
+  "type": "mekanism:enriching"
+}

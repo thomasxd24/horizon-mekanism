@@ -1,0 +1,18 @@
+{
+  "chemical_input": {
+    "amount": 2,
+    "ingredient": "mekanism:oxygen"
+  },
+  "experience": 0.5,
+  "group": "mekanism:clump_lead",
+  "item_input": {
+    "count": 1,
+    "ingredient": "#c:storage_blocks/raw_lead"
+  },
+  "output": {
+    "count": 18,
+    "id": "mekanism:clump_lead"
+  },
+  "per_tick_usage": true,
+  "type": "mekanism:purifying"
+}

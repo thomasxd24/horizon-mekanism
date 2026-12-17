@@ -1,0 +1,32 @@
+{
+  "criteria": {
+    "has_the_recipe": {
+      "conditions": {
+        "recipes": "mekanism:processing/lategame/plutonium"
+      },
+      "trigger": "minecraft:recipe_unlocked"
+    },
+    "has_waste_barrel": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:radioactive_waste_barrel"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "parent": "minecraft:recipes/root",
+  "requirements": [
+    [
+      "has_the_recipe",
+      "has_waste_barrel"
+    ]
+  ],
+  "rewards": {
+    "recipes": [
+      "mekanism:processing/lategame/plutonium"
+    ]
+  }
+}

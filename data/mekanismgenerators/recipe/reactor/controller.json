@@ -1,0 +1,18 @@
+{
+  "category": "building",
+  "key": {
+    "C": "#c:circuits/ultimate",
+    "F": "mekanismgenerators:fusion_reactor_frame",
+    "G": "#c:glass_panes",
+    "T": "mekanism:basic_chemical_tank"
+  },
+  "pattern": [
+    "CGC",
+    "FTF",
+    "FFF"
+  ],
+  "result": {
+    "id": "mekanismgenerators:fusion_reactor_controller"
+  },
+  "type": "minecraft:crafting_shaped"
+}

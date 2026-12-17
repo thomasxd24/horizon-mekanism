@@ -1,0 +1,12 @@
+{
+  "parent": "mekanism:block/machine",
+  "textures": {
+    "down": "mekanism:block/energized_smelter/bottom",
+    "east": "mekanism:block/energized_smelter/side",
+    "front": "mekanism:block/energized_smelter/front",
+    "sides": "mekanism:block/energized_smelter/side",
+    "south": "mekanism:block/energized_smelter/back",
+    "up": "mekanism:block/energized_smelter/top",
+    "west": "mekanism:block/energized_smelter/side"
+  }
+}

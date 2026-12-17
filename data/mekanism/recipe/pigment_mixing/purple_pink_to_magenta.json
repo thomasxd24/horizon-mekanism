@@ -1,0 +1,17 @@
+{
+  "experience": 0.000100000005,
+  "group": "mekanism:magenta",
+  "left_input": {
+    "amount": 1,
+    "ingredient": "mekanism:purple"
+  },
+  "output": {
+    "amount": 2,
+    "id": "mekanism:magenta"
+  },
+  "right_input": {
+    "amount": 1,
+    "ingredient": "mekanism:pink"
+  },
+  "type": "mekanism:pigment_mixing"
+}

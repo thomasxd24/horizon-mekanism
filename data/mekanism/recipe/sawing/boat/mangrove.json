@@ -1,0 +1,14 @@
+{
+  "category": "wood_type",
+  "experience": 0.1,
+  "group": "mekanism:boat",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:mangrove_boat"
+  },
+  "main_output": {
+    "count": 5,
+    "id": "minecraft:mangrove_planks"
+  },
+  "type": "mekanism:sawing"
+}

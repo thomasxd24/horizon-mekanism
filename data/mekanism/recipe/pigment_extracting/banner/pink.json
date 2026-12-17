@@ -1,0 +1,19 @@
+{
+  "experience": 0.1,
+  "group": "pink_dye",
+  "input": {
+    "count": 1,
+    "ingredient": {
+      "children": [
+        "#mekanism:colorable/banners",
+        "#c:dyed/pink"
+      ],
+      "neoforge:ingredient_type": "neoforge:intersection"
+    }
+  },
+  "output": {
+    "amount": 64,
+    "id": "mekanism:pink"
+  },
+  "type": "mekanism:pigment_extracting"
+}

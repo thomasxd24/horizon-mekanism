@@ -1,0 +1,37 @@
+{
+  "criteria": {
+    "pop": {
+      "conditions": {
+        "entity": {
+          "entity": "this",
+          "predicate": {
+            "minecraft:entity_type": "mekanismadditions:balloon"
+          },
+          "type": "minecraft:entity_properties"
+        }
+      },
+      "trigger": "minecraft:player_killed_entity"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanismadditions.pop_pop.description"
+    },
+    "frame": "goal",
+    "hidden": true,
+    "icon": {
+      "id": "mekanismadditions:red_balloon"
+    },
+    "title": {
+      "translate": "advancements.mekanismadditions.pop_pop.title"
+    }
+  },
+  "parent": "mekanismadditions:balloon",
+  "requirements": [
+    [
+      "pop"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

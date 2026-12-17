@@ -1,0 +1,20 @@
+{
+  "chemical_input": {
+    "amount": 1,
+    "ingredient": "#mekanism:tritium"
+  },
+  "chemical_output": {
+    "amount": 1,
+    "id": "mekanismgenerators:tritium"
+  },
+  "experience": 0.000100000005,
+  "fluid_input": {
+    "amount": 1,
+    "ingredient": "#c:tritium"
+  },
+  "fluid_output": {
+    "amount": 1,
+    "id": "mekanismgenerators:tritium"
+  },
+  "type": "mekanism:rotary"
+}

@@ -1,0 +1,17 @@
+{
+  "category": "equipment",
+  "key": {
+    "#": "mekanism:qio_dashboard",
+    "A": "#c:pellets/polonium",
+    "T": "mekanism:teleportation_core"
+  },
+  "pattern": [
+    "AAA",
+    "A#A",
+    "ATA"
+  ],
+  "result": {
+    "id": "mekanism:portable_qio_dashboard"
+  },
+  "type": "minecraft:crafting_shaped"
+}

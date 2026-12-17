@@ -1,0 +1,18 @@
+{
+  "key": {
+    "A": "#c:pellets/polonium",
+    "C": "#c:circuits/ultimate",
+    "P": "mekanism:hdpe_sheet",
+    "W": "#c:chests/wooden",
+    "X": "mekanism:steel_casing"
+  },
+  "pattern": [
+    "PWP",
+    "CXC",
+    "PAP"
+  ],
+  "result": {
+    "id": "mekanism:modification_station"
+  },
+  "type": "minecraft:crafting_shaped"
+}

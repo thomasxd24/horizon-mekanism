@@ -1,0 +1,19 @@
+{
+  "half_height": 1,
+  "radius": {
+    "max_inclusive": 3,
+    "min_inclusive": 2,
+    "type": "minecraft:uniform"
+  },
+  "state_provider": {
+    "id": "mekanism:block_salt"
+  },
+  "target": {
+    "blocks": [
+      "minecraft:dirt",
+      "minecraft:clay"
+    ],
+    "type": "minecraft:matching_blocks"
+  },
+  "type": "minecraft:disk"
+}

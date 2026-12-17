@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "portable_qio_dashboard": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:portable_qio_dashboard"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.mekanism.portable_qio_dashboard.description"
+    },
+    "frame": "goal",
+    "icon": {
+      "id": "mekanism:portable_qio_dashboard"
+    },
+    "title": {
+      "translate": "advancements.mekanism.portable_qio_dashboard.title"
+    }
+  },
+  "parent": "mekanism:qio_dashboard",
+  "requirements": [
+    [
+      "portable_qio_dashboard"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

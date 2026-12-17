@@ -1,0 +1,15 @@
+{
+  "category": "building",
+  "group": "mekanismadditions:plastic_slabs",
+  "key": {
+    "#": "mekanismadditions:orange_plastic"
+  },
+  "pattern": [
+    "###"
+  ],
+  "result": {
+    "count": 6,
+    "id": "mekanismadditions:orange_plastic_slab"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,10 @@
+{
+  "components": {
+    "minecraft:equippable": {
+      "asset_id": "mekanismtools:steel",
+      "slot": "legs"
+    },
+    "minecraft:max_damage": 300
+  },
+  "template": "minecraft:iron_leggings"
+}

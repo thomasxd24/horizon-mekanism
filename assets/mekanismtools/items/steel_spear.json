@@ -1,0 +1,25 @@
+{
+  "model": {
+    "cases": [
+      {
+        "model": {
+          "model": "mekanismtools:item/steel_spear",
+          "type": "minecraft:model"
+        },
+        "when": [
+          "gui",
+          "ground",
+          "fixed",
+          "on_shelf"
+        ]
+      }
+    ],
+    "fallback": {
+      "model": "mekanismtools:item/steel_spear_in_hand",
+      "type": "minecraft:model"
+    },
+    "property": "minecraft:display_context",
+    "type": "minecraft:select"
+  },
+  "swap_animation_scale": 1.95
+}

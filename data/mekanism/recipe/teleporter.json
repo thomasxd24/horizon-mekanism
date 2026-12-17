@@ -1,0 +1,16 @@
+{
+  "key": {
+    "C": "#c:circuits/basic",
+    "T": "mekanism:teleportation_core",
+    "X": "mekanism:steel_casing"
+  },
+  "pattern": [
+    "CXC",
+    "XTX",
+    "CXC"
+  ],
+  "result": {
+    "id": "mekanism:teleporter"
+  },
+  "type": "minecraft:crafting_shaped"
+}

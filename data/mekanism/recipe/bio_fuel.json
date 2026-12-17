@@ -1,0 +1,10 @@
+{
+  "ingredients": [
+    "mekanism:block_bio_fuel"
+  ],
+  "result": {
+    "count": 9,
+    "id": "mekanism:bio_fuel"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

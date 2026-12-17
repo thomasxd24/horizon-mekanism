@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "oxidized",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:waxed_oxidized_lightning_rod"
+  },
+  "output": {
+    "id": "minecraft:oxidized_lightning_rod"
+  },
+  "type": "mekanism:crushing"
+}

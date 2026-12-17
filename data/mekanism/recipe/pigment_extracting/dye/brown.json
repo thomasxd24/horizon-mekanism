@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "brown_dye",
+  "input": {
+    "count": 1,
+    "ingredient": "#c:dyes/brown"
+  },
+  "output": {
+    "amount": 256,
+    "id": "mekanism:brown"
+  },
+  "type": "mekanism:pigment_extracting"
+}

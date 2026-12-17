@@ -1,0 +1,16 @@
+{
+  "category": "efficiency",
+  "experience": 0.35,
+  "input": {
+    "amount": 200,
+    "ingredient": "mekanism:clean_tin"
+  },
+  "output": {
+    "id": "mekanism:crystal_tin"
+  },
+  "type": "mekanism:crystallizing",
+  "typeDisplay": {
+    "tag": "#c:ores/tin",
+    "type": "minecraft:tag"
+  }
+}

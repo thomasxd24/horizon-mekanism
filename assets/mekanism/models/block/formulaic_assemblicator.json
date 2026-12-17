@@ -1,0 +1,12 @@
+{
+  "parent": "mekanism:block/machine",
+  "textures": {
+    "down": "mekanism:block/formulaic_assemblicator/bottom",
+    "east": "mekanism:block/formulaic_assemblicator/left",
+    "front": "mekanism:block/formulaic_assemblicator/front",
+    "sides": "mekanism:block/formulaic_assemblicator/right",
+    "south": "mekanism:block/formulaic_assemblicator/back",
+    "up": "mekanism:block/formulaic_assemblicator/top",
+    "west": "mekanism:block/formulaic_assemblicator/right"
+  }
+}

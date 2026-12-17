@@ -1,0 +1,16 @@
+{
+  "experience": 0.1,
+  "group": "black_dye",
+  "input": {
+    "count": 1,
+    "ingredient": [
+      "minecraft:ink_sac",
+      "minecraft:wither_rose"
+    ]
+  },
+  "output": {
+    "amount": 768,
+    "id": "mekanism:black"
+  },
+  "type": "mekanism:pigment_extracting"
+}

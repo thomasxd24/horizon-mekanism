@@ -1,0 +1,12 @@
+{
+  "experience": 0.45,
+  "group": "mekanism:dust_sulfur",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:sulfur_spike"
+  },
+  "output": {
+    "id": "mekanism:dust_sulfur"
+  },
+  "type": "mekanism:crushing"
+}

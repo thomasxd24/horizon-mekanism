@@ -1,0 +1,12 @@
+{
+  "group": "mekanism:diamond",
+  "input": {
+    "count": 1,
+    "ingredient": "#c:dusts/diamond"
+  },
+  "output": {
+    "amount": 10,
+    "id": "mekanism:diamond"
+  },
+  "type": "mekanism:chemical_conversion"
+}

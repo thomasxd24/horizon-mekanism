@@ -1,0 +1,12 @@
+{
+  "experience": 1.25,
+  "input": {
+    "count": 1,
+    "ingredient": "#c:ingots/uranium"
+  },
+  "output": {
+    "count": 2,
+    "id": "mekanism:yellow_cake_uranium"
+  },
+  "type": "mekanism:enriching"
+}

@@ -1,0 +1,16 @@
+{
+  "category": "building",
+  "key": {
+    "#": "#c:ingots/steel",
+    "P": "mekanism:ingot_steel"
+  },
+  "pattern": [
+    "###",
+    "#P#",
+    "###"
+  ],
+  "result": {
+    "id": "mekanism:block_steel"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,16 @@
+{
+  "key": {
+    "C": "#c:circuits/ultimate",
+    "I": "#c:ingots/lead",
+    "T": "mekanism:basic_chemical_tank"
+  },
+  "pattern": [
+    "III",
+    "CTC",
+    "III"
+  ],
+  "result": {
+    "id": "mekanism:isotopic_centrifuge"
+  },
+  "type": "minecraft:crafting_shaped"
+}

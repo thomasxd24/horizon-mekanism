@@ -1,0 +1,16 @@
+{
+  "category": "redstone",
+  "group": "mekanismadditions:plastic_fence_gates",
+  "key": {
+    "#": "mekanismadditions:brown_plastic",
+    "R": "#c:rods/plastic"
+  },
+  "pattern": [
+    "R#R",
+    "R#R"
+  ],
+  "result": {
+    "id": "mekanismadditions:brown_plastic_fence_gate"
+  },
+  "type": "minecraft:crafting_shaped"
+}

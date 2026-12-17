@@ -1,0 +1,16 @@
+{
+  "group": "mekanism:ingot_bronze",
+  "key": {
+    "#": "#c:nuggets/bronze",
+    "P": "mekanism:nugget_bronze"
+  },
+  "pattern": [
+    "###",
+    "#P#",
+    "###"
+  ],
+  "result": {
+    "id": "mekanism:ingot_bronze"
+  },
+  "type": "minecraft:crafting_shaped"
+}

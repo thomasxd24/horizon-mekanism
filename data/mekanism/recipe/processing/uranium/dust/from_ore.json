@@ -1,0 +1,14 @@
+{
+  "category": "efficiency",
+  "experience": 0.625,
+  "group": "mekanism:dust_uranium",
+  "input": {
+    "count": 1,
+    "ingredient": "#c:ores/uranium"
+  },
+  "output": {
+    "count": 2,
+    "id": "mekanism:dust_uranium"
+  },
+  "type": "mekanism:enriching"
+}

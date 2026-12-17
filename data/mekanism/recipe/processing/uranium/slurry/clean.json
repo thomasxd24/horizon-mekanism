@@ -1,0 +1,16 @@
+{
+  "chemical_input": {
+    "amount": 1,
+    "ingredient": "mekanism:dirty_uranium"
+  },
+  "experience": 0.000625,
+  "fluid_input": {
+    "amount": 5,
+    "ingredient": "#minecraft:water"
+  },
+  "output": {
+    "amount": 1,
+    "id": "mekanism:clean_uranium"
+  },
+  "type": "mekanism:washing"
+}

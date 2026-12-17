@@ -1,0 +1,16 @@
+{
+  "category": "equipment",
+  "key": {
+    "I": "#c:gems/lapis",
+    "R": "#c:rods/wooden"
+  },
+  "pattern": [
+    "III",
+    " R ",
+    " R "
+  ],
+  "result": {
+    "id": "mekanismtools:lapis_lazuli_pickaxe"
+  },
+  "type": "minecraft:crafting_shaped"
+}

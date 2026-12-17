@@ -1,0 +1,19 @@
+{
+  "category": "efficiency",
+  "chemical_input": {
+    "amount": 1,
+    "ingredient": "mekanism:hydrogen_chloride"
+  },
+  "experience": 0.35,
+  "group": "mekanism:shard_iron",
+  "item_input": {
+    "count": 1,
+    "ingredient": "#c:ores/iron"
+  },
+  "output": {
+    "count": 4,
+    "id": "mekanism:shard_iron"
+  },
+  "per_tick_usage": true,
+  "type": "mekanism:injecting"
+}

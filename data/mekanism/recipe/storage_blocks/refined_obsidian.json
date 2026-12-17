@@ -1,0 +1,16 @@
+{
+  "category": "building",
+  "key": {
+    "#": "#c:ingots/refined_obsidian",
+    "P": "mekanism:ingot_refined_obsidian"
+  },
+  "pattern": [
+    "###",
+    "#P#",
+    "###"
+  ],
+  "result": {
+    "id": "mekanism:block_refined_obsidian"
+  },
+  "type": "minecraft:crafting_shaped"
+}

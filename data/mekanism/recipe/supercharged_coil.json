@@ -1,0 +1,18 @@
+{
+  "category": "building",
+  "key": {
+    "#": "mekanism:laser",
+    "A": "#c:pellets/polonium",
+    "C": "#c:circuits/ultimate",
+    "I": "#c:ingots/copper"
+  },
+  "pattern": [
+    "III",
+    "C#C",
+    "AAA"
+  ],
+  "result": {
+    "id": "mekanism:supercharged_coil"
+  },
+  "type": "minecraft:crafting_shaped"
+}

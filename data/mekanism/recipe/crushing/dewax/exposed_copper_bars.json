@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "exposed",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:waxed_exposed_copper_bars"
+  },
+  "output": {
+    "id": "minecraft:exposed_copper_bars"
+  },
+  "type": "mekanism:crushing"
+}

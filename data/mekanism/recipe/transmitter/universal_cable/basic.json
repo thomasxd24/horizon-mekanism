@@ -1,0 +1,16 @@
+{
+  "category": "redstone",
+  "group": "mekanism:universal_cable",
+  "key": {
+    "#": "#c:dusts/redstone",
+    "S": "#c:ingots/steel"
+  },
+  "pattern": [
+    "S#S"
+  ],
+  "result": {
+    "count": 8,
+    "id": "mekanism:basic_universal_cable"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "basic_chemical_tank": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:basic_chemical_tank"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.chemical_tank.description"
+    },
+    "icon": {
+      "id": "mekanism:basic_chemical_tank"
+    },
+    "title": {
+      "translate": "advancements.mekanism.chemical_tank.title"
+    }
+  },
+  "parent": "mekanism:infused_alloy",
+  "requirements": [
+    [
+      "basic_chemical_tank"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

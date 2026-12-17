@@ -1,0 +1,16 @@
+{
+  "group": "mekanism:ingot_lead",
+  "key": {
+    "#": "#c:nuggets/lead",
+    "P": "mekanism:nugget_lead"
+  },
+  "pattern": [
+    "###",
+    "#P#",
+    "###"
+  ],
+  "result": {
+    "id": "mekanism:ingot_lead"
+  },
+  "type": "minecraft:crafting_shaped"
+}

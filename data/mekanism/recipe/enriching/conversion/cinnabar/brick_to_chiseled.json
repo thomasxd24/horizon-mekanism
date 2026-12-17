@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:chiseled_cinnabar_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:cinnabar_bricks"
+  },
+  "output": {
+    "id": "minecraft:chiseled_cinnabar"
+  },
+  "type": "mekanism:enriching"
+}

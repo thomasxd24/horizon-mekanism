@@ -1,0 +1,58 @@
+{
+  "criteria": {
+    "tools": {
+      "conditions": {
+        "items": [
+          {
+            "items": [
+              "mekanismtools:bronze_axe",
+              "mekanismtools:bronze_hoe",
+              "mekanismtools:bronze_pickaxe",
+              "mekanismtools:bronze_shovel",
+              "mekanismtools:lapis_lazuli_axe",
+              "mekanismtools:lapis_lazuli_hoe",
+              "mekanismtools:lapis_lazuli_pickaxe",
+              "mekanismtools:lapis_lazuli_shovel",
+              "mekanismtools:osmium_axe",
+              "mekanismtools:osmium_hoe",
+              "mekanismtools:osmium_pickaxe",
+              "mekanismtools:osmium_shovel",
+              "mekanismtools:refined_glowstone_axe",
+              "mekanismtools:refined_glowstone_hoe",
+              "mekanismtools:refined_glowstone_pickaxe",
+              "mekanismtools:refined_glowstone_shovel",
+              "mekanismtools:refined_obsidian_axe",
+              "mekanismtools:refined_obsidian_hoe",
+              "mekanismtools:refined_obsidian_pickaxe",
+              "mekanismtools:refined_obsidian_shovel",
+              "mekanismtools:steel_axe",
+              "mekanismtools:steel_hoe",
+              "mekanismtools:steel_pickaxe",
+              "mekanismtools:steel_shovel"
+            ]
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanismtools.alternate_tools.description"
+    },
+    "icon": {
+      "id": "mekanismtools:osmium_pickaxe"
+    },
+    "title": {
+      "translate": "advancements.mekanismtools.alternate_tools.title"
+    }
+  },
+  "parent": "mekanism:materials",
+  "requirements": [
+    [
+      "tools"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

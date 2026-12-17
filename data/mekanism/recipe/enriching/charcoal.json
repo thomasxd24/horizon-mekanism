@@ -1,0 +1,11 @@
+{
+  "experience": 0.05,
+  "input": {
+    "count": 1,
+    "ingredient": "#c:dusts/charcoal"
+  },
+  "output": {
+    "id": "minecraft:charcoal"
+  },
+  "type": "mekanism:enriching"
+}

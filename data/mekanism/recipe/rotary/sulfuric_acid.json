@@ -1,0 +1,20 @@
+{
+  "chemical_input": {
+    "amount": 1,
+    "ingredient": "mekanism:sulfuric_acid"
+  },
+  "chemical_output": {
+    "amount": 1,
+    "id": "mekanism:sulfuric_acid"
+  },
+  "experience": 0.000100000005,
+  "fluid_input": {
+    "amount": 1,
+    "ingredient": "#c:sulfuric_acid"
+  },
+  "fluid_output": {
+    "amount": 1,
+    "id": "mekanism:sulfuric_acid"
+  },
+  "type": "mekanism:rotary"
+}

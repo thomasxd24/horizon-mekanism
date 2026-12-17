@@ -1,0 +1,12 @@
+{
+  "experience": 0.25,
+  "group": "mekanism:dust_diamond",
+  "input": {
+    "count": 1,
+    "ingredient": "#c:gems/diamond"
+  },
+  "output": {
+    "id": "mekanism:dust_diamond"
+  },
+  "type": "mekanism:crushing"
+}

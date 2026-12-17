@@ -1,0 +1,14 @@
+{
+  "category": "equipment",
+  "key": {
+    "I": "#c:ingots/refined_glowstone"
+  },
+  "pattern": [
+    "III",
+    "I I"
+  ],
+  "result": {
+    "id": "mekanismtools:refined_glowstone_helmet"
+  },
+  "type": "minecraft:crafting_shaped"
+}

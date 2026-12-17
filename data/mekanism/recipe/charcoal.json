@@ -1,0 +1,10 @@
+{
+  "ingredients": [
+    "mekanism:block_charcoal"
+  ],
+  "result": {
+    "count": 9,
+    "id": "minecraft:charcoal"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

@@ -1,0 +1,20 @@
+{
+  "chemical_input": {
+    "amount": 1,
+    "ingredient": "mekanism:water_vapor"
+  },
+  "chemical_output": {
+    "amount": 1,
+    "id": "mekanism:water_vapor"
+  },
+  "experience": 0.000100000005,
+  "fluid_input": {
+    "amount": 1,
+    "ingredient": "#minecraft:water"
+  },
+  "fluid_output": {
+    "amount": 1,
+    "id": "minecraft:water"
+  },
+  "type": "mekanism:rotary"
+}

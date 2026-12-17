@@ -1,0 +1,6 @@
+{
+  "components": {
+    "minecraft:max_damage": 8192
+  },
+  "template": "minecraft:netherite_pickaxe"
+}

@@ -1,0 +1,10 @@
+{
+  "ingredients": [
+    "minecraft:paper",
+    "#c:circuits/basic"
+  ],
+  "result": {
+    "id": "mekanism:crafting_formula"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

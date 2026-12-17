@@ -1,0 +1,12 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:mud_bricks"
+  },
+  "output": {
+    "id": "minecraft:packed_mud"
+  },
+  "type": "mekanism:crushing"
+}

@@ -1,0 +1,60 @@
+{
+  "elements": [
+    {
+      "faces": {
+        "east": {
+          "texture": "#7",
+          "uv": [
+            9,
+            11,
+            2,
+            13
+          ]
+        },
+        "north": {
+          "texture": "#7",
+          "uv": [
+            1,
+            11,
+            2,
+            13
+          ]
+        },
+        "up": {
+          "rotation": 90,
+          "texture": "#7",
+          "uv": [
+            2,
+            10,
+            9,
+            11
+          ]
+        },
+        "west": {
+          "texture": "#7",
+          "uv": [
+            2,
+            11,
+            9,
+            13
+          ]
+        }
+      },
+      "from": [
+        13,
+        3,
+        2
+      ],
+      "name": "drive",
+      "to": [
+        14,
+        5,
+        9
+      ]
+    }
+  ],
+  "textures": {
+    "7": "mekanism:block/qio_drive_array/side",
+    "particle": "mekanism:block/qio_drive_array/side"
+  }
+}

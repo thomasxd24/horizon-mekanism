@@ -1,0 +1,18 @@
+{
+  "group": "mekanism:carbon",
+  "input": {
+    "count": 1,
+    "ingredient": {
+      "type": "neoforge:or",
+      "values": [
+        "#c:dusts/coal",
+        "minecraft:coal"
+      ]
+    }
+  },
+  "output": {
+    "amount": 10,
+    "id": "mekanism:carbon"
+  },
+  "type": "mekanism:chemical_conversion"
+}

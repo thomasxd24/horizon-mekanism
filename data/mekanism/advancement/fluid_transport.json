@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "has_pipe": {
+      "conditions": {
+        "items": [
+          {
+            "items": "#mekanism:transmitters/fluid"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.fluid_transport.description"
+    },
+    "icon": {
+      "id": "mekanism:basic_mechanical_pipe"
+    },
+    "title": {
+      "translate": "advancements.mekanism.fluid_transport.title"
+    }
+  },
+  "parent": "mekanism:steel_ingot",
+  "requirements": [
+    [
+      "has_pipe"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

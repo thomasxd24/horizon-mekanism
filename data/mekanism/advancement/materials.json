@@ -1,0 +1,39 @@
+{
+  "criteria": {
+    "material": {
+      "conditions": {
+        "items": [
+          {
+            "items": [
+              "mekanism:ingot_osmium",
+              "mekanism:ingot_tin",
+              "mekanism:ingot_lead",
+              "mekanism:ingot_uranium",
+              "mekanism:fluorite_gem"
+            ]
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.materials.description"
+    },
+    "icon": {
+      "id": "mekanism:ingot_osmium"
+    },
+    "title": {
+      "translate": "advancements.mekanism.materials.title"
+    }
+  },
+  "parent": "mekanism:root",
+  "requirements": [
+    [
+      "material"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

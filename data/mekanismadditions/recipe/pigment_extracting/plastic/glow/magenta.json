@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "magenta_dye",
+  "input": {
+    "count": 1,
+    "ingredient": "mekanismadditions:magenta_plastic_glow"
+  },
+  "output": {
+    "amount": 42,
+    "id": "mekanism:magenta"
+  },
+  "type": "mekanism:pigment_extracting"
+}

@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "electric_pump": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:electric_pump"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.pump.description"
+    },
+    "icon": {
+      "id": "mekanism:electric_pump"
+    },
+    "title": {
+      "translate": "advancements.mekanism.pump.title"
+    }
+  },
+  "parent": "mekanism:steel_casing",
+  "requirements": [
+    [
+      "electric_pump"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

@@ -1,0 +1,18 @@
+{
+  "category": "equipment",
+  "key": {
+    "A": "minecraft:wooden_axe",
+    "P": "minecraft:wooden_pickaxe",
+    "R": "#c:rods/wooden",
+    "S": "minecraft:wooden_shovel"
+  },
+  "pattern": [
+    "APS",
+    " R ",
+    " R "
+  ],
+  "result": {
+    "id": "mekanismtools:wood_paxel"
+  },
+  "type": "minecraft:crafting_shaped"
+}

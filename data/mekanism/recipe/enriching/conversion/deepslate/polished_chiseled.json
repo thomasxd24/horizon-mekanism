@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:chiseled_deepslate_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:polished_deepslate"
+  },
+  "output": {
+    "id": "minecraft:chiseled_deepslate"
+  },
+  "type": "mekanism:enriching"
+}

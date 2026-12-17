@@ -1,0 +1,15 @@
+{
+  "category": "building",
+  "group": "mekanismadditions:plastic_recombination",
+  "key": {
+    "#": "mekanismadditions:aqua_plastic_slab"
+  },
+  "pattern": [
+    "#",
+    "#"
+  ],
+  "result": {
+    "id": "mekanismadditions:aqua_plastic"
+  },
+  "type": "minecraft:crafting_shaped"
+}

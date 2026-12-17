@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:polished_deepslate_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:cobbled_deepslate_stairs"
+  },
+  "output": {
+    "id": "minecraft:polished_deepslate_stairs"
+  },
+  "type": "mekanism:enriching"
+}

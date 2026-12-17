@@ -1,0 +1,15 @@
+{
+  "category": "building",
+  "group": "mekanismadditions:plastic_slabs",
+  "key": {
+    "#": "mekanismadditions:lime_plastic"
+  },
+  "pattern": [
+    "###"
+  ],
+  "result": {
+    "count": 6,
+    "id": "mekanismadditions:lime_plastic_slab"
+  },
+  "type": "minecraft:crafting_shaped"
+}

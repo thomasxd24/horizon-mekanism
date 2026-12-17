@@ -1,0 +1,13 @@
+{
+  "experience": 0.15,
+  "group": "mekanism:block_bio_fuel",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:nether_wart_block"
+  },
+  "output": {
+    "count": 2,
+    "id": "mekanism:block_bio_fuel"
+  },
+  "type": "mekanism:crushing"
+}

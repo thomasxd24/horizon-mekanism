@@ -1,0 +1,16 @@
+{
+  "category": "equipment",
+  "key": {
+    "I": "#c:ingots/steel",
+    "R": "#c:rods/wooden"
+  },
+  "pattern": [
+    "II",
+    "IR",
+    " R"
+  ],
+  "result": {
+    "id": "mekanismtools:steel_axe"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,17 @@
+{
+  "category": "building",
+  "group": "mekanismadditions:plastic_stairs",
+  "key": {
+    "#": "mekanismadditions:aqua_plastic"
+  },
+  "pattern": [
+    "#  ",
+    "## ",
+    "###"
+  ],
+  "result": {
+    "count": 4,
+    "id": "mekanismadditions:aqua_plastic_stairs"
+  },
+  "type": "minecraft:crafting_shaped"
+}

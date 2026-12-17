@@ -1,0 +1,24 @@
+{
+  "pools": [
+    {
+      "entries": [
+        {
+          "modifier": {
+            "include": [
+              "mekanism:lock",
+              "mekanism:items"
+            ],
+            "source": "block_entity",
+            "type": "minecraft:copy_components"
+          },
+          "name": "mekanism:advanced_bin",
+          "type": "minecraft:item"
+        }
+      ],
+      "name": "main",
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "mekanism:blocks/advanced_bin",
+  "type": "minecraft:block"
+}

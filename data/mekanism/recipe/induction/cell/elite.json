@@ -1,0 +1,18 @@
+{
+  "category": "building",
+  "group": "mekanism:induction_cell",
+  "key": {
+    "#": "mekanism:elite_energy_cube",
+    "E": "mekanism:energy_tablet",
+    "P": "mekanism:advanced_induction_cell"
+  },
+  "pattern": [
+    "EPE",
+    "P#P",
+    "EPE"
+  ],
+  "result": {
+    "id": "mekanism:elite_induction_cell"
+  },
+  "type": "minecraft:crafting_shaped"
+}

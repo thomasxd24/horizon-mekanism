@@ -1,0 +1,20 @@
+{
+  "chemical_input": {
+    "amount": 1,
+    "ingredient": "mekanism:hydrogen"
+  },
+  "chemical_output": {
+    "amount": 1,
+    "id": "mekanism:hydrogen"
+  },
+  "experience": 0.000100000005,
+  "fluid_input": {
+    "amount": 1,
+    "ingredient": "#c:hydrogen"
+  },
+  "fluid_output": {
+    "amount": 1,
+    "id": "mekanism:hydrogen"
+  },
+  "type": "mekanism:rotary"
+}

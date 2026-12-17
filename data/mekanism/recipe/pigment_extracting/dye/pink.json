@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "pink_dye",
+  "input": {
+    "count": 1,
+    "ingredient": "#c:dyes/pink"
+  },
+  "output": {
+    "amount": 256,
+    "id": "mekanism:pink"
+  },
+  "type": "mekanism:pigment_extracting"
+}

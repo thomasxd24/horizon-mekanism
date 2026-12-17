@@ -1,0 +1,423 @@
+{
+  "children": {
+    "base": {
+      "parent": "mekanism:item/jetpack_no_thrusters"
+    },
+    "thrusters": {
+      "elements": [
+        {
+          "faces": {
+            "down": {
+              "texture": "#jetpack",
+              "uv": [
+                2.75,
+                7.5,
+                2,
+                8.25
+              ]
+            },
+            "east": {
+              "texture": "#jetpack",
+              "uv": [
+                1.25,
+                8.25,
+                2,
+                9
+              ]
+            },
+            "north": {
+              "texture": "#jetpack",
+              "uv": [
+                2,
+                8.25,
+                2.75,
+                9
+              ]
+            },
+            "south": {
+              "texture": "#jetpack",
+              "uv": [
+                3.5,
+                8.25,
+                4.25,
+                9
+              ]
+            },
+            "up": {
+              "texture": "#jetpack",
+              "uv": [
+                3.5,
+                8.25,
+                2.75,
+                7.5
+              ]
+            },
+            "west": {
+              "texture": "#jetpack",
+              "uv": [
+                2.75,
+                8.25,
+                3.5,
+                9
+              ]
+            }
+          },
+          "from": [
+            13.80619,
+            7.08329,
+            7.82868
+          ],
+          "name": "left_thruster",
+          "rotation": {
+            "origin": [
+              8.48063,
+              8.25048,
+              8.57977
+            ],
+            "x": -135,
+            "y": 41,
+            "z": -20
+          },
+          "to": [
+            16.80619,
+            10.08329,
+            10.82868
+          ]
+        },
+        {
+          "faces": {
+            "down": {
+              "texture": "#jetpack",
+              "uv": [
+                11.5,
+                5.75,
+                9.5,
+                6.25
+              ]
+            },
+            "east": {
+              "rotation": 180,
+              "texture": "#jetpack",
+              "uv": [
+                7,
+                6.25,
+                7.5,
+                6.75
+              ]
+            },
+            "north": {
+              "texture": "#jetpack",
+              "uv": [
+                7.5,
+                6.25,
+                9.5,
+                6.75
+              ]
+            },
+            "south": {
+              "texture": "#jetpack",
+              "uv": [
+                10,
+                6.25,
+                12,
+                6.75
+              ]
+            },
+            "up": {
+              "texture": "#jetpack",
+              "uv": [
+                9.5,
+                6.25,
+                7.5,
+                5.75
+              ]
+            }
+          },
+          "from": [
+            9.20619,
+            7.58329,
+            8.32868
+          ],
+          "name": "left_thruster_fuel",
+          "rotation": {
+            "origin": [
+              8.48063,
+              8.25048,
+              8.57977
+            ],
+            "x": -135,
+            "y": 41,
+            "z": -20
+          },
+          "to": [
+            17.20619,
+            9.58329,
+            10.32868
+          ]
+        },
+        {
+          "faces": {
+            "down": {
+              "texture": "#jetpack",
+              "uv": [
+                2.75,
+                7.5,
+                2,
+                8.25
+              ]
+            },
+            "east": {
+              "texture": "#jetpack",
+              "uv": [
+                1.25,
+                8.25,
+                2,
+                9
+              ]
+            },
+            "north": {
+              "texture": "#jetpack",
+              "uv": [
+                2,
+                8.25,
+                2.75,
+                9
+              ]
+            },
+            "south": {
+              "texture": "#jetpack",
+              "uv": [
+                3.5,
+                8.25,
+                4.25,
+                9
+              ]
+            },
+            "up": {
+              "texture": "#jetpack",
+              "uv": [
+                2.75,
+                8.25,
+                3.5,
+                7.5
+              ]
+            },
+            "west": {
+              "texture": "#jetpack",
+              "uv": [
+                2.75,
+                8.25,
+                3.5,
+                9
+              ]
+            }
+          },
+          "from": [
+            -0.52665,
+            6.43178,
+            7.64211
+          ],
+          "name": "right_thruster",
+          "rotation": {
+            "origin": [
+              8.48063,
+              8.25048,
+              8.57977
+            ],
+            "x": -135,
+            "y": -41,
+            "z": 20
+          },
+          "to": [
+            2.47335,
+            9.43178,
+            10.64211
+          ]
+        },
+        {
+          "faces": {
+            "down": {
+              "texture": "#jetpack",
+              "uv": [
+                11.5,
+                5.75,
+                9.5,
+                6.25
+              ]
+            },
+            "north": {
+              "texture": "#jetpack",
+              "uv": [
+                7.5,
+                6.25,
+                9.5,
+                6.75
+              ]
+            },
+            "south": {
+              "texture": "#jetpack",
+              "uv": [
+                10,
+                6.25,
+                12,
+                6.75
+              ]
+            },
+            "up": {
+              "texture": "#jetpack",
+              "uv": [
+                9.5,
+                6.25,
+                7.5,
+                5.75
+              ]
+            },
+            "west": {
+              "rotation": 90,
+              "texture": "#jetpack",
+              "uv": [
+                9.5,
+                6.25,
+                10,
+                6.75
+              ]
+            }
+          },
+          "from": [
+            -0.92665,
+            6.93178,
+            8.14211
+          ],
+          "name": "right_thruster_fuel",
+          "rotation": {
+            "origin": [
+              8.48063,
+              8.25048,
+              8.57977
+            ],
+            "x": -135,
+            "y": -41,
+            "z": 20
+          },
+          "to": [
+            7.07335,
+            8.93178,
+            10.14211
+          ]
+        }
+      ],
+      "textures": {
+        "jetpack": "mekanism:item/jetpack",
+        "particle": "#jetpack"
+      }
+    }
+  },
+  "display": {
+    "firstperson_lefthand": {
+      "rotation": [
+        15,
+        15,
+        0
+      ],
+      "scale": [
+        0.75,
+        0.75,
+        0.75
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        15,
+        15,
+        0
+      ],
+      "scale": [
+        0.75,
+        0.75,
+        0.75
+      ]
+    },
+    "fixed": {
+      "scale": [
+        0.7,
+        0.7,
+        0.7
+      ],
+      "translation": [
+        -0.5,
+        0,
+        0
+      ]
+    },
+    "gui": {
+      "rotation": [
+        -30,
+        130,
+        25
+      ],
+      "scale": [
+        0.75,
+        0.75,
+        0.75
+      ],
+      "translation": [
+        0.75,
+        0,
+        0
+      ]
+    },
+    "head": {
+      "rotation": [
+        -90,
+        -180,
+        0
+      ],
+      "translation": [
+        0,
+        7.5,
+        0
+      ]
+    },
+    "on_shelf": {
+      "rotation": [
+        0,
+        -180,
+        -90
+      ],
+      "scale": [
+        0.9,
+        0.9,
+        0.9
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        75,
+        0,
+        0
+      ],
+      "scale": [
+        0.75,
+        0.75,
+        0.75
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        75,
+        0,
+        0
+      ],
+      "scale": [
+        0.75,
+        0.75,
+        0.75
+      ]
+    }
+  },
+  "gui_light": "front",
+  "loader": "neoforge:composite",
+  "textures": {
+    "particle": "mekanism:item/jetpack"
+  }
+}

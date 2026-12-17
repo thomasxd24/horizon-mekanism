@@ -1,0 +1,7 @@
+{
+  "ambientocclusion": false,
+  "flip_v": true,
+  "loader": "neoforge:obj",
+  "model": "mekanism:models/transmitter_contents.obj",
+  "shade_quads": false
+}

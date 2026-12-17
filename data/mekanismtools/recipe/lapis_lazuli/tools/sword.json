@@ -1,0 +1,16 @@
+{
+  "category": "equipment",
+  "key": {
+    "I": "#c:gems/lapis",
+    "R": "#c:rods/wooden"
+  },
+  "pattern": [
+    "I",
+    "I",
+    "R"
+  ],
+  "result": {
+    "id": "mekanismtools:lapis_lazuli_sword"
+  },
+  "type": "minecraft:crafting_shaped"
+}

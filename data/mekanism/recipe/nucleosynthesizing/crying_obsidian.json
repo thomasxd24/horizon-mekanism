@@ -1,0 +1,17 @@
+{
+  "chemical_input": {
+    "amount": 1,
+    "ingredient": "mekanism:antimatter"
+  },
+  "duration": 200,
+  "experience": 1.3,
+  "item_input": {
+    "count": 1,
+    "ingredient": "#c:obsidians/normal"
+  },
+  "output": {
+    "id": "minecraft:crying_obsidian"
+  },
+  "per_tick_usage": false,
+  "type": "mekanism:nucleosynthesizing"
+}

@@ -1,0 +1,11 @@
+{
+  "experience": 0.45,
+  "input": {
+    "count": 1,
+    "ingredient": "#c:gunpowders"
+  },
+  "output": {
+    "id": "minecraft:flint"
+  },
+  "type": "mekanism:enriching"
+}

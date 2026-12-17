@@ -1,0 +1,10 @@
+{
+  "components": {
+    "minecraft:equippable": {
+      "asset_id": "mekanismtools:osmium",
+      "slot": "feet"
+    },
+    "minecraft:max_damage": 390
+  },
+  "template": "minecraft:diamond_boots"
+}

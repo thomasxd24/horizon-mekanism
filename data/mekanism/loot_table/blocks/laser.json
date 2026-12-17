@@ -1,0 +1,28 @@
+{
+  "pools": [
+    {
+      "condition": {
+        "type": "minecraft:survives_explosion"
+      },
+      "entries": [
+        {
+          "modifier": {
+            "include": [
+              "mekanism:owner",
+              "mekanism:security",
+              "mekanism:energy"
+            ],
+            "source": "block_entity",
+            "type": "minecraft:copy_components"
+          },
+          "name": "mekanism:laser",
+          "type": "minecraft:item"
+        }
+      ],
+      "name": "main",
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "mekanism:blocks/laser",
+  "type": "minecraft:block"
+}

@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:sulfur_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:polished_sulfur_stairs"
+  },
+  "output": {
+    "id": "minecraft:sulfur_stairs"
+  },
+  "type": "mekanism:crushing"
+}

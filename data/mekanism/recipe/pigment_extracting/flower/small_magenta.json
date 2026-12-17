@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "magenta_dye",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:allium"
+  },
+  "output": {
+    "amount": 768,
+    "id": "mekanism:magenta"
+  },
+  "type": "mekanism:pigment_extracting"
+}

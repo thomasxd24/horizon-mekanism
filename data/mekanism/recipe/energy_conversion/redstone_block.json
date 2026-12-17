@@ -1,0 +1,8 @@
+{
+  "input": {
+    "count": 1,
+    "ingredient": "#c:storage_blocks/redstone"
+  },
+  "output": 90000,
+  "type": "mekanism:energy_conversion"
+}

@@ -1,0 +1,678 @@
+{
+  "credit": "Model by CyanideX",
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "texture": "#1",
+          "uv": [
+            0,
+            0,
+            4,
+            4
+          ]
+        },
+        "east": {
+          "texture": "#1",
+          "uv": [
+            0,
+            4,
+            4,
+            9.5
+          ]
+        },
+        "north": {
+          "texture": "#1",
+          "uv": [
+            4,
+            4,
+            8,
+            9.5
+          ]
+        },
+        "south": {
+          "texture": "#1",
+          "uv": [
+            0,
+            4,
+            4,
+            9.5
+          ]
+        },
+        "up": {
+          "texture": "#1",
+          "uv": [
+            0,
+            0,
+            4,
+            4
+          ]
+        },
+        "west": {
+          "texture": "#1",
+          "uv": [
+            0,
+            4,
+            4,
+            9.5
+          ]
+        }
+      },
+      "from": [
+        4,
+        1,
+        4
+      ],
+      "name": "pumpCasing",
+      "to": [
+        12,
+        12,
+        12
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#1",
+          "uv": [
+            5.5,
+            11.5,
+            6,
+            13.5
+          ]
+        },
+        "east": {
+          "texture": "#1",
+          "uv": [
+            4,
+            12,
+            6,
+            12.5
+          ]
+        },
+        "up": {
+          "texture": "#1",
+          "uv": [
+            4,
+            11.5,
+            4.5,
+            13.5
+          ]
+        },
+        "west": {
+          "texture": "#1",
+          "uv": [
+            4,
+            12.5,
+            6,
+            13
+          ]
+        }
+      },
+      "from": [
+        10,
+        10,
+        1
+      ],
+      "name": "powerConnectorFrame1",
+      "to": [
+        11,
+        11,
+        5
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#1",
+          "uv": [
+            5.5,
+            11.5,
+            6,
+            13.5
+          ]
+        },
+        "east": {
+          "texture": "#1",
+          "uv": [
+            4,
+            12,
+            6,
+            12.5
+          ]
+        },
+        "up": {
+          "texture": "#1",
+          "uv": [
+            4,
+            11.5,
+            4.5,
+            13.5
+          ]
+        },
+        "west": {
+          "texture": "#1",
+          "uv": [
+            4,
+            12.5,
+            6,
+            13
+          ]
+        }
+      },
+      "from": [
+        5,
+        10,
+        1
+      ],
+      "name": "powerConnectorFrame2",
+      "to": [
+        6,
+        11,
+        5
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#1",
+          "uv": [
+            5.5,
+            11.5,
+            6,
+            13.5
+          ]
+        },
+        "east": {
+          "texture": "#1",
+          "uv": [
+            4,
+            12,
+            6,
+            12.5
+          ]
+        },
+        "up": {
+          "texture": "#1",
+          "uv": [
+            4,
+            11.5,
+            4.5,
+            13.5
+          ]
+        },
+        "west": {
+          "texture": "#1",
+          "uv": [
+            4,
+            12.5,
+            6,
+            13
+          ]
+        }
+      },
+      "from": [
+        5,
+        5,
+        1
+      ],
+      "name": "powerConnectorFrame3",
+      "to": [
+        6,
+        6,
+        5
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#1",
+          "uv": [
+            5.5,
+            11.5,
+            6,
+            13.5
+          ]
+        },
+        "east": {
+          "texture": "#1",
+          "uv": [
+            4,
+            12,
+            6,
+            12.5
+          ]
+        },
+        "up": {
+          "texture": "#1",
+          "uv": [
+            4,
+            11.5,
+            4.5,
+            13.5
+          ]
+        },
+        "west": {
+          "texture": "#1",
+          "uv": [
+            4,
+            12.5,
+            6,
+            13
+          ]
+        }
+      },
+      "from": [
+        10,
+        5,
+        1
+      ],
+      "name": "powerConnectorFrame4",
+      "to": [
+        11,
+        6,
+        5
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "texture": "#1",
+          "uv": [
+            4,
+            0,
+            7,
+            3
+          ]
+        },
+        "east": {
+          "texture": "#1",
+          "uv": [
+            8,
+            0.5,
+            11,
+            8
+          ]
+        },
+        "north": {
+          "texture": "#1",
+          "uv": [
+            8,
+            0.5,
+            11,
+            8
+          ]
+        },
+        "south": {
+          "texture": "#1",
+          "uv": [
+            8,
+            0.5,
+            11,
+            8
+          ]
+        },
+        "west": {
+          "texture": "#1",
+          "uv": [
+            8,
+            0.5,
+            11,
+            8
+          ]
+        }
+      },
+      "from": [
+        5,
+        0,
+        5
+      ],
+      "name": "pumpBase",
+      "to": [
+        11,
+        15,
+        11
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#1",
+          "uv": [
+            0,
+            9.5,
+            4,
+            13.5
+          ]
+        },
+        "east": {
+          "texture": "#2",
+          "uv": [
+            0,
+            7,
+            8,
+            8
+          ]
+        },
+        "north": {
+          "texture": "#2",
+          "uv": [
+            0,
+            7,
+            8,
+            8
+          ]
+        },
+        "south": {
+          "texture": "#2",
+          "uv": [
+            0,
+            7,
+            8,
+            8
+          ]
+        },
+        "up": {
+          "cullface": "up",
+          "texture": "#2",
+          "uv": [
+            0,
+            0,
+            8,
+            8
+          ]
+        },
+        "west": {
+          "texture": "#2",
+          "uv": [
+            0,
+            7,
+            8,
+            8
+          ]
+        }
+      },
+      "from": [
+        4,
+        15,
+        4
+      ],
+      "name": "pumpPortTop",
+      "to": [
+        12,
+        16,
+        12
+      ]
+    },
+    {
+      "faces": {
+        "up": {
+          "cullface": "up",
+          "texture": "#3",
+          "uv": [
+            8,
+            0,
+            16,
+            8
+          ]
+        }
+      },
+      "from": [
+        4,
+        16,
+        4
+      ],
+      "light_emission": 15,
+      "name": "pumpPortTopLED",
+      "to": [
+        12,
+        16,
+        12
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#1",
+          "uv": [
+            0,
+            9.5,
+            4,
+            13.5
+          ]
+        },
+        "east": {
+          "texture": "#1",
+          "uv": [
+            0,
+            13,
+            4,
+            13.5
+          ]
+        },
+        "north": {
+          "texture": "#1",
+          "uv": [
+            0,
+            13,
+            4,
+            13.5
+          ]
+        },
+        "south": {
+          "texture": "#1",
+          "uv": [
+            0,
+            13,
+            4,
+            13.5
+          ]
+        },
+        "up": {
+          "texture": "#1",
+          "uv": [
+            0,
+            9.5,
+            4,
+            13.5
+          ]
+        },
+        "west": {
+          "texture": "#1",
+          "uv": [
+            0,
+            13,
+            4,
+            13.5
+          ]
+        }
+      },
+      "from": [
+        4,
+        13,
+        4
+      ],
+      "name": "pumpRingTop",
+      "to": [
+        12,
+        14,
+        12
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#1",
+          "uv": [
+            4,
+            10,
+            6,
+            11.5
+          ]
+        },
+        "east": {
+          "rotation": 90,
+          "texture": "#1",
+          "uv": [
+            6,
+            9.5,
+            8,
+            11
+          ]
+        },
+        "north": {
+          "texture": "#1",
+          "uv": [
+            0.5,
+            4.125,
+            1.125,
+            4.75
+          ]
+        },
+        "south": {
+          "texture": "#1",
+          "uv": [
+            1.625,
+            4.125,
+            2.25,
+            4.75
+          ]
+        },
+        "up": {
+          "texture": "#1",
+          "uv": [
+            6,
+            11,
+            8,
+            9.5
+          ]
+        },
+        "west": {
+          "rotation": 90,
+          "texture": "#1",
+          "uv": [
+            6,
+            10,
+            8,
+            11.5
+          ]
+        }
+      },
+      "from": [
+        6,
+        6,
+        1
+      ],
+      "name": "powerConnector",
+      "to": [
+        10,
+        10,
+        4
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#2",
+          "uv": [
+            8,
+            7,
+            0,
+            8
+          ]
+        },
+        "east": {
+          "texture": "#2",
+          "uv": [
+            0,
+            0,
+            1,
+            8
+          ]
+        },
+        "north": {
+          "cullface": "north",
+          "texture": "#2",
+          "uv": [
+            0,
+            0,
+            8,
+            8
+          ]
+        },
+        "south": {
+          "texture": "#1",
+          "uv": [
+            0,
+            9.5,
+            4,
+            13.5
+          ]
+        },
+        "up": {
+          "texture": "#2",
+          "uv": [
+            8,
+            7,
+            0,
+            8
+          ]
+        },
+        "west": {
+          "texture": "#2",
+          "uv": [
+            7,
+            0,
+            8,
+            8
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        0
+      ],
+      "name": "powerPort",
+      "to": [
+        12,
+        12,
+        1
+      ]
+    },
+    {
+      "faces": {
+        "north": {
+          "cullface": "north",
+          "texture": "#3",
+          "uv": [
+            8,
+            8,
+            16,
+            16
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        0
+      ],
+      "light_emission": 15,
+      "name": "powerPortLED",
+      "to": [
+        12,
+        12,
+        0
+      ]
+    }
+  ],
+  "parent": "block/block",
+  "textures": {
+    "1": "mekanism:block/models/electric_pump",
+    "2": "mekanism:block/models/ports",
+    "3": "mekanism:block/models/ports_led",
+    "particle": "mekanism:block/steel_casing"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "group": "mekanism:infusing",
+  "key": {
+    "A": "#mekanism:alloys/infused",
+    "C": "#c:circuits/advanced",
+    "I": "#c:ingots/osmium",
+    "P": "mekanism:basic_infusing_factory"
+  },
+  "pattern": [
+    "ACA",
+    "IPI",
+    "ACA"
+  ],
+  "result": {
+    "id": "mekanism:advanced_infusing_factory"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,13 @@
+{
+  "category": "efficiency",
+  "experience": 0.35,
+  "group": "mekanism:dirty_dust_osmium",
+  "input": {
+    "count": 1,
+    "ingredient": "#mekanism:clumps/osmium"
+  },
+  "output": {
+    "id": "mekanism:dirty_dust_osmium"
+  },
+  "type": "mekanism:crushing"
+}

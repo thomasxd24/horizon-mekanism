@@ -1,0 +1,427 @@
+{
+  "children": {
+    "base": {
+      "elements": [
+        {
+          "faces": {
+            "down": {
+              "texture": "#wind_generator",
+              "uv": [
+                5.25,
+                8,
+                3.25,
+                10
+              ]
+            },
+            "east": {
+              "texture": "#wind_generator",
+              "uv": [
+                1.25,
+                10,
+                3.25,
+                10.25
+              ]
+            },
+            "north": {
+              "texture": "#wind_generator",
+              "uv": [
+                3.25,
+                10,
+                5.25,
+                10.25
+              ]
+            },
+            "south": {
+              "texture": "#wind_generator",
+              "uv": [
+                7.25,
+                10,
+                9.25,
+                10.25
+              ]
+            },
+            "up": {
+              "cullface": "down",
+              "texture": "#wind_generator",
+              "uv": [
+                7.25,
+                10,
+                5.25,
+                8
+              ]
+            },
+            "west": {
+              "texture": "#wind_generator",
+              "uv": [
+                5.25,
+                10,
+                7.25,
+                10.25
+              ]
+            }
+          },
+          "from": [
+            -16,
+            -2,
+            -2e-05
+          ],
+          "name": "base",
+          "rotation": {
+            "origin": [
+              0,
+              0,
+              0
+            ],
+            "x": -180,
+            "y": -180,
+            "z": 0
+          },
+          "to": [
+            0,
+            0,
+            15.99998
+          ]
+        },
+        {
+          "faces": {
+            "down": {
+              "cullface": "down",
+              "texture": "#ports_led",
+              "uv": [
+                16,
+                8,
+                8,
+                16
+              ]
+            }
+          },
+          "from": [
+            4,
+            0,
+            4
+          ],
+          "light_emission": 15,
+          "name": "port_bottom_led",
+          "to": [
+            12,
+            0,
+            12
+          ]
+        },
+        {
+          "faces": {
+            "down": {
+              "texture": "#wind_generator",
+              "uv": [
+                7.75,
+                6.25,
+                6.25,
+                7.75
+              ]
+            },
+            "east": {
+              "texture": "#wind_generator",
+              "uv": [
+                3.25,
+                7.75,
+                4.75,
+                8
+              ]
+            },
+            "north": {
+              "texture": "#wind_generator",
+              "uv": [
+                4.75,
+                7.75,
+                6.25,
+                8
+              ]
+            },
+            "south": {
+              "texture": "#wind_generator",
+              "uv": [
+                7.75,
+                7.75,
+                9.25,
+                8
+              ]
+            },
+            "west": {
+              "texture": "#wind_generator",
+              "uv": [
+                6.25,
+                7.75,
+                7.75,
+                8
+              ]
+            }
+          },
+          "from": [
+            -14,
+            -3,
+            1.99998
+          ],
+          "name": "base_rim",
+          "rotation": {
+            "origin": [
+              0,
+              0,
+              0
+            ],
+            "x": -180,
+            "y": -180,
+            "z": 0
+          },
+          "to": [
+            -2,
+            -1,
+            13.99998
+          ]
+        },
+        {
+          "faces": {
+            "down": {
+              "texture": "#ports",
+              "uv": [
+                0,
+                7,
+                8,
+                8
+              ]
+            },
+            "east": {
+              "texture": "#ports",
+              "uv": [
+                0,
+                0,
+                1,
+                8
+              ]
+            },
+            "north": {
+              "texture": "#ports",
+              "uv": [
+                0,
+                0,
+                8,
+                8
+              ]
+            },
+            "south": {
+              "cullface": "south",
+              "texture": "#ports",
+              "uv": [
+                8,
+                0,
+                16,
+                8
+              ]
+            },
+            "up": {
+              "texture": "#ports",
+              "uv": [
+                0,
+                0,
+                8,
+                1
+              ]
+            },
+            "west": {
+              "texture": "#ports",
+              "uv": [
+                7,
+                0,
+                8,
+                8
+              ]
+            }
+          },
+          "from": [
+            4,
+            4,
+            -0.0198
+          ],
+          "name": "port_side",
+          "to": [
+            12,
+            12,
+            0.9802
+          ]
+        },
+        {
+          "faces": {
+            "north": {
+              "texture": "#ports_led",
+              "uv": [
+                8,
+                8,
+                16,
+                16
+              ]
+            }
+          },
+          "from": [
+            4,
+            4,
+            -0.0198
+          ],
+          "light_emission": 15,
+          "name": "port_side_led",
+          "to": [
+            12,
+            12,
+            -0.0198
+          ]
+        },
+        {
+          "faces": {
+            "east": {
+              "texture": "#wind_generator",
+              "uv": [
+                0,
+                9.625,
+                0.25,
+                9.875
+              ]
+            },
+            "north": {
+              "texture": "#wind_generator",
+              "uv": [
+                0.25,
+                9.625,
+                0.75,
+                9.875
+              ]
+            },
+            "up": {
+              "texture": "#wind_generator",
+              "uv": [
+                0.75,
+                9.625,
+                0.25,
+                9.375
+              ]
+            },
+            "west": {
+              "texture": "#wind_generator",
+              "uv": [
+                0.75,
+                9.625,
+                1,
+                9.875
+              ]
+            }
+          },
+          "from": [
+            -10,
+            -5,
+            2.49998
+          ],
+          "name": "plate_connector1",
+          "rotation": {
+            "origin": [
+              0,
+              0,
+              0
+            ],
+            "x": -180,
+            "y": -180
+          },
+          "to": [
+            -6,
+            -3,
+            4.49998
+          ]
+        },
+        {
+          "faces": {
+            "down": {
+              "texture": "#wind_generator",
+              "uv": [
+                7.25,
+                5.125,
+                6.5,
+                5.5
+              ]
+            },
+            "east": {
+              "texture": "#wind_generator",
+              "uv": [
+                5.25,
+                5.5,
+                6.5,
+                6.25
+              ]
+            },
+            "up": {
+              "texture": "#wind_generator",
+              "uv": [
+                8,
+                5.5,
+                7.25,
+                5.125
+              ]
+            },
+            "west": {
+              "texture": "#wind_generator",
+              "uv": [
+                7.25,
+                5.5,
+                8.5,
+                6.25
+              ]
+            }
+          },
+          "from": [
+            -11,
+            -11,
+            0.99998
+          ],
+          "name": "plate_connector2",
+          "rotation": {
+            "origin": [
+              0,
+              0,
+              0
+            ],
+            "x": -180,
+            "y": -180
+          },
+          "to": [
+            -5,
+            -5,
+            3.99998
+          ]
+        }
+      ],
+      "textures": {
+        "particle": "mekanismgenerators:block/model/wind_generator",
+        "ports": "mekanism:block/models/ports",
+        "ports_led": "mekanism:block/models/ports_led",
+        "wind_generator": "mekanismgenerators:block/model/wind_generator"
+      }
+    },
+    "main": {
+      "__comment": "this exists because the model is offset so that the item rotates appropriately on the ground",
+      "flip_v": true,
+      "loader": "neoforge:obj",
+      "model": "mekanismgenerators:models/block/wind_generator.obj",
+      "textures": {
+        "particle": "mekanismgenerators:block/model/wind_generator",
+        "wind_generator": "mekanismgenerators:block/model/wind_generator"
+      },
+      "transform": {
+        "translation": [
+          0.5,
+          0,
+          0.5
+        ]
+      }
+    }
+  },
+  "gui_light": "front",
+  "loader": "neoforge:composite",
+  "textures": {
+    "particle": "mekanismgenerators:block/model/wind_generator"
+  }
+}

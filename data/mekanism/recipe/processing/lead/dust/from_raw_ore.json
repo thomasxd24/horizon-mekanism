@@ -1,0 +1,14 @@
+{
+  "category": "efficiency",
+  "experience": 0.5,
+  "group": "mekanism:dust_lead",
+  "input": {
+    "count": 3,
+    "ingredient": "#c:raw_materials/lead"
+  },
+  "output": {
+    "count": 4,
+    "id": "mekanism:dust_lead"
+  },
+  "type": "mekanism:enriching"
+}

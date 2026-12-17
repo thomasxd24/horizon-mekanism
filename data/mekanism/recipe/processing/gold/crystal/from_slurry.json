@@ -1,0 +1,16 @@
+{
+  "category": "efficiency",
+  "experience": 0.5,
+  "input": {
+    "amount": 200,
+    "ingredient": "mekanism:clean_gold"
+  },
+  "output": {
+    "id": "mekanism:crystal_gold"
+  },
+  "type": "mekanism:crystallizing",
+  "typeDisplay": {
+    "tag": "#c:ores/gold",
+    "type": "minecraft:tag"
+  }
+}

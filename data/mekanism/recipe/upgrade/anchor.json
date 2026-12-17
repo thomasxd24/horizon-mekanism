@@ -1,0 +1,20 @@
+{
+  "category": "equipment",
+  "key": {
+    "#": "#c:dusts/diamond",
+    "A": "#mekanism:alloys/infused",
+    "G": "#c:glass_blocks/cheap"
+  },
+  "pattern": [
+    " G ",
+    "A#A",
+    " G "
+  ],
+  "result": {
+    "components": {
+      "mekanism:upgrade_type": "mekanism:anchor"
+    },
+    "id": "mekanism:upgrade"
+  },
+  "type": "minecraft:crafting_shaped"
+}

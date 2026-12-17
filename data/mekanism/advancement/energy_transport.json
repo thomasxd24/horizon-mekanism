@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "has_cable": {
+      "conditions": {
+        "items": [
+          {
+            "items": "#mekanism:transmitters/energy"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.energy_transport.description"
+    },
+    "icon": {
+      "id": "mekanism:basic_universal_cable"
+    },
+    "title": {
+      "translate": "advancements.mekanism.energy_transport.title"
+    }
+  },
+  "parent": "mekanism:steel_ingot",
+  "requirements": [
+    [
+      "has_cable"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

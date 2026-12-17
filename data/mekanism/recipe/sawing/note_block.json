@@ -1,0 +1,16 @@
+{
+  "experience": 0.1,
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:note_block"
+  },
+  "main_output": {
+    "count": 8,
+    "id": "minecraft:oak_planks"
+  },
+  "secondary_chance": 0.9,
+  "secondary_output": {
+    "id": "minecraft:redstone"
+  },
+  "type": "mekanism:sawing"
+}

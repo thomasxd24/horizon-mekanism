@@ -1,0 +1,18 @@
+{
+  "category": "building",
+  "group": "mekanism:induction_provider",
+  "key": {
+    "#": "mekanism:advanced_energy_cube",
+    "C": "#c:circuits/advanced",
+    "P": "mekanism:basic_induction_provider"
+  },
+  "pattern": [
+    "CPC",
+    "P#P",
+    "CPC"
+  ],
+  "result": {
+    "id": "mekanism:advanced_induction_provider"
+  },
+  "type": "minecraft:crafting_shaped"
+}

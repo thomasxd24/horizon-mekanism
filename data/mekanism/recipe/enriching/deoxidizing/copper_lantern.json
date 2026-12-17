@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "exposed_to_unaffected",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:exposed_copper_lantern"
+  },
+  "output": {
+    "id": "minecraft:copper_lantern"
+  },
+  "type": "mekanism:enriching"
+}

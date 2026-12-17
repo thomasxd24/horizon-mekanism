@@ -1,0 +1,16 @@
+{
+  "category": "building",
+  "key": {
+    "#": "mekanism:thermal_evaporation_block",
+    "C": "#c:circuits/advanced"
+  },
+  "pattern": [
+    " # ",
+    "#C#",
+    " # "
+  ],
+  "result": {
+    "id": "mekanism:thermal_evaporation_valve"
+  },
+  "type": "minecraft:crafting_shaped"
+}

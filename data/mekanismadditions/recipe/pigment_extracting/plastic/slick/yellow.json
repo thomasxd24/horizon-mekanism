@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "yellow_dye",
+  "input": {
+    "count": 1,
+    "ingredient": "mekanismadditions:yellow_slick_plastic"
+  },
+  "output": {
+    "amount": 42,
+    "id": "mekanism:yellow"
+  },
+  "type": "mekanism:pigment_extracting"
+}

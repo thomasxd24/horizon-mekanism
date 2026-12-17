@@ -1,0 +1,11 @@
+{
+  "input": {
+    "count": 1,
+    "ingredient": "#c:dusts/sulfur"
+  },
+  "output": {
+    "amount": 2,
+    "id": "mekanism:sulfuric_acid"
+  },
+  "type": "mekanism:chemical_conversion"
+}

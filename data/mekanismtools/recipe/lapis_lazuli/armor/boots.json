@@ -1,0 +1,14 @@
+{
+  "category": "equipment",
+  "key": {
+    "I": "#c:gems/lapis"
+  },
+  "pattern": [
+    "I I",
+    "I I"
+  ],
+  "result": {
+    "id": "mekanismtools:lapis_lazuli_boots"
+  },
+  "type": "minecraft:crafting_shaped"
+}

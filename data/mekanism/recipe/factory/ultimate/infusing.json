@@ -1,0 +1,18 @@
+{
+  "group": "mekanism:infusing",
+  "key": {
+    "A": "#mekanism:alloys/atomic",
+    "C": "#c:circuits/ultimate",
+    "I": "#c:gems/diamond",
+    "P": "mekanism:elite_infusing_factory"
+  },
+  "pattern": [
+    "ACA",
+    "IPI",
+    "ACA"
+  ],
+  "result": {
+    "id": "mekanism:ultimate_infusing_factory"
+  },
+  "type": "minecraft:crafting_shaped"
+}

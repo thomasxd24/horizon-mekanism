@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:chiseled_tuff_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:tuff_bricks"
+  },
+  "output": {
+    "id": "minecraft:chiseled_tuff"
+  },
+  "type": "mekanism:enriching"
+}

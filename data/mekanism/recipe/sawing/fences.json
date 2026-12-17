@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "mekanism:sticks_only",
+  "input": {
+    "count": 1,
+    "ingredient": "#c:fences/wooden"
+  },
+  "main_output": {
+    "count": 3,
+    "id": "minecraft:stick"
+  },
+  "type": "mekanism:sawing"
+}

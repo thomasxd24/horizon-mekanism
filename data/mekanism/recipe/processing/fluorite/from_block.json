@@ -1,0 +1,11 @@
+{
+  "group": "mekanism:fluorite_gem",
+  "ingredients": [
+    "mekanism:block_fluorite"
+  ],
+  "result": {
+    "count": 9,
+    "id": "mekanism:fluorite_gem"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

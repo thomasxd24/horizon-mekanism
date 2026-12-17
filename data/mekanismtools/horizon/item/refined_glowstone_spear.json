@@ -1,0 +1,6 @@
+{
+  "components": {
+    "minecraft:max_damage": 384
+  },
+  "template": "minecraft:iron_spear"
+}

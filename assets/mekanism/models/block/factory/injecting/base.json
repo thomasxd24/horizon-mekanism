@@ -1,0 +1,462 @@
+{
+  "credit": "Made by CyanideX using Blockbench",
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "rotation": 180,
+          "texture": "#bottom",
+          "uv": [
+            0,
+            0,
+            16,
+            4
+          ]
+        },
+        "east": {
+          "cullface": "east",
+          "texture": "#side",
+          "uv": [
+            4,
+            0,
+            0,
+            16
+          ]
+        },
+        "north": {
+          "cullface": "north",
+          "texture": "#front",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "south": {
+          "texture": "#back",
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ]
+        },
+        "up": {
+          "cullface": "up",
+          "rotation": 180,
+          "texture": "#top",
+          "uv": [
+            0,
+            12,
+            16,
+            16
+          ]
+        },
+        "west": {
+          "cullface": "west",
+          "texture": "#side",
+          "uv": [
+            0,
+            0,
+            4,
+            16
+          ]
+        }
+      },
+      "from": [
+        0,
+        0,
+        0
+      ],
+      "name": "front_panel",
+      "to": [
+        16,
+        16,
+        4
+      ]
+    },
+    {
+      "faces": {
+        "north": {
+          "texture": "#ports",
+          "uv": [
+            0,
+            8,
+            8,
+            16
+          ]
+        },
+        "south": {
+          "cullface": "south",
+          "texture": "#ports",
+          "uv": [
+            0,
+            8,
+            8,
+            16
+          ]
+        },
+        "up": {
+          "texture": "#top",
+          "uv": [
+            4,
+            1,
+            12,
+            13
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        4.01
+      ],
+      "name": "port",
+      "to": [
+        12,
+        12,
+        16.01
+      ]
+    },
+    {
+      "faces": {
+        "south": {
+          "cullface": "south",
+          "texture": "#ports_led",
+          "uv": [
+            8,
+            8,
+            16,
+            16
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        16.01
+      ],
+      "light_emission": 15,
+      "name": "port_led",
+      "to": [
+        12,
+        12,
+        16.01
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "rotation": 180,
+          "texture": "#bottom",
+          "uv": [
+            0,
+            4,
+            16,
+            16
+          ]
+        },
+        "east": {
+          "cullface": "east",
+          "texture": "#side",
+          "uv": [
+            16,
+            12,
+            4,
+            16
+          ]
+        },
+        "south": {
+          "cullface": "south",
+          "texture": "#back",
+          "uv": [
+            0,
+            12,
+            16,
+            16
+          ]
+        },
+        "up": {
+          "rotation": 180,
+          "texture": "#back",
+          "uv": [
+            0,
+            4,
+            16,
+            16
+          ]
+        },
+        "west": {
+          "cullface": "west",
+          "texture": "#side",
+          "uv": [
+            4,
+            12,
+            16,
+            16
+          ]
+        }
+      },
+      "from": [
+        0,
+        0,
+        4
+      ],
+      "name": "base",
+      "to": [
+        16,
+        4,
+        16
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#side",
+          "uv": [
+            16,
+            0,
+            4,
+            12
+          ]
+        },
+        "south": {
+          "cullface": "south",
+          "texture": "#back",
+          "uv": [
+            0,
+            0,
+            7,
+            12
+          ]
+        },
+        "up": {
+          "cullface": "up",
+          "rotation": 180,
+          "texture": "#top",
+          "uv": [
+            9,
+            0,
+            16,
+            12
+          ]
+        },
+        "west": {
+          "cullface": "west",
+          "texture": "#side",
+          "uv": [
+            4,
+            0,
+            16,
+            12
+          ]
+        }
+      },
+      "from": [
+        0,
+        4,
+        4
+      ],
+      "name": "tank1",
+      "to": [
+        7,
+        16,
+        16
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "cullface": "east",
+          "texture": "#side",
+          "uv": [
+            16,
+            0,
+            4,
+            12
+          ]
+        },
+        "south": {
+          "cullface": "south",
+          "texture": "#back",
+          "uv": [
+            9,
+            0,
+            16,
+            12
+          ]
+        },
+        "up": {
+          "cullface": "up",
+          "rotation": 180,
+          "texture": "#top",
+          "uv": [
+            9,
+            0,
+            16,
+            12
+          ]
+        },
+        "west": {
+          "texture": "#side",
+          "uv": [
+            4,
+            0,
+            16,
+            12
+          ]
+        }
+      },
+      "from": [
+        9,
+        4,
+        4
+      ],
+      "name": "tank2",
+      "to": [
+        16,
+        16,
+        16
+      ]
+    },
+    {
+      "faces": {
+        "north": {
+          "texture": "#top",
+          "uv": [
+            7,
+            1,
+            8,
+            2
+          ]
+        },
+        "south": {
+          "texture": "#top",
+          "uv": [
+            7,
+            1,
+            8,
+            2
+          ]
+        },
+        "up": {
+          "texture": "#top",
+          "uv": [
+            7,
+            1,
+            8,
+            2
+          ]
+        }
+      },
+      "from": [
+        7,
+        12,
+        12
+      ],
+      "name": "tube1",
+      "to": [
+        9,
+        14,
+        13
+      ]
+    },
+    {
+      "faces": {
+        "north": {
+          "texture": "#top",
+          "uv": [
+            7,
+            1,
+            8,
+            2
+          ]
+        },
+        "south": {
+          "texture": "#top",
+          "uv": [
+            7,
+            1,
+            8,
+            2
+          ]
+        },
+        "up": {
+          "texture": "#top",
+          "uv": [
+            7,
+            1,
+            8,
+            2
+          ]
+        }
+      },
+      "from": [
+        7,
+        12,
+        9
+      ],
+      "name": "tube2",
+      "to": [
+        9,
+        14,
+        10
+      ]
+    },
+    {
+      "faces": {
+        "north": {
+          "texture": "#top",
+          "uv": [
+            7,
+            1,
+            8,
+            2
+          ]
+        },
+        "south": {
+          "texture": "#top",
+          "uv": [
+            7,
+            1,
+            8,
+            2
+          ]
+        },
+        "up": {
+          "texture": "#top",
+          "uv": [
+            7,
+            1,
+            8,
+            2
+          ]
+        }
+      },
+      "from": [
+        7,
+        12,
+        6
+      ],
+      "name": "tube3",
+      "to": [
+        9,
+        14,
+        7
+      ]
+    }
+  ],
+  "textures": {
+    "back": "mekanism:block/factory/injecting/injecting_factory_back",
+    "bottom": "mekanism:block/factory/injecting/injecting_factory_bottom",
+    "front": "mekanism:block/factory/injecting/injecting_factory_front",
+    "particle": "mekanism:block/factory/injecting/injecting_factory_front",
+    "ports": "mekanism:block/models/ports",
+    "ports_led": "mekanism:block/models/ports_led",
+    "side": "mekanism:block/factory/injecting/injecting_factory_side",
+    "top": "mekanism:block/factory/injecting/injecting_factory_top"
+  }
+}

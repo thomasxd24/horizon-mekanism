@@ -1,0 +1,12 @@
+{
+  "experience": 0.1,
+  "group": "lapis_lazuli",
+  "input": {
+    "count": 1,
+    "ingredient": "#c:dusts/lapis"
+  },
+  "output": {
+    "id": "minecraft:lapis_lazuli"
+  },
+  "type": "mekanism:enriching"
+}

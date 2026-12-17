@@ -1,0 +1,32 @@
+{
+  "criteria": {
+    "ingot_steel": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:ingot_steel"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.mekanism.steel_ingot.description"
+    },
+    "icon": {
+      "id": "mekanism:ingot_steel"
+    },
+    "title": {
+      "translate": "advancements.mekanism.steel_ingot.title"
+    }
+  },
+  "parent": "mekanism:metallurgic_infuser",
+  "requirements": [
+    [
+      "ingot_steel"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

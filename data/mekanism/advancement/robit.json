@@ -1,0 +1,35 @@
+{
+  "criteria": {
+    "summon": {
+      "conditions": {
+        "entity": {
+          "entity": "this",
+          "predicate": {
+            "minecraft:entity_type": "mekanism:robit"
+          },
+          "type": "minecraft:entity_properties"
+        }
+      },
+      "trigger": "minecraft:summoned_entity"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.mekanism.robit.description"
+    },
+    "frame": "goal",
+    "icon": {
+      "id": "mekanism:robit"
+    },
+    "title": {
+      "translate": "advancements.mekanism.robit.title"
+    }
+  },
+  "parent": "mekanism:atomic_alloy",
+  "requirements": [
+    [
+      "summon"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

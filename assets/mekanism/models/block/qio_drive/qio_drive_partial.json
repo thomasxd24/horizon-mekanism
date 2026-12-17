@@ -1,0 +1,122 @@
+{
+  "elements": [
+    {
+      "faces": {
+        "east": {
+          "texture": "#7",
+          "uv": [
+            9,
+            11,
+            2,
+            13
+          ]
+        },
+        "north": {
+          "texture": "#7",
+          "uv": [
+            1,
+            11,
+            2,
+            13
+          ]
+        },
+        "up": {
+          "rotation": 90,
+          "texture": "#7",
+          "uv": [
+            2,
+            10,
+            9,
+            11
+          ]
+        },
+        "west": {
+          "texture": "#7",
+          "uv": [
+            2,
+            11,
+            9,
+            13
+          ]
+        }
+      },
+      "from": [
+        13,
+        3,
+        2
+      ],
+      "name": "drive",
+      "to": [
+        14,
+        5,
+        9
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#6",
+          "uv": [
+            4,
+            1,
+            5,
+            2
+          ]
+        },
+        "north": {
+          "texture": "#6",
+          "uv": [
+            4,
+            1,
+            5,
+            2
+          ]
+        },
+        "south": {
+          "texture": "#6",
+          "uv": [
+            4,
+            1,
+            5,
+            2
+          ]
+        },
+        "up": {
+          "texture": "#6",
+          "uv": [
+            4,
+            1,
+            5,
+            2
+          ]
+        },
+        "west": {
+          "texture": "#6",
+          "uv": [
+            4,
+            1,
+            5,
+            2
+          ]
+        }
+      },
+      "from": [
+        12.992,
+        3,
+        1.992
+      ],
+      "light_emission": 15,
+      "name": "drive_led",
+      "to": [
+        14.008,
+        4,
+        3
+      ]
+    }
+  ],
+  "textures": {
+    "6": "mekanism:block/qio_drive_array/drive_led",
+    "7": "mekanism:block/qio_drive_array/side",
+    "particle": "mekanism:block/qio_drive_array/side"
+  }
+}

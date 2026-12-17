@@ -1,0 +1,33 @@
+{
+  "pools": [
+    {
+      "entries": [
+        {
+          "modifier": [
+            {
+              "source": "block_entity",
+              "type": "minecraft:copy_name"
+            },
+            {
+              "include": [
+                "mekanism:edit_mode",
+                "mekanism:owner",
+                "mekanism:security",
+                "mekanism:items",
+                "mekanism:fluids"
+              ],
+              "source": "block_entity",
+              "type": "minecraft:copy_components"
+            }
+          ],
+          "name": "mekanism:elite_fluid_tank",
+          "type": "minecraft:item"
+        }
+      ],
+      "name": "main",
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "mekanism:blocks/elite_fluid_tank",
+  "type": "minecraft:block"
+}

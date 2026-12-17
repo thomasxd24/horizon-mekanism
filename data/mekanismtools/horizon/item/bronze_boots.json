@@ -1,0 +1,10 @@
+{
+  "components": {
+    "minecraft:equippable": {
+      "asset_id": "mekanismtools:bronze",
+      "slot": "feet"
+    },
+    "minecraft:max_damage": 234
+  },
+  "template": "minecraft:iron_boots"
+}

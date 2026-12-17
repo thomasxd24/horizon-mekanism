@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "black_dye",
+  "input": {
+    "count": 1,
+    "ingredient": "mekanismadditions:black_plastic_glow"
+  },
+  "output": {
+    "amount": 42,
+    "id": "mekanism:black"
+  },
+  "type": "mekanism:pigment_extracting"
+}

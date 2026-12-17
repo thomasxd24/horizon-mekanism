@@ -1,0 +1,13 @@
+{
+  "category": "efficiency",
+  "experience": 1.0,
+  "input": {
+    "count": 1,
+    "ingredient": "#c:ores/diamond"
+  },
+  "output": {
+    "count": 2,
+    "id": "minecraft:diamond"
+  },
+  "type": "mekanism:enriching"
+}

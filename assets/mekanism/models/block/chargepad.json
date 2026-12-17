@@ -1,0 +1,527 @@
+{
+  "credit": "Model by CyanideX",
+  "display": {
+    "firstperson_lefthand": {
+      "rotation": [
+        0,
+        135,
+        0
+      ],
+      "scale": [
+        0.4,
+        0.4,
+        0.4
+      ],
+      "translation": [
+        0,
+        1.25,
+        0
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        0,
+        135,
+        0
+      ],
+      "scale": [
+        0.4,
+        0.4,
+        0.4
+      ],
+      "translation": [
+        0,
+        1.25,
+        0
+      ]
+    },
+    "fixed": {
+      "rotation": [
+        -90,
+        0,
+        0
+      ],
+      "scale": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "translation": [
+        0,
+        0,
+        -4
+      ]
+    },
+    "ground": {
+      "scale": [
+        0.25,
+        0.25,
+        0.25
+      ],
+      "translation": [
+        0,
+        3,
+        0
+      ]
+    },
+    "gui": {
+      "rotation": [
+        30,
+        225,
+        0
+      ],
+      "scale": [
+        0.625,
+        0.625,
+        0.625
+      ]
+    },
+    "head": {
+      "translation": [
+        0,
+        14,
+        0
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        75,
+        45,
+        0
+      ],
+      "scale": [
+        0.375,
+        0.375,
+        0.375
+      ],
+      "translation": [
+        0,
+        2.5,
+        0
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        75,
+        45,
+        0
+      ],
+      "scale": [
+        0.375,
+        0.375,
+        0.375
+      ],
+      "translation": [
+        0,
+        2.5,
+        0
+      ]
+    }
+  },
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "texture": "#bottom",
+          "uv": [
+            0,
+            16,
+            16,
+            0
+          ]
+        },
+        "east": {
+          "cullface": "east",
+          "rotation": 90,
+          "texture": "#chargepad",
+          "uv": [
+            15,
+            16,
+            16,
+            0
+          ]
+        },
+        "north": {
+          "cullface": "north",
+          "texture": "#chargepad",
+          "uv": [
+            0,
+            1,
+            16,
+            0
+          ]
+        },
+        "south": {
+          "cullface": "south",
+          "texture": "#chargepad",
+          "uv": [
+            0,
+            16,
+            16,
+            15
+          ]
+        },
+        "up": {
+          "texture": "#chargepad",
+          "uv": [
+            0,
+            16,
+            16,
+            0
+          ]
+        },
+        "west": {
+          "cullface": "west",
+          "rotation": 90,
+          "texture": "#chargepad",
+          "uv": [
+            0,
+            16,
+            1,
+            0
+          ]
+        }
+      },
+      "from": [
+        0,
+        0,
+        0
+      ],
+      "name": "base",
+      "to": [
+        16,
+        1,
+        16
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#elements",
+          "uv": [
+            4,
+            8,
+            7,
+            12
+          ]
+        },
+        "north": {
+          "texture": "#elements",
+          "uv": [
+            0,
+            8,
+            1,
+            12
+          ]
+        },
+        "south": {
+          "texture": "#elements",
+          "uv": [
+            0,
+            8,
+            1,
+            12
+          ]
+        },
+        "west": {
+          "texture": "#elements",
+          "uv": [
+            4,
+            12,
+            7,
+            16
+          ]
+        }
+      },
+      "from": [
+        9,
+        1,
+        12
+      ],
+      "name": "stand_left",
+      "to": [
+        10,
+        5,
+        15
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#elements",
+          "uv": [
+            4,
+            12,
+            7,
+            16
+          ]
+        },
+        "north": {
+          "texture": "#elements",
+          "uv": [
+            3,
+            8,
+            4,
+            12
+          ]
+        },
+        "south": {
+          "texture": "#elements",
+          "uv": [
+            0,
+            8,
+            1,
+            12
+          ]
+        },
+        "west": {
+          "texture": "#elements",
+          "uv": [
+            4,
+            8,
+            7,
+            12
+          ]
+        }
+      },
+      "from": [
+        6,
+        1,
+        12
+      ],
+      "name": "stand_right",
+      "to": [
+        7,
+        5,
+        15
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#elements",
+          "uv": [
+            10,
+            9,
+            16,
+            12
+          ]
+        },
+        "east": {
+          "texture": "#elements",
+          "uv": [
+            7,
+            3,
+            10,
+            9
+          ]
+        },
+        "north": {
+          "texture": "#elements",
+          "uv": [
+            10,
+            3,
+            16,
+            9
+          ]
+        },
+        "up": {
+          "texture": "#elements",
+          "uv": [
+            10,
+            3,
+            16,
+            0
+          ]
+        },
+        "west": {
+          "texture": "#elements",
+          "uv": [
+            7,
+            3,
+            10,
+            9
+          ]
+        }
+      },
+      "from": [
+        5,
+        5,
+        12
+      ],
+      "name": "port_back",
+      "to": [
+        11,
+        11,
+        15
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#ports",
+          "uv": [
+            0,
+            7,
+            8,
+            8
+          ]
+        },
+        "east": {
+          "texture": "#ports",
+          "uv": [
+            7,
+            0,
+            8,
+            8
+          ]
+        },
+        "north": {
+          "texture": "#ports",
+          "uv": [
+            0,
+            8,
+            8,
+            16
+          ]
+        },
+        "south": {
+          "cullface": "south",
+          "texture": "#ports",
+          "uv": [
+            0,
+            0,
+            8,
+            8
+          ]
+        },
+        "up": {
+          "texture": "#ports",
+          "uv": [
+            0,
+            0,
+            8,
+            1
+          ]
+        },
+        "west": {
+          "texture": "#ports",
+          "uv": [
+            0,
+            0,
+            1,
+            8
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        15
+      ],
+      "name": "port",
+      "to": [
+        12,
+        12,
+        16
+      ]
+    },
+    {
+      "faces": {
+        "up": {
+          "texture": "#chargepad_led",
+          "uv": [
+            2,
+            14,
+            14,
+            2
+          ]
+        }
+      },
+      "from": [
+        2,
+        1.02,
+        2
+      ],
+      "light_emission": 15,
+      "name": "base_led",
+      "to": [
+        14,
+        1.02,
+        14
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#elements",
+          "uv": [
+            5,
+            8,
+            6,
+            12
+          ]
+        },
+        "west": {
+          "cullface": "west",
+          "texture": "#elements",
+          "uv": [
+            5,
+            8,
+            6,
+            12
+          ]
+        }
+      },
+      "from": [
+        5.98,
+        1,
+        13
+      ],
+      "light_emission": 15,
+      "name": "stand_led",
+      "to": [
+        10.02,
+        5,
+        14
+      ]
+    },
+    {
+      "faces": {
+        "south": {
+          "cullface": "south",
+          "texture": "#ports_led",
+          "uv": [
+            8,
+            8,
+            16,
+            16
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        16
+      ],
+      "light_emission": 15,
+      "name": "port_led",
+      "to": [
+        12,
+        12,
+        16
+      ]
+    }
+  ],
+  "parent": "block/block",
+  "textures": {
+    "bottom": "mekanism:block/base/base_bottom",
+    "chargepad": "mekanism:block/models/chargepad",
+    "chargepad_led": "mekanism:block/models/chargepad_led",
+    "elements": "mekanism:block/models/chargepad_elements",
+    "particle": "mekanism:block/models/chargepad",
+    "ports": "mekanism:block/models/ports",
+    "ports_led": "mekanism:block/models/ports_led"
+  }
+}

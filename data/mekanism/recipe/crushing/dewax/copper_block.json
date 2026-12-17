@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "unaffected",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:waxed_copper_block"
+  },
+  "output": {
+    "id": "minecraft:copper_block"
+  },
+  "type": "mekanism:crushing"
+}

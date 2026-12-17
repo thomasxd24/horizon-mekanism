@@ -1,0 +1,15 @@
+{
+  "category": "equipment",
+  "key": {
+    "I": "#c:gems/lapis"
+  },
+  "pattern": [
+    "I I",
+    "III",
+    "III"
+  ],
+  "result": {
+    "id": "mekanismtools:lapis_lazuli_chestplate"
+  },
+  "type": "minecraft:crafting_shaped"
+}

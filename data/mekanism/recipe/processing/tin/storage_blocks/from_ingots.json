@@ -1,0 +1,16 @@
+{
+  "category": "building",
+  "key": {
+    "#": "#c:ingots/tin",
+    "P": "mekanism:ingot_tin"
+  },
+  "pattern": [
+    "###",
+    "#P#",
+    "###"
+  ],
+  "result": {
+    "id": "mekanism:block_tin"
+  },
+  "type": "minecraft:crafting_shaped"
+}

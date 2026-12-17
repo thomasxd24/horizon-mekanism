@@ -1,0 +1,19 @@
+{
+  "experience": 0.1,
+  "group": "lime_dye",
+  "input": {
+    "count": 1,
+    "ingredient": {
+      "children": [
+        "#mekanism:colorable/carpets",
+        "#c:dyed/lime"
+      ],
+      "neoforge:ingredient_type": "neoforge:intersection"
+    }
+  },
+  "output": {
+    "amount": 128,
+    "id": "mekanism:lime"
+  },
+  "type": "mekanism:pigment_extracting"
+}

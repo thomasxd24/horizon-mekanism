@@ -1,0 +1,13 @@
+{
+  "key": {
+    "#": "mekanism:hdpe_pellet"
+  },
+  "pattern": [
+    "##",
+    "##"
+  ],
+  "result": {
+    "id": "mekanism:hdpe_rod"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,18 @@
+{
+  "category": "redstone",
+  "key": {
+    "#": "#c:bars",
+    "R": "#c:dusts/redstone",
+    "S": "#c:ingots/steel"
+  },
+  "pattern": [
+    "RRR",
+    "S#S",
+    "RRR"
+  ],
+  "result": {
+    "count": 2,
+    "id": "mekanism:diversion_transporter"
+  },
+  "type": "minecraft:crafting_shaped"
+}

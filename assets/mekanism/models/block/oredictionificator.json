@@ -1,0 +1,12 @@
+{
+  "parent": "mekanism:block/machine",
+  "textures": {
+    "down": "mekanism:block/oredictionificator/bottom",
+    "east": "mekanism:block/oredictionificator/left",
+    "front": "mekanism:block/oredictionificator/front",
+    "sides": "mekanism:block/oredictionificator/right",
+    "south": "mekanism:block/oredictionificator/back",
+    "up": "mekanism:block/oredictionificator/top",
+    "west": "mekanism:block/oredictionificator/right"
+  }
+}

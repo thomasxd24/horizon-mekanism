@@ -1,0 +1,21 @@
+{
+  "properties": {
+    "explosion_resistance": 9.0,
+    "hardness": 5.0,
+    "occludes": false,
+    "requires_tool": true
+  },
+  "shapes": {
+    "default": [
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        1.0,
+        1.0
+      ]
+    ]
+  },
+  "template": "minecraft:iron_block"
+}

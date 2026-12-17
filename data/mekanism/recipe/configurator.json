@@ -1,0 +1,17 @@
+{
+  "category": "equipment",
+  "key": {
+    "A": "#c:ingots/osmium",
+    "I": "#c:ingots/iron",
+    "S": "#c:ingots/steel"
+  },
+  "pattern": [
+    "II",
+    " A",
+    " S"
+  ],
+  "result": {
+    "id": "mekanism:configurator"
+  },
+  "type": "minecraft:crafting_shaped"
+}

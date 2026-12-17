@@ -1,0 +1,12 @@
+{
+  "parent": "mekanism:block/machine",
+  "textures": {
+    "down": "mekanism:block/fuelwood_heater/bottom",
+    "east": "mekanism:block/fuelwood_heater/left",
+    "front": "mekanism:block/fuelwood_heater/front",
+    "sides": "mekanism:block/fuelwood_heater/right",
+    "south": "mekanism:block/fuelwood_heater/back",
+    "up": "mekanism:block/fuelwood_heater/top",
+    "west": "mekanism:block/fuelwood_heater/right"
+  }
+}

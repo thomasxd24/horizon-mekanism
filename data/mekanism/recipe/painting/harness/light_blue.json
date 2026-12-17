@@ -1,0 +1,21 @@
+{
+  "chemical_input": {
+    "amount": 256,
+    "ingredient": "mekanism:light_blue"
+  },
+  "experience": 0.1,
+  "group": "mekanism:harness_painting",
+  "item_input": {
+    "count": 1,
+    "ingredient": {
+      "base": "#mekanism:colorable/harnesses",
+      "neoforge:ingredient_type": "neoforge:difference",
+      "subtracted": "minecraft:light_blue_harness"
+    }
+  },
+  "output": {
+    "id": "minecraft:light_blue_harness"
+  },
+  "per_tick_usage": false,
+  "type": "mekanism:painting"
+}

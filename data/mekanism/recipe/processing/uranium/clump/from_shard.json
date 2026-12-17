@@ -1,0 +1,17 @@
+{
+  "chemical_input": {
+    "amount": 1,
+    "ingredient": "mekanism:oxygen"
+  },
+  "experience": 0.625,
+  "group": "mekanism:clump_uranium",
+  "item_input": {
+    "count": 1,
+    "ingredient": "#mekanism:shards/uranium"
+  },
+  "output": {
+    "id": "mekanism:clump_uranium"
+  },
+  "per_tick_usage": true,
+  "type": "mekanism:purifying"
+}

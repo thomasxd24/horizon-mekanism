@@ -1,0 +1,19 @@
+{
+  "experience": 0.1,
+  "group": "mekanism:carbon",
+  "input": {
+    "count": 1,
+    "ingredient": {
+      "type": "neoforge:or",
+      "values": [
+        "#c:dusts/charcoal",
+        "minecraft:charcoal"
+      ]
+    }
+  },
+  "output": {
+    "amount": 20,
+    "id": "mekanism:carbon"
+  },
+  "type": "mekanism:oxidizing"
+}

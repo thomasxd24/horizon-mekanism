@@ -1,0 +1,16 @@
+{
+  "group": "mekanism:ingot_tin",
+  "key": {
+    "#": "#c:nuggets/tin",
+    "P": "mekanism:nugget_tin"
+  },
+  "pattern": [
+    "###",
+    "#P#",
+    "###"
+  ],
+  "result": {
+    "id": "mekanism:ingot_tin"
+  },
+  "type": "minecraft:crafting_shaped"
+}

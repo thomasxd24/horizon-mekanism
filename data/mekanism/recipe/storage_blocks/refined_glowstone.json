@@ -1,0 +1,16 @@
+{
+  "category": "building",
+  "key": {
+    "#": "#c:ingots/refined_glowstone",
+    "P": "mekanism:ingot_refined_glowstone"
+  },
+  "pattern": [
+    "###",
+    "#P#",
+    "###"
+  ],
+  "result": {
+    "id": "mekanism:block_refined_glowstone"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,32 @@
+{
+  "criteria": {
+    "has_the_recipe": {
+      "conditions": {
+        "recipes": "mekanism:sawing/fence_gate/warped"
+      },
+      "trigger": "minecraft:recipe_unlocked"
+    },
+    "has_warped_fence_gate": {
+      "conditions": {
+        "items": [
+          {
+            "items": "minecraft:warped_fence_gate"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "parent": "minecraft:recipes/root",
+  "requirements": [
+    [
+      "has_the_recipe",
+      "has_warped_fence_gate"
+    ]
+  ],
+  "rewards": {
+    "recipes": [
+      "mekanism:sawing/fence_gate/warped"
+    ]
+  }
+}

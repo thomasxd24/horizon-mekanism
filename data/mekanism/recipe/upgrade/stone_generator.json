@@ -1,0 +1,21 @@
+{
+  "category": "equipment",
+  "key": {
+    "#": "#c:buckets/water",
+    "A": "#mekanism:alloys/infused",
+    "B": "#c:buckets/lava",
+    "G": "#c:glass_blocks/cheap"
+  },
+  "pattern": [
+    " G ",
+    "#AB",
+    " G "
+  ],
+  "result": {
+    "components": {
+      "mekanism:upgrade_type": "mekanism:stone_generator"
+    },
+    "id": "mekanism:upgrade"
+  },
+  "type": "minecraft:crafting_shaped"
+}

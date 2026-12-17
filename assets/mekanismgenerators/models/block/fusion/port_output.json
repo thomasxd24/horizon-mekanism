@@ -1,0 +1,7 @@
+{
+  "parent": "mekanism:block/template/cube_all_led",
+  "textures": {
+    "all": "mekanismgenerators:block/fusion_reactor_port_output",
+    "led": "mekanismgenerators:block/fusion_reactor_port_output_led"
+  }
+}

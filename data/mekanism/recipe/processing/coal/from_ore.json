@@ -1,0 +1,14 @@
+{
+  "category": "efficiency",
+  "experience": 0.1,
+  "group": "coal",
+  "input": {
+    "count": 1,
+    "ingredient": "#c:ores/coal"
+  },
+  "output": {
+    "count": 2,
+    "id": "minecraft:coal"
+  },
+  "type": "mekanism:enriching"
+}

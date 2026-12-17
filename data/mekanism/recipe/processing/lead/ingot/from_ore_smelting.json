@@ -1,0 +1,10 @@
+{
+  "cookingtime": 200,
+  "experience": 1.0,
+  "group": "mekanism:ingot_lead",
+  "ingredient": "mekanism:lead_ore",
+  "result": {
+    "id": "mekanism:ingot_lead"
+  },
+  "type": "minecraft:smelting"
+}

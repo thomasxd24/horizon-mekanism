@@ -1,0 +1,12 @@
+{
+  "model": {
+    "model": "mekanismadditions:block/plastic/slick",
+    "tints": [
+      {
+        "model": "minecraft:item/barrier",
+        "type": "minecraft:model"
+      }
+    ],
+    "type": "minecraft:model"
+  }
+}

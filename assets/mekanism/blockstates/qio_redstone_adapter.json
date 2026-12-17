@@ -1,0 +1,49 @@
+{
+  "variants": {
+    "active=false,facing=down": {
+      "model": "mekanism:block/qio_redstone_adapter_offline",
+      "x": 180
+    },
+    "active=false,facing=east": {
+      "model": "mekanism:block/qio_redstone_adapter_offline",
+      "x": 270,
+      "y": 270
+    },
+    "active=false,facing=north": {
+      "model": "mekanism:block/qio_redstone_adapter_offline",
+      "x": 270,
+      "y": 180
+    },
+    "active=false,facing=south": {
+      "model": "mekanism:block/qio_redstone_adapter_offline",
+      "x": 270
+    },
+    "active=false,facing=up": {
+      "model": "mekanism:block/qio_redstone_adapter_offline"
+    },
+    "active=false,facing=west": {
+      "model": "mekanism:block/qio_redstone_adapter_offline",
+      "x": 270,
+      "y": 90
+    },
+    "active=true,facing=down": {
+      "x": 180
+    },
+    "active=true,facing=east": {
+      "x": 270,
+      "y": 270
+    },
+    "active=true,facing=north": {
+      "x": 270,
+      "y": 180
+    },
+    "active=true,facing=south": {
+      "x": 270
+    },
+    "active=true,facing=up": {},
+    "active=true,facing=west": {
+      "x": 270,
+      "y": 90
+    }
+  }
+}

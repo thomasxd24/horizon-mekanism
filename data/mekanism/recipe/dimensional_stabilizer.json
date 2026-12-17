@@ -1,0 +1,17 @@
+{
+  "key": {
+    "A": "#mekanism:alloys/atomic",
+    "C": "#c:circuits/ultimate",
+    "D": "#c:storage_blocks/diamond",
+    "I": "#c:ingots/refined_obsidian"
+  },
+  "pattern": [
+    "ICI",
+    "ADA",
+    "ICI"
+  ],
+  "result": {
+    "id": "mekanism:dimensional_stabilizer"
+  },
+  "type": "minecraft:crafting_shaped"
+}

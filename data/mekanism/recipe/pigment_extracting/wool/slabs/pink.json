@@ -1,0 +1,19 @@
+{
+  "experience": 0.1,
+  "group": "pink_dye",
+  "input": {
+    "count": 1,
+    "ingredient": {
+      "children": [
+        "#mekanism:colorable/wool_slabs",
+        "#c:dyed/pink"
+      ],
+      "neoforge:ingredient_type": "neoforge:intersection"
+    }
+  },
+  "output": {
+    "amount": 96,
+    "id": "mekanism:pink"
+  },
+  "type": "mekanism:pigment_extracting"
+}

@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "mekanism:prismarine_shards",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:prismarine_slab"
+  },
+  "output": {
+    "count": 2,
+    "id": "minecraft:prismarine_shard"
+  },
+  "type": "mekanism:crushing"
+}

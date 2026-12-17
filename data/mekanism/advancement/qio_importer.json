@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "qio_importer": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:qio_importer"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.qio_importer.description"
+    },
+    "icon": {
+      "id": "mekanism:qio_importer"
+    },
+    "title": {
+      "translate": "advancements.mekanism.qio_importer.title"
+    }
+  },
+  "parent": "mekanism:qio_drive_array",
+  "requirements": [
+    [
+      "qio_importer"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

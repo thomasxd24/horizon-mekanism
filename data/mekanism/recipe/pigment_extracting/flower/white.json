@@ -1,0 +1,16 @@
+{
+  "experience": 0.1,
+  "group": "white_dye",
+  "input": {
+    "count": 1,
+    "ingredient": [
+      "minecraft:bone_meal",
+      "minecraft:lily_of_the_valley"
+    ]
+  },
+  "output": {
+    "amount": 768,
+    "id": "mekanism:white"
+  },
+  "type": "mekanism:pigment_extracting"
+}

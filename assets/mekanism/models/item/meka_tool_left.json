@@ -1,0 +1,39 @@
+{
+  "display": {
+    "firstperson_lefthand": {
+      "rotation": [
+        90,
+        0,
+        0
+      ],
+      "translation": [
+        -15,
+        -3,
+        0
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        90,
+        0,
+        0
+      ],
+      "translation": [
+        -15.5,
+        -10,
+        -4
+      ]
+    }
+  },
+  "flip_v": true,
+  "gui_light": "front",
+  "loader": "neoforge:obj",
+  "model": "mekanism:models/entity/mekatool_left.obj",
+  "textures": {
+    "leds": "mekanism:item/leds",
+    "mekasuit_armor_body": "mekanism:entity/armor/mekasuit_armor_body",
+    "mekasuit_armor_exoskeleton": "mekanism:entity/armor/mekasuit_armor_exoskeleton",
+    "mekatool": "mekanism:entity/armor/mekatool",
+    "particle": "mekanism:block/block_steel"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "category": "redstone",
+  "key": {
+    "#": "minecraft:piston",
+    "C": "#c:circuits/basic",
+    "I": "#c:ingots/iron"
+  },
+  "pattern": [
+    "I#I",
+    "ICI",
+    "III"
+  ],
+  "result": {
+    "id": "mekanism:logistical_sorter"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,18 @@
+{
+  "category": "redstone",
+  "group": "mekanism:universal_cable",
+  "key": {
+    "A": "#mekanism:alloys/infused",
+    "P": "mekanism:basic_universal_cable"
+  },
+  "pattern": [
+    "PPP",
+    "PAP",
+    "PPP"
+  ],
+  "result": {
+    "count": 8,
+    "id": "mekanism:advanced_universal_cable"
+  },
+  "type": "minecraft:crafting_shaped"
+}

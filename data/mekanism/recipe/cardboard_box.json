@@ -1,0 +1,16 @@
+{
+  "category": "equipment",
+  "key": {
+    "#": "#c:dusts/wood",
+    "R": "#c:clumps/resin"
+  },
+  "pattern": [
+    "# #",
+    "R R",
+    "#R#"
+  ],
+  "result": {
+    "id": "mekanism:cardboard_box"
+  },
+  "type": "minecraft:crafting_shaped"
+}

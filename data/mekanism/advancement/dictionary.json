@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "dictionary": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:dictionary"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.dictionary.description"
+    },
+    "icon": {
+      "id": "mekanism:dictionary"
+    },
+    "title": {
+      "translate": "advancements.mekanism.dictionary.title"
+    }
+  },
+  "parent": "mekanism:digital_miner",
+  "requirements": [
+    [
+      "dictionary"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

@@ -1,0 +1,16 @@
+{
+  "experience": 0.15,
+  "group": "mekanism:bio_fuel",
+  "input": {
+    "count": 3,
+    "ingredient": [
+      "minecraft:moss_carpet",
+      "minecraft:pale_moss_carpet"
+    ]
+  },
+  "output": {
+    "count": 4,
+    "id": "mekanism:bio_fuel"
+  },
+  "type": "mekanism:crushing"
+}

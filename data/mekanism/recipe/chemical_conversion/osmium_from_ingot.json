@@ -1,0 +1,12 @@
+{
+  "group": "mekanism:osmium",
+  "input": {
+    "count": 1,
+    "ingredient": "#c:ingots/osmium"
+  },
+  "output": {
+    "amount": 200,
+    "id": "mekanism:osmium"
+  },
+  "type": "mekanism:chemical_conversion"
+}

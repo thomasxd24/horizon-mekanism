@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:cracked_deepslate_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:deepslate_tiles"
+  },
+  "output": {
+    "id": "minecraft:cracked_deepslate_tiles"
+  },
+  "type": "mekanism:crushing"
+}

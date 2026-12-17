@@ -1,0 +1,141 @@
+{
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "cullface": "down",
+          "texture": "#1",
+          "uv": [
+            9,
+            4.5,
+            6,
+            7.5
+          ]
+        },
+        "east": {
+          "texture": "#1",
+          "uv": [
+            0,
+            7.5,
+            3,
+            7.5
+          ]
+        },
+        "north": {
+          "texture": "#1",
+          "uv": [
+            3,
+            7.5,
+            6,
+            7.5
+          ]
+        },
+        "south": {
+          "texture": "#1",
+          "uv": [
+            9,
+            7.5,
+            12,
+            7.5
+          ]
+        },
+        "up": {
+          "texture": "#1",
+          "uv": [
+            6,
+            7.5,
+            3,
+            4.5
+          ]
+        },
+        "west": {
+          "texture": "#1",
+          "uv": [
+            6,
+            7.5,
+            9,
+            7.5
+          ]
+        }
+      },
+      "from": [
+        5,
+        0,
+        5
+      ],
+      "name": "base",
+      "to": [
+        11,
+        1,
+        11
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "texture": "#active",
+          "uv": [
+            0,
+            2,
+            2,
+            4
+          ]
+        },
+        "north": {
+          "texture": "#active",
+          "uv": [
+            2,
+            2,
+            4,
+            4
+          ]
+        },
+        "south": {
+          "texture": "#active",
+          "uv": [
+            6,
+            2,
+            8,
+            4
+          ]
+        },
+        "up": {
+          "texture": "#active",
+          "uv": [
+            4,
+            2,
+            2,
+            0
+          ]
+        },
+        "west": {
+          "texture": "#active",
+          "uv": [
+            4,
+            2,
+            6,
+            4
+          ]
+        }
+      },
+      "from": [
+        6,
+        1,
+        6
+      ],
+      "light_emission": 15,
+      "name": "light_box",
+      "to": [
+        10,
+        5,
+        10
+      ]
+    }
+  ],
+  "parent": "block/block",
+  "textures": {
+    "1": "mekanism:block/models/industrial_alarm",
+    "active": "mekanism:block/models/industrial_alarm_active",
+    "particle": "mekanism:block/steel_casing"
+  }
+}

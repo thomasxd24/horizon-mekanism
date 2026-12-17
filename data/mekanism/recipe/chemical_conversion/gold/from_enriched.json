@@ -1,0 +1,12 @@
+{
+  "group": "mekanism:gold",
+  "input": {
+    "count": 1,
+    "ingredient": "#mekanism:enriched/gold"
+  },
+  "output": {
+    "amount": 80,
+    "id": "mekanism:gold"
+  },
+  "type": "mekanism:chemical_conversion"
+}

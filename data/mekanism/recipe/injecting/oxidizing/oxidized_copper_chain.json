@@ -1,0 +1,18 @@
+{
+  "category": "building",
+  "chemical_input": {
+    "amount": 1,
+    "ingredient": "mekanism:oxygen"
+  },
+  "experience": 0.1,
+  "group": "weathered_to_oxidized",
+  "item_input": {
+    "count": 1,
+    "ingredient": "minecraft:weathered_copper_chain"
+  },
+  "output": {
+    "id": "minecraft:oxidized_copper_chain"
+  },
+  "per_tick_usage": true,
+  "type": "mekanism:injecting"
+}

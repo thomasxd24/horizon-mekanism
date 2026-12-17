@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:polished_granite_conversion",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:granite_slab"
+  },
+  "output": {
+    "id": "minecraft:polished_granite_slab"
+  },
+  "type": "mekanism:enriching"
+}

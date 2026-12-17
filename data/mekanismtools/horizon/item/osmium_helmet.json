@@ -1,0 +1,10 @@
+{
+  "components": {
+    "minecraft:equippable": {
+      "asset_id": "mekanismtools:osmium",
+      "slot": "head"
+    },
+    "minecraft:max_damage": 330
+  },
+  "template": "minecraft:diamond_helmet"
+}

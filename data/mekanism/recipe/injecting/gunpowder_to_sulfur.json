@@ -1,0 +1,16 @@
+{
+  "chemical_input": {
+    "amount": 1,
+    "ingredient": "mekanism:hydrogen_chloride"
+  },
+  "experience": 0.4,
+  "item_input": {
+    "count": 1,
+    "ingredient": "#c:gunpowders"
+  },
+  "output": {
+    "id": "mekanism:dust_sulfur"
+  },
+  "per_tick_usage": true,
+  "type": "mekanism:injecting"
+}

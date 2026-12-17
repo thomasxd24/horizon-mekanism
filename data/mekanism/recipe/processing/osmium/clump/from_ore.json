@@ -1,0 +1,18 @@
+{
+  "chemical_input": {
+    "amount": 1,
+    "ingredient": "mekanism:oxygen"
+  },
+  "experience": 0.35,
+  "group": "mekanism:clump_osmium",
+  "item_input": {
+    "count": 1,
+    "ingredient": "#c:ores/osmium"
+  },
+  "output": {
+    "count": 3,
+    "id": "mekanism:clump_osmium"
+  },
+  "per_tick_usage": true,
+  "type": "mekanism:purifying"
+}

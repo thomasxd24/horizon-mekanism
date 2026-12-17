@@ -1,0 +1,10 @@
+{
+  "ingredients": [
+    "mekanism:block_raw_tin"
+  ],
+  "result": {
+    "count": 9,
+    "id": "mekanism:raw_tin"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

@@ -1,0 +1,18 @@
+{
+  "group": "mekanism:sawing",
+  "key": {
+    "A": "#mekanism:alloys/reinforced",
+    "C": "#c:circuits/elite",
+    "I": "#c:ingots/gold",
+    "P": "mekanism:advanced_sawing_factory"
+  },
+  "pattern": [
+    "ACA",
+    "IPI",
+    "ACA"
+  ],
+  "result": {
+    "id": "mekanism:elite_sawing_factory"
+  },
+  "type": "minecraft:crafting_shaped"
+}

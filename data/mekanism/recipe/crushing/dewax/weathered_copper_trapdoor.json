@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "weathered",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:waxed_weathered_copper_trapdoor"
+  },
+  "output": {
+    "id": "minecraft:weathered_copper_trapdoor"
+  },
+  "type": "mekanism:crushing"
+}

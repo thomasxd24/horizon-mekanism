@@ -1,0 +1,19 @@
+{
+  "experience": 0.1,
+  "group": "white_dye",
+  "input": {
+    "count": 1,
+    "ingredient": {
+      "children": [
+        "#mekanism:colorable/concrete/slabs",
+        "#c:dyed/white"
+      ],
+      "neoforge:ingredient_type": "neoforge:intersection"
+    }
+  },
+  "output": {
+    "amount": 12,
+    "id": "mekanism:white"
+  },
+  "type": "mekanism:pigment_extracting"
+}

@@ -1,0 +1,32 @@
+{
+  "criteria": {
+    "pellet_antimatter": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:pellet_antimatter"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.mekanism.antimatter.description"
+    },
+    "icon": {
+      "id": "mekanism:pellet_antimatter"
+    },
+    "title": {
+      "translate": "advancements.mekanism.antimatter.title"
+    }
+  },
+  "parent": "mekanism:sps",
+  "requirements": [
+    [
+      "pellet_antimatter"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

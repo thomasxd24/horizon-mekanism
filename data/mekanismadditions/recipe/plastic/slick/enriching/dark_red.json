@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanismadditions:slick_plastic_enriching",
+  "input": {
+    "count": 1,
+    "ingredient": "mekanismadditions:dark_red_plastic"
+  },
+  "output": {
+    "id": "mekanismadditions:dark_red_slick_plastic"
+  },
+  "type": "mekanism:enriching"
+}

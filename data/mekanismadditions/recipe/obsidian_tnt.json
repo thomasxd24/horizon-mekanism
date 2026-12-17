@@ -1,0 +1,16 @@
+{
+  "category": "redstone",
+  "key": {
+    "O": "#c:obsidians/normal",
+    "T": "minecraft:tnt"
+  },
+  "pattern": [
+    "OOO",
+    "TTT",
+    "OOO"
+  ],
+  "result": {
+    "id": "mekanismadditions:obsidian_tnt"
+  },
+  "type": "minecraft:crafting_shaped"
+}

@@ -1,0 +1,9 @@
+{
+  "biomes": "#mekanism:spawn_ores",
+  "features": [
+    "mekanism:ore_uranium_small",
+    "mekanism:ore_uranium_buried"
+  ],
+  "step": "underground_ores",
+  "type": "neoforge:add_features"
+}

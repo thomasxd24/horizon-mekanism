@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "mekanism:mossy_cobble_removal",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:mossy_cobblestone_slab"
+  },
+  "output": {
+    "id": "minecraft:cobblestone_slab"
+  },
+  "type": "mekanism:enriching"
+}

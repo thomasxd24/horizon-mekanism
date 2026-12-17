@@ -1,0 +1,7 @@
+{
+  "parent": "mekanism:block/induction/cell/basic",
+  "textures": {
+    "all": "mekanism:block/ultimate_induction_cell",
+    "particle": "mekanism:block/ultimate_induction_cell"
+  }
+}

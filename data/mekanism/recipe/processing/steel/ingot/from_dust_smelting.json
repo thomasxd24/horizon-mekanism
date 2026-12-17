@@ -1,0 +1,10 @@
+{
+  "cookingtime": 200,
+  "experience": 0.7,
+  "group": "mekanism:ingot_steel",
+  "ingredient": "mekanism:dust_steel",
+  "result": {
+    "id": "mekanism:ingot_steel"
+  },
+  "type": "minecraft:smelting"
+}

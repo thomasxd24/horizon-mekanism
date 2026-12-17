@@ -1,0 +1,19 @@
+{
+  "experience": 0.1,
+  "group": "brown_dye",
+  "input": {
+    "count": 1,
+    "ingredient": {
+      "children": [
+        "#mekanism:colorable/wool_slabs",
+        "#c:dyed/brown"
+      ],
+      "neoforge:ingredient_type": "neoforge:intersection"
+    }
+  },
+  "output": {
+    "amount": 96,
+    "id": "mekanism:brown"
+  },
+  "type": "mekanism:pigment_extracting"
+}

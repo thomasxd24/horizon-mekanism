@@ -1,0 +1,19 @@
+{
+  "experience": 0.1,
+  "group": "lime_dye",
+  "input": {
+    "count": 1,
+    "ingredient": {
+      "children": [
+        "#mekanism:colorable/glazed_terracotta",
+        "#c:dyed/lime"
+      ],
+      "neoforge:ingredient_type": "neoforge:intersection"
+    }
+  },
+  "output": {
+    "amount": 18,
+    "id": "mekanism:lime"
+  },
+  "type": "mekanism:pigment_extracting"
+}

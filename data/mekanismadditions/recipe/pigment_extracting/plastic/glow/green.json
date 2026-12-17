@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "green_dye",
+  "input": {
+    "count": 1,
+    "ingredient": "mekanismadditions:green_plastic_glow"
+  },
+  "output": {
+    "amount": 42,
+    "id": "mekanism:green"
+  },
+  "type": "mekanism:pigment_extracting"
+}

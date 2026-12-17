@@ -1,0 +1,26 @@
+{
+  "pools": [
+    {
+      "condition": {
+        "type": "minecraft:survives_explosion"
+      },
+      "entries": [
+        {
+          "modifier": {
+            "include": [
+              "mekanism:block_data"
+            ],
+            "source": "block_entity",
+            "type": "minecraft:copy_components"
+          },
+          "name": "mekanism:cardboard_box",
+          "type": "minecraft:item"
+        }
+      ],
+      "name": "main",
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "mekanism:blocks/cardboard_box",
+  "type": "minecraft:block"
+}

@@ -1,0 +1,18 @@
+{
+  "category": "building",
+  "group": "mekanismadditions:slick_plastic",
+  "key": {
+    "#": "mekanismadditions:aqua_plastic",
+    "S": "#c:slime_balls"
+  },
+  "pattern": [
+    " # ",
+    "#S#",
+    " # "
+  ],
+  "result": {
+    "count": 4,
+    "id": "mekanismadditions:aqua_slick_plastic"
+  },
+  "type": "minecraft:crafting_shaped"
+}

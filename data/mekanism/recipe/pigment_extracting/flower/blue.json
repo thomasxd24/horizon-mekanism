@@ -1,0 +1,16 @@
+{
+  "experience": 0.1,
+  "group": "blue_dye",
+  "input": {
+    "count": 1,
+    "ingredient": [
+      "minecraft:cornflower",
+      "minecraft:lapis_lazuli"
+    ]
+  },
+  "output": {
+    "amount": 768,
+    "id": "mekanism:blue"
+  },
+  "type": "mekanism:pigment_extracting"
+}

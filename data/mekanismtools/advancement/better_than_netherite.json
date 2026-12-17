@@ -1,0 +1,39 @@
+{
+  "criteria": {
+    "armor": {
+      "conditions": {
+        "items": [
+          {
+            "items": [
+              "mekanismtools:refined_obsidian_helmet",
+              "mekanismtools:refined_obsidian_chestplate",
+              "mekanismtools:refined_obsidian_leggings",
+              "mekanismtools:refined_obsidian_boots"
+            ]
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanismtools.better_than_netherite.description"
+    },
+    "frame": "goal",
+    "icon": {
+      "id": "mekanismtools:refined_obsidian_chestplate"
+    },
+    "title": {
+      "translate": "advancements.mekanismtools.better_than_netherite.title"
+    }
+  },
+  "parent": "mekanismtools:alternate_armor",
+  "requirements": [
+    [
+      "armor"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

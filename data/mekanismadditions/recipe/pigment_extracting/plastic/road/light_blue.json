@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "light_blue_dye",
+  "input": {
+    "count": 1,
+    "ingredient": "mekanismadditions:light_blue_plastic_road"
+  },
+  "output": {
+    "amount": 42,
+    "id": "mekanism:light_blue"
+  },
+  "type": "mekanism:pigment_extracting"
+}

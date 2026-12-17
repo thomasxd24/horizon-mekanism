@@ -1,0 +1,15 @@
+{
+  "category": "building",
+  "group": "mekanismadditions:glow_plastic",
+  "ingredients": [
+    "mekanismadditions:cyan_plastic",
+    "mekanismadditions:cyan_plastic",
+    "mekanismadditions:cyan_plastic",
+    "#c:dusts/glowstone"
+  ],
+  "result": {
+    "count": 3,
+    "id": "mekanismadditions:cyan_plastic_glow"
+  },
+  "type": "minecraft:crafting_shapeless"
+}

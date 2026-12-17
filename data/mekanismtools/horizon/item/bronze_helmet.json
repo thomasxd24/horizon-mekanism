@@ -1,0 +1,10 @@
+{
+  "components": {
+    "minecraft:equippable": {
+      "asset_id": "mekanismtools:bronze",
+      "slot": "head"
+    },
+    "minecraft:max_damage": 198
+  },
+  "template": "minecraft:iron_helmet"
+}

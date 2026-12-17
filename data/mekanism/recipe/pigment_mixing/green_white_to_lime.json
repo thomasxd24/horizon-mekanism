@@ -1,0 +1,17 @@
+{
+  "experience": 0.000100000005,
+  "group": "mekanism:lime",
+  "left_input": {
+    "amount": 1,
+    "ingredient": "mekanism:green"
+  },
+  "output": {
+    "amount": 2,
+    "id": "mekanism:lime"
+  },
+  "right_input": {
+    "amount": 1,
+    "ingredient": "mekanism:white"
+  },
+  "type": "mekanism:pigment_mixing"
+}

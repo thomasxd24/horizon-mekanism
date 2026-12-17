@@ -1,0 +1,12 @@
+{
+  "experience": 0.25,
+  "group": "mekanism:dust_lead",
+  "input": {
+    "count": 1,
+    "ingredient": "#c:ingots/lead"
+  },
+  "output": {
+    "id": "mekanism:dust_lead"
+  },
+  "type": "mekanism:crushing"
+}

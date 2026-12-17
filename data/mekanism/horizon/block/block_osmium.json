@@ -1,0 +1,7 @@
+{
+  "properties": {
+    "explosion_resistance": 12.0,
+    "hardness": 7.5
+  },
+  "template": "minecraft:iron_block"
+}

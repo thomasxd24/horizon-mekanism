@@ -1,0 +1,12 @@
+{
+  "experience": 0.25,
+  "group": "mekanism:dust_refined_obsidian",
+  "input": {
+    "count": 1,
+    "ingredient": "#c:ingots/refined_obsidian"
+  },
+  "output": {
+    "id": "mekanism:dust_refined_obsidian"
+  },
+  "type": "mekanism:crushing"
+}

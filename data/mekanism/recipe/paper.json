@@ -1,0 +1,13 @@
+{
+  "key": {
+    "#": "#c:dusts/wood"
+  },
+  "pattern": [
+    "###"
+  ],
+  "result": {
+    "count": 6,
+    "id": "minecraft:paper"
+  },
+  "type": "minecraft:crafting_shaped"
+}

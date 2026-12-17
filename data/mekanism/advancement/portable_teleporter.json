@@ -1,0 +1,32 @@
+{
+  "criteria": {
+    "portable_teleporter": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:portable_teleporter"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.mekanism.portable_teleporter.description"
+    },
+    "icon": {
+      "id": "mekanism:portable_teleporter"
+    },
+    "title": {
+      "translate": "advancements.mekanism.portable_teleporter.title"
+    }
+  },
+  "parent": "mekanism:teleporter",
+  "requirements": [
+    [
+      "portable_teleporter"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

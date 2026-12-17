@@ -1,0 +1,33 @@
+{
+  "criteria": {
+    "has_transporter": {
+      "conditions": {
+        "items": [
+          {
+            "items": "#mekanism:transmitters/items/tiered"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.item_transport.description"
+    },
+    "icon": {
+      "id": "mekanism:basic_logistical_transporter"
+    },
+    "title": {
+      "translate": "advancements.mekanism.item_transport.title"
+    }
+  },
+  "parent": "mekanism:steel_ingot",
+  "requirements": [
+    [
+      "has_transporter"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

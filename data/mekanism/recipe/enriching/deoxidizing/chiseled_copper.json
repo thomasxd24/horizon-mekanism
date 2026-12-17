@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "exposed_to_unaffected",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:exposed_chiseled_copper"
+  },
+  "output": {
+    "id": "minecraft:chiseled_copper"
+  },
+  "type": "mekanism:enriching"
+}

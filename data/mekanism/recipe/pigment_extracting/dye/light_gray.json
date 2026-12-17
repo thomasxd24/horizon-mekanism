@@ -1,0 +1,13 @@
+{
+  "experience": 0.1,
+  "group": "light_gray_dye",
+  "input": {
+    "count": 1,
+    "ingredient": "#c:dyes/light_gray"
+  },
+  "output": {
+    "amount": 256,
+    "id": "mekanism:light_gray"
+  },
+  "type": "mekanism:pigment_extracting"
+}

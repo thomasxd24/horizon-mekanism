@@ -1,0 +1,13 @@
+{
+  "category": "building",
+  "experience": 0.1,
+  "group": "weathered",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:waxed_weathered_chiseled_copper"
+  },
+  "output": {
+    "id": "minecraft:weathered_chiseled_copper"
+  },
+  "type": "mekanism:crushing"
+}

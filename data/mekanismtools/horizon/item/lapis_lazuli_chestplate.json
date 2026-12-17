@@ -1,0 +1,10 @@
+{
+  "components": {
+    "minecraft:equippable": {
+      "asset_id": "mekanismtools:lapis_lazuli",
+      "slot": "chest"
+    },
+    "minecraft:max_damage": 160
+  },
+  "template": "minecraft:chainmail_chestplate"
+}

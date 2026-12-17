@@ -1,0 +1,16 @@
+{
+  "category": "building",
+  "key": {
+    "#": "#c:ingots/lead",
+    "P": "mekanism:ingot_lead"
+  },
+  "pattern": [
+    "###",
+    "#P#",
+    "###"
+  ],
+  "result": {
+    "id": "mekanism:block_lead"
+  },
+  "type": "minecraft:crafting_shaped"
+}
