@@ -6,8 +6,8 @@
           "model": "mekanismadditions:item/balloon_gui",
           "tints": [
             {
-              "model": "minecraft:item/barrier",
-              "type": "minecraft:model"
+              "type": "minecraft:constant",
+              "value": -13565959
             }
           ],
           "type": "minecraft:model"
@@ -19,8 +19,8 @@
           "model": "mekanismadditions:item/balloon_fixed",
           "tints": [
             {
-              "model": "minecraft:item/barrier",
-              "type": "minecraft:model"
+              "type": "minecraft:constant",
+              "value": -13565959
             }
           ],
           "type": "minecraft:model"
@@ -35,8 +35,8 @@
       "model": "mekanismadditions:item/balloon_latched",
       "tints": [
         {
-          "model": "minecraft:item/barrier",
-          "type": "minecraft:model"
+          "type": "minecraft:constant",
+          "value": -13565959
         }
       ],
       "type": "minecraft:model"

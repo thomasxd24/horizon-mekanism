@@ -3,12 +3,12 @@
     "model": "mekanism:block/qio_importer",
     "tints": [
       {
-        "model": "minecraft:item/barrier",
-        "type": "minecraft:model"
+        "type": "minecraft:constant",
+        "value": -1
       },
       {
-        "model": "minecraft:item/barrier",
-        "type": "minecraft:model"
+        "type": "minecraft:constant",
+        "value": -1
       }
     ],
     "type": "minecraft:model"

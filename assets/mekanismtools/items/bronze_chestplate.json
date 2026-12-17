@@ -1,6 +1,14 @@
 {
   "model": {
-    "model": "mekanismtools:item/bronze_chestplate",
-    "type": "minecraft:model"
+    "base_model": {
+      "model": "mekanismtools:item/bronze_chestplate",
+      "type": "minecraft:model"
+    },
+    "base_trim_texture": "minecraft:trims/items/chestplate_trim",
+    "palette_replacement": {
+      "replacement": "mekanism:trim/mekanism_bronze_lighter",
+      "target": "mekanism:trim/mekanism_bronze"
+    },
+    "type": "neoforge:trimmed_armor"
   }
 }

@@ -3,8 +3,8 @@
     "model": "mekanismadditions:block/plastic/stairs",
     "tints": [
       {
-        "model": "minecraft:item/barrier",
-        "type": "minecraft:model"
+        "type": "minecraft:constant",
+        "value": -16714800
       }
     ],
     "type": "minecraft:model"

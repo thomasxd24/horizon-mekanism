@@ -129,16 +129,13 @@ pub trait Stack: Clone {
     fn with_count(&self, count: u32) -> Self;
     /// Same item and components: they stack.
     fn stacks_with(&self, other: &Self) -> bool;
-    fn max_size(&self) -> u32 {
-        64
-    }
 }
 
-/// Whether `out` fits into `slot` whole.
-pub fn fits<S: Stack>(slot: &Option<S>, out: &S) -> bool {
+/// Whether `out` fits into `slot` whole, the item stacking to `max`.
+pub fn fits<S: Stack>(slot: &Option<S>, out: &S, max: u32) -> bool {
     match slot {
-        None => out.count() <= out.max_size(),
-        Some(held) => held.stacks_with(out) && held.count() + out.count() <= held.max_size(),
+        None => out.count() <= max,
+        Some(held) => held.stacks_with(out) && held.count() + out.count() <= max,
     }
 }
 
@@ -231,12 +228,13 @@ mod tests {
     #[test]
     fn slots_fill_and_empty() {
         let mut slot = None;
-        assert!(fits(&slot, &S("dust", 2)));
+        assert!(fits(&slot, &S("dust", 2), 64));
         put(&mut slot, &S("dust", 2));
         put(&mut slot, &S("dust", 2));
         assert_eq!(slot, Some(S("dust", 4)));
-        assert!(!fits(&slot, &S("ingot", 1)));
-        assert!(!fits(&slot, &S("dust", 61)));
+        assert!(!fits(&slot, &S("ingot", 1), 64));
+        assert!(!fits(&slot, &S("dust", 61), 64));
+        assert!(!fits(&slot, &S("dust", 1), 4));
         take(&mut slot, 3);
         assert_eq!(slot, Some(S("dust", 1)));
         take(&mut slot, 1);

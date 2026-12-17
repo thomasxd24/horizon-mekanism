@@ -1,6 +1,14 @@
 {
   "model": {
-    "model": "mekanismtools:item/lapis_lazuli_helmet",
-    "type": "minecraft:model"
+    "base_model": {
+      "model": "mekanismtools:item/lapis_lazuli_helmet",
+      "type": "minecraft:model"
+    },
+    "base_trim_texture": "minecraft:trims/items/helmet_trim",
+    "palette_replacement": {
+      "replacement": "mekanismtools:trim/mekanismtools_lapis_lighter",
+      "target": "minecraft:trim/lapis"
+    },
+    "type": "neoforge:trimmed_armor"
   }
 }

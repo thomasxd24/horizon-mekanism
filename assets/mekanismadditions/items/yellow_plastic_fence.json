@@ -3,8 +3,8 @@
     "model": "mekanismadditions:block/plastic/fence_inventory",
     "tints": [
       {
-        "model": "minecraft:item/barrier",
-        "type": "minecraft:model"
+        "type": "minecraft:constant",
+        "value": -8881
       }
     ],
     "type": "minecraft:model"

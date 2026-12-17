@@ -1,6 +1,10 @@
 {
   "model": {
-    "model": "mekanismtools:item/osmium_helmet",
-    "type": "minecraft:model"
+    "base_model": {
+      "model": "mekanismtools:item/osmium_helmet",
+      "type": "minecraft:model"
+    },
+    "base_trim_texture": "minecraft:trims/items/helmet_trim",
+    "type": "neoforge:trimmed_armor"
   }
 }

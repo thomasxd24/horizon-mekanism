@@ -213,7 +213,8 @@ impl mod_api::BlockEntityPart for Machine {
 
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
         let def = self.0;
-        let host: &dyn Host = host;
+        let server = host;
+        let host: &dyn Host = &*server;
         let before = (*event.entity).clone();
         let mut fields = before.clone();
         let slots = def.layout.slots();
@@ -231,11 +232,12 @@ impl mod_api::BlockEntityPart for Machine {
         // follows the upgrades installed, so cap what this machine keeps to that.
         state.energy = state.energy.min(def.max_energy(&upgrades)).max(0);
 
+        let mut active = false;
         let guard = RECIPES.read().unwrap();
         if let Some(recipes) = guard.as_ref() {
             fill_tank(def, recipes, host, &mut fields.items, &mut state);
             let found = find_recipe(def, recipes, host, &fields.items, &state);
-            let can_run = found.is_some_and(|r| outputs_fit(def, r, &fields.items));
+            let can_run = found.is_some_and(|r| outputs_fit(def, r, &fields.items, host));
             let base_total = crate::energy::base_chemical_usage(def.base_ticks, &upgrades, def.chemical_upgrades);
             // Chemical a per-tick recipe uses this tick, checked before the energy is spent.
             let mut chemical_now = 0;
@@ -253,6 +255,7 @@ impl mod_api::BlockEntityPart for Machine {
                 state.tank.extract(chemical_now, false);
                 state.used_so_far += units;
             }
+            active = matches!(step, Step::Running | Step::Finished);
             match (step, found) {
                 (Step::Finished, Some(recipe)) => finish(def, recipe, &mut fields.items, &mut state),
                 (Step::Idle, _) => state.used_so_far = 0,
@@ -261,6 +264,13 @@ impl mod_api::BlockEntityPart for Machine {
         }
         drop(guard);
 
+        // Mekanism's `active` block state lights the machine's front while it runs.
+        let active_text = if active { "true" } else { "false" };
+        if let Some(level) = host.level(host.dimension())
+            && level.block_property(host, event.pos, "active").is_some_and(|v| v != active_text)
+        {
+            server.set_block_property(event.pos, "active", active_text);
+        }
         state.write(&mut fields.nbt);
         let [e0, e1] = machine::split_data(state.energy);
         let [m0, m1] = machine::split_data(def.max_energy(&upgrades));
@@ -338,15 +348,16 @@ fn find_recipe<'a>(def: &MachineDef, recipes: &'a HashMap<&str, Vec<Recipe>>, ho
     })
 }
 
-fn outputs_fit(def: &MachineDef, recipe: &Recipe, items: &[Option<ItemStack>]) -> bool {
+fn outputs_fit(def: &MachineDef, recipe: &Recipe, items: &[Option<ItemStack>], host: &dyn Host) -> bool {
     let outs = def.layout.slots().outputs;
+    let max = |s: &ItemStack| host.max_stack_size(s.item()).unwrap_or(64);
     match recipe {
         Recipe::ItemToItem { output, .. } | Recipe::ItemChemicalToItem { output, .. } | Recipe::Combining { output, .. } => {
-            machine::fits(&items[outs[0]], output)
+            machine::fits(&items[outs[0]], output, max(output))
         }
         Recipe::Sawing { main, secondary, .. } => {
-            main.as_ref().is_none_or(|m| machine::fits(&items[outs[0]], m))
-                && secondary.as_ref().is_none_or(|s| machine::fits(&items[outs[1]], s))
+            main.as_ref().is_none_or(|m| machine::fits(&items[outs[0]], m, max(m)))
+                && secondary.as_ref().is_none_or(|s| machine::fits(&items[outs[1]], s, max(s)))
         }
         Recipe::ItemToChemical { .. } => false,
     }

@@ -3,8 +3,8 @@
     "model": "mekanismadditions:block/plastic/slick",
     "tints": [
       {
-        "model": "minecraft:item/barrier",
-        "type": "minecraft:model"
+        "type": "minecraft:constant",
+        "value": -13210672
       }
     ],
     "type": "minecraft:model"

@@ -3,8 +3,8 @@
     "model": "mekanismadditions:block/glow_panel",
     "tints": [
       {
-        "model": "minecraft:item/barrier",
-        "type": "minecraft:model"
+        "type": "minecraft:constant",
+        "value": -6004519
       }
     ],
     "type": "minecraft:model"

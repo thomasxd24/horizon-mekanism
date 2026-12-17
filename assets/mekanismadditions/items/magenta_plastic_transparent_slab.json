@@ -3,8 +3,8 @@
     "model": "mekanismadditions:block/plastic/transparent_slab",
     "tints": [
       {
-        "model": "minecraft:item/barrier",
-        "type": "minecraft:model"
+        "type": "minecraft:constant",
+        "value": -2793781
       }
     ],
     "type": "minecraft:model"

@@ -61,6 +61,7 @@ TAG_REGISTRIES = {"block", "item", "fluid", "entity_type", "worldgen", "damage_t
 VANILLA_ITEM_MODEL_TYPES = {
     "minecraft:empty", "minecraft:model", "minecraft:composite", "minecraft:condition", "minecraft:select",
     "minecraft:range_dispatch", "minecraft:special", "minecraft:bundle/selected_item", "neoforge:fluid_container",
+    "neoforge:trimmed_armor",
 }
 VANILLA_SPECIAL_TYPES = {
     "minecraft:bed", "minecraft:banner", "minecraft:chest", "minecraft:conduit", "minecraft:copper_golem_statue",
@@ -558,24 +559,53 @@ class Converter:
             self.report.count("assets.files")
 
     def fix_item_model(self, node, rel):
-        if isinstance(node, list):
-            return [self.fix_item_model(n, rel) for n in node]
+        """Walks an item model tree (only the nodes that are models: tints, properties and
+        cases keep their own `type`s) and swaps Mekanism's Java-drawn kinds for their base model."""
         if not isinstance(node, dict):
             return node
         kind = node.get("type")
+        node = dict(node)
         if kind == "minecraft:special":
             special = node.get("model", {}).get("type")
             if special not in VANILLA_SPECIAL_TYPES:
                 self.report.note("item models drawn by Java renderers (static base model for now)", f"{rel} ({special})")
                 return {"type": "minecraft:model", "model": node["base"]}
+            return node
+        prop = node.get("property")
+        if isinstance(prop, str) and prop.split(":")[0] in OWN:
+            # A property Mekanism's Java code computes: show the default branch.
+            self.report.note("item model properties computed by Java code (default branch shown)", f"{rel} ({prop})")
+            branch = node.get("fallback") or node.get("on_false")
+            if branch is None:
+                branch = {"type": "minecraft:model", "model": self.find_model_string(node) or "minecraft:item/barrier"}
+            return self.fix_item_model(branch, rel)
+        if kind == "minecraft:model" and isinstance(node.get("tints"), list):
+            tints = []
+            for t in node["tints"]:
+                if isinstance(t, dict) and str(t.get("type", "")).split(":")[0] in OWN:
+                    self.report.note("item tints computed by Java code (untinted for now)", f"{rel} ({t['type']})")
+                    t = {"type": "minecraft:constant", "value": -1}
+                tints.append(t)
+            node["tints"] = tints
+        if kind == "minecraft:composite":
+            node["models"] = [self.fix_item_model(m, rel) for m in node.get("models", [])]
+        elif kind == "minecraft:condition":
+            for key in ("on_true", "on_false"):
+                if key in node:
+                    node[key] = self.fix_item_model(node[key], rel)
+        elif kind in ("minecraft:select", "minecraft:range_dispatch"):
+            for key in ("cases", "entries"):
+                if key in node:
+                    node[key] = [dict(c, model=self.fix_item_model(c["model"], rel)) for c in node[key]]
+            if "fallback" in node:
+                node["fallback"] = self.fix_item_model(node["fallback"], rel)
         elif kind and kind not in VANILLA_ITEM_MODEL_TYPES:
             model = node.get("model") if isinstance(node.get("model"), str) else node.get("base")
-            if model is None:
-                found = self.find_model_string(node)
-                model = found or "minecraft:item/barrier"
+            if not isinstance(model, str):
+                model = self.find_model_string(node) or "minecraft:item/barrier"
             self.report.note("item models drawn by Java renderers (static base model for now)", f"{rel} ({kind})")
             return {"type": "minecraft:model", "model": model}
-        return {k: self.fix_item_model(v, rel) for k, v in node.items()}
+        return node
 
     def find_model_string(self, node):
         if isinstance(node, dict):

@@ -1,6 +1,14 @@
 {
   "model": {
-    "model": "mekanismtools:item/refined_glowstone_leggings",
-    "type": "minecraft:model"
+    "base_model": {
+      "model": "mekanismtools:item/refined_glowstone_leggings",
+      "type": "minecraft:model"
+    },
+    "base_trim_texture": "minecraft:trims/items/leggings_trim",
+    "palette_replacement": {
+      "replacement": "mekanism:trim/mekanism_refined_glowstone_lighter",
+      "target": "mekanism:trim/mekanism_refined_glowstone"
+    },
+    "type": "neoforge:trimmed_armor"
   }
 }
