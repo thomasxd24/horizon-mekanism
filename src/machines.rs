@@ -122,8 +122,8 @@ pub fn register(r: &mut dyn Registrar) {
         let id = format!("mekanism:{}", def.id);
         let block = r.block_key(&id);
         let slots = def.layout.slots();
-        let mut inputs = vec![slots.input];
-        inputs.extend(slots.extra);
+        let sides = crate::sides::ItemSlots { inputs: vec![slots.input], outputs: slots.outputs.to_vec(), energy: slots.energy, extra: slots.extra };
+        let (inputs, outputs) = crate::sides::container_slots(&sides);
         let all: Vec<usize> = (0..slots.count).collect();
         r.block_container(
             &block,
@@ -131,7 +131,7 @@ pub fn register(r: &mut dyn Registrar) {
                 slots: slots.count,
                 faces: std::array::from_fn(|_| all.clone()),
                 inputs,
-                outputs: slots.outputs.to_vec(),
+                outputs,
                 menu: Some(id.clone()),
                 ..Default::default()
             },
@@ -149,6 +149,7 @@ pub fn register(r: &mut dyn Registrar) {
         );
         let kind = r.block_entity_type(def.id).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, Machine(def)).expect("mekanism machine type");
+        crate::sides::provide(r, block, &kind, sides, charges);
         if def.chemical_capacity > 0 {
             // Tubes fill the chemical tank directly, with what one of the machine's recipes uses.
             crate::transfer::provide(
@@ -168,6 +169,16 @@ pub fn register(r: &mut dyn Registrar) {
         // so their use has to open the menu itself, as Mekanism's `BlockMekanism.useWithoutItem`.
         r.block_part(block, OpenMenu);
     }
+}
+
+/// Whether `stack` charges a machine from its energy slot: it holds Mekanism energy, or an
+/// energy conversion recipe takes it (`EnergyInventorySlot.fillOrConvert`'s insert rule; such an
+/// item also stays in the slot against automation).
+pub(crate) fn charges(host: &dyn Host, stack: &ItemStack) -> bool {
+    if let Some(stored) = crate::energy_items::stored(stack) {
+        return stored > 0;
+    }
+    CONVERSIONS.read().unwrap().iter().any(|c| c.ingredient.test(host, stack))
 }
 
 /// Whether one of `def`'s recipes takes `chemical`.

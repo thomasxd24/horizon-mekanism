@@ -3,16 +3,15 @@
 What `horizon-mod-api` (SDK 7ec3f5b) lacks for a full Mekanism port, and which Mekanism feature each gap
 blocks. Each one also has a ready-to-post issue in [issues/](issues/). Nothing here was patched in Horizon.
 
-Gaps are listed in order of impact. The first four are the top four.
+Gaps are listed in order of impact.
 
 | # | Gap | Blocks in Mekanism | Workaround in this port | Issue to post |
 | - | --- | --- | --- | --- |
 | 1 | **64-bit energy.** `EnergyHandler` counts `u32` and `ModEnergyBuffer` `i32`. | Induction matrix, creative energy cube, ultimate cables and fusion output at high configs. | Buffers clamped to `i32::MAX`, transfers to `u32::MAX`. | [64-bit-energy.md](issues/64-bit-energy.md) |
 | 2 | **Block entity components on its drop.** No `BlockEntityPart` hook puts components on the item a block becomes. | Bins, cubes and tanks keeping contents when destroyed by a command, a piston or another mod; Ctrl pick-block with contents. | Contents saved in `break_block` and `explosion_detonate`, patched onto the drop in `loot_drops` (`src/bins.rs`). | [block-entity-components.md](issues/block-entity-components.md) |
 | 3 | **Variable-size cuboid multiblocks.** `Pattern` matches fixed shapes only. | Dynamic tank, induction matrix, boiler, turbine, fission and fusion reactors, SPS, evaporation plant. | None yet (B49 todo). | [cuboid-multiblocks.md](issues/cuboid-multiblocks.md) |
-| 4 | **Registry names from keys.** No public key → name lookup. | Pumping another mod's fluid; item and block filters. | Names of vanilla and Mekanism fluids resolved at registration (`src/pump.rs`). | [registry-names-from-keys.md](issues/registry-names-from-keys.md) |
-| 5 | **Menu data wider than 16 bits.** Data slots reach the client as shorts. | Every machine screen's energy, fluid and chemical gauges. | Each value split over two slots (`machine::split_data`), capped at 2³²−1. | [wide-menu-data.md](issues/wide-menu-data.md) |
-| 6 | **Block entity data in the testing host.** `mod_api::testing` doesn't model `data`/`merge_data`. | End-to-end tests of tanks, tubes, bins and the pump. | Rule tests on the pure functions, then play-tests. | [test-host-block-entity-data.md](issues/test-host-block-entity-data.md) |
+| 4 | **Menu data wider than 16 bits.** Data slots reach the client as shorts. | Every machine screen's energy, fluid and chemical gauges. | Each value split over two slots (`machine::split_data`), capped at 2³²−1. | [wide-menu-data.md](issues/wide-menu-data.md) |
+| 5 | **Block entity data in the testing host.** `mod_api::testing` doesn't model `data`/`merge_data`. | End-to-end tests of tanks, tubes, bins and the pump. | Rule tests on the pure functions, then play-tests. | [test-host-block-entity-data.md](issues/test-host-block-entity-data.md) |
 
 Each file in [issues/](issues/) starts with the title to use (`mod API: ...`, as Horizon's CONTRIBUTING.md asks), then the body to paste. None has been posted. Before posting one, search open issues for a duplicate; #22536 (fixed-shape patterns) is the closest one found, and it doesn't cover gap 3.
 
@@ -21,7 +20,8 @@ Each file in [issues/](issues/) starts with the title to use (`mod API: ...`, as
 These looked like gaps at first. The API covers them; this port just doesn't use them yet (see PORT_STATUS.md):
 
 - Mod datapack registries: `Registrar::declare_datapack_registry` declares one with a field schema (lists and objects included), syncs it to clients and supports its tags. Mekanism's chemicals and upgrades can move there from the compiled-in table.
-- Per-block-entity sides: `block_entity_capability_before_game` answers `ITEMS`, `ENERGY` and `FLUIDS` per block entity and per side, ahead of the declared `ModContainer` faces, and hoppers ask capabilities too. That is enough for Mekanism's side configuration (B14).
+- Per-block-entity sides: `block_entity_capability_before_game` answers `ITEMS`, `ENERGY` and `FLUIDS` per block entity and per side, ahead of the declared `ModContainer` faces, and hoppers ask capabilities too. The port's side configuration (B14, `src/sides.rs`) uses it.
+- Registry names from keys: `key.id(host)` gives the registry name of a `BlockKey`, `ItemKey` or `FluidKey` (Horizon's `docs/modding/src/concepts/registry-keys.md`, "Registry lookup and enumeration"), already at SDK 7ec3f5b. A Horizon maintainer pointed this out on the issue drafted for it. The pump now names any mod's fluid this way.
 - A block entity's own capability during its tick: by design the entity is out of the world while it ticks and has its slots in hand (`hooks/notes.rs`); per-entity state attachments (`block_entity_part_with_state`) cover what this port needs.
 
 - Mod advancement triggers: `PlayerRef::trigger_criterion` fires a mod's own trigger id with no registration. The port fires `mekanism:logged_in` and `mekanism:use_tier_installer` (`src/advancements.rs`).

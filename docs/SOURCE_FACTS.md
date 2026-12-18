@@ -114,6 +114,14 @@ Data types: none, input, input 1, input 2, output, output 1, output 2, input-out
 right on output and back on energy; energy enters from every side (`component/component/AttachedSideConfig.java:296-316`).
 Left is the facing turned clockwise. A configurator sneak right-click steps the clicked face to the next type
 (`item/ItemConfigurator.java:121-145`).
+Machines with an extra slot (combiner, metallurgic infuser, compressor, purification and injection
+chambers) start with the bottom on extra (`EXTRA_MACHINE`, `AttachedSideConfig.java:14-15`); factories take
+their machine's (`registries/MekanismBlocks.java:1121-1126`). Input reaches the input slots to put in, output the
+outputs to take out, input-output both, energy and extra their slot both ways
+(`tile/component/TileComponentConfig.java:184-207`; factories add extra, `tile/factory/TileEntityFactory.java:149-157`).
+Relative sides of a block facing up or down are as if it faced north turned about the x axis
+(`api/RelativeSide.java`, `fromDirections`). The configurator's mode is the item's
+`mekanism:configurator_mode` component, items by default (`item/ItemConfigurator.java:79`).
 
 ## Heat
 

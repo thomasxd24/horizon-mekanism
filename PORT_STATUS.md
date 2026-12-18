@@ -28,7 +28,7 @@ Some of it has been played: see the `played:` proofs in [PORT.md](PORT.md). "Wor
 | Recipes (`recipe.rs`) | ✅ | Enriching, crushing, smelting, compressing, purifying, injecting, infusing, combining, sawing, chemical conversion and oxidizing parsed. A test parses every converted file. |
 | Block facing on placement | ✅ | 90 four-way and 28 six-way blocks face the placer. |
 | Basic machines (9) | ✅ | Enrichment chamber, crusher, energized smelter, metallurgic infuser, osmium compressor, combiner, purification chamber, chemical injection chamber, precision sawmill. Each has energy, processing, chemical tank filled from items, upgrade slots, the `active` state, hopper I/O, a menu, and a screen with progress, energy and chemical bars. |
-| Side configuration | ⛔ | Not done yet: every face reaches every slot. Per-side capability providers make it possible. |
+| Side configuration (`sides.rs`) | 🟡 | Items and energy per face on the nine machines and factories, Mekanism's defaults, set with the configurator. Played. No side screen, auto-eject, chemical or fluid sides, or mode switch key yet. |
 | Energy items in machines' energy slot | ✅ | Energy items (`mekanism:energy` component) and energy-conversion recipes charge machines; generators charge items. |
 | GUI look | 🟡 | Plain bars over Horizon's default panel; Mekanism's GUI textures aren't drawn. |
 | Universal cables | ✅ | Four tiers with Mekanism's rates. Energy passes cable to cable down the gradient and freely into machines (no network object). |
@@ -36,7 +36,7 @@ Some of it has been played: see the `played:` proofs in [PORT.md](PORT.md). "Wor
 | Generators: solar, advanced solar, heat (lava, nether and furnace fuel), wind | ✅ | `fuel_generators.rs` has the heat generator. |
 | Generators: gas-burning, bio | ✅ | Hydrogen and ethene with the wiki's burn rate; bio fuel to bioethanol. |
 | Mechanical pipes, pressurized tubes, chemical and fluid tanks (`logistics.rs`) | ✅ | Four tiers each, moving down the gradient; tanks output from the front (chemical) or downwards (fluid). |
-| Logistical transporters, thermodynamic conductors, heaters (`transporters.rs`, `heat.rs`) | 🟡 | Transporters: five kinds, Mekanism's speeds and pull amounts, cheapest-path routing, pull sides, hopper input, return home, drops, items drawn moving. Conductors and resistive and fuelwood heaters with Mekanism's heat model through a `mekanism:heat` capability. Configurator sneak right-click sets transporter and conductor sides to normal, push, pull or none. Unit-tested, not played yet. |
+| Logistical transporters, thermodynamic conductors, heaters (`transporters.rs`, `heat.rs`) | 🟡 | Transporters: five kinds, Mekanism's speeds and pull amounts, cheapest-path routing, pull sides, hopper input, return home, drops, items drawn moving. Conductors and resistive and fuelwood heaters with Mekanism's heat model through a `mekanism:heat` capability. Configurator sneak right-click sets transporter and conductor sides to normal, push, pull or none (played). |
 | Chemical machines (`chem_machines.rs`, `chem_engine.rs`): oxidizer, dissolution chamber, washer, crystallizer, infuser, electrolytic separator, rotary condensentrator, isotopic centrifuge, solar neutron activator, PRC, pigment extractor and mixer, painting machine, nucleosynthesizer | ✅ | Ore processing to ×4 works end to end. ×5 needs the purification and injection chain plus the chemical machines; all are there. |
 | Factories (`factories.rs`) | ✅ | 36 factories, 3 / 5 / 7 / 9 processes, shared energy, tank and upgrades. No tier installers. Smelting and sawing played. |
 | Bins (`bins.rs`) | ✅ | Five bins: hopper I/O, right-click and double-click insert, front left-click takes one (sneak: a stack), sneak lock; a broken or blown-up bin keeps its contents. Played. |
@@ -45,7 +45,7 @@ Some of it has been played: see the `played:` proofs in [PORT.md](PORT.md). "Wor
 | Multiblocks (dynamic tank, induction matrix, boiler, evaporation, SPS, turbine, fission, fusion) | ⛔ | Blocks only ([gap 3](docs/API_GAPS.md)). |
 | Tools module | 🟡 | All tools, armour and shields as vanilla-template items with Mekanism's durability. Paxel multi-tool mining, horse and nautilus armour textures and shield rendering are approximate. |
 | Additions module | 🟡 | Plastic blocks, glow panels, fences, slabs, stairs, roads; balloons, obsidian TNT, baby mobs and spawn eggs are items/blocks only. |
-| Radiation, MekaSuit, Meka-Tool, jetpack, gauges, configurator | ⛔ | Items only; the configurator sets transmitter connection modes. |
+| Radiation, MekaSuit, Meka-Tool, jetpack, gauges, configurator | ⛔ | Items only; the configurator sets machine sides and transmitter connection modes. |
 
 ## Checks
 

@@ -29,22 +29,7 @@ pub const RANGE: f64 = 80.0;
 pub const HEAVY_WATER: u32 = 10;
 pub const BUCKET: u32 = 1_000;
 
-/// World fluids the pump knows by name: Horizon gives mods a fluid's key from its name, not its
-/// name from a key (docs/API_GAPS.md, "Registry names from keys").
-pub const FLUIDS: [&str; 20] = [
-    "minecraft:water", "minecraft:lava", "mekanism:hydrogen", "mekanism:oxygen", "mekanism:chlorine",
-    "mekanism:sulfur_dioxide", "mekanism:sulfur_trioxide", "mekanism:sulfuric_acid", "mekanism:hydrogen_chloride",
-    "mekanism:hydrofluoric_acid", "mekanism:uranium_oxide", "mekanism:uranium_hexafluoride", "mekanism:ethene",
-    "mekanism:sodium", "mekanism:superheated_sodium", "mekanism:brine", "mekanism:lithium", "mekanism:steam",
-    "mekanism:heavy_water", "mekanism:nutritional_paste",
-];
-
-static NAMES: std::sync::OnceLock<Vec<(mod_api::FluidKey, &'static str)>> = std::sync::OnceLock::new();
 static EMPTY_BUCKET: std::sync::OnceLock<mod_api::ItemKey> = std::sync::OnceLock::new();
-
-fn name_of(key: mod_api::FluidKey) -> Option<String> {
-    NAMES.get()?.iter().find(|(k, _)| *k == key).map(|(_, n)| (*n).to_owned())
-}
 
 /// Slots: a container to fill from the tank, where it goes when full, the energy item, upgrades.
 pub mod slot {
@@ -196,7 +181,7 @@ struct Level<'a> {
 impl World for Level<'_> {
     fn source(&mut self, pos: [i32; 3]) -> Option<String> {
         let state = self.level.fluid_state(&*self.host, pos)?;
-        if state.source { name_of(state.fluid) } else { None }
+        if state.source { Some(state.fluid.id(&*self.host)) } else { None }
     }
 
     fn infinite(&mut self, fluid: &str) -> bool {
@@ -212,7 +197,7 @@ impl World for Level<'_> {
         let level = self.level;
         let taken: Result<Option<mod_api::FluidStack>, ()> = self.host.transaction(|h, tx| Ok(level.pickup_fluid(h, pos, None, tx)));
         let stack = taken.ok().flatten()?;
-        stack.fluid.key().and_then(name_of)
+        stack.fluid.key().map(|k| k.id(&*self.host))
     }
 }
 
@@ -361,7 +346,6 @@ impl mod_api::BlockEntityPart for Pump {
 }
 
 pub fn register(r: &mut dyn Registrar) {
-    let _ = NAMES.set(FLUIDS.iter().map(|id| (r.fluid_key(id), *id)).collect());
     let _ = EMPTY_BUCKET.set(r.item_key("minecraft:bucket"));
     let block = r.block_key(ID);
     let all: Vec<usize> = (0..slot::COUNT).collect();

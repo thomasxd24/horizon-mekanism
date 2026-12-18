@@ -83,11 +83,11 @@ rest are written and unit-tested only. The row ids are those of PORT.md.
 
 - B49, B50: every multiblock (dynamic tank, induction matrix, boiler, evaporation plant, SPS,
   turbine, fission and fusion reactors), QIO, teleporter, digital miner, Robit, radiation,
-  MekaSuit, Meka-Tool, jetpack, and the configurator's modes other than transmitter connections.
+  MekaSuit, Meka-Tool, jetpack, and the configurator's modes other than machine sides and transmitter connections.
   Their blocks and items exist; they do nothing yet.
-- B45, B56, B57, B58: logistical transporters, thermodynamic conductors, the two heaters and the
-  configurator's transmitter modes are written and unit-tested but not yet tried in a world.
-- B14: no side configuration yet. Every face reaches every slot and tank.
+- B14: side configuration covers items and energy on the nine machines and the factories; other
+  blocks keep every face open, there's no side screen or auto-eject, and the configurator can't
+  switch modes yet (it stays on items).
 - B5: no ore retrogen in old chunks.
 
 ### Works differently
@@ -99,7 +99,7 @@ rest are written and unit-tested only. The row ids are those of PORT.md.
 - B6: Mekanism's advancements load, but only `logged_in` and `use_tier_installer` fire yet; the
   others wait for their features (laser, radiation, Robit, SPS...).
 - B20: the heat generator turns heat into energy one for one, not through its temperature.
-- B48: the electric pump pumps only vanilla and Mekanism fluids, and takes energy on every face.
+- B48: the electric pump tries sources in a fixed order rather than shuffled, and takes energy on every face.
 - B27: the oxidizer uses 200 J/t; Mekanism's wiki also says 50 J/t.
 - B33: the rotary condensentrator's direction is set by redstone (powered: back to liquid), not a
   button.

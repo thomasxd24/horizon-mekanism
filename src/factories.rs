@@ -369,8 +369,8 @@ pub fn register(r: &mut dyn Registrar) {
         let id = format!("mekanism:{}", def.id);
         let block = r.block_key(&id);
         let l = def.layout;
-        let mut inputs: Vec<usize> = (0..l.processes).collect();
-        inputs.extend(l.extra);
+        let sides = crate::sides::ItemSlots { inputs: (0..l.processes).collect(), outputs: l.outputs(), energy: l.energy, extra: l.extra };
+        let (inputs, outputs) = crate::sides::container_slots(&sides);
         let all: Vec<usize> = (0..l.count).collect();
         r.block_container(
             &block,
@@ -378,7 +378,7 @@ pub fn register(r: &mut dyn Registrar) {
                 slots: l.count,
                 faces: std::array::from_fn(|_| all.clone()),
                 inputs,
-                outputs: l.outputs(),
+                outputs,
                 menu: Some(id.clone()),
                 ..Default::default()
             },
@@ -390,6 +390,7 @@ pub fn register(r: &mut dyn Registrar) {
         );
         let kind = r.block_entity_type(&def.id).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, Factory(def)).expect("mekanism factory type");
+        crate::sides::provide(r, block, &kind, sides, machines::charges);
         if def.tank_capacity() > 0 {
             let machine = def.machine;
             crate::transfer::provide(

@@ -23,7 +23,7 @@ use crate::transfer;
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, BlockKey, BlockSide, Compound, Direction, Host, HostTransaction, InteractionResult,
     ItemDisplayContext, ItemResource, ItemStack, LevelRef, LevelSide, Registrar, ResourceHandler, ServerHost, Tag, Transaction,
-    UseItemOnEvent, ITEMS,
+    ITEMS,
 };
 use std::collections::{BinaryHeap, HashMap};
 use std::sync::OnceLock;
@@ -330,7 +330,7 @@ pub fn draw_position(progress: f32, from: Option<Direction>, to: Option<Directio
 }
 
 static KEYS: OnceLock<Vec<(BlockKey, Tier)>> = OnceLock::new();
-static CONFIGURATOR: OnceLock<mod_api::ItemKey> = OnceLock::new();
+static CONDUCTOR_KEYS: OnceLock<Vec<BlockKey>> = OnceLock::new();
 
 fn tier_of(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<Tier> {
     let block = level.block(host, pos)?;
@@ -490,11 +490,7 @@ fn try_pull(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], side: Dir
 struct Transporter(Tier);
 
 #[mod_api::horizon_part]
-impl mod_api::BlockPart for Transporter {
-    fn use_item_on(&self, host: &mut dyn ServerHost, event: &mut UseItemOnEvent<'_>) -> Option<InteractionResult> {
-        configure(host, event, 0.25)
-    }
-}
+impl mod_api::BlockPart for Transporter {}
 
 #[mod_api::horizon_part]
 impl mod_api::BlockEntityPart for Transporter {
@@ -692,22 +688,26 @@ impl mod_api::BlockEntityPart for Transporter {
     }
 }
 
-/// A sneaking right-click with a configurator on a transmitter steps the side the player points
-/// at (the arm under the cursor, else the face clicked) to its next mode (`onSneakRightClick`).
-fn configure(host: &mut dyn ServerHost, event: &mut UseItemOnEvent<'_>, core: f64) -> Option<InteractionResult> {
-    let click = event.click;
-    let configurator = *CONFIGURATOR.get()?;
-    if click.stack.map(|s| s.item()) != Some(configurator) {
-        return None;
-    }
-    let player = host.player(click.player)?;
-    if player.entity().is_crouching(&*host) != Some(true) {
+/// A sneaking right-click with a configurator on a transporter or conductor steps the side the
+/// player points at (the arm under the cursor, else the face clicked) to its next mode
+/// (`onSneakRightClick`). None for another block or a player not sneaking.
+pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], hit: &mod_api::BlockHit, player: u128) -> Option<InteractionResult> {
+    let player = host.player(player)?;
+    if player.entity().is_shift_key_down(&*host) != Some(true) {
         return None;
     }
     let level = player.level(&*host)?;
-    let local = [0, 1, 2].map(|i| click.hit.point[i] - f64::from(click.pos[i]) - 0.5);
-    let side = side_pointed_at(local, click.hit.face, core)?;
-    let entity = host.block_entity(level, click.pos)?;
+    let block = level.block(&*host, pos)?;
+    let core = if KEYS.get()?.iter().any(|(k, _)| *k == block) {
+        0.25
+    } else if CONDUCTOR_KEYS.get()?.contains(&block) {
+        0.1875
+    } else {
+        return None;
+    };
+    let local = [0, 1, 2].map(|i| hit.point[i] - f64::from(pos[i]) - 0.5);
+    let side = side_pointed_at(local, hit.face, core)?;
+    let entity = host.block_entity(level, pos)?;
     let mut types = connections(&entity.data(&*host)?);
     let i = side_index(side);
     types[i] = types[i].next();
@@ -800,18 +800,7 @@ pub fn break_block(host: &mut dyn ServerHost, pos: [i32; 3]) {
     }
 }
 
-/// Conductors take the configurator's modes too (`none` cuts them off).
-struct Conductor;
-
-#[mod_api::horizon_part]
-impl mod_api::BlockPart for Conductor {
-    fn use_item_on(&self, host: &mut dyn ServerHost, event: &mut UseItemOnEvent<'_>) -> Option<InteractionResult> {
-        configure(host, event, 0.1875)
-    }
-}
-
 pub fn register(r: &mut dyn Registrar) {
-    let _ = CONFIGURATOR.set(r.item_key("mekanism:configurator"));
     let mut keys = Vec::new();
     for (id, tier) in TRANSPORTERS {
         let block = r.block_key(id);
@@ -822,10 +811,8 @@ pub fn register(r: &mut dyn Registrar) {
         r.block_entity_part(&be, Transporter(tier)).expect("mekanism transporter type");
     }
     let _ = KEYS.set(keys);
-    for (t, _) in heat::CONDUCTORS {
-        let block = r.block_key(&format!("mekanism:{t}_thermodynamic_conductor"));
-        r.block_part(block, Conductor);
-    }
+    // Conductors take the configurator's modes too (`none` cuts them off).
+    let _ = CONDUCTOR_KEYS.set(heat::CONDUCTORS.iter().map(|(t, _)| r.block_key(&format!("mekanism:{t}_thermodynamic_conductor"))).collect());
 }
 
 #[cfg(test)]

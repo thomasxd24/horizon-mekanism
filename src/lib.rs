@@ -34,6 +34,7 @@ mod logistics;
 mod machines;
 pub mod power;
 mod pump;
+mod sides;
 
 use mod_api::{BreakBlockEvent, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
 
@@ -58,6 +59,7 @@ impl Hooks for Mekanism {
         factories::register(r);
         bins::register(r);
         pump::register(r);
+        sides::register(r);
         installers::register(r);
         power::register(r);
         heat::register(r);
