@@ -28,7 +28,7 @@ Some of it has been played: see the `played:` proofs in [PORT.md](PORT.md). "Wor
 | Recipes (`recipe.rs`) | ✅ | Enriching, crushing, smelting, compressing, purifying, injecting, infusing, combining, sawing, chemical conversion and oxidizing parsed. A test parses every converted file. |
 | Block facing on placement | ✅ | 90 four-way and 28 six-way blocks face the placer. |
 | Basic machines (9) | ✅ | Enrichment chamber, crusher, energized smelter, metallurgic infuser, osmium compressor, combiner, purification chamber, chemical injection chamber, precision sawmill. Each has energy, processing, chemical tank filled from items, upgrade slots, the `active` state, hopper I/O, a menu, and a screen with progress, energy and chemical bars. |
-| Side configuration (`sides.rs`) | 🟡 | Items and energy per face on the nine machines and factories, Mekanism's defaults, set with the configurator. Played. No side screen, auto-eject, chemical or fluid sides, or mode switch key yet. |
+| Side configuration (`sides.rs`) | 🟡 | Items and energy per face on the nine machines and factories, Mekanism's defaults, set with the configurator. Played. No side screen, auto-eject, or chemical or fluid sides yet. |
 | Energy items in machines' energy slot | ✅ | Energy items (`mekanism:energy` component) and energy-conversion recipes charge machines; generators charge items. |
 | GUI look | 🟡 | Plain bars over Horizon's default panel; Mekanism's GUI textures aren't drawn. |
 | Universal cables | ✅ | Four tiers with Mekanism's rates. Energy passes cable to cable down the gradient and freely into machines (no network object). |
@@ -45,7 +45,8 @@ Some of it has been played: see the `played:` proofs in [PORT.md](PORT.md). "Wor
 | Multiblocks (dynamic tank, induction matrix, boiler, evaporation, SPS, turbine, fission, fusion) | ⛔ | Blocks only ([gap 3](docs/API_GAPS.md)). |
 | Tools module | 🟡 | All tools, armour and shields as vanilla-template items with Mekanism's durability. Paxel multi-tool mining, horse and nautilus armour textures and shield rendering are approximate. |
 | Additions module | 🟡 | Plastic blocks, glow panels, fences, slabs, stairs, roads; balloons, obsidian TNT, baby mobs and spawn eggs are items/blocks only. |
-| Radiation, MekaSuit, Meka-Tool, jetpack, gauges, configurator | ⛔ | Items only; the configurator sets machine sides and transmitter connection modes. |
+| Configurator (`configurator.rs`) | 🟡 | Mode switch key (N, sneak for back), item and energy sides, transmitter connections, empty, rotate and wrench. Played. Fluid, chemical and heat modes do nothing yet. |
+| Radiation, MekaSuit, Meka-Tool, jetpack, gauges | ⛔ | Items only. |
 
 ## Checks
 

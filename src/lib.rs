@@ -34,6 +34,7 @@ mod logistics;
 mod machines;
 pub mod power;
 mod pump;
+mod configurator;
 mod sides;
 
 use mod_api::{BreakBlockEvent, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
@@ -59,7 +60,7 @@ impl Hooks for Mekanism {
         factories::register(r);
         bins::register(r);
         pump::register(r);
-        sides::register(r);
+        configurator::register(r);
         installers::register(r);
         power::register(r);
         heat::register(r);
@@ -98,6 +99,10 @@ impl Hooks for Mekanism {
 
     fn left_click_block(&self, host: &mut dyn ServerHost, event: &mut LeftClickBlockEvent) -> Flow {
         bins::left_click(host, event)
+    }
+
+    fn client_tick_post(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::ClientTickPostEvent) {
+        configurator::client_tick(host, event);
     }
 
     fn tags_updated(&self, host: HostSide<'_>, _: &mut TagsUpdatedEvent) {

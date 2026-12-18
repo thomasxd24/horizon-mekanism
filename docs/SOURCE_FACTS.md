@@ -123,6 +123,21 @@ Relative sides of a block facing up or down are as if it faced north turned abou
 (`api/RelativeSide.java`, `fromDirections`). The configurator's mode is the item's
 `mekanism:configurator_mode` component, items by default (`item/ItemConfigurator.java:79`).
 
+## Configurator modes
+
+The modes, in order: configurate items, fluids, chemicals, energy, heat, then empty, rotate and wrench
+(`item/ItemConfigurator.java:237-244`). The "Item Mode Switch" key (`key.mekanism.mode`, N by default,
+in the Mekanism category) steps the held configurator's mode, backwards with sneak held, and the server says
+"Configure State: <mode>" (`client/key/MekanismKeyHandler.java:33-47`,
+`network/to_server/PacketModeChange.java:43-52`, `ItemConfigurator.java:208-215`). A configurating mode is
+shown as "Configurate (<transmission>)" in bright green; empty is dark red, rotate yellow, wrench pink.
+Rotate mode lets a plain click turn a directional block (four-way blocks clockwise, six-way through
+north, east, down, south, west, up) and a sneaking click face it away from the clicked face; wrench mode
+dismantles on a sneaking click into the player's inventory; empty drops every slot's items, a creative bin
+only for a creative player (`ItemConfigurator.java:84-106`, `:155-191`, `:198-200`;
+`tile/base/TileEntityMekanism.java:516-566`; `util/MekanismUtils.java:236-248`;
+`util/WorldUtils.java:449-475`).
+
 ## Heat
 
 Constants from the API (`src/api/java/mekanism/api/heat/HeatAPI.java`): ambient 300 K, air inverse coefficient 10,000,

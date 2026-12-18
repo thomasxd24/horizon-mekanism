@@ -13,11 +13,11 @@
 //! one without a side, which reaches every slot).
 
 use mod_api::{
-    BlockEntityTypeKey, BlockKey, BlockSide, HostSide, UseOnEvent, Compound, Direction, EnergyHandler, Host, InteractionResult, ItemResource, ItemStack, LevelRef, Registrar, ResourceHandler,
-    ServerHost, Tag, Transaction, UseItemOnEvent, ENERGY, ITEMS,
+    BlockEntityTypeKey, BlockKey, BlockSide, Compound, Direction, EnergyHandler, Host, InteractionResult, ItemResource, ItemStack, LevelRef, Registrar, ResourceHandler,
+    ServerHost, Tag, Transaction, ENERGY, ITEMS,
 };
 use std::cell::Cell;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 /// Where the configuration sits in the block entity's data.
 const KEY: &str = "side_config";
@@ -383,7 +383,6 @@ pub fn container_slots(layout: &ItemSlots) -> (Vec<usize>, Vec<usize>) {
 pub fn provide(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEntityTypeKey, layout: ItemSlots, charges: EnergySlotRule) {
     let layout = Arc::new(layout);
     CONFIGURABLE.lock().unwrap().push((block, layout.clone()));
-    r.block_part(block, Configurable);
     let items = layout.clone();
     r.block_entity_capability_before_game(&ITEMS, kind, move |host, at| {
         if INNER.with(Cell::get) {
@@ -443,29 +442,15 @@ impl ResourceHandler<ItemResource> for NoSide {
     }
 }
 
-static CONFIGURATOR: OnceLock<mod_api::ItemKey> = OnceLock::new();
-
-/// The configurator's mode, from its `mekanism:configurator_mode` component
-/// (`ConfiguratorMode`'s serialized names); `configurate_items` when it has none.
-pub fn configurator_mode(stack: &ItemStack) -> String {
-    let nbt = stack.components().map(|c| c.as_nbt());
-    match nbt.as_ref().and_then(|n| n.get(&"mekanism:configurator_mode".into())) {
-        Some(Tag::String(s)) => s.to_string_lossy(),
-        _ => "configurate_items".into(),
-    }
-}
-
 /// The blocks with a side configuration, and their slots.
 static CONFIGURABLE: Mutex<Vec<(BlockKey, Arc<ItemSlots>)>> = Mutex::new(Vec::new());
 
-/// A configurator click on face `face` of the block at `pos` (`ItemConfigurator.useOn` in a
-/// configurating mode): says the face's type, or with sneak steps it to the next. None when the
-/// block has no side configuration or the configurator is in another mode.
-fn click(host: &mut dyn ServerHost, pos: [i32; 3], face: [i32; 3], player: u128, stack: &ItemStack) -> Option<InteractionResult> {
-    if Some(stack.item()) != CONFIGURATOR.get().copied() {
-        return None;
-    }
-    let transmission = match configurator_mode(stack).as_str() {
+/// A sneaking configurator click in a configurating mode on face `face` of the block at `pos`
+/// (`ItemConfigurator.useOn`): steps the face's type for `mode`'s transmission and says the new
+/// one (a click without sneak says the current one). None when the block has no side
+/// configuration for it.
+pub fn click(host: &mut dyn ServerHost, pos: [i32; 3], face: [i32; 3], player: u128, mode: &str) -> Option<InteractionResult> {
+    let transmission = match mode {
         "configurate_items" => Transmission::Item,
         "configurate_energy" => Transmission::Energy,
         _ => return None,
@@ -502,44 +487,11 @@ fn click(host: &mut dyn ServerHost, pos: [i32; 3], face: [i32; 3], player: u128,
     Some(InteractionResult::Success)
 }
 
-/// A plain configurator click on a machine: the block hears it first, ahead of its menu.
-struct Configurable;
-
-#[mod_api::horizon_part]
-impl mod_api::BlockPart for Configurable {
-    fn use_item_on(&self, host: &mut dyn ServerHost, event: &mut UseItemOnEvent<'_>) -> Option<InteractionResult> {
-        let c = event.click;
-        click(host, c.pos, c.hit.face, c.player, c.stack?)
-    }
-}
-
-/// A sneaking click goes to the item, the block passed over (vanilla's secondary use): steps a
-/// transmitter's side or a machine's face.
-struct Configurator;
-
-#[mod_api::horizon_part]
-impl mod_api::ItemPart for Configurator {
-    fn use_on(&self, host: HostSide<'_>, event: &mut UseOnEvent<'_>) -> Option<InteractionResult> {
-        let HostSide::Server(host) = host else { return None };
-        if let Some(done) = crate::transporters::configure(host, event.pos, &event.hit, event.player) {
-            return Some(done);
-        }
-        click(host, event.pos, event.face, event.player, event.stack)
-    }
-}
-
 fn transmission_lang(t: Transmission) -> &'static str {
     match t {
         Transmission::Item => "items",
         Transmission::Energy => "energy",
     }
-}
-
-/// Resolves the configurator's key once, at registration.
-pub fn register(r: &mut dyn Registrar) {
-    let configurator = r.item_key("mekanism:configurator");
-    let _ = CONFIGURATOR.set(configurator);
-    r.item_part(configurator, Configurator);
 }
 
 #[cfg(test)]

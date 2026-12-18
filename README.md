@@ -83,11 +83,11 @@ rest are written and unit-tested only. The row ids are those of PORT.md.
 
 - B49, B50: every multiblock (dynamic tank, induction matrix, boiler, evaporation plant, SPS,
   turbine, fission and fusion reactors), QIO, teleporter, digital miner, Robit, radiation,
-  MekaSuit, Meka-Tool, jetpack, and the configurator's modes other than machine sides and transmitter connections.
+  MekaSuit and Meka-Tool, and the jetpack.
   Their blocks and items exist; they do nothing yet.
 - B14: side configuration covers items and energy on the nine machines and the factories; other
-  blocks keep every face open, there's no side screen or auto-eject, and the configurator can't
-  switch modes yet (it stays on items).
+  blocks keep every face open, and there's no side screen or auto-eject. The configurator's fluid,
+  chemical and heat modes do nothing yet.
 - B5: no ore retrogen in old chunks.
 
 ### Works differently
