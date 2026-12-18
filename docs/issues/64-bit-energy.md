@@ -6,16 +6,15 @@ Paste everything below the line as the issue body.
 
 🤖 Agent: drafted with Claude Code for the Mekanism port (https://github.com/thomasxd24/horizon-mekanism); checked against SDK 7ec3f5b and main 738a2172.
 
-**What is missing.** `EnergyHandler::amount`, `capacity`, `insert` and `extract` (`horizon-mod-vocab/src/item/energy_capability.rs`) count in `u32`, and `ModEnergyBuffer { capacity, max_insert, max_extract }` (`src/item/containers.rs`) in `i32`. No call or buffer holds or moves more than about 2.1 billion FE at once.
+**What is missing.** `EnergyHandler::amount` and `capacity` (`horizon-mod-vocab/src/item/energy_capability.rs`) report `u32`, and `ModEnergyBuffer { capacity, .. }` (`src/item/containers.rs`) holds `i32`. A block can't report or store more than about 4.3 billion (handler) or 2.1 billion (buffer) units.
 
-**What the mod does with it.** Mekanism stores and moves energy as `long`:
-- the induction matrix holds up to `Long.MAX_VALUE`;
-- the creative energy cube is unlimited;
-- ultimate universal cables and the fusion reactor move more than 2.1 billion FE a tick at high configurations.
+**What the mod does with it.** Mekanism stores energy as `long`:
+- an induction matrix holds up to 4 TJ per ultimate cell, with no cap on the sum;
+- the creative energy cube holds `Long.MAX_VALUE`.
 
-The port clamps every buffer to `i32::MAX` and every transfer to `u32::MAX`. The creative cube ends up finite, and an induction matrix couldn't be ported faithfully.
+The port keeps the matrix's count itself, as a `Long` in its block entity, but its ports can only report `min(stored, u32::MAX)`. Cables, gauges and other mods then see a full 4.3 GJ matrix as nearly full or empty when it holds terajoules. The creative cube's buffer is clamped to `i32::MAX`.
 
-**Counterpart.** NeoForge 26.3's transfer API (`EnergyHandler`) counts in `long`. Fabric's Team Reborn Energy `EnergyStorage` also uses `long`.
+**Counterpart.** NeoForge 26.3's transfer API (`net.neoforged.neoforge.transfer.energy.EnergyHandler`) reports `getAmountAsLong()` and `getCapacityAsLong()` as `long` and moves `int` per `insert` / `extract` call. Mekanism implements exactly that (`common/capabilities/proxy/ProxyEnergyHandler.java:25-49`). Horizon's `u32` transfers already cover the per-call part.
 
 **Sketch.**
 
@@ -23,11 +22,11 @@ The port clamps every buffer to `i32::MAX` and every transfer to `u32::MAX`. The
 pub trait EnergyHandler {
     fn amount(&self, host: &mut dyn ServerHost) -> u64;
     fn capacity(&self, host: &mut dyn ServerHost) -> u64;
-    fn insert(&self, host: &mut dyn ServerHost, tx: &Transaction, amount: u64) -> u64;
-    fn extract(&self, host: &mut dyn ServerHost, tx: &Transaction, amount: u64) -> u64;
+    fn insert(&self, host: &mut dyn ServerHost, tx: &Transaction, amount: u32) -> u32;
+    fn extract(&self, host: &mut dyn ServerHost, tx: &Transaction, amount: u32) -> u32;
 }
-pub struct ModEnergyBuffer { pub capacity: u64, pub max_insert: u64, pub max_extract: u64, /* .. */ }
+pub struct ModEnergyBuffer { pub capacity: u64, /* max_insert, max_extract stay per call */ .. }
 // The saved `energy` field written as a Long, still read from an Int.
 ```
 
-If changing `ENERGY` breaks too much, a second capability (`ENERGY_LONG`) with a clamping adapter between the two would also work.
+If widening `amount` and `capacity` breaks too much, `amount_u64` / `capacity_u64` default methods that fall back to the `u32` ones would also work.

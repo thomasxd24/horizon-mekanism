@@ -94,7 +94,7 @@ rows without `played:` are delivered as never seen in the game.
 
 | Rows | What is missing | Counterpart in NeoForge or Fabric | Request |
 |---|---|---|---|
-| B8 | 64-bit energy (`EnergyHandler` counts `u32`, `ModEnergyBuffer` `i32`) | NeoForge transfer `EnergyHandler` counts `long` | `docs/issues/64-bit-energy.md` (not yet posted) |
+| B8 | 64-bit energy amounts (`EnergyHandler` reports `u32`, `ModEnergyBuffer` holds `i32`) | NeoForge transfer `EnergyHandler` reports amount and capacity as `long`, moves `int` per call | `docs/issues/64-bit-energy.md` (not yet posted) |
 | B47 | A block entity's components on the item it drops | `BlockEntity.collectImplicitComponents` | `docs/issues/block-entity-components.md` (not yet posted) |
 | B49 | Variable-size cuboid multiblock matching | Mekanism's own `CuboidStructureValidator` | `docs/issues/cuboid-multiblocks.md` (not yet posted) |
 | B53 | Menu data slots wider than 16 bits | Mekanism's own menu sync payloads | `docs/issues/wide-menu-data.md` (not yet posted) |
