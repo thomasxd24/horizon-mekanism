@@ -393,15 +393,19 @@ pub fn register(r: &mut dyn Registrar) {
         crate::sides::provide(r, block, &kind, sides, machines::charges);
         if def.tank_capacity() > 0 {
             let machine = def.machine;
-            crate::transfer::provide(
+            let chem_sides = crate::sides::chem_config(machine.id).expect("factory side configuration");
+            let outputs = if chem_sides.supports(crate::sides::DataType::Output) { vec![0] } else { vec![] };
+            crate::transfer::provide_sided(
                 r,
+                block,
                 &kind,
                 crate::transfer::ChemicalPorts {
                     capacities: vec![def.tank_capacity()],
                     inputs: vec![0],
-                    outputs: vec![],
+                    outputs,
                     accepts: Box::new(move |_, chemical| machines::uses_chemical(machine, chemical)),
                 },
+                chem_sides,
             );
         }
         r.menu_part(&id, FactorySlots(def));

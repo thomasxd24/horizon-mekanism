@@ -93,9 +93,11 @@ impl mod_api::BlockEntityPart for Holder {
             }
             Kind::ChemicalTank { capacity, rate, creative } => {
                 let mut tank = tanks::read_chemicals(&nbt, &[capacity]).remove(0);
-                let front = level.block_property(&*host, pos, "facing").and_then(|f| transfer::direction(&f));
+                let facing = crate::sides::facing(&*host, level, pos);
+                let config = crate::sides::chem_config_of("basic_chemical_tank"); // every tier has the same preset
+                let out_sides = config.map(|c| crate::sides::eject_sides(&nbt, facing, &c, 0)).unwrap_or_default();
                 let held = tank.clone();
-                transfer::emit_chemical(host, level, pos, &front.into_iter().collect::<Vec<_>>(), &mut tank, rate);
+                transfer::emit_chemical(host, level, pos, &out_sides, &mut tank, rate);
                 if creative {
                     tank = held;
                 }
@@ -226,8 +228,12 @@ pub fn register(r: &mut dyn Registrar) {
         let name = id.split(':').nth(1).unwrap_or(&id).to_owned();
         let be = r.block_entity_type(&name).blocks(&[id.as_str()]).build();
         match kind {
-            Kind::Tube { capacity } | Kind::ChemicalTank { capacity, .. } => {
+            Kind::Tube { capacity } => {
                 transfer::provide(r, &be, ChemicalPorts { capacities: vec![capacity], inputs: vec![0], outputs: vec![0], accepts: Box::new(any_chemical) });
+            }
+            Kind::ChemicalTank { capacity, .. } => {
+                let sides = crate::sides::chem_config(&id).expect("chemical tank side configuration");
+                transfer::provide_sided(r, block, &be, ChemicalPorts { capacities: vec![capacity], inputs: vec![0], outputs: vec![0], accepts: Box::new(any_chemical) }, sides);
             }
             Kind::Pipe { capacity, .. } | Kind::FluidTank { capacity, .. } => {
                 let mut fluids = ModFluidTanks::default();

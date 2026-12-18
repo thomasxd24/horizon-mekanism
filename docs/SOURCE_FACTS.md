@@ -123,6 +123,23 @@ Relative sides of a block facing up or down are as if it faced north turned abou
 (`api/RelativeSide.java`, `fromDirections`). The configurator's mode is the item's
 `mekanism:configurator_mode` component, items by default (`item/ItemConfigurator.java:79`).
 
+## Chemical side configuration
+
+Presets (`component/component/AttachedSideConfig.java:31-181`, `LightConfigInfo` at `:223-327`), by block
+(`registries/MekanismBlocks.java:281-873`): the osmium compressor and metallurgic infuser `ADVANCED_MACHINE`
+(chemicals all input, right output, not ejecting); purification and injection chambers and the nucleosynthesizer
+`ADVANCED_MACHINE_INPUT_ONLY`; oxidizer and pigment extractor `CHEMICAL_OUT_MACHINE` (only the right face, output,
+ejecting); dissolution chamber `DISSOLUTION` and washer `WASHER` (all input, right output, ejecting);
+crystallizer `CRYSTALLIZER` and painting machine `PAINTING` (all input); chemical infuser and pigment mixer
+`TWO_INPUT_AND_OUT` (left input 1, right input 2, front output); separator `TWO_OUTPUT` (left output 1, right
+output 2); rotary condensentrator `OUT_EJECT_LEFT`; centrifuge and solar neutron activator `FRONT_OUT_EJECT_NO_TOP`
+(all input, front output, top closed); reaction chamber `REACTION` (`OUT_EJECT`); chemical tanks `CHEMICAL_TANK`
+(all input, front output, ejecting). What each type reaches is set by `setupInputConfig`, `setupOutputConfig`
+and `setupIOConfig` (`tile/component/TileComponentConfig.java:143-180`) or the tile's own `ChemicalSlotInfo`s
+(infuser, mixer, separator). The ejector pushes each output tank through every face whose type can output
+(output, input-output, output 1, output 2) and reaches it (`tile/component/TileComponentEjector.java:180-215`,
+`tile/component/config/DataType.java:68-70`).
+
 ## Configurator modes
 
 The modes, in order: configurate items, fluids, chemicals, energy, heat, then empty, rotate and wrench

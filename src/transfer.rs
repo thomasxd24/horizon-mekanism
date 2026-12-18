@@ -13,6 +13,7 @@
 //! so a tick edits its own tanks directly and only asks its neighbours.
 
 use crate::chemical::{ChemicalStack, ChemicalTank};
+use crate::sides::ChemSides;
 use crate::tanks;
 use mod_api::{
     BlockSide, CapabilityKey, Compound, Direction, FluidResource, FluidStack, Host, HostTransaction, LevelRef,
@@ -56,7 +57,12 @@ pub struct ChemicalPorts {
 impl ChemicalPorts {
     /// Fills the first input tank that takes `chemical`; how much went.
     pub fn fill(&self, tanks: &mut [ChemicalTank], chemical: &str, amount: u64) -> u64 {
-        for &i in &self.inputs {
+        self.fill_through(&self.inputs, tanks, chemical, amount)
+    }
+
+    /// Fills the first of `through` that is an input tank and takes `chemical`.
+    fn fill_through(&self, through: &[usize], tanks: &mut [ChemicalTank], chemical: &str, amount: u64) -> u64 {
+        for &i in through.iter().filter(|i| self.inputs.contains(i)) {
             let Some(tank) = tanks.get_mut(i) else { continue };
             if !(self.accepts)(i, chemical) {
                 continue;
@@ -71,7 +77,12 @@ impl ChemicalPorts {
 
     /// Drains the first output tank holding something (of `chemical`, if named).
     pub fn drain(&self, tanks: &mut [ChemicalTank], chemical: Option<&str>, amount: u64) -> Option<ChemicalStack> {
-        for &i in &self.outputs {
+        self.drain_through(&self.outputs, tanks, chemical, amount)
+    }
+
+    /// Drains the first of `through` that is an output tank holding something.
+    fn drain_through(&self, through: &[usize], tanks: &mut [ChemicalTank], chemical: Option<&str>, amount: u64) -> Option<ChemicalStack> {
+        for &i in through.iter().filter(|i| self.outputs.contains(i)) {
             let Some(tank) = tanks.get_mut(i) else { continue };
             if tank.is_empty() || chemical.is_some_and(|c| tank.chemical.as_deref() != Some(c)) {
                 continue;
@@ -86,6 +97,7 @@ impl ChemicalPorts {
 struct SavedChemicals {
     at: BlockSide,
     ports: Arc<ChemicalPorts>,
+    sides: Option<Arc<ChemSides>>,
 }
 
 impl SavedChemicals {
@@ -93,6 +105,22 @@ impl SavedChemicals {
         let entity = host.block_entity(self.at.level, self.at.pos)?;
         let data = entity.data(&*host)?;
         Some((entity, tanks::read_chemicals(&data, &self.ports.capacities)))
+    }
+
+    /// The tanks the face asked through reaches, to fill and to drain (`ChemicalSlotInfo`):
+    /// every input and output without a side or a configuration.
+    fn reach(&self, host: &mut dyn ServerHost) -> (Vec<usize>, Vec<usize>) {
+        let (Some(side), Some(sides)) = (self.at.side, &self.sides) else {
+            return (self.ports.inputs.clone(), self.ports.outputs.clone());
+        };
+        let t = crate::sides::type_at(host, self.at, side, crate::sides::Transmission::Chemical, sides.defaults);
+        match sides.reach(t) {
+            Some(info) => (
+                if info.fill { info.tanks.clone() } else { Vec::new() },
+                if info.drain { info.tanks.clone() } else { Vec::new() },
+            ),
+            None => (Vec::new(), Vec::new()),
+        }
     }
 
     fn write(&self, host: &mut dyn ServerHost, entity: mod_api::BlockEntityRef, list: &[ChemicalTank]) -> bool {
@@ -103,7 +131,11 @@ impl SavedChemicals {
 }
 
 impl ChemicalHandler for SavedChemicals {
-    fn tanks(&self, _: &mut dyn ServerHost) -> usize {
+    fn tanks(&self, host: &mut dyn ServerHost) -> usize {
+        let (fill, drain) = self.reach(host);
+        if fill.is_empty() && drain.is_empty() {
+            return 0;
+        }
         self.ports.capacities.len()
     }
 
@@ -114,8 +146,9 @@ impl ChemicalHandler for SavedChemicals {
     }
 
     fn insert(&self, host: &mut dyn ServerHost, _: &Transaction, chemical: &str, amount: u64) -> u64 {
+        let (fill, _) = self.reach(host);
         let Some((entity, mut list)) = self.read(host) else { return 0 };
-        let went = self.ports.fill(&mut list, chemical, amount);
+        let went = self.ports.fill_through(&fill, &mut list, chemical, amount);
         if went > 0 && !self.write(host, entity, &list) {
             return 0;
         }
@@ -123,8 +156,9 @@ impl ChemicalHandler for SavedChemicals {
     }
 
     fn extract(&self, host: &mut dyn ServerHost, _: &Transaction, chemical: Option<&str>, amount: u64) -> Option<ChemicalStack> {
+        let (_, drain) = self.reach(host);
         let (entity, mut list) = self.read(host)?;
-        let out = self.ports.drain(&mut list, chemical, amount)?;
+        let out = self.ports.drain_through(&drain, &mut list, chemical, amount)?;
         if out.amount > 0 && !self.write(host, entity, &list) {
             return None;
         }
@@ -134,9 +168,21 @@ impl ChemicalHandler for SavedChemicals {
 
 /// Answers [`CHEMICAL`] for block entities of `kind` with `ports`.
 pub fn provide(r: &mut dyn Registrar, kind: &mod_api::BlockEntityTypeKey, ports: ChemicalPorts) {
+    provide_with(r, kind, ports, None);
+}
+
+/// [`provide`], each face narrowed by `sides` (Mekanism's chemical side configuration), which
+/// the configurator then changes on `block`.
+pub fn provide_sided(r: &mut dyn Registrar, block: mod_api::BlockKey, kind: &mod_api::BlockEntityTypeKey, ports: ChemicalPorts, sides: ChemSides) {
+    let sides = Arc::new(sides);
+    crate::sides::register_chemicals(block, sides.clone());
+    provide_with(r, kind, ports, Some(sides));
+}
+
+fn provide_with(r: &mut dyn Registrar, kind: &mod_api::BlockEntityTypeKey, ports: ChemicalPorts, sides: Option<Arc<ChemSides>>) {
     let ports = Arc::new(ports);
     r.block_entity_capability(&CHEMICAL, kind, move |_, at| {
-        Some(Box::new(SavedChemicals { at, ports: ports.clone() }) as Box<dyn ChemicalHandler>)
+        Some(Box::new(SavedChemicals { at, ports: ports.clone(), sides: sides.clone() }) as Box<dyn ChemicalHandler>)
     });
 }
 

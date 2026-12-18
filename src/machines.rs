@@ -152,15 +152,20 @@ pub fn register(r: &mut dyn Registrar) {
         crate::sides::provide(r, block, &kind, sides, charges);
         if def.chemical_capacity > 0 {
             // Tubes fill the chemical tank directly, with what one of the machine's recipes uses.
-            crate::transfer::provide(
+            // The compressor and infuser let their tank be drained (`allowExtractingChemical`).
+            let chem_sides = crate::sides::chem_config(def.id).expect("advanced machine side configuration");
+            let outputs = if chem_sides.supports(crate::sides::DataType::Output) { vec![0] } else { vec![] };
+            crate::transfer::provide_sided(
                 r,
+                block,
                 &kind,
                 crate::transfer::ChemicalPorts {
                     capacities: vec![def.chemical_capacity],
                     inputs: vec![0],
-                    outputs: vec![],
+                    outputs,
                     accepts: Box::new(move |_, chemical| uses_chemical(def, chemical)),
                 },
+                chem_sides,
             );
         }
         r.menu_part(&id, MachineSlots(def));

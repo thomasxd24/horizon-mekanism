@@ -85,9 +85,10 @@ rest are written and unit-tested only. The row ids are those of PORT.md.
   turbine, fission and fusion reactors), QIO, teleporter, digital miner, Robit, radiation,
   MekaSuit and Meka-Tool, and the jetpack.
   Their blocks and items exist; they do nothing yet.
-- B14: side configuration covers items and energy on the nine machines and the factories; other
-  blocks keep every face open, and there's no side screen or auto-eject. The configurator's fluid,
-  chemical and heat modes do nothing yet.
+- B14, B60: side configuration covers items and energy on the nine machines and the factories,
+  chemicals on machines, factories and chemical tanks, and energy on chemical machines. Items and
+  fluids on chemical machines and every face of a generator stay open, there's no side screen, and
+  ejecting can't be turned off. The configurator's fluid and heat modes do nothing yet.
 - B5: no ore retrogen in old chunks.
 
 ### Works differently

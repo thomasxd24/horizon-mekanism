@@ -428,15 +428,19 @@ fn tick(def: &'static ChemDef, server: &mut dyn ServerHost, event: &mut BlockEnt
         }
     }
 
-    // Outputs go to whatever takes them next door (Mekanism's ejecting, here always on).
+    // Outputs go to whatever takes them next door through the faces set to eject them
+    // (Mekanism's ejecting, on for every chemical machine's preset).
     if let Some(level) = level {
+        let config = crate::sides::chem_config_of(def.id);
+        let facing = crate::sides::facing(&*server, level, pos);
         for &i in l.chem_out {
+            let out_sides = config.as_ref().map(|c| crate::sides::eject_sides(&fields.nbt, facing, c, i)).unwrap_or_default();
             let mut tank = inv.chems[i].clone();
             if def.id == "mekanism:rotary_condensentrator" && rotary == Rotary::Condensentrate {
                 break;
             }
             let max = tank.capacity;
-            transfer::emit_chemical(server, level, pos, &Direction::ALL, &mut tank, max);
+            transfer::emit_chemical(server, level, pos, &out_sides, &mut tank, max);
             inv.chems[i] = tank;
         }
         if let Some(i) = l.fluid_out
@@ -535,9 +539,14 @@ pub fn register(r: &mut dyn Registrar) {
         let name = def.id.split(':').nth(1).unwrap_or(def.id);
         let kind = r.block_entity_type(name).blocks(&[def.id]).build();
         r.block_entity_part(&kind, ChemMachine(def)).expect("mekanism chemical machine type");
+        if def.power == Power::Electric {
+            crate::sides::provide_energy(r, block, &kind);
+        }
         let ins: Vec<usize> = l.chem_in.to_vec();
-        transfer::provide(
+        let chem_sides = crate::sides::chem_config(def.id).expect("chemical machine side configuration");
+        transfer::provide_sided(
             r,
+            block,
             &kind,
             transfer::ChemicalPorts {
                 capacities: l.chems.to_vec(),
@@ -545,6 +554,7 @@ pub fn register(r: &mut dyn Registrar) {
                 outputs: l.chem_out.to_vec(),
                 accepts: Box::new(move |tank, chemical| ins.iter().position(|&i| i == tank).is_some_and(|k| accepts(def, k, chemical))),
             },
+            chem_sides,
         );
         r.menu_part(def.id, ChemSlots(def));
         r.block_part(block, machines::OpenMenu);
