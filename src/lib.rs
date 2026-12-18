@@ -47,7 +47,7 @@ mod induction;
 mod sides;
 mod sps;
 
-use mod_api::{BreakBlockEvent, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
+use mod_api::{BreakBlockEvent, ServerTickEvent, ServerTickPhase, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
 
 #[derive(Default)]
 struct Mekanism;
@@ -84,6 +84,12 @@ impl Hooks for Mekanism {
         power::register(r);
         heat::register(r);
         transporters::register(r);
+    }
+
+    fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
+        if let ServerTickPhase::ServerTickEnd { world_running: true } = event.phase {
+            fission::tick_meltdowns(host);
+        }
     }
 
     fn component_types(&self, _: &RegistrationContext, event: &mut ComponentTypesEvent<'_>) {

@@ -10,8 +10,9 @@
 //! holds 1,000 heat per wall block, loses a little to the air, and turns its heat above
 //! 373.15 K into steam from water (0.5 of it, 50 a mB) or superheated sodium from sodium (all of
 //! it, 5 a mB), scaled by how much surface its assemblies show (up to 4 a block). Above
-//! 1,200 K it is damaged, up to 100 %; fully damaged and hot, it shuts itself down (as when
-//! Mekanism's meltdowns are turned off) until it is cool and repaired again.
+//! 1,200 K it is damaged, up to 100 %; fully damaged and hot, each tick it may melt down: for
+//! five seconds explosions of radius 8 go off inside it, breaking at least one wall, and its
+//! steam or superheated sodium is lost and it switches off.
 //!
 //! Ports have three modes, stepped by a sneaking configurator click: input takes fissile fuel,
 //! water or sodium; output waste gives and pushes nuclear waste; output coolant gives and
@@ -28,7 +29,7 @@ use mod_api::{
     LevelRef, LevelSide, Registrar, ResourceHandler, ServerHost, Tag, Transaction, UseItemOnEvent, FLUIDS,
 };
 use std::collections::{BTreeMap, HashSet};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// `INVERSE_INSULATION_COEFFICIENT` + `INVERSE_CONDUCTION_COEFFICIENT` + `HeatAPI.AIR_INVERSE_COEFFICIENT`.
 const LOSS_INVERSE: f64 = 10_000.0 + 10.0 + 10_000.0;
@@ -51,8 +52,12 @@ const BOIL_TEMP: f64 = 373.15;
 pub const MIN_DAMAGE_TEMP: f64 = 1_200.0;
 const MAX_DAMAGE_TEMP: f64 = 1_800.0;
 pub const MAX_DAMAGE: f64 = 100.0;
-/// `fissionMeltdownChance`.
+/// `fissionMeltdownChance`, `fissionMeltdownRadius`, `EXPLOSION_CHANCE`.
 const MELTDOWN_CHANCE: f64 = 0.001;
+pub const MELTDOWN_RADIUS: f32 = 8.0;
+const EXPLOSION_CHANCE: f64 = 1.0 / 512_000.0;
+/// `Meltdown.DURATION`.
+const MELTDOWN_TICKS: u32 = 100;
 const FUEL: &str = "mekanism:fissile_fuel";
 const WASTE: &str = "mekanism:nuclear_waste";
 const STEAM: &str = "mekanism:steam";
@@ -239,8 +244,8 @@ impl State {
     }
 
     /// One tick (`FissionReactorMultiblockData.tick`, `handleDamage`); `roll` is a random number
-    /// in [0, 1) for the shutdown chance.
-    pub fn run(&mut self, reactor: &Reactor, ambient: f64, roll: f64) {
+    /// in [0, 1) for the meltdown chance. True when it melts down.
+    pub fn run(&mut self, reactor: &Reactor, ambient: f64, roll: f64) -> bool {
         let capacity = reactor.heat_capacity();
         let mut t = self.temperature.unwrap_or(ambient);
         // `burnFuel`.
@@ -282,20 +287,29 @@ impl State {
         // `simulateEnvironment`.
         t -= (t - ambient) / LOSS_INVERSE;
         self.temperature = Some(t);
-        // `handleDamage`, as with meltdowns turned off.
+        // `handleDamage`, with meltdowns on (Mekanism's default).
         if t > MIN_DAMAGE_TEMP {
             self.damage += t.min(MAX_DAMAGE_TEMP) / (MIN_DAMAGE_TEMP * 10.0);
         } else {
             self.damage = (self.damage - (MIN_DAMAGE_TEMP - t) / (MIN_DAMAGE_TEMP * 100.0)).max(0.0);
         }
         if self.damage >= MAX_DAMAGE && t >= MIN_DAMAGE_TEMP {
-            if roll < self.damage / MAX_DAMAGE * MELTDOWN_CHANCE {
-                self.force_disabled = true;
-                self.active = false;
+            if self.force_disabled || roll < self.damage / MAX_DAMAGE * MELTDOWN_CHANCE {
+                self.force_disabled = false;
+                self.melted();
+                return true;
             }
         } else if self.damage < MAX_DAMAGE && t < MIN_DAMAGE_TEMP {
             self.force_disabled = false;
         }
+        false
+    }
+
+    /// `meltdownHappened`: the heated coolant is lost and it switches off.
+    fn melted(&mut self) {
+        self.heated = None;
+        self.heated_amount = 0;
+        self.active = false;
     }
 }
 
@@ -566,7 +580,10 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         let air = ambient(&*host, level, &reactor);
         let now = level.game_time(&*host).unwrap_or(0) as u64;
         let roll = (now.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 11) as f64 / (1u64 << 53) as f64;
-        s.run(&reactor, air, roll);
+        if s.run(&reactor, air, roll) {
+            let heat = s.temperature.unwrap_or(air) * reactor.heat_capacity();
+            meltdown(level, reactor.cuboid, heat);
+        }
         // Output ports push their chemicals out of their faces.
         let ports: Vec<([i32; 3], Direction)> = faces.iter().copied().filter(|(p, _)| level.block(&*host, *p) == Some(keys.port)).collect();
         for (p, side) in &ports {
@@ -591,6 +608,58 @@ impl mod_api::BlockEntityPart for ReactorBlock {
             *event.reply = mod_api::BlockEntityTickReply::Changed;
         }
     }
+}
+
+/// A meltdown under way (`Meltdown`): Mekanism keeps them in the level's data.
+struct Meltdown {
+    level: LevelRef,
+    bounds: Cuboid,
+    magnitude: f64,
+    ticks: u32,
+    wall: bool,
+}
+
+static MELTDOWNS: Mutex<Vec<Meltdown>> = Mutex::new(Vec::new());
+static RANDOM: Mutex<u64> = Mutex::new(0x2545_F491_4F6C_DD1D);
+
+fn meltdown(level: LevelRef, bounds: Cuboid, magnitude: f64) {
+    MELTDOWNS.lock().unwrap().push(Meltdown { level, bounds, magnitude, ticks: 0, wall: false });
+}
+
+/// A xorshift step: Mekanism's rolls come from the level's random source.
+fn next_random() -> u64 {
+    let mut r = RANDOM.lock().unwrap();
+    *r ^= *r << 13;
+    *r ^= *r >> 7;
+    *r ^= *r << 17;
+    *r
+}
+
+/// One server tick of every meltdown (`Meltdown.update`): about every tenth tick, while the
+/// heat makes it likely, an explosion of radius 8 with fire at a random block of the reactor; the
+/// first also breaks the wall block nearest it. Each lasts five seconds.
+pub fn tick_meltdowns(host: &mut dyn ServerHost) {
+    let mut list = std::mem::take(&mut *MELTDOWNS.lock().unwrap());
+    for m in &mut list {
+        m.ticks += 1;
+        let roll = (next_random() >> 11) as f64 / (1u64 << 53) as f64;
+        if !next_random().is_multiple_of(10) || roll >= m.magnitude * EXPLOSION_CHANCE {
+            continue;
+        }
+        let (a, b) = (m.bounds.min, m.bounds.max);
+        let pick = |i: usize| a[i] + (next_random() % (b[i] - a[i] + 1) as u64) as i32;
+        let at = [pick(0), pick(1), pick(2)];
+        let center = [f64::from(at[0]), f64::from(at[1]), f64::from(at[2])];
+        let _ = m.level.explode(host, None, center, MELTDOWN_RADIUS, true, mod_api::ExplosionInteraction::Block, mod_api::ExplosionSettings::default());
+        if !m.wall {
+            // `getCloserWall` on each axis: a corner of the reactor.
+            let wall: Vec<i32> = (0..3).map(|i| if (center[i] - f64::from(a[i])).abs() < (center[i] - f64::from(b[i])).abs() { a[i] } else { b[i] }).collect();
+            let _ = m.level.destroy_block(host, [wall[0], wall[1], wall[2]], true, None, false);
+            m.wall = true;
+        }
+    }
+    list.retain(|m| m.ticks < MELTDOWN_TICKS);
+    MELTDOWNS.lock().unwrap().extend(list);
 }
 
 fn wall_faces(c: &Cuboid) -> impl Iterator<Item = [i32; 3]> + '_ {
@@ -713,22 +782,22 @@ mod tests {
     }
 
     #[test]
-    fn heat_over_twelve_hundred_kelvin_damages_it_until_it_shuts_down() {
+    fn heat_over_twelve_hundred_kelvin_damages_it_until_it_melts_down() {
         let r = reactor(&HashMap::from([([2, 1, 2], Inner::Fuel), ([2, 2, 2], Inner::Rod)])).unwrap();
-        let mut s = State { temperature: Some(1_800.0), active: true, ..State::default() };
-        s.run(&r, 300.0, 0.5);
+        let mut s = State { temperature: Some(1_800.0), active: true, heated: Some(STEAM.into()), heated_amount: 500, ..State::default() };
+        assert!(!s.run(&r, 300.0, 0.5));
         assert!((s.damage - 0.15).abs() < 0.01);
+        // Fully damaged and hot: a roll under damage / 100 × 0.001 melts it down, losing its
+        // steam and switching it off.
         s.damage = MAX_DAMAGE;
         s.temperature = Some(1_800.0);
-        s.run(&r, 300.0, 0.0);
-        assert!(s.force_disabled && !s.active);
-        s.set_active(true);
-        assert!(!s.active);
-        // Cool and repaired, it can start again.
-        s.damage = 0.0;
+        assert!(!s.run(&r, 300.0, 0.5));
+        assert!(s.run(&r, 300.0, 0.0));
+        assert!(!s.active && s.heated_amount == 0);
+        // Cooler, it repairs.
+        let damaged = s.damage;
         s.temperature = Some(300.0);
-        s.run(&r, 300.0, 0.5);
-        s.set_active(true);
-        assert!(s.active);
+        assert!(!s.run(&r, 300.0, 0.0));
+        assert!(s.damage < damaged);
     }
 }

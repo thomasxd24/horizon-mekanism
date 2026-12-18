@@ -285,7 +285,12 @@ efficiency is `min(1, surface ÷ assemblies ÷ 4)`, water's conductivity is 0.5 
 5 (`:436-494`, `:584-590`, data map `chemical_attribute_cooled_coolant.json`); it loses
 `(T − ambient) ÷ 20,010` of its heat (`:278-283`); above 1,200 K damage grows by `min(T, 1,800) ÷ 12,000` a tick, below
 it heals by `(1,200 − T) ÷ 120,000`; at full damage and over 1,200 K a roll under `damage ÷ 100 × 0.001` melts it down
-or, with meltdowns off, force-disables it until it is under 1,200 K and below full damage (`:325-358`). A port's sneak
+(meltdowns are on by default; with them off it is force-disabled until under 1,200 K and below full damage instead,
+`:325-358`). A meltdown (`common/lib/radiation/Meltdown.java`) lasts 100 ticks; each tick, when a random int is a
+multiple of 10 and a roll is under the reactor's heat × `EXPLOSION_CHANCE` 1/512,000 (`:85`), an explosion of radius
+8 (`config/GeneratorsConfig.java:204-205`) with fire goes off at a random block of the reactor, and the first one also
+breaks the wall block nearest it on every axis; the reactor then dumps its heated coolant and is switched off
+(`meltdownHappened`, `:365-398`). A port's sneak
 click steps input, output waste, output coolant (`TileEntityFissionReactorPort.java:90-95`,
 `AttributeStateFissionPortMode.java:46-49`); a logic adapter on activation sets the reactor active when its redstone
 changes (`TileEntityFissionReactorLogicAdapter.java:159-168`).
@@ -316,7 +321,14 @@ A laser (`tile/laser/TileEntityLaser.java:19-27`) uses 20 a tick (`config/UsageC
 ticks of it (`block/attribute/AttributeEnergy.java:11`), taken from its back. Each tick a laser with that much fires it
 along its facing up to 64 blocks (`config/GeneralConfig.java:219-220`), hitting the first block in the way; a laser
 receptor there takes what it takes, other blocks are dug and entities hurt (`TileEntityBasicLaser.java:92-127`,
-`:309-312`). An amplifier (`TileEntityLaserAmplifier.java:68-104`) stores 5,000,000 (`config/StorageConfig.java:20-21`)
+`:309-312`). Entities in the beam's box (`getEnergyScale`, `:425-428`: energy ÷ 20 ÷ 10, at most 0.6, wide) are, nearest
+first, set on fire for `energy ÷ 2,500` ticks unless fire-immune and hurt with `mekanism:laser` for `energy ÷ 2,500`
+(`laserEnergyPerDamage`, `config/GeneralConfig.java:223-224`); each takes from the beam 2,500 per point of health it
+lost (`:238-292`). Any other block hit is dug, dropping as to a fake player holding an atomic disassembler, once
+100,000 × its hardness (`laserEnergyPerHardness`, `:221-222`) has hit it; the progress resets when the beam moves or
+stops (`:298-330`; `aestheticWorldDamage`, on by default, `:129-130`). A burning fusion reactor hurts every entity in
+its inside with `mekanismgenerators:fusion` for 50,000 every tick (`FusionReactorMultiblockData.java:284-286`,
+`:317-324`). An amplifier (`TileEntityLaserAmplifier.java:68-104`) stores 5,000,000 (`config/StorageConfig.java:20-21`)
 from beams only (`TileEntityLaserReceptor.java:18-22`), gives it to any side, and fires
 `clamp(stored, min threshold 0, max threshold 5,000,000)` each tick its delay (0) and redstone control allow: ignored,
 with a signal, without one, or on a rising edge (`tile/base/TileEntityMekanism.java:1120-1131`).

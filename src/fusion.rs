@@ -19,7 +19,8 @@
 //!
 //! Ports switch between input and output on a sneaking configurator click: on input they take
 //! deuterium, tritium, D-T fuel (1,000 mB each) and water; on output they give and push steam
-//! and energy. A click on any part says what the reactor holds; a creative player's click on a
+//! and energy. While it burns it hurts anything inside it for 50,000 a tick. A click on any
+//! part says what the reactor holds; a creative player's click on a
 //! focus matrix sets the plasma hot enough to burn, as in Mekanism. The reactor keeps its state
 //! in the controller, which runs it.
 //!
@@ -621,6 +622,15 @@ impl mod_api::BlockEntityPart for ReactorBlock {
                 let left = s.energy.min(i64::MAX as u64) as i64;
                 let moved = crate::power::push(host, level, *p, &[*side], left, left);
                 s.energy -= moved.max(0) as u64;
+            }
+        }
+        // `kill`: a burning reactor hurts everything inside it, items included, every tick.
+        if s.burning {
+            let (a, b) = (reactor.min, reactor.max);
+            let min = [f64::from(a[0] + 1), f64::from(a[1] + 1), f64::from(a[2] + 1)];
+            let max = [f64::from(b[0]), f64::from(b[1]), f64::from(b[2])];
+            for e in level.entities_in(&*host, min, max).unwrap_or_default() {
+                let _ = e.hurt(host, "mekanismgenerators:fusion", 50_000.0, None, None);
             }
         }
         let lit = if s.burning { "true" } else { "false" };
