@@ -17,7 +17,7 @@ use std::sync::OnceLock;
 static CABLES: OnceLock<Vec<BlockKey>> = OnceLock::new();
 static LAVA: OnceLock<BlockKey> = OnceLock::new();
 
-fn energy_of(nbt: &Compound) -> i64 {
+pub(crate) fn energy_of(nbt: &Compound) -> i64 {
     match nbt.get(&"energy".into()) {
         Some(Tag::Int(v)) => i64::from(*v),
         Some(Tag::Long(v)) => *v,
@@ -25,7 +25,7 @@ fn energy_of(nbt: &Compound) -> i64 {
     }
 }
 
-fn set_energy(nbt: &mut Compound, value: i64) {
+pub(crate) fn set_energy(nbt: &mut Compound, value: i64) {
     nbt.insert("energy".into(), Tag::Int(energy::clamp_i32(value)));
 }
 

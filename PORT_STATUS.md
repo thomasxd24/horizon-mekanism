@@ -45,7 +45,8 @@ Some of it has been played: see the `played:` proofs in [PORT.md](PORT.md). "Wor
 | Dynamic tank (`dynamic_tank.rs`) | 🟡 | Forms at any size from 3 to 18, 16,000 mB per block, one fluid or chemical; valves take and give both, buckets fill and empty it. Played. No screen, item slots or fluid render; contents kept in the lowest corner. |
 | Induction matrix (`induction.rs`) | 🟡 | Forms at any size with cells and providers, stores and moves what they give, ports switch input and output with the configurator and push out. Played. No screen or charge slots; energy kept in the lowest corner. |
 | Thermal evaporation plant (`evaporation.rs`) | 🟡 | Forms 4×4, 3 to 18 high; heated by heaters and advanced solar generators, makes brine and lithium at Mekanism's rate; valves fill and drain it. Played. No screen or item slots. |
-| Multiblocks (boiler, SPS, turbine, fission, fusion) | ⛔ | Blocks only ([gap 3](docs/API_GAPS.md)). |
+| Supercritical phase shifter (`sps.rs`) | 🟡 | Forms on Mekanism's 7×7×7 grid with coils behind ports; turns polonium into antimatter at 1 MJ per mB; ports switch between input and output. Played. No screen, no damage inside. |
+| Multiblocks (boiler, turbine, fission, fusion) | ⛔ | Blocks only ([gap 3](docs/API_GAPS.md)). |
 | Tools module | 🟡 | All tools, armour and shields as vanilla-template items with Mekanism's durability. Paxel multi-tool mining, horse and nautilus armour textures and shield rendering are approximate. |
 | Additions module | 🟡 | Plastic blocks, glow panels, fences, slabs, stairs, roads; balloons, obsidian TNT, baby mobs and spawn eggs are items/blocks only. |
 | Configurator (`configurator.rs`) | 🟡 | Mode switch key (N, sneak for back), item and energy sides, transmitter connections, empty, rotate and wrench. Played. Fluid and heat modes do nothing yet. |

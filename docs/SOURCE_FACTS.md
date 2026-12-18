@@ -217,3 +217,17 @@ beside it, the first resource that block gives (`content/network/transmitter/Buf
 Pipe rates are 250, 1,000, 8,000 and 32,000 mB (`tier/PipeTier.java:30-33`), tube rates 750, 2,000, 64,000 and
 256,000 mB (`tier/TubeTier.java:30-33`). Pipes are large transmitters (core 4 to 12 sixteenths), tubes small (5 to 11)
 (`block/transmitter/BlockLargeTransmitter.java`, `BlockSmallTransmitter.java`).
+
+## Supercritical phase shifter
+
+The shape (`content/sps/SPSValidator.java:31-98`): a 7 by 7 by 7 cuboid whose every face follows `ALLOWED_GRID`,
+0 ignored, 1 frame (SPS casing) and 2 other (casing, port or structural glass); inside, air or supercharged coils, and
+every coil must be right behind a port (`postcheck`). The grid is symmetric, so which face axis is horizontal does not
+matter. Each tick (`content/sps/SPSMultiblockData.java:109-185`) a port with a coil behind it hands all of its energy
+to the SPS while it can run (polonium in, antimatter not full; `TileEntitySPSPort.java:52-62`, `:258-275`); the SPS
+needs `(1,000 − processed) + 1,000 × (room − 1)` mB to fill up, processes `energy ÷ 1,000,000` mB of polonium a tick
+(`spsEnergyPerInput`), carries fractions over, and makes 1 mB of antimatter per 1,000 mB processed
+(`spsInputPerAntimatter`, `:187-222`, `config/GeneralConfig.java:302-307`). The input tank holds twice that
+(`:104-106`), the output tank 1,000 mB, and each port buffers 1 GJ (`config/StorageConfig.java:26-27`). A port on
+input takes chemicals, on output gives them and pushes antimatter out of its face; a sneak click toggles it
+(`TileEntitySPSPort.java:66-69`, `:95-100`).

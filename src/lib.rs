@@ -40,6 +40,7 @@ mod dynamic_tank;
 mod evaporation;
 mod induction;
 mod sides;
+mod sps;
 
 use mod_api::{BreakBlockEvent, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
 
@@ -68,6 +69,7 @@ impl Hooks for Mekanism {
         dynamic_tank::register(r);
         induction::register(r);
         evaporation::register(r);
+        sps::register(r);
         installers::register(r);
         power::register(r);
         heat::register(r);
@@ -103,6 +105,7 @@ impl Hooks for Mekanism {
         transporters::break_block(host, event.pos);
         cuboid::forget();
         evaporation::forget();
+        sps::forget();
         Flow::Continue
     }
 
