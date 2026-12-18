@@ -139,6 +139,10 @@ impl mod_api::BlockEntityPart for Holder {
         Some(nbt)
     }
 
+    fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
         let Some(level) = level_of(host) else { return };
         let pos = event.pos;

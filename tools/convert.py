@@ -89,6 +89,40 @@ def dump(path: Path, value) -> None:
         f.write("\n")
 
 
+MAX_SHAPE_BOXES = 16
+
+
+def fit_shape(boxes: list) -> list:
+    """Horizon's shape rule: at most 16 finite boxes, each with min < max on every axis.
+    Flat or inverted boxes are dropped, then the pair whose union grows the least is merged
+    until 16 are left (deterministic: ties go to the first pair)."""
+    import math
+
+    def ok(b):
+        return all(math.isfinite(v) for v in b) and all(b[i] < b[i + 3] for i in range(3))
+
+    out = [[round(v, 6) for v in b] for b in boxes if len(b) == 6 and ok(b)]
+
+    def vol(b):
+        return (b[3] - b[0]) * (b[4] - b[1]) * (b[5] - b[2])
+
+    def union(a, b):
+        return [min(a[0], b[0]), min(a[1], b[1]), min(a[2], b[2]), max(a[3], b[3]), max(a[4], b[4]), max(a[5], b[5])]
+
+    while len(out) > MAX_SHAPE_BOXES:
+        best = None
+        for i in range(len(out)):
+            for j in range(i + 1, len(out)):
+                u = union(out[i], out[j])
+                cost = vol(u) - vol(out[i]) - vol(out[j])
+                if best is None or cost < best[0]:
+                    best = (cost, i, j, u)
+        _, i, j, u = best
+        out[i] = u
+        del out[j]
+    return out
+
+
 class Report:
     def __init__(self) -> None:
         self.counts: dict[str, int] = {}
@@ -392,6 +426,8 @@ class Converter:
         return sorted(values)
 
     def shape_table(self, variants, state_props) -> dict | None:
+        """Outline shapes per state. Horizon takes at most MAX_SHAPE_BOXES finite boxes with
+        min < max on every axis; a block breaking that rule makes the game refuse the whole mod."""
         if not variants:
             return None
         keys = [p for p in sorted({p for st, *_ in variants for p in st}) if p in state_props]
@@ -401,7 +437,9 @@ class Converter:
             if not model:
                 continue
             boxes = self.boxes_for(model, x, y)
-            if boxes is None:
+            if boxes is not None:
+                boxes = fit_shape(boxes)
+            if not boxes:
                 boxes = [[0, 0, 0, 1, 1, 1]]
             else:
                 any_shape = True

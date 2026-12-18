@@ -211,6 +211,10 @@ impl mod_api::BlockEntityPart for Machine {
         Some(nbt)
     }
 
+    fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
         let def = self.0;
         let server = host;
