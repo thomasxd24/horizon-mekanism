@@ -265,3 +265,24 @@ uses `min(steam, max flow) × steam ÷ capacity`, max flow being the least of `s
 `min(flow, 64,000 × condensers)` mB of water, doing nothing that tick if the water would not fit (`:286-288`). A turbine
 blade click on a rotor adds a blade to the lowest rotor below with room, then upwards; an empty-hand click takes the
 top blade off (`tile/turbine/TileEntityTurbineRotor.java:83-140`, `block/turbine/BlockTurbineRotor.java:33-67`).
+
+## Fission reactor
+
+The shape (generators `content/fission/FissionReactorValidator.java:52-177`): a cuboid of fission reactor casing (frame)
+with ports (valves), logic adapters (other) and structural glass in the walls; inside, air, fission fuel assemblies
+and control rod assemblies. Each column holding either must have exactly one control rod, at least one fuel assembly,
+the assemblies unbroken, and the rod right above the top one. The surface area counts 6 a fuel assembly less 2 for
+each touching pair. Fuel holds 8,000 mB an assembly, cooled coolant 100,000 mB and heated coolant 1,000,000 mB a block
+of the whole reactor (`FissionReactorMultiblockData.java:604-617`, `config/GeneratorsConfig.java:190-196`); heat
+capacity is 1,000 per wall block (`:182-183`). Each tick (`:201-283`): when active it burns `min(rate limit 0.1,
+stored, assemblies × 1)` mB, keeping the fraction, and adds `burn × 1,000,000` heat and as much waste, whole mB going to
+the waste tank (`:496-528`, `config/GeneratorsConfig.java:180-189`); it turns
+`efficiency × (heat − 373.15 × capacity) × conductivity ÷ enthalpy` mB of coolant into its heated form, where the
+efficiency is `min(1, surface ÷ assemblies ÷ 4)`, water's conductivity is 0.5 and enthalpy `10 ÷ 0.2`, sodium's 1 and
+5 (`:436-494`, `:584-590`, data map `chemical_attribute_cooled_coolant.json`); it loses
+`(T − ambient) ÷ 20,010` of its heat (`:278-283`); above 1,200 K damage grows by `min(T, 1,800) ÷ 12,000` a tick, below
+it heals by `(1,200 − T) ÷ 120,000`; at full damage and over 1,200 K a roll under `damage ÷ 100 × 0.001` melts it down
+or, with meltdowns off, force-disables it until it is under 1,200 K and below full damage (`:325-358`). A port's sneak
+click steps input, output waste, output coolant (`TileEntityFissionReactorPort.java:90-95`,
+`AttributeStateFissionPortMode.java:46-49`); a logic adapter on activation sets the reactor active when its redstone
+changes (`TileEntityFissionReactorLogicAdapter.java:159-168`).

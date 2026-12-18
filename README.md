@@ -81,7 +81,9 @@ rest are written and unit-tested only. The row ids are those of PORT.md.
 
 ### Not there yet
 
-- B49, B50: the fission and fusion reactors; every other multiblock is in.
+- B49, B50: the fusion reactor; every other multiblock is in.
+- B67: the fission reactor has no screen: it burns at the default 0.1 mB/t, starts only from a
+  logic adapter on activation with redstone, and never melts down or gives radiation.
 - B66: the turbine has no screen (a click says its steam, energy and flow), and its rotors don't show
   their blades.
 - B65: the boiler has no screen (a click says its temperature and tanks) and takes no superheated

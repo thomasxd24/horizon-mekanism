@@ -48,7 +48,8 @@ Some of it has been played: see the `played:` proofs in [PORT.md](PORT.md). "Wor
 | Supercritical phase shifter (`sps.rs`) | 🟡 | Forms on Mekanism's 7×7×7 grid with coils behind ports; turns polonium into antimatter at 1 MJ per mB; ports switch between input and output. Played. No screen, no damage inside. |
 | Thermoelectric boiler (`boiler.rs`) | 🟡 | Forms with a disperser layer and superheating elements; boils water to steam with heat at Mekanism's rate; valves switch input, output steam, output coolant. Played. No screen, no sodium. |
 | Industrial turbine (`turbine.rs`) | 🟡 | Forms with rotors, complex, dispersers, coils, condensers and vents; blades go on by clicking; turns steam into energy and water at Mekanism's rate. Played. No screen, no rotor animation. |
-| Multiblocks (fission, fusion) | ⛔ | Blocks only ([gap 3](docs/API_GAPS.md)). |
+| Fission reactor (`fission.rs`) | 🟡 | Forms with fuel columns under control rods; burns fuel, heats, boils water to steam or sodium to superheated sodium, takes damage; ports switch modes; a logic adapter starts it with redstone. Played. No screen or rate limit, no meltdown or radiation. |
+| Multiblocks (fusion) | ⛔ | Blocks only ([gap 3](docs/API_GAPS.md)). |
 | Tools module | 🟡 | All tools, armour and shields as vanilla-template items with Mekanism's durability. Paxel multi-tool mining, horse and nautilus armour textures and shield rendering are approximate. |
 | Additions module | 🟡 | Plastic blocks, glow panels, fences, slabs, stairs, roads; balloons, obsidian TNT, baby mobs and spawn eggs are items/blocks only. |
 | Configurator (`configurator.rs`) | 🟡 | Mode switch key (N, sneak for back), item and energy sides, transmitter connections, empty, rotate and wrench. Played. Fluid and heat modes do nothing yet. |

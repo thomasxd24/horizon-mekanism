@@ -40,6 +40,7 @@ mod configurator;
 mod cuboid;
 mod dynamic_tank;
 mod evaporation;
+mod fission;
 mod induction;
 mod sides;
 mod sps;
@@ -74,6 +75,7 @@ impl Hooks for Mekanism {
         sps::register(r);
         boiler::register(r);
         turbine::register(r);
+        fission::register(r);
         installers::register(r);
         power::register(r);
         heat::register(r);
