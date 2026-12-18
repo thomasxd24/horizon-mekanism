@@ -193,3 +193,27 @@ block beside it each tick (`tile/multiblock/TileEntityInductionPort.java:40-61`,
 a sneaking right click with a configurator switches it and says `matrix.mekanism.induction_port.configurator_mode`
 with Input in bright green or Output in red (`TileEntityInductionPort.java:64-70`,
 `util/text/BooleanStateDisplay.java`).
+
+## Thermal evaporation plant
+
+The shape (`content/evaporation/EvaporationValidator.java:23-82`): a cuboid 4 by 4 and 3 to 18 high
+(`EvaporationMultiblockData.java:87`), walked without its top; thermal evaporation blocks are the frame, valves the
+valves and the controller an `OTHER` casing, exactly one of it. On the top layer the corners are ignored, the edges
+take any casing and the middle must be open. Every tick (`EvaporationMultiblockData.java:181-185`, `:253-271`) the
+tower gains `solars × 0.2 × capacity` heat, one per advanced solar generator on a top corner that sees the sun
+(`:371-377`), then moves toward the average of its eight corners' biome temperatures (`:162`) by
+`0.02 × √|T − ambient|` (to it outright within 0.001 K); its heat capacity is 100 per layer and every one of its blocks
+answers the heat capability with it (`tile/multiblock/TileEntityThermalEvaporationBlock.java:58-60`). The rate is
+`(min(T, 3000) − 300) × 0.4 × height ÷ 18` (`:88`, `:184`); below one a recipe takes `⌈1 ÷ rate⌉` ticks for one
+operation, otherwise one tick for `⌊rate⌋` operations (`:335-336`). The input tank holds the volume over four times
+64,000 mB and takes only recipe inputs; the output tank holds 10,000 mB (`:278-282`, `config/GeneralConfig.java:287-298`);
+valves fill the input and drain the output. The recipes (`data/mekanism/recipe/evaporating`) turn 10 mB of
+`#minecraft:water` into 1 mB of brine and 10 mB of `#c:brine` into 1 mB of lithium.
+
+## Pulling transmitters
+
+A pipe or tube side set to pull takes, each tick, up to its tier's transfer rate (limited by its room) from the block
+beside it, the first resource that block gives (`content/network/transmitter/BufferedResourceTransmitter.java:183-218`).
+Pipe rates are 250, 1,000, 8,000 and 32,000 mB (`tier/PipeTier.java:30-33`), tube rates 750, 2,000, 64,000 and
+256,000 mB (`tier/TubeTier.java:30-33`). Pipes are large transmitters (core 4 to 12 sixteenths), tubes small (5 to 11)
+(`block/transmitter/BlockLargeTransmitter.java`, `BlockSmallTransmitter.java`).

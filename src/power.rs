@@ -187,6 +187,12 @@ fn generator_sides(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Vec<Direc
     }
 }
 
+/// Whether a solar panel at `pos` sees the sun: open sky above it in the day
+/// (`WorldUtils.canSeeSun`, here by the time of day rather than the sky's darkness).
+pub(crate) fn sees_sun(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> bool {
+    level.can_see_sky(host, [pos[0], pos[1] + 1, pos[2]]) == Some(true) && level.day_time(host).is_some_and(|t| sun_brightness(t) > 0.0)
+}
+
 /// `LightLevelUtils.getSunBrightness`, from the time of day: 1 at noon, 0 at night.
 pub fn sun_brightness(day_time: i64) -> f64 {
     // Vanilla's celestial angle with the day starting at 6:00 (time 0).

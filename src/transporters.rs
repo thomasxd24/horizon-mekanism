@@ -703,7 +703,7 @@ pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], hit: &mod_api::BlockH
     } else if CONDUCTOR_KEYS.get()?.contains(&block) {
         0.1875
     } else {
-        return None;
+        crate::logistics::arm_core(block)?
     };
     let local = [0, 1, 2].map(|i| hit.point[i] - f64::from(pos[i]) - 0.5);
     let side = side_pointed_at(local, hit.face, core)?;

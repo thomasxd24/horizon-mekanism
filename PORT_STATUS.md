@@ -35,7 +35,7 @@ Some of it has been played: see the `played:` proofs in [PORT.md](PORT.md). "Wor
 | Energy cubes | ✅ | Five tiers; output from the front face, input on all faces (Mekanism: all but the front). |
 | Generators: solar, advanced solar, heat (lava, nether and furnace fuel), wind | ✅ | `fuel_generators.rs` has the heat generator. |
 | Generators: gas-burning, bio | ✅ | Hydrogen and ethene with the wiki's burn rate; bio fuel to bioethanol. |
-| Mechanical pipes, pressurized tubes, chemical and fluid tanks (`logistics.rs`) | ✅ | Four tiers each, moving down the gradient; tanks output from the front (chemical) or downwards (fluid). |
+| Mechanical pipes, pressurized tubes, chemical and fluid tanks (`logistics.rs`) | ✅ | Four tiers each, moving down the gradient; pipe and tube arms set to pull take from the block beside them; tanks output from the front (chemical) or downwards (fluid). |
 | Logistical transporters, thermodynamic conductors, heaters (`transporters.rs`, `heat.rs`) | 🟡 | Transporters: five kinds, Mekanism's speeds and pull amounts, cheapest-path routing, pull sides, hopper input, return home, drops, items drawn moving. Conductors and resistive and fuelwood heaters with Mekanism's heat model through a `mekanism:heat` capability. Configurator sneak right-click sets transporter and conductor sides to normal, push, pull or none (played). |
 | Chemical machines (`chem_machines.rs`, `chem_engine.rs`): oxidizer, dissolution chamber, washer, crystallizer, infuser, electrolytic separator, rotary condensentrator, isotopic centrifuge, solar neutron activator, PRC, pigment extractor and mixer, painting machine, nucleosynthesizer | ✅ | Ore processing to ×4 works end to end. ×5 needs the purification and injection chain plus the chemical machines; all are there. |
 | Factories (`factories.rs`) | ✅ | 36 factories, 3 / 5 / 7 / 9 processes, shared energy, tank and upgrades. No tier installers. Smelting and sawing played. |
@@ -44,7 +44,8 @@ Some of it has been played: see the `played:` proofs in [PORT.md](PORT.md). "Wor
 | Teleporter, digital miner, QIO, Robit | ⛔ | Blocks and items only. |
 | Dynamic tank (`dynamic_tank.rs`) | 🟡 | Forms at any size from 3 to 18, 16,000 mB per block, one fluid or chemical; valves take and give both, buckets fill and empty it. Played. No screen, item slots or fluid render; contents kept in the lowest corner. |
 | Induction matrix (`induction.rs`) | 🟡 | Forms at any size with cells and providers, stores and moves what they give, ports switch input and output with the configurator and push out. Played. No screen or charge slots; energy kept in the lowest corner. |
-| Multiblocks (boiler, evaporation, SPS, turbine, fission, fusion) | ⛔ | Blocks only ([gap 3](docs/API_GAPS.md)). |
+| Thermal evaporation plant (`evaporation.rs`) | 🟡 | Forms 4×4, 3 to 18 high; heated by heaters and advanced solar generators, makes brine and lithium at Mekanism's rate; valves fill and drain it. Played. No screen or item slots. |
+| Multiblocks (boiler, SPS, turbine, fission, fusion) | ⛔ | Blocks only ([gap 3](docs/API_GAPS.md)). |
 | Tools module | 🟡 | All tools, armour and shields as vanilla-template items with Mekanism's durability. Paxel multi-tool mining, horse and nautilus armour textures and shield rendering are approximate. |
 | Additions module | 🟡 | Plastic blocks, glow panels, fences, slabs, stairs, roads; balloons, obsidian TNT, baby mobs and spawn eggs are items/blocks only. |
 | Configurator (`configurator.rs`) | 🟡 | Mode switch key (N, sneak for back), item and energy sides, transmitter connections, empty, rotate and wrench. Played. Fluid and heat modes do nothing yet. |

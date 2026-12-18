@@ -74,7 +74,7 @@ impl Contents {
     pub fn read(data: &Compound) -> Self {
         let Some(Tag::Compound(c)) = data.get(&KEY.into()) else { return Self::default() };
         let text = |k: &str| match c.get(&k.into()) {
-            Some(Tag::String(s)) => Some(s.to_string_lossy()),
+            Some(Tag::String(s)) => Some(s.to_string_lossy()).filter(|s| !s.is_empty()),
             _ => None,
         };
         let amount = match c.get(&"amount".into()) {
@@ -86,17 +86,15 @@ impl Contents {
         if out.amount == 0 { Self::default() } else { out }
     }
 
+    /// Every key, empty ones too: the patch is merged into the corner's data, so a key left out
+    /// would keep its old value.
     pub fn write(&self) -> Compound {
         let mut c = Compound::new();
-        if self.amount > 0 {
-            if let Some(f) = &self.fluid {
-                c.insert("fluid".into(), Tag::String(f.as_str().into()));
-            }
-            if let Some(g) = &self.chemical {
-                c.insert("chemical".into(), Tag::String(g.as_str().into()));
-            }
-            c.insert("amount".into(), Tag::Long(self.amount as i64));
-        }
+        let held = self.amount > 0;
+        let name = |v: &Option<String>| v.as_deref().filter(|_| held).unwrap_or_default().into();
+        c.insert("fluid".into(), Tag::String(name(&self.fluid)));
+        c.insert("chemical".into(), Tag::String(name(&self.chemical)));
+        c.insert("amount".into(), Tag::Long(self.amount as i64));
         let mut patch = Compound::new();
         patch.insert(KEY.into(), Tag::Compound(c));
         patch
@@ -323,7 +321,16 @@ mod tests {
         assert_eq!(c.drain(None, true, 100), 0);
         assert_eq!(c.drain(None, false, 6000), 5000);
         assert_eq!(c, Contents::default());
+        let water = {
+            let mut w = Contents::default();
+            w.fill("minecraft:water", false, 1000, 5000);
+            w.write()
+        };
         assert_eq!(c.fill("mekanism:hydrogen", true, 1000, 5000), 1000);
         assert_eq!(Contents::read(&c.write()), c);
+        // Written over a tank that held water, the patch clears the water.
+        let mut merged = water;
+        crate::evaporation::tests::merge(&mut merged, &c.write());
+        assert_eq!(Contents::read(&merged), c);
     }
 }

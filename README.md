@@ -81,8 +81,10 @@ rest are written and unit-tested only. The row ids are those of PORT.md.
 
 ### Not there yet
 
-- B49, B50: every multiblock but the dynamic tank and the induction matrix (boiler, evaporation
-  plant, SPS, turbine, fission and fusion reactors),
+- B49, B50: every multiblock but the dynamic tank, the induction matrix and the evaporation plant
+  (boiler, SPS, turbine, fission and fusion reactors),
+- B63: the evaporation plant has no screen or item slots (a click says its temperature and tanks),
+  and keeps its tanks in its lowest corner.
 - B62: the induction matrix has no screen (a click says what it holds), no charge slots, and keeps
   its energy in its lowest corner rather than in its cells, so breaking that corner loses it.
 - B61: the dynamic tank has no screen (a click says what it holds), no item slots, no fluid
@@ -126,8 +128,8 @@ rest are written and unit-tested only. The row ids are those of PORT.md.
   biome alone, not the height.
 - B57: the resistive heater always uses 100 FE/t (no screen to change it) and takes energy on
   every face.
-- B58: the configurator's connection modes don't change how a transmitter looks; cables, pipes and
-  tubes ignore them.
+- B58: the configurator's connection modes don't change how a transmitter looks; cables ignore
+  them, and pipes and tubes only use pull and none.
 - B51: paxels mine like a pickaxe only.
 - B54: the mod ships the vanilla members of the conventional `c:` tags its recipes use, which
   NeoForge provides in the Java game.

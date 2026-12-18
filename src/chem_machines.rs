@@ -207,6 +207,11 @@ impl World<mod_api::Ingredient, ItemStack> for GameWorld<'_> {
     }
 }
 
+/// Whether fluid `fluid` is in fluid tag `tag`, cached until the next reload.
+pub(crate) fn fluid_in_tag(host: &dyn Host, fluid: &str, tag: &str) -> bool {
+    GameWorld(host).fluid_in_tag(fluid, tag)
+}
+
 /// Whether input tank `k` (left 0, right 1) of `def` takes `chemical`: some recipe of the
 /// machine uses it there.
 fn accepts(def: &ChemDef, k: usize, chemical: &str) -> bool {

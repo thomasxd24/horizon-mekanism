@@ -37,6 +37,7 @@ mod pump;
 mod configurator;
 mod cuboid;
 mod dynamic_tank;
+mod evaporation;
 mod induction;
 mod sides;
 
@@ -66,6 +67,7 @@ impl Hooks for Mekanism {
         configurator::register(r);
         dynamic_tank::register(r);
         induction::register(r);
+        evaporation::register(r);
         installers::register(r);
         power::register(r);
         heat::register(r);
@@ -100,6 +102,7 @@ impl Hooks for Mekanism {
         bins::break_block(host, event.pos);
         transporters::break_block(host, event.pos);
         cuboid::forget();
+        evaporation::forget();
         Flow::Continue
     }
 
@@ -115,6 +118,7 @@ impl Hooks for Mekanism {
         if let HostSide::Server(host) = host {
             machines::load_recipes(host);
             chem_machines::load_recipes(host);
+            evaporation::load_recipes(host);
         }
     }
 }

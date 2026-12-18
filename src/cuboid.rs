@@ -79,13 +79,12 @@ impl Cuboid {
     }
 }
 
-/// The cuboid the frame or face block at `start` belongs to, if it forms one, reading blocks
-/// through `cell`.
-pub fn find(start: [i32; 3], mut cell: impl FnMut([i32; 3]) -> Cell) -> Option<Cuboid> {
-    if !cell(start).is_structure() {
+/// The bounds of the blocks connected to `start` for which `part` holds, as long as they stay
+/// within [`MAX`] along each axis (`StructureHelper.fetchCuboid`'s walk).
+pub fn walk(start: [i32; 3], mut part: impl FnMut([i32; 3]) -> bool) -> Option<([i32; 3], [i32; 3])> {
+    if !part(start) {
         return None;
     }
-    // Every connected frame and face block, as long as the bounds stay within the limit.
     let mut seen = HashSet::from([start]);
     let mut queue = VecDeque::from([start]);
     let (mut min, mut max) = (start, start);
@@ -93,7 +92,7 @@ pub fn find(start: [i32; 3], mut cell: impl FnMut([i32; 3]) -> Cell) -> Option<C
         for d in Direction::ALL {
             let n = d.normal();
             let q = [p[0] + n[0], p[1] + n[1], p[2] + n[2]];
-            if seen.contains(&q) || !cell(q).is_structure() {
+            if seen.contains(&q) || !part(q) {
                 continue;
             }
             for i in 0..3 {
@@ -107,6 +106,13 @@ pub fn find(start: [i32; 3], mut cell: impl FnMut([i32; 3]) -> Cell) -> Option<C
             queue.push_back(q);
         }
     }
+    Some((min, max))
+}
+
+/// The cuboid the frame or face block at `start` belongs to, if it forms one, reading blocks
+/// through `cell`.
+pub fn find(start: [i32; 3], mut cell: impl FnMut([i32; 3]) -> Cell) -> Option<Cuboid> {
+    let (min, max) = walk(start, |p| cell(p).is_structure())?;
     if (0..3).any(|i| max[i] - min[i] + 1 < MIN) {
         return None;
     }

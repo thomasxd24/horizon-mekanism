@@ -144,7 +144,7 @@ pub trait HeatHandler: Send + Sync {
 /// Mekanism's heat capability (`Capabilities.HEAT`).
 pub const HEAT: CapabilityKey<dyn HeatHandler> = CapabilityKey::new("mekanism:heat");
 
-fn double(nbt: &Compound, key: &str) -> Option<f64> {
+pub(crate) fn double(nbt: &Compound, key: &str) -> Option<f64> {
     match nbt.get(&key.into()) {
         Some(Tag::Double(bits)) => Some(f64::from_bits(*bits)),
         Some(Tag::Float(bits)) => Some(f64::from(f32::from_bits(*bits))),
@@ -154,7 +154,7 @@ fn double(nbt: &Compound, key: &str) -> Option<f64> {
     .filter(|v| v.is_finite())
 }
 
-fn put_double(nbt: &mut Compound, key: &str, value: f64) {
+pub(crate) fn put_double(nbt: &mut Compound, key: &str, value: f64) {
     nbt.insert(key.into(), Tag::Double(value.to_bits()));
 }
 
