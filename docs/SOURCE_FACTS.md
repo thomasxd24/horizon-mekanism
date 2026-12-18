@@ -168,3 +168,14 @@ the biome temperature clamped to ±5.
 | Conductors | inverse conduction 5, capacity 1, insulation 10 / 400 / 8,000 / 100,000 | `tier/ConductorTier.java:30-33` |
 | Resistive heater | capacity 100, conduction 5, insulation 10; 100 FE/t; 0.24 heat per FE; energy on its left and right | `tile/machine/TileEntityResistiveHeater.java:49-53,81,100`, `config/GeneralConfig.java:145` |
 | Fuelwood heater | capacity 100, conduction 5, insulation 10; 400 heat a tick while burning; fuel burns half its furnace time | `tile/machine/TileEntityFuelwoodHeater.java:34-36,64,80`, `inventory/slot/FuelInventorySlot.java:35`, `config/GeneralConfig.java:141` |
+
+## Dynamic tank
+
+The shape (`lib/multiblock/CuboidStructureValidator.java:26-180`): a cuboid 3 to 18 blocks along each axis; a
+block on an edge must be a frame (the dynamic tank casing, `content/tank/TankValidator.java:12-21`), any other wall
+block a casing, valve or structural glass (glass interfaces as `IStructuralMultiblock`), and every block inside air.
+The tank holds the whole cuboid's volume, walls included, times `dynamicTankFluidPerTank`, 16,000 mB by default
+(`lib/multiblock/MultiblockData.java:183-190`, `content/tank/TankMultiblockData.java:147-152`,
+`config/GeneralConfig.java:164-165`), in one `MergedTank` of a fluid or a chemical (`TankMultiblockData.java:68-76`).
+A plain click with a fluid or chemical container on a formed tank fills or empties it through the tank's handlers;
+any other plain click opens its screen (`tile/multiblock/TileEntityDynamicTank.java:32-46`).

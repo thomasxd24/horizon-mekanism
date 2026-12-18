@@ -81,8 +81,11 @@ rest are written and unit-tested only. The row ids are those of PORT.md.
 
 ### Not there yet
 
-- B49, B50: every multiblock (dynamic tank, induction matrix, boiler, evaporation plant, SPS,
-  turbine, fission and fusion reactors), QIO, teleporter, digital miner, Robit, radiation,
+- B49, B50: every multiblock but the dynamic tank (induction matrix, boiler, evaporation plant,
+  SPS, turbine, fission and fusion reactors),
+- B61: the dynamic tank has no screen (a click says what it holds), no item slots, no fluid
+  shown inside, and its contents sit in its lowest corner, so breaking that corner loses them.
+- QIO, teleporter, digital miner, Robit, radiation,
   MekaSuit and Meka-Tool, and the jetpack.
   Their blocks and items exist; they do nothing yet.
 - B14, B60: side configuration covers items and energy on the nine machines and the factories,
