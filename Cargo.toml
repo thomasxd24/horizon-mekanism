@@ -14,3 +14,7 @@ path = "src/lib.rs"
 # launcher builds against its own copy of the same build). Any other registry dependency must be
 # pinned with `horizon-launcher native-lock .` before building, so the port uses none.
 horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
+
+[dev-dependencies]
+# `cargo test` only: the SDK's fake host (`mod_api::testing`). native-build never builds tests.
+horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api", features = ["testing"] }

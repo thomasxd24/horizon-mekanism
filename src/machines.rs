@@ -8,8 +8,9 @@ use crate::machine::{self, data, Layout, MachineDef, Stack, Step, MACHINES};
 use crate::recipe::{self, ItemCodec, MachineRecipe};
 use mod_api::serde_json::Value;
 use mod_api::{
-    BlockEntityEvent, BlockEntityTickEvent, Compound, Host, ItemStack, LevelSide, MenuContainer, MenuSlotRulesEvent,
-    ModContainer, ModEnergyBuffer, Registrar, Screen, ScreenDrawEvent, ScreenEvent, ServerHost, Tag,
+    BlockEntityEvent, BlockEntityTickEvent, Compound, Host, InteractionResult, ItemStack, LevelSide, MenuContainer,
+    MenuSlotRulesEvent, ModContainer, ModEnergyBuffer, Registrar, Screen, ScreenDrawEvent, ScreenEvent, ServerHost, Tag,
+    UseWithoutItemEvent,
 };
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -101,7 +102,33 @@ pub fn register(r: &mut dyn Registrar) {
         let kind = r.block_entity_type(def.id).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, Machine(def)).expect("mekanism machine type");
         r.menu_part(&id, MachineSlots(def));
+        // Horizon opens a container's menu on right-click only for blocks whose vanilla template
+        // is a container (chest, barrel, furnace...). The machines copy `minecraft:iron_block`,
+        // so their use has to open the menu itself, as Mekanism's `BlockMekanism.useWithoutItem`.
+        r.block_part(block, OpenMenu);
     }
+}
+
+/// Right-clicking a machine opens its menu (`ServerPlayer.openMenu` on its block entity).
+struct OpenMenu;
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for OpenMenu {
+    fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
+        open_machine_menu(host, event.click.pos, event.click.player)
+    }
+}
+
+/// Opens the menu of the machine at `pos` for player `player`. `None` (the click passes on)
+/// when there is no block entity or no such player; otherwise the click is spent, whether the
+/// game opened the menu or refused it (another mod cancelled it, a client without the menu
+/// type), as a chest's is.
+fn open_machine_menu(host: &mut dyn ServerHost, pos: [i32; 3], player: u128) -> Option<InteractionResult> {
+    let player = host.player(player)?;
+    let level = player.level(host)?;
+    let entity = host.block_entity(level, pos)?;
+    let _ = player.open_menu(host, entity);
+    Some(InteractionResult::Success)
 }
 
 /// What a machine keeps in its saved compound besides its slots.
@@ -476,6 +503,67 @@ impl mod_api::MenuPart for MachineSlots {
         let upgrade = upgrade_type(host, event.stack).is_some();
         if slots.upgrades.contains(&event.slot) {
             event.may_place &= upgrade;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mod_api::testing::FakeHost;
+
+    const POS: [i32; 3] = [0, 64, 0];
+    const PLAYER: u128 = 7;
+
+    /// A fake world in the `World` phase with a player online and a machine at `POS`.
+    fn world(with_entity: bool) -> FakeHost {
+        mod_api::__private::initialize().unwrap();
+        let mut host = FakeHost::new();
+        let level = host.level.level();
+        host.players.join(PLAYER, 1, level);
+        host.level.set_block(POS, "mekanism:enrichment_chamber");
+        if with_entity {
+            host.level.block_entity(POS).with_items(5);
+        }
+        host
+    }
+
+    /// Right-clicking a machine asks the game to open its block entity's menu for the player
+    /// (`ServerPlayer.openMenu`). The fake host has no menus, so it panics naming the call: the
+    /// use got all the way there. Before the fix nothing handled the use and no menu opened.
+    #[test]
+    #[should_panic(expected = "player_open_menu")]
+    fn use_opens_the_machine_menu() {
+        let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        let mut host = world(true);
+        open_machine_menu(&mut host, POS, PLAYER);
+    }
+
+    /// No block entity (or no such player): the click passes on to the item, nothing opens.
+    #[test]
+    fn use_without_block_entity_passes() {
+        let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        let mut host = world(false);
+        assert_eq!(open_machine_menu(&mut host, POS, PLAYER), None);
+        let mut host = world(true);
+        assert_eq!(open_machine_menu(&mut host, POS, PLAYER + 1), None);
+    }
+
+    /// Horizon drops a container's menu silently unless its menu type has exactly the
+    /// container's slot count; the screen needs a place for each slot and the data slots the
+    /// tick writes. Every machine's `menu/<id>.json` must match its layout.
+    #[test]
+    fn menu_types_match_the_machines() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/mekanism/horizon/menu");
+        for def in &MACHINES {
+            let path = root.join(format!("{}.json", def.id));
+            let json: Value = mod_api::serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let slots = def.layout.slots();
+            assert_eq!(json["slots"].as_u64(), Some(slots.count as u64), "{}: slots", def.id);
+            assert!(json["data_slots"].as_u64().unwrap_or(0) >= data::COUNT as u64, "{}: data slots", def.id);
+            let results: Vec<usize> = json["results"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as usize).collect();
+            assert_eq!(results, slots.outputs, "{}: results", def.id);
+            assert_eq!(screen_for(def.layout).slots.len(), slots.count, "{}: screen slots", def.id);
         }
     }
 }
