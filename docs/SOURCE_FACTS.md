@@ -244,7 +244,10 @@ width and length from above the dispersers to the roof (`renderLocation` is the 
 `config/GeneralConfig.java:272-275`). The heat capacity is 50 per wall block (`:64`, `:150`); the boiler loses
 `(T − ambient) ÷ 110,001` of it a tick (`simulateEnvironment`, `:304-309`). Above 373.15 K (`util/HeatUtils.java:17`) it
 boils `⌊0.2 × min((T − 373.15) × capacity × 0.7, 16,000,000 × elements) ÷ 10⌋` mB, limited by the steam room, and loses
-`10 ÷ 0.2` heat a mB (`:166-232`, `:298-301`, `maxEnergyPerSteam` 10 at `config/GeneralConfig.java:185`). The casing and
+`10 ÷ 0.2` heat a mB (`:166-232`, `:298-301`, `maxEnergyPerSteam` 10 at `config/GeneralConfig.java:185`). Superheated sodium (`chemical_attribute_heated_coolant.json`: enthalpy 5, and
+`HeatedCoolant.java:30-35` defaults: conductivity 0.4, temperature 100,000 K) is held 256,000 mB a water-cavity block and
+cooled sodium 256,000 mB a steam-cavity block (`config/GeneralConfig.java:276-279`); each tick, after the air,
+`round(0.4 × hot × (1 − T ÷ 100,000))` mB turn back into sodium, as room allows, adding 5 heat each (`BoilerMultiblockData.java:175-190`). The casing and
 valves answer the heat capability with the boiler's (`TileEntityBoilerCasing.java:42-44`). Valves take water on input,
 give steam on output steam and cooled coolant on output coolant (`TileEntityBoilerValve.java:51-58`), and a sneak
 click steps to the next mode, saying it in green, red or cyan (`:96-101`, `AttributeStateBoilerValveMode.java:45-47`).

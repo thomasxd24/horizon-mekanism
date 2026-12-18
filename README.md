@@ -86,8 +86,7 @@ rest are written and unit-tested only. The row ids are those of PORT.md.
   logic adapter on activation with redstone, and never melts down or gives radiation.
 - B66: the turbine has no screen (a click says its steam, energy and flow), and its rotors don't show
   their blades.
-- B65: the boiler has no screen (a click says its temperature and tanks) and takes no superheated
-  sodium.
+- B65: the boiler has no screen (a click says its temperature and tanks).
 - B64: the SPS has no screen (a click says its tanks), doesn't hurt what is inside it, and keeps its
   tanks in one casing block.
 - B63: the evaporation plant has no screen or item slots (a click says its temperature and tanks),

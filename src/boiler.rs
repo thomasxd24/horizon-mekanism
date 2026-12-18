@@ -12,9 +12,12 @@
 //! its heat above boiling allows (70 % of it, 10 J per mB at 20 % efficiency) and 16,000,000 per
 //! superheating element, cooling by 50 per mB boiled.
 //!
-//! Valves have three modes, switched by a sneaking configurator click: input takes water,
-//! output steam gives steam and pushes it out of the valve's face, output coolant gives
-//! nothing here (the fission reactor's sodium isn't ported). The boiler keeps its state in its
+//! Superheated sodium, from a fission reactor, heats it too: each tick 0.4 of it, scaled by how
+//! far the boiler is below 100,000 K, turns back into sodium, giving 5 heat a mB.
+//!
+//! Valves have three modes, switched by a sneaking configurator click: input takes water and
+//! superheated sodium, output steam gives steam and output coolant gives sodium, each pushed out
+//! of the valve's face. The boiler keeps its state in its
 //! lowest corner; a plain click on any of its blocks says what it holds, where Mekanism opens a
 //! screen.
 
@@ -47,6 +50,16 @@ const STEAM_EFFICIENCY: f64 = 0.2;
 pub const WATER_PER_BLOCK: u64 = 16_000;
 pub const STEAM_PER_BLOCK: u64 = 160_000;
 const STEAM: &str = "mekanism:steam";
+const HOT_SODIUM: &str = "mekanism:superheated_sodium";
+const SODIUM: &str = "mekanism:sodium";
+/// `boilerHeatedCoolantPerTank`, `boilerCooledCoolantPerTank`.
+pub const HOT_COOLANT_PER_BLOCK: u64 = 256_000;
+pub const COOLED_COOLANT_PER_BLOCK: u64 = 256_000;
+/// Superheated sodium's `HeatedCoolant` data: enthalpy, conductivity (the default 0.4) and
+/// temperature (the default 100,000 K).
+const SODIUM_ENTHALPY: f64 = 5.0;
+const SODIUM_CONDUCTIVITY: f64 = 0.4;
+const SODIUM_TEMP: f64 = 100_000.0;
 const KEY: &str = "boiler";
 
 /// A formed boiler.
@@ -64,6 +77,13 @@ impl Boiler {
     }
     pub fn steam_capacity(&self) -> u64 {
         self.steam_volume * STEAM_PER_BLOCK
+    }
+    /// The superheated coolant tank goes with the water cavity, the cooled one with the steam.
+    pub fn hot_capacity(&self) -> u64 {
+        self.water_volume * HOT_COOLANT_PER_BLOCK
+    }
+    pub fn cooled_capacity(&self) -> u64 {
+        self.steam_volume * COOLED_COOLANT_PER_BLOCK
     }
     /// 50 per wall block (`onCreated`: `CASING_HEAT_CAPACITY * locations.size()`).
     pub fn heat_capacity(&self) -> f64 {
@@ -152,6 +172,9 @@ pub struct State {
     pub steam: u64,
     pub temperature: Option<f64>,
     pub boil_rate: u64,
+    /// Superheated sodium in, sodium out.
+    pub hot: u64,
+    pub cooled: u64,
 }
 
 impl State {
@@ -166,13 +189,15 @@ impl State {
             steam: long("steam"),
             temperature: heat::double(c, "temperature").filter(|t| *t > 0.0),
             boil_rate: long("boil_rate"),
+            hot: long("hot"),
+            cooled: long("cooled"),
         }
     }
 
     /// Every key: the patch is merged into the corner's data.
     pub fn write(&self) -> Compound {
         let mut c = Compound::new();
-        for (k, v) in [("water", self.water), ("steam", self.steam), ("boil_rate", self.boil_rate)] {
+        for (k, v) in [("water", self.water), ("steam", self.steam), ("boil_rate", self.boil_rate), ("hot", self.hot), ("cooled", self.cooled)] {
             c.insert(k.into(), Tag::Long(v.min(i64::MAX as u64) as i64));
         }
         heat::put_double(&mut c, "temperature", self.temperature.unwrap_or(0.0));
@@ -187,6 +212,18 @@ impl State {
         let mut t = self.temperature.unwrap_or(ambient);
         // `simulateEnvironment`.
         t -= (t - ambient) / LOSS_INVERSE;
+        // Superheated sodium gives its heat: a share by its conductivity and how far the
+        // boiler is below its temperature, turning back into sodium.
+        if self.hot > 0 {
+            let portion = SODIUM_CONDUCTIVITY * self.hot as f64;
+            let to_cool = (portion * (1.0 - t / SODIUM_TEMP)).round().max(0.0) as u64;
+            let cooled = to_cool.min(self.hot).min(boiler.cooled_capacity().saturating_sub(self.cooled));
+            if cooled > 0 {
+                self.hot -= cooled;
+                self.cooled += cooled;
+                t += cooled as f64 * SODIUM_ENTHALPY / capacity;
+            }
+        }
         self.boil_rate = 0;
         if t >= BOIL_TEMP && self.water > 0 {
             let available = ((t - BOIL_TEMP) * capacity * WATER_CONDUCTIVITY).min(SUPERHEATING * f64::from(boiler.elements));
@@ -302,34 +339,52 @@ impl ResourceHandler<FluidResource> for Water {
     }
 }
 
-/// A valve on output steam gives steam.
-struct Steam {
+/// Valves' chemicals: superheated sodium in on input, steam out on output steam, sodium out
+/// on output coolant.
+struct Chemicals {
     at: BlockSide,
 }
 
-impl ChemicalHandler for Steam {
+impl ChemicalHandler for Chemicals {
     fn tanks(&self, _: &mut dyn ServerHost) -> usize {
-        1
+        3
     }
-    fn contents(&self, host: &mut dyn ServerHost, _: usize) -> Option<ChemicalStack> {
+    fn contents(&self, host: &mut dyn ServerHost, tank: usize) -> Option<ChemicalStack> {
         let (_, _, s) = open(host, self.at.level, self.at.pos)?;
-        (s.steam > 0).then(|| ChemicalStack { id: STEAM.into(), amount: s.steam })
+        let (id, amount) = [(STEAM, s.steam), (HOT_SODIUM, s.hot), (SODIUM, s.cooled)][tank.min(2)];
+        (amount > 0).then(|| ChemicalStack { id: id.into(), amount })
     }
-    fn insert(&self, _: &mut dyn ServerHost, _: &Transaction, _: &str, _: u64) -> u64 {
-        0
+    fn insert(&self, host: &mut dyn ServerHost, _: &Transaction, chemical: &str, amount: u64) -> u64 {
+        let level = self.at.level;
+        if chemical != HOT_SODIUM || mode(&*host, level, self.at.pos) != "input" {
+            return 0;
+        }
+        let Some((boiler, corner, mut s)) = open(host, level, self.at.pos) else { return 0 };
+        let went = amount.min(boiler.hot_capacity().saturating_sub(s.hot));
+        if went == 0 {
+            return 0;
+        }
+        s.hot += went;
+        if save(host, corner, &s) { went } else { 0 }
     }
     fn extract(&self, host: &mut dyn ServerHost, _: &Transaction, chemical: Option<&str>, amount: u64) -> Option<ChemicalStack> {
         let level = self.at.level;
-        if chemical.is_some_and(|c| c != STEAM) || mode(&*host, level, self.at.pos) != "output_steam" {
+        let id = match mode(&*host, level, self.at.pos).as_str() {
+            "output_steam" => STEAM,
+            "output_coolant" => SODIUM,
+            _ => return None,
+        };
+        if chemical.is_some_and(|c| c != id) {
             return None;
         }
         let (_, corner, mut s) = open(host, level, self.at.pos)?;
-        let came = amount.min(s.steam);
+        let have = if id == STEAM { &mut s.steam } else { &mut s.cooled };
+        let came = amount.min(*have);
         if came == 0 {
             return None;
         }
-        s.steam -= came;
-        save(host, corner, &s).then(|| ChemicalStack { id: STEAM.into(), amount: came })
+        *have -= came;
+        save(host, corner, &s).then(|| ChemicalStack { id: id.into(), amount: came })
     }
 }
 
@@ -415,7 +470,8 @@ impl mod_api::BlockEntityPart for BoilerBlock {
         let pos = event.pos;
         let Some(keys) = KEYS.get() else { return };
         let is_valve = level.block(&*host, pos) == Some(keys.valve);
-        if is_valve && mode(&*host, level, pos) != "output_steam" {
+        let valve_mode = if is_valve { mode(&*host, level, pos) } else { String::new() };
+        if is_valve && valve_mode == "input" {
             return;
         }
         // Only the lowest corner runs the boiler: a casing with no boiler block west, below or
@@ -439,14 +495,14 @@ impl mod_api::BlockEntityPart for BoilerBlock {
             let air = ambient(&*host, level, &boiler);
             s.run(&boiler, air);
         }
-        if is_valve
-            && s.steam > 0
-            && let Some(side) = boiler.cuboid.side(pos)
-        {
-            let mut tank = crate::chemical::ChemicalTank::new(boiler.steam_capacity());
-            tank.insert(STEAM, s.steam, false);
-            crate::transfer::emit_chemical(host, level, pos, &[side], &mut tank, s.steam);
-            s.steam = tank.amount;
+        if is_valve && let Some(side) = boiler.cuboid.side(pos) {
+            let (id, have) = if valve_mode == "output_steam" { (STEAM, &mut s.steam) } else { (SODIUM, &mut s.cooled) };
+            if *have > 0 {
+                let mut tank = crate::chemical::ChemicalTank::new(*have);
+                tank.insert(id, *have, false);
+                crate::transfer::emit_chemical(host, level, pos, &[side], &mut tank, *have);
+                *have = tank.amount;
+            }
         }
         if s == before {
             return;
@@ -504,7 +560,7 @@ pub fn register(r: &mut dyn Registrar) {
         r.block_entity_capability(&HEAT, &kind, |_, at| Some(Box::new(BoilerHeat { at }) as Box<dyn HeatHandler>));
         if name == "boiler_valve" {
             r.block_entity_capability(&FLUIDS, &kind, |_, at| Some(Box::new(Water { at }) as Box<dyn ResourceHandler<FluidResource>>));
-            r.block_entity_capability(&CHEMICAL, &kind, |_, at| Some(Box::new(Steam { at }) as Box<dyn ChemicalHandler>));
+            r.block_entity_capability(&CHEMICAL, &kind, |_, at| Some(Box::new(Chemicals { at }) as Box<dyn ChemicalHandler>));
         }
     }
 }
@@ -566,6 +622,11 @@ mod tests {
         let mut hot = State { water: 1_000_000, temperature: Some(100_000.0), ..State::default() };
         hot.run(&b, 300.0);
         assert_eq!(hot.boil_rate, 320_000);
+        // Superheated sodium: 0.4 × 10,000 × (1 − T ÷ 100,000) cools, 5 heat a mB.
+        let mut sodium = State { hot: 10_000, temperature: Some(300.0), ..State::default() };
+        sodium.run(&b, 300.0);
+        assert_eq!((sodium.hot, sodium.cooled), (6_012, 3_988));
+        assert!((sodium.temperature.unwrap() - (300.0 + 3_988.0 * 5.0 / 6_500.0)).abs() < 1e-6);
         assert_eq!(State::read(&hot.write()), hot);
     }
 }
