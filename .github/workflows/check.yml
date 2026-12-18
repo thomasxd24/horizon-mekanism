@@ -33,6 +33,9 @@ jobs:
           python3 tools/convert.py --mekanism /tmp/mek
           git status --porcelain
           test -z "$(git status --porcelain)" || { echo "convert.py output differs from the committed files"; git status --short | head -50; exit 1; }
+      # Every id a generated tag, model, blockstate or item definition names exists in the mod or vanilla.
+      - name: Converted content names only ids that exist
+        run: python3 tools/check_refs.py
       # Fetches the pinned SDK into .horizon/sdk and checks the mod against it.
       - name: cargo horizon-mod check
         run: cargo horizon-mod check

@@ -13,9 +13,29 @@
     "mekanism:block_raw_lead",
     "mekanism:block_uranium",
     "mekanism:block_raw_uranium",
-    "#c:ores/tin",
-    "#c:ores/osmium",
-    "#c:ores/uranium",
-    "#c:ores/lead"
+    "mekanism:tin_ore",
+    "mekanism:deepslate_tin_ore",
+    {
+      "id": "#c:ores/tin",
+      "required": false
+    },
+    "mekanism:osmium_ore",
+    "mekanism:deepslate_osmium_ore",
+    {
+      "id": "#c:ores/osmium",
+      "required": false
+    },
+    "mekanism:uranium_ore",
+    "mekanism:deepslate_uranium_ore",
+    {
+      "id": "#c:ores/uranium",
+      "required": false
+    },
+    "mekanism:lead_ore",
+    "mekanism:deepslate_lead_ore",
+    {
+      "id": "#c:ores/lead",
+      "required": false
+    }
   ]
 }

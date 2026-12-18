@@ -26,6 +26,8 @@ a full port: [docs/API_GAPS.md](docs/API_GAPS.md).
 | `src/` | The native code: energy, machines, recipes, side config, upgrades, transmitters, generators |
 | `assets/`, `data/` | Generated from Mekanism by `tools/convert.py`: never edit by hand |
 | `tools/convert.py` | The converter: Mekanism's resources and generated data to Horizon's content format |
+| `tools/check_refs.py` | Self-check run in CI: every id a generated tag, model, blockstate or item definition names exists |
+| `tools/vanilla_ids.json` | Vanilla 26.3's ids (blocks, items, entity types, tags, models, textures...) the two scripts check against |
 | `tools/overrides/` | Hand-written content the converter merges in (block classes, stats) |
 | `docs/API_GAPS.md`, `docs/issues/` | Missing mod API hooks, with ready-to-post issue drafts |
 
@@ -54,9 +56,13 @@ The content in `assets/` and `data/` is generated from a Mekanism checkout (bran
 ```sh
 git clone --depth 1 -b 26.3 https://github.com/mekanism/Mekanism /tmp/mek
 python3 tools/convert.py --mekanism /tmp/mek
+python3 tools/check_refs.py   # fails if anything names an id neither the mod nor vanilla provides
 ```
 
 The converter is deterministic: running it twice gives the same files.
+
+`tools/vanilla_ids.json` comes from the 26.3 client jar: extract its `assets/` and `data/`, list its
+png files in `textures.txt`, then run `python3 tools/check_refs.py --snapshot <that folder>`.
 
 ## Play
 

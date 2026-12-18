@@ -1,5 +1,24 @@
 {
   "values": [
-    "mekanismgenerators:fusion"
+    {
+      "id": "mekanism:flamethrower",
+      "required": false
+    },
+    {
+      "id": "mekanism:laser",
+      "required": false
+    },
+    {
+      "id": "mekanism:radiation",
+      "required": false
+    },
+    {
+      "id": "mekanism:sps",
+      "required": false
+    },
+    {
+      "id": "mekanismgenerators:fusion",
+      "required": false
+    }
   ]
 }

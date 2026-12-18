@@ -1,9 +1,34 @@
 {
   "values": [
-    "#c:ores/tin",
-    "#c:ores/osmium",
-    "#c:ores/uranium",
-    "#c:ores/fluorite",
-    "#c:ores/lead"
+    "mekanism:tin_ore",
+    "mekanism:deepslate_tin_ore",
+    {
+      "id": "#c:ores/tin",
+      "required": false
+    },
+    "mekanism:osmium_ore",
+    "mekanism:deepslate_osmium_ore",
+    {
+      "id": "#c:ores/osmium",
+      "required": false
+    },
+    "mekanism:uranium_ore",
+    "mekanism:deepslate_uranium_ore",
+    {
+      "id": "#c:ores/uranium",
+      "required": false
+    },
+    "mekanism:fluorite_ore",
+    "mekanism:deepslate_fluorite_ore",
+    {
+      "id": "#c:ores/fluorite",
+      "required": false
+    },
+    "mekanism:lead_ore",
+    "mekanism:deepslate_lead_ore",
+    {
+      "id": "#c:ores/lead",
+      "required": false
+    }
   ]
 }

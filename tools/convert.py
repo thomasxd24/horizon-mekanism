@@ -19,6 +19,15 @@ What the converter adds or rewrites:
   and registered by the native code (`src/generated/recipe_types.rs`).
 * Item model and blockstate nodes of Mekanism's own types (drawn by Java code) fall back to
   their base model; transmitters get generated multipart models.
+* Item model nodes reading Mekanism's own data components fall back to their default branch;
+  NeoForge's `trimmed_armor` becomes vanilla's form (a `trim_material` select over generated
+  `<item>_<material>_trim` models).
+* Tags: files the modules share (`mekanism:structures`, `minecraft:*`) are merged as NeoForge
+  merges packs, the `c` tags NeoForge itself ships are added where Mekanism builds on them,
+  entries naming what the port doesn't register are dropped (or made optional for data it ships
+  but Horizon may not bind), and `minecraft` tags carry their non-vanilla sub-tags inline, so a
+  loader reading only `minecraft` tags never drops a vanilla tag. `tools/check_refs.py` checks
+  the result.
 * `src/generated/`: tables the native code needs (recipe types, component types, chemicals,
   block classes, fluids), written as Rust and JSON.
 
@@ -61,7 +70,6 @@ TAG_REGISTRIES = {"block", "item", "fluid", "entity_type", "worldgen", "damage_t
 VANILLA_ITEM_MODEL_TYPES = {
     "minecraft:empty", "minecraft:model", "minecraft:composite", "minecraft:condition", "minecraft:select",
     "minecraft:range_dispatch", "minecraft:special", "minecraft:bundle/selected_item", "neoforge:fluid_container",
-    "neoforge:trimmed_armor",
 }
 VANILLA_SPECIAL_TYPES = {
     "minecraft:bed", "minecraft:banner", "minecraft:chest", "minecraft:conduit", "minecraft:copper_golem_statue",
@@ -70,6 +78,35 @@ VANILLA_SPECIAL_TYPES = {
     "minecraft:trident",
 }
 SUPPORTED_LOADERS = {"neoforge:composite", "neoforge:obj"}
+# Biome modifier types Horizon reads (others are skipped with a warning).
+SUPPORTED_BIOME_MODIFIERS = {
+    "neoforge:add_features", "neoforge:remove_features", "neoforge:add_spawns", "neoforge:remove_spawns",
+    "neoforge:add_carvers", "neoforge:remove_carvers", "neoforge:add_spawn_costs", "neoforge:remove_spawn_costs",
+    "neoforge:none", "horizon:modify_biome",
+}
+# Registries whose mod entries the mod ships as data but Horizon doesn't bind into every tag
+# loader yet (no mod datapack registries): tags name them optionally.
+SOFT_REGISTRIES = {"damage_type"}
+# The `c` tags NeoForge ships for vanilla content, for those Mekanism adds to or names. Horizon has
+# no `c` tags of its own, so without these a `#c:...` entry names nothing.
+NEOFORGE_C_TAGS = {
+    ("block", "c:ores"): [
+        "#minecraft:coal_ores", "#minecraft:copper_ores", "#minecraft:diamond_ores", "#minecraft:emerald_ores",
+        "#minecraft:gold_ores", "#minecraft:iron_ores", "#minecraft:lapis_ores", "#minecraft:redstone_ores",
+        "minecraft:nether_quartz_ore", "minecraft:ancient_debris",
+    ],
+    ("item", "c:bricks"): ["minecraft:brick", "minecraft:nether_brick", "minecraft:resin_brick"],
+    ("item", "c:ingots/iron"): ["minecraft:iron_ingot"],
+    ("item", "c:ingots/gold"): ["minecraft:gold_ingot"],
+    ("item", "c:ingots/copper"): ["minecraft:copper_ingot"],
+    ("item", "c:cobblestones/normal"): ["minecraft:cobblestone"],
+    ("worldgen/biome", "c:is_overworld"): ["#minecraft:is_overworld"],
+    ("entity_type", "c:creepers"): ["minecraft:creeper"],
+    ("entity_type", "c:endermen"): ["minecraft:enderman"],
+    ("entity_type", "c:stray"): ["minecraft:stray"],
+    ("entity_type", "c:bogged"): ["minecraft:bogged"],
+    ("entity_type", "c:parched"): ["minecraft:parched"],
+}
 
 
 def die(msg: str) -> None:
@@ -145,11 +182,17 @@ class Converter:
         # Layered views of every module's assets and data: (namespace, relative path) -> source file.
         self.assets: dict[str, Path] = {}
         self.data: dict[str, Path] = {}
+        # Every module's copy of a path, in module order (tags and atlases merge across modules,
+        # as NeoForge merges the modules' packs).
+        self.asset_layers: dict[str, list[Path]] = {}
+        self.data_layers: dict[str, list[Path]] = {}
+        self.vanilla = load(out / "tools" / "vanilla_ids.json")
         self.blocks: dict[str, dict] = {}  # "ns:name" -> declaration
         self.block_class: dict[str, str] = {}  # "ns:name" -> class used by the native code
         self.items: dict[str, dict] = {}
         self.fluids: dict[str, dict] = {}
         self.models_cache: dict[str, dict | None] = {}
+        self.extra_models: dict[str, dict] = {}  # generated assets path -> model
         self.recipe_types: set[str] = set()
         self.component_types: set[str] = set()
         self.lang_order: dict[str, list[str]] = {}
@@ -159,6 +202,7 @@ class Converter:
         for ns, module in MODULES:
             # Hand-written resources first, then datagen output over them (as Gradle merges them).
             roots = [self.src / module / "resources", self.src / "datagen" / "generated" / ns]
+            module_files: dict[tuple[str, str], Path] = {}
             for root in roots:
                 if not root.is_dir():
                     continue
@@ -168,7 +212,12 @@ class Converter:
                         continue
                     for path in sorted(base.rglob("*")):
                         if path.is_file():
-                            table[path.relative_to(base).as_posix()] = path
+                            rel = path.relative_to(base).as_posix()
+                            table[rel] = path
+                            module_files[(kind, rel)] = path
+            for (kind, rel), path in sorted(module_files.items()):
+                layers = self.asset_layers if kind == "assets" else self.data_layers
+                layers.setdefault(rel, []).append(path)
 
     def lang(self, ns: str) -> dict[str, str]:
         return load(self.assets[f"{ns}/lang/en_us.json"])
@@ -275,6 +324,8 @@ class Converter:
                     if isinstance(v.get(key), dict):
                         v = v[key]
                         break
+                else:
+                    v = dict(v, model=self.typed_variant_model(v))
             return v
 
         for key, v in d.get("variants", {}).items():
@@ -296,6 +347,19 @@ class Converter:
         return props, variants
 
     # ------------------------------------------------------------------ blocks
+    @staticmethod
+    def typed_variant_model(var: dict) -> str | None:
+        """The plain model of a blockstate variant of a Java-drawn type: its `model`, or the
+        resting look of types that name their models otherwise (`unlit` of the QIO redstone
+        adapter's `lit`/`unlit` pair)."""
+        for key in ("model", "unlit", "base"):
+            if isinstance(var.get(key), str):
+                return var[key]
+        for key in sorted(var):
+            if key != "type" and isinstance(var[key], str) and ":" in var[key]:
+                return var[key]
+        return None
+
     def stat(self, key: str):
         return self.stats["classes"][key]
 
@@ -584,9 +648,19 @@ class Converter:
             dst = self.out / "assets" / rel
             if parts[1] == "items" and rel.endswith(".json"):
                 d = load(src)
-                d["model"] = self.fix_item_model(d["model"], rel)
+                # Components the original model reads stay registered for the native code, even
+                # where the model falls back (Horizon's item models read only vanilla ones).
                 self.collect_components(d)
+                d["model"] = self.fix_item_model(d["model"], rel)
                 dump(dst, d)
+            elif parts[1] == "atlases" and rel.endswith(".json") and len(self.asset_layers.get(rel, [])) > 1:
+                # Several modules add to one atlas: the packs' sources add up.
+                sources = []
+                for layer in self.asset_layers[rel]:
+                    for s in load(layer).get("sources", []):
+                        if s not in sources:
+                            sources.append(s)
+                dump(dst, {"sources": sources})
             elif parts[1] == "blockstates" and rel.endswith(".json"):
                 dump(dst, self.fix_blockstate(load(src), rel))
             elif parts[1] == "models" and rel.endswith(".json"):
@@ -595,6 +669,9 @@ class Converter:
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, dst)
             self.report.count("assets.files")
+        for rel, model in sorted(self.extra_models.items()):
+            dump(self.out / "assets" / rel, model)
+            self.report.count("assets.generated_models")
 
     def fix_item_model(self, node, rel):
         """Walks an item model tree (only the nodes that are models: tints, properties and
@@ -609,7 +686,17 @@ class Converter:
                 self.report.note("item models drawn by Java renderers (static base model for now)", f"{rel} ({special})")
                 return {"type": "minecraft:model", "model": node["base"]}
             return node
+        if kind == "neoforge:trimmed_armor":
+            return self.trimmed_armor(node, rel)
         prop = node.get("property")
+        component = node.get("component")
+        if prop in ("minecraft:component", "minecraft:has_component") and isinstance(component, str) and component.split(":")[0] in OWN:
+            # Horizon reads only vanilla component types here: show the default branch.
+            self.report.note("item models reading Mekanism data components (default branch shown)", f"{rel} ({component})")
+            branch = node.get("fallback") or node.get("on_false")
+            if branch is None:
+                branch = {"type": "minecraft:model", "model": self.find_model_string(node) or "minecraft:item/barrier"}
+            return self.fix_item_model(branch, rel)
         if isinstance(prop, str) and prop.split(":")[0] in OWN:
             # A property Mekanism's Java code computes: show the default branch.
             self.report.note("item model properties computed by Java code (default branch shown)", f"{rel} ({prop})")
@@ -645,6 +732,45 @@ class Converter:
             return {"type": "minecraft:model", "model": model}
         return node
 
+    def trimmed_armor(self, node, rel):
+        """NeoForge's `trimmed_armor` as vanilla writes trimmed armour: a `trim_material` select
+        over one `<item>_<material>_trim` model per vanilla trim material (layer0 the armour,
+        layer1 the trim sprite vanilla's items atlas makes). Mekanism's own trim materials need
+        their palettes in the atlas, which NeoForge adds at runtime: they show the plain item."""
+        base = node["base_model"]
+        base_id = base.get("model") if isinstance(base, dict) else None
+        ns, _, path = base_id.partition(":")
+        src = self.assets.get(f"{ns}/models/{path}.json")
+        layer0 = load(src).get("textures", {}).get("layer0") if src else None
+        if not layer0:
+            self.report.note("trimmed armour without a layer0 texture (plain model)", rel)
+            return self.fix_item_model(base, rel)
+        trim = node["base_trim_texture"]
+        replacement = node.get("palette_replacement") or {}
+        sprites = set(self.vanilla["textures"])
+        item_ns, _, item_path = rel.partition("/items/")
+        item_name = item_path[: -len(".json")]
+        cases = []
+        for material in self.vanilla["registries"]["trim_material"]:
+            palette = material
+            if replacement.get("target") == f"minecraft:trim/{material}":
+                wanted = replacement["replacement"]
+                if wanted.startswith("minecraft:trim/") and f"{trim.split(':', 1)[1]}_{wanted.split('/', 1)[1]}" in sprites:
+                    palette = wanted.split("/", 1)[1]
+                else:
+                    self.report.note("armour trim palette replacements needing NeoForge's runtime palettes (vanilla palette used)", f"{rel} ({wanted})")
+            sprite = f"{trim}_{palette}"
+            if sprite.split(":", 1)[1] not in sprites:
+                die(f"{rel}: trim sprite {sprite} isn't in vanilla's items atlas")
+            model = f"{item_ns}:item/{item_name}_{material}_trim"
+            self.extra_models[f"{item_ns}/models/item/{item_name}_{material}_trim.json"] = {
+                "parent": "minecraft:item/generated",
+                "textures": {"layer0": layer0, "layer1": sprite},
+            }
+            cases.append({"when": f"minecraft:{material}", "model": {"type": "minecraft:model", "model": model}})
+        self.report.count("item_models.trimmed_armor")
+        return {"type": "minecraft:select", "property": "minecraft:trim_material", "cases": cases, "fallback": self.fix_item_model(base, rel)}
+
     def find_model_string(self, node):
         if isinstance(node, dict):
             for k, v in node.items():
@@ -672,6 +798,9 @@ class Converter:
                             inner = var[k]
                     if inner is None:
                         inner = {k: val for k, val in var.items() if k in ("model", "x", "y", "uvlock", "weight")}
+                        model = self.typed_variant_model(var)
+                        if model:
+                            inner["model"] = model
                     self.report.note("blockstate variants drawn by Java code (plain model for now)", f"{rel} ({var['type']})")
                     var = inner
                 fixed.append(var)
@@ -722,6 +851,7 @@ class Converter:
         return True
 
     def write_data(self) -> None:
+        self.tag_files: dict[tuple[str, str], dict] = {}
         for rel, src in sorted(self.data.items()):
             if not self.keep_data(rel):
                 self.report.count("data.skipped")
@@ -732,6 +862,9 @@ class Converter:
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, dst)
                 continue
+            if parts[1] == "tags":
+                self.collect_tag(rel)
+                continue
             d = load(src)
             if parts[1] == "recipe":
                 d = self.fix_recipe(d, rel)
@@ -741,14 +874,13 @@ class Converter:
                 d = self.fix_worldgen(d, rel)
             elif parts[1] == "neoforge":
                 d = self.fix_biome_modifier(d, rel)
-            elif parts[1] == "tags":
-                d = self.fix_tag(d, rel)
             if d is None:
                 continue
             self.collect_components(d)
             dump(dst, d)
             self.report.count(f"data.{parts[1]}")
         self.write_extra_tags()
+        self.write_tags()
 
     def fix_recipe(self, d, rel):
         kind = d.get("type", "")
@@ -835,23 +967,149 @@ class Converter:
         return d
 
     def fix_biome_modifier(self, d, rel):
+        if d.get("type") not in SUPPORTED_BIOME_MODIFIERS:
+            # Mekanism Additions' baby mob spawns: the baby mob entity types aren't ported.
+            self.report.note("biome modifiers of types Horizon doesn't read (left out)", f"{rel} ({d.get('type')})")
+            return None
         feats = d.get("features")
         if isinstance(feats, list):
             d["features"] = [f for f in feats if not f.endswith("_retrogen")]
         return d
 
-    def fix_tag(self, d, rel):
-        # Drop optional entries that point at other mods: Horizon drops unknown ids anyway, but
-        # keeping them noisy helps nobody.
-        values = []
-        for v in d.get("values", []):
-            ident = v["id"] if isinstance(v, dict) else v
-            ns = ident.lstrip("#").split(":")[0]
-            if ns not in OWN | {"minecraft", "c"}:
+    # ------------------------------------------------------------------ tags
+    @staticmethod
+    def tag_key(rel: str) -> tuple[str, str]:
+        """`<ns>/tags/<registry>/<path>.json` -> (registry, `ns:path`); worldgen registries are two folders deep."""
+        parts = rel[: -len(".json")].split("/")
+        n = 2 if parts[2] == "worldgen" else 1
+        return "/".join(parts[2:2 + n]), f"{parts[0]}:{'/'.join(parts[2 + n:])}"
+
+    @staticmethod
+    def entry_id(v) -> str:
+        return v["id"] if isinstance(v, dict) else v
+
+    @staticmethod
+    def entry_optional(v) -> bool:
+        return isinstance(v, dict) and v.get("required", True) is False
+
+    def add_tag_values(self, key: tuple[str, str], values: list, replace: bool = False) -> None:
+        tag = self.tag_files.setdefault(key, {"values": []})
+        if replace:
+            tag["replace"] = True
+        seen = {self.entry_id(v) for v in tag["values"]}
+        for v in values:
+            if self.entry_id(v) not in seen:
+                seen.add(self.entry_id(v))
+                tag["values"].append(v)
+
+    def collect_tag(self, rel: str) -> None:
+        """Every module's copy of a tag file, merged as NeoForge merges the modules' packs; entries
+        naming other mods (optional in Mekanism) are dropped."""
+        for layer in self.data_layers.get(rel, [self.data[rel]]):
+            d = load(layer)
+            values = [v for v in d.get("values", []) if self.entry_id(v).lstrip("#").split(":")[0] in OWN | {"minecraft", "c"}]
+            self.add_tag_values(self.tag_key(rel), values, bool(d.get("replace")))
+        self.report.count("data.tags")
+
+    def known_ids(self) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+        """(ids every tag loader knows, ids the mod ships as data that tags may name only
+        optionally), per registry: vanilla's (tools/vanilla_ids.json) and the port's own."""
+        hard = {reg: {f"minecraft:{i}" for i in ids} for reg, ids in self.vanilla["registries"].items()}
+        soft: dict[str, set[str]] = {}
+        for full, decl in self.blocks.items():
+            hard["block"].add(full)
+            if decl.get("item", True):
+                hard["item"].add(full)
+        hard["item"] |= set(self.items)
+        for full in self.fluids:
+            ns, name = full.split(":")
+            hard["fluid"] |= {full, f"{ns}:flowing_{name}"}
+            hard["block"].add(full)
+            hard["item"].add(f"{full}_bucket")
+        for rel in self.data:
+            parts = rel[: -len(".json")].split("/")
+            if parts[0] not in OWN or not rel.endswith(".json") or len(parts) < 3:
                 continue
-            values.append(v)
-        d["values"] = values
-        return d
+            if parts[1] == "worldgen" and len(parts) > 3 and not parts[-1].endswith("_retrogen"):
+                hard.setdefault(f"worldgen/{parts[2]}", set()).add(f"{parts[0]}:{'/'.join(parts[3:])}")
+            elif parts[1] == "trim_material":
+                hard.setdefault("trim_material", set()).add(f"{parts[0]}:{'/'.join(parts[2:])}")
+            elif parts[1] in SOFT_REGISTRIES:
+                soft.setdefault(parts[1], set()).add(f"{parts[0]}:{'/'.join(parts[2:])}")
+        return hard, soft
+
+    def write_tags(self) -> None:
+        """Fixes the merged tags so each one loads in Horizon (a tag with one required entry
+        missing is dropped whole, vanilla's included), then writes them."""
+        tags = self.tag_files
+        hard, soft = self.known_ids()
+        referenced = {(reg, self.entry_id(v)[1:]) for (reg, _), t in tags.items() for v in t["values"] if self.entry_id(v).startswith("#")}
+        # The c tags NeoForge ships, under Mekanism's additions to them.
+        for key, values in NEOFORGE_C_TAGS.items():
+            if key in tags or key in referenced:
+                tag = tags.setdefault(key, {"values": []})
+                tag["values"] = values + [v for v in tag["values"] if self.entry_id(v) not in values]
+        defined = set(tags) | {(reg, f"minecraft:{t}") for reg, ts in self.vanilla["tags"].items() for t in ts}
+        dropped = "tag entries naming what the port doesn't register (left out)"
+        for (reg, tid), tag in sorted(tags.items()):
+            values = []
+            for v in tag["values"]:
+                ident = self.entry_id(v)
+                if ident.startswith("#"):
+                    if (reg, ident[1:]) not in defined:
+                        self.report.note(dropped, f"{reg} #{tid}: {ident}")
+                        continue
+                elif ident not in hard.get(reg, set()):
+                    if ident in soft.get(reg, set()):
+                        # Shipped as data; Horizon's synced registries may not have it yet.
+                        v = {"id": ident, "required": False}
+                        self.report.note("tag entries made optional (mod data Horizon may not bind yet)", f"{reg} #{tid}: {ident}")
+                    else:
+                        self.report.note(dropped, f"{reg} #{tid}: {ident}")
+                        continue
+                values.append(v)
+            tag["values"] = values
+
+        # Some of Horizon's tag loaders read only `minecraft` tags (no `c`, no mod namespaces):
+        # there a `minecraft` tag naming `#mekanism:...` would be dropped whole. Such tags carry
+        # what their sub-tags hold inline, and name the sub-tag optionally for the other loaders.
+        def expand(reg: str, tid: str, seen: set) -> list:
+            out = []
+            for v in tags[(reg, tid)]["values"]:
+                ident = self.entry_id(v)
+                if ident.startswith("#") and not ident.startswith("#minecraft:"):
+                    if ident not in seen:
+                        seen.add(ident)
+                        out += expand(reg, ident[1:], seen)
+                else:
+                    out.append(v)
+            return out
+
+        for (reg, tid), tag in sorted(tags.items()):
+            if not tid.startswith("minecraft:"):
+                continue
+            values = []
+            for v in tag["values"]:
+                ident = self.entry_id(v)
+                if ident.startswith("#") and not ident.startswith("#minecraft:"):
+                    values += expand(reg, ident[1:], {ident})
+                    values.append({"id": ident, "required": False})
+                    self.report.count("tags.sub_tags_inlined")
+                else:
+                    values.append(v)
+            unique, seen = [], set()
+            for v in values:
+                if self.entry_id(v) not in seen:
+                    seen.add(self.entry_id(v))
+                    unique.append(v)
+            tag["values"] = unique
+
+        for (reg, tid), tag in sorted(tags.items()):
+            ns, path = tid.split(":", 1)
+            out = {"values": tag["values"]}
+            if tag.get("replace"):
+                out["replace"] = True
+            dump(self.out / "data" / ns / "tags" / reg / f"{path}.json", out)
 
     def write_extra_tags(self) -> None:
         """Tags the generated declarations need: what each transmitter kind connects to."""
@@ -859,7 +1117,7 @@ class Converter:
         kinds = sorted({c.split(":")[1] for c in self.block_class.values() if c.startswith("transmitter:")})
         for kind in kinds:
             members = sorted(b for b, c in self.block_class.items() if c == f"transmitter:{kind}")
-            dump(self.out / "data" / "mekanism" / "tags" / "block" / "transmitter_connects" / f"{kind}.json", {"values": members + machines})
+            self.add_tag_values(("block", f"mekanism:transmitter_connects/{kind}"), members + machines)
 
     def write_declarations(self) -> None:
         for full, decl in sorted(self.blocks.items()):

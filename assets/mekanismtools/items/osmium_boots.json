@@ -1,10 +1,89 @@
 {
   "model": {
-    "base_model": {
+    "cases": [
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_boots_amethyst_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:amethyst"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_boots_copper_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:copper"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_boots_diamond_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:diamond"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_boots_emerald_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:emerald"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_boots_gold_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:gold"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_boots_iron_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:iron"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_boots_lapis_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:lapis"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_boots_netherite_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:netherite"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_boots_quartz_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:quartz"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_boots_redstone_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:redstone"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_boots_resin_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:resin"
+      }
+    ],
+    "fallback": {
       "model": "mekanismtools:item/osmium_boots",
       "type": "minecraft:model"
     },
-    "base_trim_texture": "minecraft:trims/items/boots_trim",
-    "type": "neoforge:trimmed_armor"
+    "property": "minecraft:trim_material",
+    "type": "minecraft:select"
   }
 }

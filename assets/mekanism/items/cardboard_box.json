@@ -1,16 +1,6 @@
 {
   "model": {
-    "component": "mekanism:block_data",
-    "ignore_default": true,
-    "on_false": {
-      "model": "mekanism:block/cardboard_box",
-      "type": "minecraft:model"
-    },
-    "on_true": {
-      "model": "mekanism:block/cardboard_box_storage",
-      "type": "minecraft:model"
-    },
-    "property": "minecraft:has_component",
-    "type": "minecraft:condition"
+    "model": "mekanism:block/cardboard_box",
+    "type": "minecraft:model"
   }
 }

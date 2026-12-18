@@ -1,10 +1,89 @@
 {
   "model": {
-    "base_model": {
+    "cases": [
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_leggings_amethyst_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:amethyst"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_leggings_copper_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:copper"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_leggings_diamond_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:diamond"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_leggings_emerald_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:emerald"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_leggings_gold_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:gold"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_leggings_iron_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:iron"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_leggings_lapis_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:lapis"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_leggings_netherite_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:netherite"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_leggings_quartz_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:quartz"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_leggings_redstone_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:redstone"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/osmium_leggings_resin_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:resin"
+      }
+    ],
+    "fallback": {
       "model": "mekanismtools:item/osmium_leggings",
       "type": "minecraft:model"
     },
-    "base_trim_texture": "minecraft:trims/items/leggings_trim",
-    "type": "neoforge:trimmed_armor"
+    "property": "minecraft:trim_material",
+    "type": "minecraft:select"
   }
 }

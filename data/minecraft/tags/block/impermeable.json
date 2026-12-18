@@ -1,5 +1,7 @@
 {
   "values": [
+    "mekanism:structural_glass",
+    "mekanismgenerators:reactor_glass",
     "mekanismadditions:white_plastic_transparent",
     "mekanismadditions:orange_plastic_transparent",
     "mekanismadditions:magenta_plastic_transparent",

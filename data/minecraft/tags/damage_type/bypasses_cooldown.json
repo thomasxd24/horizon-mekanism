@@ -1,5 +1,16 @@
 {
   "values": [
-    "mekanismgenerators:fusion"
+    {
+      "id": "mekanism:laser",
+      "required": false
+    },
+    {
+      "id": "mekanism:sps",
+      "required": false
+    },
+    {
+      "id": "mekanismgenerators:fusion",
+      "required": false
+    }
   ]
 }

@@ -1,5 +1,7 @@
 {
   "values": [
+    "mekanism:atomic_disassembler",
+    "mekanism:meka_tool",
     "mekanismtools:wood_paxel",
     "mekanismtools:stone_paxel",
     "mekanismtools:copper_paxel",

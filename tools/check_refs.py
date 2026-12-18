@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""Self-check of the converted content: every id a generated tag, model, blockstate or item
+definition names must be one the mod or vanilla Minecraft 26.3 provides.
+
+Usage:
+  python3 tools/check_refs.py [--root .]                  check assets/ and data/ (CI runs this)
+  python3 tools/check_refs.py --snapshot <vanilla dir>    rewrite tools/vanilla_ids.json from an
+                                                          extracted 26.3 client jar (assets/, data/,
+                                                          and textures.txt listing its png files)
+
+Why it matters: Horizon drops a tag WHOLE when one required entry is missing (vanilla's
+`minecraft:skeletons` included, which breaks vanilla behaviour), and it refuses an item definition
+or blockstate naming something it can't load. The rules mirror Horizon at the pinned commit:
+
+* tags: a required entry must exist (an element of its registry, or a tag that is defined and
+  loads), and a `minecraft` tag may require only `minecraft` tags (some loaders read no
+  other namespace's tags); an optional entry (`"required": false`) must still name something the mod ships, so
+  no entry ever points at an id nothing declares;
+* item definitions: only vanilla node types and `neoforge:fluid_container`, vanilla special
+  model types, `minecraft:component`/`has_component` on vanilla component types, and leaf models
+  that exist;
+* blockstates: every variant and multipart part names a model that exists;
+* models: parents and textures exist (a texture may be an atlas sprite, e.g. armour trims);
+* biome modifiers: only the types Horizon reads.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+OWN = {"mekanism", "mekanismgenerators", "mekanismadditions", "mekanismtools"}
+VANILLA_FLUIDS = ["empty", "water", "flowing_water", "lava", "flowing_lava"]
+ITEM_MODEL_TYPES = {
+    "minecraft:empty", "minecraft:model", "minecraft:composite", "minecraft:condition", "minecraft:select",
+    "minecraft:range_dispatch", "minecraft:special", "minecraft:bundle/selected_item", "neoforge:fluid_container",
+}
+SPECIAL_TYPES = {
+    "minecraft:bed", "minecraft:banner", "minecraft:bell", "minecraft:chest", "minecraft:conduit",
+    "minecraft:copper_golem_statue", "minecraft:decorated_pot", "minecraft:end_cube", "minecraft:head",
+    "minecraft:player_head", "minecraft:shield", "minecraft:shulker_box", "minecraft:standing_sign",
+    "minecraft:hanging_sign", "minecraft:trident",
+}
+BIOME_MODIFIER_TYPES = {
+    "neoforge:add_features", "neoforge:remove_features", "neoforge:add_spawns", "neoforge:remove_spawns",
+    "neoforge:add_carvers", "neoforge:remove_carvers", "neoforge:add_spawn_costs", "neoforge:remove_spawn_costs",
+    "neoforge:none", "horizon:modify_biome",
+}
+# Registries whose mod entries Horizon doesn't bind into its synced registries yet (no mod
+# datapack registries): the mod ships the files, so tags may name them, but only optionally.
+SOFT_REGISTRIES = {"damage_type"}
+
+
+def load(path: Path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def qualify(ident: str) -> str:
+    return ident if ":" in ident else f"minecraft:{ident}"
+
+
+def files(base: Path, suffix: str = ".json"):
+    if base.is_dir():
+        for p in sorted(base.rglob(f"*{suffix}")):
+            if p.is_file():
+                yield p.relative_to(base).as_posix()[: -len(suffix)], p
+
+
+def split_registry(rel: str) -> tuple[str, str]:
+    """`worldgen/biome/foo/bar` -> (`worldgen/biome`, `foo/bar`); `block/x` -> (`block`, `x`)."""
+    parts = rel.split("/")
+    n = 2 if parts[0] == "worldgen" else 1
+    return "/".join(parts[:n]), "/".join(parts[n:])
+
+
+# ---------------------------------------------------------------------- snapshot
+def snapshot(vanilla: Path, out: Path) -> None:
+    regs: dict[str, set[str]] = {}
+    tags: dict[str, set[str]] = {}
+    data = vanilla / "data" / "minecraft"
+    assets = vanilla / "assets" / "minecraft"
+    regs["block"] = {n for n, _ in files(assets / "blockstates")}
+    regs["item"] = {n for n, _ in files(assets / "items")}
+    regs["fluid"] = set(VANILLA_FLUIDS)
+    lang = load(assets / "lang" / "en_us.json")
+    regs["entity_type"] = {k.split(".")[2] for k in lang if k.startswith("entity.minecraft.") and k.count(".") == 2}
+    for d in sorted(data.iterdir()):
+        if d.is_dir() and d.name not in ("tags", "worldgen", "advancement", "recipe", "loot_table", "datapacks", "structure"):
+            regs[d.name] = {n for n, _ in files(d)}
+    for d in sorted((data / "worldgen").iterdir()):
+        regs[f"worldgen/{d.name}"] = {n for n, _ in files(d)}
+    for rel, p in files(data / "tags"):
+        reg, name = split_registry(rel)
+        tags.setdefault(reg, set()).add(name)
+        # Whatever vanilla's own tags name exists (game events, POI types and others with no files).
+        for v in load(p).get("values", []):
+            ident = v["id"] if isinstance(v, dict) else v
+            if not ident.startswith("#") and qualify(ident).startswith("minecraft:"):
+                regs.setdefault(reg, set()).add(qualify(ident).split(":", 1)[1])
+    models = {n for n, _ in files(assets / "models")}
+    textures = set()
+    for line in (vanilla / "textures.txt").read_text(encoding="utf-8").split():
+        if line.startswith("assets/minecraft/textures/") and line.endswith(".png"):
+            textures.add(line[len("assets/minecraft/textures/"):-4])
+    # Atlas sprites with no file of their own (armour trims: paletted permutations).
+    for _, p in files(assets / "atlases"):
+        for src in load(p).get("sources", []):
+            if src.get("type") == "minecraft:paletted_permutations":
+                sep = src.get("separator", "_")
+                for tex in src["textures"]:
+                    for key in src["permutations"]:
+                        textures.add(f"{qualify(tex).split(':', 1)[1]}{sep}{key}")
+    result = {
+        "_comment": "Vanilla Minecraft 26.3 ids (minecraft namespace, no prefix) for tools/check_refs.py and tools/convert.py. Regenerate with tools/check_refs.py --snapshot.",
+        "registries": {k: sorted(v) for k, v in sorted(regs.items())},
+        "tags": {k: sorted(v) for k, v in sorted(tags.items())},
+        "models": sorted(models),
+        "textures": sorted(textures),
+    }
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(result, f, indent=0, sort_keys=True)
+        f.write("\n")
+    print(f"check_refs: wrote {out} ({sum(len(v) for v in regs.values())} registry ids, {len(models)} models, {len(textures)} textures)")
+
+
+# ---------------------------------------------------------------------- ids
+class Ids:
+    """What the mod and vanilla provide, from the generated files and the vanilla snapshot."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        snap = load(root / "tools" / "vanilla_ids.json")
+        self.hard: dict[str, set[str]] = {k: {f"minecraft:{v}" for v in vs} for k, vs in snap["registries"].items()}
+        self.soft: dict[str, set[str]] = {}
+        self.vanilla_tags: dict[str, set[str]] = {k: {f"minecraft:{v}" for v in vs} for k, vs in snap["tags"].items()}
+        self.models = {f"minecraft:{m}" for m in snap["models"]}
+        self.textures = {f"minecraft:{t}" for t in snap["textures"]}
+        data, assets = root / "data", root / "assets"
+
+        def add(reg: str, ident: str) -> None:
+            self.hard.setdefault(reg, set()).add(ident)
+
+        for ns_dir in sorted(p for p in data.iterdir() if p.is_dir()):
+            ns = ns_dir.name
+            horizon = ns_dir / "horizon"
+            for name, p in files(horizon / "block"):
+                add("block", f"{ns}:{name}")
+                if load(p).get("item", True):
+                    add("item", f"{ns}:{name}")
+            for name, _ in files(horizon / "item"):
+                add("item", f"{ns}:{name}")
+            for name, p in files(horizon / "fluid"):
+                decl = load(p)
+                add("fluid", f"{ns}:{name}")
+                if "world" in decl:
+                    add("fluid", f"{ns}:flowing_{name}")
+                    add("block", f"{ns}:{name}")
+                    if decl["world"].get("bucket", True):
+                        add("item", f"{ns}:{name}_bucket")
+            for name, _ in files(horizon / "entity_type"):
+                add("entity_type", f"{ns}:{name}")
+            for name, _ in files(horizon / "mob_effect"):
+                add("mob_effect", f"{ns}:{name}")
+            for reg in SOFT_REGISTRIES:
+                for name, _ in files(ns_dir / reg):
+                    self.soft.setdefault(reg, set()).add(f"{ns}:{name}")
+            if (ns_dir / "worldgen").is_dir():
+                for rel, _ in files(ns_dir / "worldgen"):
+                    reg, name = split_registry("worldgen/" + rel)
+                    add(reg, f"{ns}:{name}")
+            for name, _ in files(ns_dir / "trim_material"):
+                add("trim_material", f"{ns}:{name}")
+        for ns_dir in sorted(p for p in assets.iterdir() if p.is_dir()):
+            ns = ns_dir.name
+            self.models |= {f"{ns}:{n}" for n, _ in files(ns_dir / "models")}
+            self.textures |= {f"{ns}:{n}" for n, _ in files(ns_dir / "textures", ".png")}
+
+    def element(self, reg: str, ident: str, optional: bool) -> bool:
+        if ident in self.hard.get(reg, ()):
+            return True
+        return optional and ident in self.soft.get(reg, ())
+
+
+# ---------------------------------------------------------------------- checks
+def check_tags(ids: Ids, errors: list[str]) -> None:
+    data = ids.root / "data"
+    ours: dict[tuple[str, str], list] = {}
+    for ns_dir in sorted(p for p in data.iterdir() if p.is_dir()):
+        for rel, p in files(ns_dir / "tags"):
+            reg, name = split_registry(rel)
+            ours[(reg, f"{ns_dir.name}:{name}")] = load(p).get("values", [])
+    defined = {(reg, t) for reg, ts in ids.vanilla_tags.items() for t in ts} | set(ours)
+    failed: set[tuple[str, str]] = set()
+    problems: dict[tuple[str, str], list[str]] = {}
+    changed = True
+    while changed:
+        changed = False
+        for key, values in ours.items():
+            if key in failed:
+                continue
+            reg, _ = key
+            missing = []
+            for v in values:
+                ident = v["id"] if isinstance(v, dict) else v
+                optional = isinstance(v, dict) and v.get("required", True) is False
+                if ident.startswith("#"):
+                    ref = (reg, qualify(ident[1:]))
+                    ok = ref in defined and (optional or ref not in failed)
+                    # Some Horizon loaders read only `minecraft` tags: there a vanilla tag
+                    # requiring `#c:...` or `#mekanism:...` would be dropped whole.
+                    if ok and not optional and key[1].startswith("minecraft:") and not ref[1].startswith("minecraft:"):
+                        ok = False
+                else:
+                    ok = ids.element(reg, qualify(ident), optional)
+                if not ok:
+                    missing.append(ident + (" (optional)" if optional else ""))
+            if missing:
+                problems[key] = missing
+                if any(not m.endswith("(optional)") for m in missing):
+                    failed.add(key)
+                    changed = True
+    for (reg, tag), missing in sorted(problems.items()):
+        errors.append(f"tag {reg} #{tag}: names ids nothing provides: {', '.join(missing)}")
+
+
+def check_models(ids: Ids, errors: list[str]) -> None:
+    assets = ids.root / "assets"
+
+    def walk(node, where):
+        if isinstance(node, dict):
+            parent = node.get("parent")
+            if isinstance(parent, str) and not parent.startswith("builtin/") and qualify(parent) not in ids.models:
+                errors.append(f"model {where}: parent {parent} doesn't exist")
+            tex = node.get("textures")
+            if isinstance(tex, dict):
+                for key, t in tex.items():
+                    if isinstance(t, str) and not t.startswith("#") and qualify(t) not in ids.textures:
+                        errors.append(f"model {where}: texture {key}={t} doesn't exist")
+            for k, v in node.items():
+                if k not in ("textures", "parent"):
+                    walk(v, where)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v, where)
+
+    for ns_dir in sorted(p for p in assets.iterdir() if p.is_dir()):
+        for name, p in files(ns_dir / "models"):
+            walk(load(p), f"{ns_dir.name}:{name}")
+
+
+def check_item_definitions(ids: Ids, errors: list[str]) -> None:
+    assets = ids.root / "assets"
+
+    def node(n, where):
+        if not isinstance(n, dict):
+            errors.append(f"item definition {where}: a model node is not an object")
+            return
+        kind = qualify(str(n.get("type", "")))
+        if kind not in ITEM_MODEL_TYPES:
+            errors.append(f"item definition {where}: unknown item model type {kind}")
+            return
+        prop = n.get("property")
+        if prop in ("minecraft:component", "minecraft:has_component", "component", "has_component"):
+            comp = qualify(str(n.get("component", "")))
+            if not comp.startswith("minecraft:"):
+                errors.append(f"item definition {where}: unknown data component type {comp}")
+        if kind == "minecraft:model":
+            if qualify(str(n.get("model", ""))) not in ids.models:
+                errors.append(f"item definition {where}: model {n.get('model')} doesn't exist")
+        elif kind == "minecraft:special":
+            special = qualify(str(n.get("model", {}).get("type", "")))
+            if special not in SPECIAL_TYPES:
+                errors.append(f"item definition {where}: unknown special model type {special}")
+            if qualify(str(n.get("base", ""))) not in ids.models:
+                errors.append(f"item definition {where}: base {n.get('base')} doesn't exist")
+        elif kind == "minecraft:composite":
+            for m in n.get("models", []):
+                node(m, where)
+        elif kind == "minecraft:condition":
+            node(n.get("on_true"), where)
+            node(n.get("on_false"), where)
+        elif kind in ("minecraft:select", "minecraft:range_dispatch"):
+            for c in n.get("cases", []) + n.get("entries", []):
+                node(c.get("model"), where)
+            if "fallback" in n:
+                node(n["fallback"], where)
+
+    for ns_dir in sorted(p for p in assets.iterdir() if p.is_dir()):
+        for name, p in files(ns_dir / "items"):
+            node(load(p).get("model"), f"{ns_dir.name}:{name}")
+
+
+def check_blockstates(ids: Ids, errors: list[str]) -> None:
+    assets = ids.root / "assets"
+
+    def model(v, where):
+        for var in v if isinstance(v, list) else [v]:
+            m = var.get("model") if isinstance(var, dict) else None
+            if not isinstance(m, str):
+                errors.append(f"blockstate {where}: a variant has no model")
+            elif qualify(m) not in ids.models:
+                errors.append(f"blockstate {where}: model {m} doesn't exist")
+
+    for ns_dir in sorted(p for p in assets.iterdir() if p.is_dir()):
+        for name, p in files(ns_dir / "blockstates"):
+            d = load(p)
+            where = f"{ns_dir.name}:{name}"
+            for v in d.get("variants", {}).values():
+                model(v, where)
+            for part in d.get("multipart", []):
+                model(part.get("apply"), where)
+
+
+def check_biome_modifiers(ids: Ids, errors: list[str]) -> None:
+    data = ids.root / "data"
+    for ns_dir in sorted(p for p in data.iterdir() if p.is_dir()):
+        for name, p in files(ns_dir / "neoforge" / "biome_modifier"):
+            kind = load(p).get("type")
+            if kind not in BIOME_MODIFIER_TYPES:
+                errors.append(f"biome modifier {ns_dir.name}:{name}: type {kind} isn't read")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--root", default=Path(__file__).resolve().parent.parent, type=Path)
+    ap.add_argument("--snapshot", type=Path, help="an extracted vanilla 26.3 client jar")
+    args = ap.parse_args()
+    if args.snapshot:
+        snapshot(args.snapshot, args.root / "tools" / "vanilla_ids.json")
+        return
+    ids = Ids(args.root)
+    errors: list[str] = []
+    for check in (check_tags, check_item_definitions, check_blockstates, check_models, check_biome_modifiers):
+        check(ids, errors)
+    for e in errors:
+        print(e)
+    if errors:
+        print(f"check_refs: {len(errors)} problem(s)", file=sys.stderr)
+        sys.exit(1)
+    print("check_refs: every tag, model, blockstate and item definition names ids that exist")
+
+
+if __name__ == "__main__":
+    main()

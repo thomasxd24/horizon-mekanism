@@ -1,5 +1,8 @@
 {
   "values": [
-    "mekanism:flamethrower"
+    {
+      "id": "mekanism:flamethrower",
+      "required": false
+    }
   ]
 }

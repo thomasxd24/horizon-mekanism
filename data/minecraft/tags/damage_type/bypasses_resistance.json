@@ -1,5 +1,20 @@
 {
   "values": [
-    "mekanismgenerators:fusion"
+    {
+      "id": "mekanism:disassembling",
+      "required": false
+    },
+    {
+      "id": "mekanism:radiation",
+      "required": false
+    },
+    {
+      "id": "mekanism:sps",
+      "required": false
+    },
+    {
+      "id": "mekanismgenerators:fusion",
+      "required": false
+    }
   ]
 }

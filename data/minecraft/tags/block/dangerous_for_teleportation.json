@@ -1,5 +1,27 @@
 {
   "values": [
-    "#mekanismgenerators:structures/reactors"
+    "mekanism:sps_casing",
+    "mekanism:sps_port",
+    "mekanism:supercharged_coil",
+    "mekanism:structural_glass",
+    "mekanismgenerators:reactor_glass",
+    {
+      "id": "#mekanism:structures/sps",
+      "required": false
+    },
+    "mekanismgenerators:fission_reactor_casing",
+    "mekanismgenerators:fission_reactor_port",
+    "mekanismgenerators:fission_reactor_logic_adapter",
+    "mekanismgenerators:fission_fuel_assembly",
+    "mekanismgenerators:control_rod_assembly",
+    "mekanismgenerators:fusion_reactor_controller",
+    "mekanismgenerators:fusion_reactor_frame",
+    "mekanismgenerators:fusion_reactor_port",
+    "mekanismgenerators:fusion_reactor_logic_adapter",
+    "mekanismgenerators:laser_focus_matrix",
+    {
+      "id": "#mekanismgenerators:structures/reactors",
+      "required": false
+    }
   ]
 }

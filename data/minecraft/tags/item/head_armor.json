@@ -1,5 +1,7 @@
 {
   "values": [
+    "mekanism:hazmat_mask",
+    "mekanism:mekasuit_helmet",
     "mekanismtools:bronze_helmet",
     "mekanismtools:lapis_lazuli_helmet",
     "mekanismtools:osmium_helmet",

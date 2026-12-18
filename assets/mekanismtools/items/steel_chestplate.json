@@ -1,10 +1,89 @@
 {
   "model": {
-    "base_model": {
+    "cases": [
+      {
+        "model": {
+          "model": "mekanismtools:item/steel_chestplate_amethyst_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:amethyst"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/steel_chestplate_copper_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:copper"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/steel_chestplate_diamond_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:diamond"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/steel_chestplate_emerald_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:emerald"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/steel_chestplate_gold_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:gold"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/steel_chestplate_iron_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:iron"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/steel_chestplate_lapis_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:lapis"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/steel_chestplate_netherite_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:netherite"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/steel_chestplate_quartz_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:quartz"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/steel_chestplate_redstone_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:redstone"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/steel_chestplate_resin_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:resin"
+      }
+    ],
+    "fallback": {
       "model": "mekanismtools:item/steel_chestplate",
       "type": "minecraft:model"
     },
-    "base_trim_texture": "minecraft:trims/items/chestplate_trim",
-    "type": "neoforge:trimmed_armor"
+    "property": "minecraft:trim_material",
+    "type": "minecraft:select"
   }
 }

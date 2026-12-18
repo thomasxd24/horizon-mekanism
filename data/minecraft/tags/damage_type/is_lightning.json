@@ -1,5 +1,8 @@
 {
   "values": [
-    "mekanism:sps"
+    {
+      "id": "mekanism:sps",
+      "required": false
+    }
   ]
 }

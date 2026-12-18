@@ -1,5 +1,8 @@
 {
   "values": [
-    "mekanism:disassembling"
+    {
+      "id": "mekanism:disassembling",
+      "required": false
+    }
   ]
 }

@@ -1,6 +1,12 @@
 {
   "values": [
-    "mekanism:flamethrower",
-    "mekanism:laser"
+    {
+      "id": "mekanism:flamethrower",
+      "required": false
+    },
+    {
+      "id": "mekanism:laser",
+      "required": false
+    }
   ]
 }

@@ -1,14 +1,89 @@
 {
   "model": {
-    "base_model": {
+    "cases": [
+      {
+        "model": {
+          "model": "mekanismtools:item/refined_obsidian_helmet_amethyst_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:amethyst"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/refined_obsidian_helmet_copper_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:copper"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/refined_obsidian_helmet_diamond_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:diamond"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/refined_obsidian_helmet_emerald_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:emerald"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/refined_obsidian_helmet_gold_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:gold"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/refined_obsidian_helmet_iron_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:iron"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/refined_obsidian_helmet_lapis_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:lapis"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/refined_obsidian_helmet_netherite_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:netherite"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/refined_obsidian_helmet_quartz_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:quartz"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/refined_obsidian_helmet_redstone_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:redstone"
+      },
+      {
+        "model": {
+          "model": "mekanismtools:item/refined_obsidian_helmet_resin_trim",
+          "type": "minecraft:model"
+        },
+        "when": "minecraft:resin"
+      }
+    ],
+    "fallback": {
       "model": "mekanismtools:item/refined_obsidian_helmet",
       "type": "minecraft:model"
     },
-    "base_trim_texture": "minecraft:trims/items/helmet_trim",
-    "palette_replacement": {
-      "replacement": "mekanism:trim/mekanism_refined_obsidian_lighter",
-      "target": "mekanism:trim/mekanism_refined_obsidian"
-    },
-    "type": "neoforge:trimmed_armor"
+    "property": "minecraft:trim_material",
+    "type": "minecraft:select"
   }
 }

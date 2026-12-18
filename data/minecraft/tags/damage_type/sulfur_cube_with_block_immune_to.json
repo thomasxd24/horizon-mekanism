@@ -1,6 +1,12 @@
 {
   "values": [
-    "mekanism:disassembling",
-    "mekanism:flamethrower"
+    {
+      "id": "mekanism:disassembling",
+      "required": false
+    },
+    {
+      "id": "mekanism:flamethrower",
+      "required": false
+    }
   ]
 }
