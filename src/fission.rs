@@ -1,8 +1,8 @@
 //! The fission reactor (`FissionReactorValidator`, `FissionReactorMultiblockData`,
 //! `TileEntityFissionReactorPort`, `TileEntityFissionReactorLogicAdapter`).
 //!
-//! Shape: a cuboid of fission reactor casing with ports, logic adapters and structural glass in
-//! its walls. Inside, air and columns of fission fuel assemblies, each column an unbroken run
+//! Shape: a cuboid of fission reactor casing with ports, logic adapters and structural or reactor
+//! glass in its walls. Inside, air and columns of fission fuel assemblies, each column an unbroken run
 //! with one control rod assembly right on top.
 //!
 //! While active it burns up to 0.1 mB of fissile fuel a tick (Mekanism's default rate limit,
@@ -303,7 +303,7 @@ struct Keys {
     casing: BlockKey,
     port: BlockKey,
     adapter: BlockKey,
-    glass: BlockKey,
+    glass: [BlockKey; 2],
     fuel: BlockKey,
     rod: BlockKey,
     air: [BlockKey; 3],
@@ -316,7 +316,7 @@ fn cell_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Cell {
     match level.block(host, pos) {
         None => Cell::Unknown,
         Some(b) if b == k.casing => Cell::Frame,
-        Some(b) if b == k.port || b == k.adapter || b == k.glass => Cell::Face,
+        Some(b) if b == k.port || b == k.adapter || k.glass.contains(&b) => Cell::Face,
         Some(b) if b == k.fuel || b == k.rod => Cell::Inner,
         Some(b) if k.air.contains(&b) => Cell::Air,
         Some(_) => Cell::Other,
@@ -641,7 +641,7 @@ pub fn register(r: &mut dyn Registrar) {
         casing: g(r, "fission_reactor_casing"),
         port: g(r, "fission_reactor_port"),
         adapter: g(r, "fission_reactor_logic_adapter"),
-        glass: r.block_key("mekanism:structural_glass"),
+        glass: [r.block_key("mekanism:structural_glass"), r.block_key("mekanismgenerators:reactor_glass")],
         fuel: g(r, "fission_fuel_assembly"),
         rod: g(r, "control_rod_assembly"),
         air: [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")],

@@ -81,7 +81,12 @@ rest are written and unit-tested only. The row ids are those of PORT.md.
 
 ### Not there yet
 
-- B49, B50: the fusion reactor; every other multiblock is in.
+- B50: QIO, the teleporter, digital miner, Robit, radiation, MekaSuit, Meka-Tool and jetpack.
+- B68: lasers don't break blocks, hurt entities or draw a beam, and take energy from every side; an
+  amplifier's redstone control steps with a sneaking configurator click, where Mekanism has a screen.
+- B49: the fusion reactor has no screen (a click says its state; a sneaking configurator click on the
+  controller steps the injection rate), doesn't hurt what is inside it, and its logic adapters give no
+  redstone. A hohlraum fills when used on a block that gives D-T fuel.
 - B67: the fission reactor has no screen: it burns at the default 0.1 mB/t, starts only from a
   logic adapter on activation with redstone, and never melts down or gives radiation.
 - B66: the turbine has no screen (a click says its steam, energy and flow), and its rotors don't show

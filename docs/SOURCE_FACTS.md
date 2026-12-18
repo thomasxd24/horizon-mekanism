@@ -289,3 +289,34 @@ or, with meltdowns off, force-disables it until it is under 1,200 K and below fu
 click steps input, output waste, output coolant (`TileEntityFissionReactorPort.java:90-95`,
 `AttributeStateFissionPortMode.java:46-49`); a logic adapter on activation sets the reactor active when its redstone
 changes (`TileEntityFissionReactorLogicAdapter.java:159-168`).
+
+## Fusion reactor
+
+The shape (generators `content/fusion/FusionReactorValidator.java:27-82`): a 5 by 5 by 5 cuboid whose faces follow the
+grid `{0,0,1,0,0},{0,1,2,1,0},{1,2,2,2,1},{0,1,2,1,0},{0,0,1,0,0}` (0 ignored, 1 frame, 2 frame, port or other: the
+controller, logic adapter and laser focus matrix); the controller must be in the middle of the top and nowhere else;
+the inside is air. Constants (`FusionReactorMultiblockData.java:85-93`, `config/GeneratorsConfig.java:23-24`,
+`:217-243`): plasma heat capacity 100, casing heat capacity 1, plasma-to-casing conductivity 0.2, burn temperature
+100,000,000 K, 10,000,000 heat per mB of fuel, thermocouple efficiency 0.02, casing-to-air conductivity 0.1, water
+heating ratio 0.3, 1,000 mB fuel tanks, 1,000,000,000 energy, 1,000,000 mB water and 100,000,000 mB steam per
+injection rate, 20 J per energy unit, at most 1,000 passive generation; the default injection rate is 2, at most 98.
+Laser energy adds `energy × 20 ÷ 100` K to the plasma, ten times that before it burns (`:226-237`). Each tick (`:239-436`):
+at or over the burn temperature, a reactor not burning empties a full hohlraum (10 mB, `:88-95`) into its fuel tank
+and lights; a burning one injects `min(room, 2 × min(deuterium, tritium), rate)` rounded down to even, half from each,
+then burns `clamp(T − 100,000,000, 0, fuel)` mB, adding `10,000,000 × burned ÷ 100` K, and goes out when it burns none;
+below it, it goes out. Then the plasma gives `0.2 × (Tp − Tc)` heat to the casing; with water,
+`0.3 × (Tc − ambient)` heat makes `0.2 × heat ÷ 10` mB of steam as room allows, taking 50 heat a mB; and
+`0.1 × (Tc − ambient)` goes to the air, `heat × 0.02 ÷ (980,000,001 × 0.02) × 1,000` of it made into energy. Ports
+switch between input and output on a sneak click (`TileEntityFusionReactorPort.java:98-103`); a creative player's click
+on a focus matrix sets the plasma to `rate × 10,000,000 + 100,000,000` (`TileEntityLaserFocusMatrix.java:23-50`).
+
+## Lasers
+
+A laser (`tile/laser/TileEntityLaser.java:19-27`) uses 20 a tick (`config/UsageConfig.java:93-94`) and stores four
+ticks of it (`block/attribute/AttributeEnergy.java:11`), taken from its back. Each tick a laser with that much fires it
+along its facing up to 64 blocks (`config/GeneralConfig.java:219-220`), hitting the first block in the way; a laser
+receptor there takes what it takes, other blocks are dug and entities hurt (`TileEntityBasicLaser.java:92-127`,
+`:309-312`). An amplifier (`TileEntityLaserAmplifier.java:68-104`) stores 5,000,000 (`config/StorageConfig.java:20-21`)
+from beams only (`TileEntityLaserReceptor.java:18-22`), gives it to any side, and fires
+`clamp(stored, min threshold 0, max threshold 5,000,000)` each tick its delay (0) and redstone control allow: ignored,
+with a signal, without one, or on a rising edge (`tile/base/TileEntityMekanism.java:1120-1131`).

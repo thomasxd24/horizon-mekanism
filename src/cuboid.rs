@@ -143,6 +143,12 @@ static FOUND: Mutex<Option<Found>> = Mutex::new(None);
 /// The cuboid of multiblock `kind` the block at `pos` is part of, found with `cell` unless
 /// found in the last second.
 pub fn cached(kind: &'static str, host: &dyn Host, level: LevelRef, pos: [i32; 3], cell: impl FnMut([i32; 3]) -> Cell) -> Option<Cuboid> {
+    cached_with(kind, host, level, pos, || find(pos, cell))
+}
+
+/// The shape of multiblock `kind` the block at `pos` is part of, found with `find` unless found
+/// in the last second.
+pub fn cached_with(kind: &'static str, host: &dyn Host, level: LevelRef, pos: [i32; 3], find: impl FnOnce() -> Option<Cuboid>) -> Option<Cuboid> {
     let now = level.game_time(host).unwrap_or(0);
     if let Some((at, found)) = FOUND.lock().unwrap().get_or_insert_with(HashMap::new).get(&(kind, level, pos)).copied()
         && now >= at
@@ -150,7 +156,7 @@ pub fn cached(kind: &'static str, host: &dyn Host, level: LevelRef, pos: [i32; 3
     {
         return found;
     }
-    let found = find(pos, cell);
+    let found = find();
     let mut cache = FOUND.lock().unwrap();
     let map = cache.get_or_insert_with(HashMap::new);
     if map.len() > 4096 {

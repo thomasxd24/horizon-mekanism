@@ -41,6 +41,8 @@ mod cuboid;
 mod dynamic_tank;
 mod evaporation;
 mod fission;
+mod fusion;
+mod laser;
 mod induction;
 mod sides;
 mod sps;
@@ -76,6 +78,8 @@ impl Hooks for Mekanism {
         boiler::register(r);
         turbine::register(r);
         fission::register(r);
+        fusion::register(r);
+        laser::register(r);
         installers::register(r);
         power::register(r);
         heat::register(r);
@@ -83,7 +87,7 @@ impl Hooks for Mekanism {
     }
 
     fn component_types(&self, _: &RegistrationContext, event: &mut ComponentTypesEvent<'_>) {
-        for id in generated::COMPONENT_TYPES.iter().chain(&[energy_items::COMPONENT, bins::CONTENTS]) {
+        for id in generated::COMPONENT_TYPES.iter().chain(&[energy_items::COMPONENT, bins::CONTENTS, fusion::COMPONENT]) {
             if !event.types.iter().any(|t| t == id) {
                 event.types.push(id.to_string());
             }
