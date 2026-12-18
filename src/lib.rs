@@ -22,6 +22,7 @@ pub mod tanks;
 pub mod transfer;
 pub mod heat;
 pub mod transporters;
+mod turbine;
 mod generated {
     include!("generated/tables.rs");
 }
@@ -72,6 +73,7 @@ impl Hooks for Mekanism {
         evaporation::register(r);
         sps::register(r);
         boiler::register(r);
+        turbine::register(r);
         installers::register(r);
         power::register(r);
         heat::register(r);

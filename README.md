@@ -81,14 +81,15 @@ rest are written and unit-tested only. The row ids are those of PORT.md.
 
 ### Not there yet
 
-- B49, B50: every multiblock but the dynamic tank, the induction matrix, the evaporation plant, the
-  SPS and the boiler (turbine, fission and fusion reactors),
-- B63: the evaporation plant has no screen or item slots (a click says its temperature and tanks),
-  and keeps its tanks in its lowest corner.
-- B64: the SPS has no screen (a click says its tanks), doesn't hurt what is inside it, and keeps its
-  tanks in one casing block.
+- B49, B50: the fission and fusion reactors; every other multiblock is in.
+- B66: the turbine has no screen (a click says its steam, energy and flow), and its rotors don't show
+  their blades.
 - B65: the boiler has no screen (a click says its temperature and tanks) and takes no superheated
   sodium.
+- B64: the SPS has no screen (a click says its tanks), doesn't hurt what is inside it, and keeps its
+  tanks in one casing block.
+- B63: the evaporation plant has no screen or item slots (a click says its temperature and tanks),
+  and keeps its tanks in its lowest corner.
 - B62: the induction matrix has no screen (a click says what it holds), no charge slots, and keeps
   its energy in its lowest corner rather than in its cells, so breaking that corner loses it.
 - B61: the dynamic tank has no screen (a click says what it holds), no item slots, no fluid

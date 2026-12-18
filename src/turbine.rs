@@ -1,0 +1,740 @@
+//! The industrial turbine (`TurbineValidator`, `TurbineMultiblockData`, `TileEntityTurbineRotor`,
+//! `BlockTurbineRotor`): a cuboid that turns steam into energy and water.
+//!
+//! Shape: a cuboid of turbine casing with valves, vents and structural glass in its walls, odd in
+//! length and width (5 to 17) and 3 to 18 high. Inside: a column of turbine rotors in the middle
+//! from the floor up, a rotational complex on top of them, a full layer of pressure dispersers
+//! around the complex, electromagnetic coils touching one another and the block over the
+//! complex, saturating condensers above the dispersers, and air. Vents sit at or above the
+//! disperser layer. The rotors need blades: a click with a turbine blade adds one (two a rotor,
+//! filling from the bottom), a click with an empty hand takes the top one back.
+//!
+//! Each tick it takes `min(steam, max flow) × steam ÷ capacity` mB of steam, the max flow being
+//! the least of 1,280 mB per disperser per block of the rotor section and 32,000 mB per vent.
+//! At a flow ratio of at least 10 % plus 1.5 % per blade it makes that ratio of its top
+//! production, 143 J per coil (at most seven coils count); condensers turn up to 64,000 mB of
+//! the used steam each into water, given out of the vents. Valves take steam and give energy,
+//! pushing it out of their faces. Everything is kept in the casing at the lowest corner; a plain
+//! click on a casing, valve or vent says what it holds, where Mekanism opens a screen.
+
+use crate::chemical::ChemicalStack;
+use crate::cuboid::{self, Cell, Cuboid};
+use crate::transfer::{ChemicalHandler, CHEMICAL};
+use mod_api::{
+    BlockEntityEvent, BlockEntityTickEvent, BlockKey, BlockSide, Compound, Direction, EnergyHandler, Host, InteractionResult, ItemKey,
+    LevelRef, LevelSide, Registrar, ServerHost, Tag, Transaction, UseItemOnEvent, ENERGY,
+};
+use std::collections::{HashSet, VecDeque};
+use std::sync::OnceLock;
+
+/// `TurbineValidator.MAX_BASE`: the largest odd length and width.
+pub const MAX_BASE: i32 = 17;
+/// `TurbineValidator.MAX_BLADES`.
+pub const MAX_BLADES: u32 = 28;
+/// `turbineBladesPerCoil`.
+const BLADES_PER_COIL: u32 = 4;
+/// `turbineEnergyPerCoil`: `⌈1000 ÷ (28 ÷ 4)⌉`.
+pub const ENERGY_PER_COIL: u64 = 143;
+/// `turbineDisperserChemicalFlow`, `turbineVentChemicalFlow`, `condenserRate`.
+const DISPERSER_FLOW: f64 = 1_280.0;
+const VENT_FLOW: f64 = 32_000.0;
+pub const CONDENSER_RATE: u64 = 64_000;
+/// `turbineChemicalPerTank`, `turbineEnergyCapacityPerVolume`.
+pub const STEAM_PER_BLOCK: u64 = 64_000;
+pub const ENERGY_PER_BLOCK: u64 = 100;
+/// `MIN_FLOW_ROTATION_RATIO`, `EXTRA_RATIO_PER_BLADE`.
+const MIN_FLOW: f64 = 0.1;
+const FLOW_PER_BLADE: f64 = 0.015;
+const STEAM: &str = "mekanism:steam";
+const KEY: &str = "turbine";
+
+/// What a block inside a turbine is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Inner {
+    Disperser,
+    Rotor(u32),
+    Complex,
+    Coil,
+    Condenser,
+    Air,
+}
+
+/// A formed turbine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Turbine {
+    pub cuboid: Cuboid,
+    pub blades: u32,
+    pub coils: u32,
+    pub condensers: u32,
+    /// Its walls' vents, with the face each is in.
+    pub vents: Vec<([i32; 3], Direction)>,
+    /// Blocks of the rotor section: length × width × rotors.
+    pub lower_volume: u64,
+}
+
+impl Turbine {
+    fn size(&self, i: usize) -> i64 {
+        i64::from(self.cuboid.max[i] - self.cuboid.min[i] + 1)
+    }
+    pub fn steam_capacity(&self) -> u64 {
+        self.lower_volume * STEAM_PER_BLOCK
+    }
+    pub fn energy_capacity(&self) -> u64 {
+        self.cuboid.volume() * ENERGY_PER_BLOCK
+    }
+    /// `getDispersers`: the disperser layer.
+    pub fn dispersers(&self) -> u64 {
+        ((self.size(0) - 2) * (self.size(2) - 2) - 1) as u64
+    }
+    /// `getMaxFlowRateDouble`.
+    pub fn max_flow(&self) -> f64 {
+        (self.lower_volume as f64 * self.dispersers() as f64 * DISPERSER_FLOW).min(self.vents.len() as f64 * VENT_FLOW)
+    }
+    /// `getMaxProduction`: coils past what the blades can turn don't count.
+    pub fn max_production(&self) -> u64 {
+        u64::from(self.coils.min(MAX_BLADES / BLADES_PER_COIL)) * ENERGY_PER_COIL
+    }
+    /// `getMaxWaterOutput`, also the vents' tank.
+    pub fn water_capacity(&self) -> u64 {
+        u64::from(self.condensers) * CONDENSER_RATE
+    }
+    /// `minFlowRateForSpin`.
+    pub fn min_flow_ratio(&self) -> f64 {
+        MIN_FLOW + f64::from(self.blades) * FLOW_PER_BLADE
+    }
+}
+
+/// Checks the inside of `cuboid` as `TurbineValidator.postcheck` does, with `inner` telling what
+/// is inside and `vent` whether a wall block is a vent.
+pub fn shape(cuboid: Cuboid, mut inner: impl FnMut([i32; 3]) -> Inner, mut vent: impl FnMut([i32; 3]) -> bool) -> Option<Turbine> {
+    let (min, max) = (cuboid.min, cuboid.max);
+    let (length, width) = (max[0] - min[0] + 1, max[2] - min[2] + 1);
+    if length % 2 != 1 || width % 2 != 1 || length < 5 || width < 5 || length > MAX_BASE || width > MAX_BASE {
+        return None;
+    }
+    let (cx, cz) = (min[0] + (length - 1) / 2, min[2] + (width - 1) / 2);
+    let mut complex = None;
+    let mut rotors = HashSet::new();
+    let mut dispersers = HashSet::new();
+    let mut coils = HashSet::new();
+    let mut condensers = Vec::new();
+    let mut blades_at = std::collections::HashMap::new();
+    for p in cuboid.inside() {
+        match inner(p) {
+            Inner::Complex => {
+                if complex.is_some() || p[0] != cx || p[2] != cz {
+                    return None;
+                }
+                complex = Some(p);
+            }
+            Inner::Rotor(b) => {
+                if p[0] != cx || p[2] != cz {
+                    return None;
+                }
+                rotors.insert(p);
+                blades_at.insert(p, b);
+            }
+            Inner::Disperser => {
+                dispersers.insert(p);
+            }
+            Inner::Coil => {
+                coils.insert(p);
+            }
+            Inner::Condenser => condensers.push(p),
+            Inner::Air => {}
+        }
+    }
+    let complex = complex?;
+    let height = complex[1] - min[1] + 1;
+    if (length.min(width) - 3) / 2 < height / 4 || coils.is_empty() || dispersers.is_empty() {
+        return None;
+    }
+    // A full disperser layer around the complex, and no other dispersers.
+    for x in min[0] + 1..max[0] {
+        for z in min[2] + 1..max[2] {
+            if (x, z) != (cx, cz) && !dispersers.remove(&[x, complex[1], z]) {
+                return None;
+            }
+        }
+    }
+    if !dispersers.is_empty() || condensers.iter().any(|c| c[1] <= complex[1]) {
+        return None;
+    }
+    // Rotors all the way down from the complex, none elsewhere, and some blades on them.
+    let mut blades = 0;
+    let mut turbine_height = 0;
+    for y in (min[1] + 1..complex[1]).rev() {
+        let p = [cx, y, cz];
+        if !rotors.remove(&p) {
+            return None;
+        }
+        turbine_height += 1;
+        blades += blades_at[&p];
+    }
+    if !rotors.is_empty() || blades == 0 {
+        return None;
+    }
+    // Coils touching one another from the block over the complex.
+    let first = [complex[0], complex[1] + 1, complex[2]];
+    let mut seen = HashSet::new();
+    if coils.contains(&first) {
+        seen.insert(first);
+        let mut queue = VecDeque::from([first]);
+        while let Some(p) = queue.pop_front() {
+            for d in Direction::ALL {
+                let n = d.normal();
+                let q = [p[0] + n[0], p[1] + n[1], p[2] + n[2]];
+                if coils.contains(&q) && seen.insert(q) {
+                    queue.push_back(q);
+                }
+            }
+        }
+    }
+    if seen.len() < coils.len() {
+        return None;
+    }
+    // Vents, none below the disperser layer.
+    let mut vents = Vec::new();
+    for x in min[0]..=max[0] {
+        for y in min[1]..=max[1] {
+            for z in min[2]..=max[2] {
+                let p = [x, y, z];
+                if let Some(side) = cuboid.side(p)
+                    && vent(p)
+                {
+                    if y < complex[1] {
+                        return None;
+                    }
+                    vents.push((p, side));
+                }
+            }
+        }
+    }
+    if vents.is_empty() {
+        return None;
+    }
+    Some(Turbine {
+        cuboid,
+        blades,
+        coils: coils.len() as u32,
+        condensers: condensers.len() as u32,
+        vents,
+        lower_volume: (i64::from(length) * i64::from(width) * i64::from(turbine_height)) as u64,
+    })
+}
+
+/// The turbine's tanks and buffer.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct State {
+    pub steam: u64,
+    pub water: u64,
+    pub energy: u64,
+    /// Steam used and energy made the last tick, for the click.
+    pub flow: u64,
+    pub production: u64,
+}
+
+impl State {
+    pub fn read(data: &Compound) -> Self {
+        let Some(Tag::Compound(c)) = data.get(&KEY.into()) else { return Self::default() };
+        let long = |k: &str| match c.get(&k.into()) {
+            Some(Tag::Long(v)) => (*v).max(0) as u64,
+            _ => 0,
+        };
+        State { steam: long("steam"), water: long("water"), energy: long("energy"), flow: long("flow"), production: long("production") }
+    }
+
+    pub fn write(&self) -> Compound {
+        let mut c = Compound::new();
+        for (k, v) in [("steam", self.steam), ("water", self.water), ("energy", self.energy), ("flow", self.flow), ("production", self.production)] {
+            c.insert(k.into(), Tag::Long(v.min(i64::MAX as u64) as i64));
+        }
+        let mut patch = Compound::new();
+        patch.insert(KEY.into(), Tag::Compound(c));
+        patch
+    }
+
+    /// One tick (`TurbineMultiblockData.tick`): uses steam, makes energy and water. Nothing
+    /// changes when the water would not fit.
+    pub fn run(&mut self, turbine: &Turbine) {
+        self.flow = 0;
+        self.production = 0;
+        if self.steam == 0 {
+            return;
+        }
+        let max_flow = turbine.max_flow();
+        let filled = self.steam as f64 / turbine.steam_capacity() as f64;
+        let to_process = (self.steam as f64).min(max_flow) * filled;
+        if to_process < 1.0 {
+            return;
+        }
+        let flow = (to_process as u64).min(self.steam);
+        let water = flow.min(turbine.water_capacity());
+        if water > 0 && self.water + water > turbine.water_capacity() {
+            return;
+        }
+        let ratio = to_process / max_flow;
+        if ratio >= turbine.min_flow_ratio() {
+            let made = (turbine.max_production() as f64 * ratio) as u64;
+            let went = made.min(turbine.energy_capacity().saturating_sub(self.energy));
+            self.energy += went;
+            self.production = made;
+        }
+        self.steam -= flow;
+        self.water += water;
+        self.flow = flow;
+    }
+}
+
+struct Keys {
+    casing: BlockKey,
+    valve: BlockKey,
+    vent: BlockKey,
+    glass: BlockKey,
+    disperser: BlockKey,
+    rotor: BlockKey,
+    complex: BlockKey,
+    coil: BlockKey,
+    condenser: BlockKey,
+    air: [BlockKey; 3],
+    blade: ItemKey,
+}
+
+static KEYS: OnceLock<Keys> = OnceLock::new();
+
+fn cell_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Cell {
+    let Some(k) = KEYS.get() else { return Cell::Unknown };
+    match level.block(host, pos) {
+        None => Cell::Unknown,
+        Some(b) if b == k.casing => Cell::Frame,
+        Some(b) if b == k.valve || b == k.vent || b == k.glass => Cell::Face,
+        Some(b) if [k.disperser, k.rotor, k.complex, k.coil, k.condenser].contains(&b) => Cell::Inner,
+        Some(b) if k.air.contains(&b) => Cell::Air,
+        Some(_) => Cell::Other,
+    }
+}
+
+fn blades_of(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> u32 {
+    let data = host.block_entity(level, pos).and_then(|be| be.data(host)).unwrap_or_default();
+    match data.get(&"blades".into()) {
+        Some(Tag::Int(b)) => (*b).clamp(0, 2) as u32,
+        _ => 0,
+    }
+}
+
+/// The turbine the block at `pos` is part of, if formed.
+pub fn turbine_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<Turbine> {
+    let k = KEYS.get()?;
+    let cuboid = cuboid::cached("turbine", host, level, pos, |p| cell_at(host, level, p))?;
+    shape(
+        cuboid,
+        |p| match level.block(host, p) {
+            Some(b) if b == k.disperser => Inner::Disperser,
+            Some(b) if b == k.rotor => Inner::Rotor(blades_of(host, level, p)),
+            Some(b) if b == k.complex => Inner::Complex,
+            Some(b) if b == k.coil => Inner::Coil,
+            Some(b) if b == k.condenser => Inner::Condenser,
+            _ => Inner::Air,
+        },
+        |p| level.block(host, p) == Some(k.vent),
+    )
+}
+
+fn open(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Option<(Turbine, mod_api::BlockEntityRef, State)> {
+    let turbine = turbine_at(&*host, level, pos)?;
+    let corner = host.block_entity(level, turbine.cuboid.min)?;
+    let data = corner.data(&*host).unwrap_or_default();
+    Some((turbine, corner, State::read(&data)))
+}
+
+fn save(host: &mut dyn ServerHost, corner: mod_api::BlockEntityRef, state: &State) -> bool {
+    corner.merge_data(host, state.write()).is_ok()
+}
+
+/// Valves take steam.
+struct Steam {
+    at: BlockSide,
+}
+
+impl ChemicalHandler for Steam {
+    fn tanks(&self, _: &mut dyn ServerHost) -> usize {
+        1
+    }
+    fn contents(&self, host: &mut dyn ServerHost, _: usize) -> Option<ChemicalStack> {
+        let (_, _, s) = open(host, self.at.level, self.at.pos)?;
+        (s.steam > 0).then(|| ChemicalStack { id: STEAM.into(), amount: s.steam })
+    }
+    fn insert(&self, host: &mut dyn ServerHost, _: &Transaction, chemical: &str, amount: u64) -> u64 {
+        if chemical != STEAM {
+            return 0;
+        }
+        let Some((turbine, corner, mut s)) = open(host, self.at.level, self.at.pos) else { return 0 };
+        let went = amount.min(turbine.steam_capacity().saturating_sub(s.steam));
+        if went == 0 {
+            return 0;
+        }
+        s.steam += went;
+        if save(host, corner, &s) { went } else { 0 }
+    }
+    fn extract(&self, _: &mut dyn ServerHost, _: &Transaction, _: Option<&str>, _: u64) -> Option<ChemicalStack> {
+        None
+    }
+}
+
+/// Valves give energy.
+struct Power {
+    at: BlockSide,
+}
+
+impl EnergyHandler for Power {
+    fn amount(&self, host: &mut dyn ServerHost) -> u32 {
+        open(host, self.at.level, self.at.pos).map_or(0, |(_, _, s)| s.energy.min(u64::from(u32::MAX)) as u32)
+    }
+    fn capacity(&self, host: &mut dyn ServerHost) -> u32 {
+        turbine_at(&*host, self.at.level, self.at.pos).map_or(0, |t| t.energy_capacity().min(u64::from(u32::MAX)) as u32)
+    }
+    fn insert(&self, _: &mut dyn ServerHost, _: &Transaction, _: u32) -> u32 {
+        0
+    }
+    fn extract(&self, host: &mut dyn ServerHost, _: &Transaction, amount: u32) -> u32 {
+        let Some((_, corner, mut s)) = open(host, self.at.level, self.at.pos) else { return 0 };
+        let came = u64::from(amount).min(s.energy);
+        if came == 0 {
+            return 0;
+        }
+        s.energy -= came;
+        if save(host, corner, &s) { came as u32 } else { 0 }
+    }
+}
+
+struct TurbineBlock;
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for TurbineBlock {
+    fn use_item_on(&self, host: &mut dyn ServerHost, event: &mut UseItemOnEvent<'_>) -> Option<InteractionResult> {
+        let player = host.player(event.click.player)?;
+        if player.entity().is_shift_key_down(&*host) == Some(true) {
+            return None;
+        }
+        say(host, player, event.click.pos)
+    }
+
+    fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut mod_api::UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
+        let player = host.player(event.click.player)?;
+        say(host, player, event.click.pos)
+    }
+}
+
+/// Says the turbine's tanks, energy, flow and production, where Mekanism's screen shows them.
+fn say(host: &mut dyn ServerHost, player: mod_api::PlayerRef, pos: [i32; 3]) -> Option<InteractionResult> {
+    let level = player.level(&*host)?;
+    let (turbine, _, s) = open(host, level, pos)?;
+    let ratio = if turbine.max_flow() > 0.0 { s.flow as f64 * 100.0 / turbine.max_flow() } else { 0.0 };
+    let json = format!(
+        "[{{\"translate\":\"turbine.mekanismgenerators.industrial_turbine\",\"color\":\"gray\"}},\": \",{{\"translate\":\"generic.mekanism.stored.mb\",\"with\":[{{\"translate\":\"chemical.mekanism.steam\"}},\"{} / {}\"]}},\", \",{{\"translate\":\"gui.mekanism.energy\",\"with\":[\"{} / {} J\"]}},\", \",{{\"translate\":\"turbine.mekanismgenerators.flow_rate\",\"with\":[\"{}\",\"{:.1}\"]}},\", \",{{\"translate\":\"turbine.mekanismgenerators.production_amount\",\"with\":[\"{} J/t\"]}}]",
+        s.steam,
+        turbine.steam_capacity(),
+        s.energy,
+        turbine.energy_capacity(),
+        s.flow,
+        ratio,
+        s.production
+    );
+    crate::configurator::actionbar(host, player, &json);
+    Some(InteractionResult::Success)
+}
+
+#[mod_api::horizon_part]
+impl mod_api::BlockEntityPart for TurbineBlock {
+    fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
+        Some(Compound::new())
+    }
+
+    fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
+        event.ticks = event.block == "mekanismgenerators:turbine_casing";
+    }
+
+    /// The casing at the lowest corner runs the turbine, gives water out of the vents and
+    /// energy out of the valves. It reads and writes its own data through the tick.
+    fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        *event.reply = mod_api::BlockEntityTickReply::Unchanged;
+        let Some(level) = host.level(host.dimension()) else { return };
+        let pos = event.pos;
+        let part = |p: [i32; 3]| matches!(cell_at(&*host, level, p), Cell::Frame | Cell::Face);
+        if part([pos[0] - 1, pos[1], pos[2]]) || part([pos[0], pos[1] - 1, pos[2]]) || part([pos[0], pos[1], pos[2] - 1]) {
+            return;
+        }
+        let Some(turbine) = turbine_at(&*host, level, pos) else { return };
+        if turbine.cuboid.min != pos {
+            return;
+        }
+        let mut s = State::read(&event.entity.nbt);
+        let before = s.clone();
+        s.run(&turbine);
+        if s.water > 0 {
+            let mut tank = crate::tanks::FluidTank::new(turbine.water_capacity().min(u64::from(u32::MAX)) as u32);
+            tank.insert("minecraft:water", s.water.min(u64::from(u32::MAX)) as u32, false);
+            for (vent, side) in &turbine.vents {
+                crate::transfer::emit_fluid(host, level, *vent, &[*side], &mut tank, u32::MAX);
+            }
+            s.water = u64::from(tank.amount);
+        }
+        if s.energy > 0 {
+            let valves: Vec<([i32; 3], Direction)> = cuboid_faces(&turbine.cuboid)
+                .filter(|p| KEYS.get().is_some_and(|k| level.block(&*host, *p) == Some(k.valve)))
+                .filter_map(|p| Some((p, turbine.cuboid.side(p)?)))
+                .collect();
+            for (valve, side) in valves {
+                let left = s.energy.min(i64::MAX as u64) as i64;
+                let moved = crate::power::push(host, level, valve, &[side], left, left);
+                s.energy -= moved.max(0) as u64;
+            }
+        }
+        if s != before {
+            for (k, v) in s.write().iter() {
+                event.entity.nbt.insert(k.clone(), v.clone());
+            }
+            *event.reply = mod_api::BlockEntityTickReply::Changed;
+        }
+    }
+}
+
+/// The wall blocks of `cuboid` that sit in one face (not on an edge).
+fn cuboid_faces(c: &Cuboid) -> impl Iterator<Item = [i32; 3]> + '_ {
+    let (a, b) = (c.min, c.max);
+    (a[0]..=b[0]).flat_map(move |x| (a[1]..=b[1]).flat_map(move |y| (a[2]..=b[2]).map(move |z| [x, y, z]))).filter(|p| c.side(*p).is_some())
+}
+
+/// A rotor's blades: a click with a turbine blade adds one to the lowest rotor of its run with
+/// room (`TileEntityTurbineRotor.addBlade`), a click with an empty hand takes back the top one
+/// (`removeBlade`).
+struct Rotor;
+
+fn set_blades(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], blades: u32) -> bool {
+    let Some(be) = host.block_entity(level, pos) else { return false };
+    let mut patch = Compound::new();
+    patch.insert("blades".into(), Tag::Int(blades as i32));
+    be.merge_data(host, patch).is_ok()
+}
+
+fn is_rotor(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> bool {
+    KEYS.get().is_some_and(|k| level.block(host, pos) == Some(k.rotor))
+}
+
+/// Where `addBlade` from `pos` puts the blade: down while the rotor below has room, then up to
+/// the first with room.
+pub fn add_at(mut pos: [i32; 3], mut blades: impl FnMut([i32; 3]) -> Option<u32>) -> Option<[i32; 3]> {
+    while let Some(b) = blades([pos[0], pos[1] - 1, pos[2]]) {
+        if b >= 2 {
+            break;
+        }
+        pos[1] -= 1;
+    }
+    loop {
+        if blades(pos)? < 2 {
+            return Some(pos);
+        }
+        pos[1] += 1;
+    }
+}
+
+/// Where `removeBlade` from `pos` takes a blade: up while the rotor above has some, else here,
+/// else down.
+pub fn remove_at(mut pos: [i32; 3], mut blades: impl FnMut([i32; 3]) -> Option<u32>) -> Option<[i32; 3]> {
+    while blades([pos[0], pos[1] + 1, pos[2]]).is_some_and(|b| b > 0) {
+        pos[1] += 1;
+    }
+    loop {
+        if blades(pos)? > 0 {
+            return Some(pos);
+        }
+        pos[1] -= 1;
+    }
+}
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for Rotor {
+    fn use_item_on(&self, host: &mut dyn ServerHost, event: &mut UseItemOnEvent<'_>) -> Option<InteractionResult> {
+        let click = event.click;
+        let stack = click.stack?;
+        let keys = KEYS.get()?;
+        if stack.item() != keys.blade {
+            return None;
+        }
+        let player = host.player(click.player)?;
+        if player.entity().is_shift_key_down(&*host) == Some(true) {
+            return None;
+        }
+        let level = player.level(&*host)?;
+        let at = add_at(click.pos, |p| is_rotor(&*host, level, p).then(|| blades_of(&*host, level, p)))?;
+        let now = blades_of(&*host, level, at);
+        if !set_blades(host, level, at, now + 1) {
+            return None;
+        }
+        crate::cuboid::forget();
+        if player.is_creative(&*host) != Some(true) {
+            let left = stack.count() - 1;
+            let slot = match click.hand {
+                mod_api::Hand::Main => player.selected_slot(&*host)? as u32,
+                _ => 40,
+            };
+            let _ = player.set_inventory_slot(host, slot, (left > 0).then(|| crate::machine::Stack::with_count(stack, left)));
+        }
+        Some(InteractionResult::Success)
+    }
+
+    fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut mod_api::UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
+        let keys = KEYS.get()?;
+        let player = host.player(event.click.player)?;
+        let level = player.level(&*host)?;
+        let pos = event.click.pos;
+        if blades_of(&*host, level, pos) == 0 {
+            return None;
+        }
+        let at = remove_at(pos, |p| is_rotor(&*host, level, p).then(|| blades_of(&*host, level, p)))?;
+        let now = blades_of(&*host, level, at);
+        if !set_blades(host, level, at, now - 1) {
+            return None;
+        }
+        crate::cuboid::forget();
+        let _ = player.give_stack(host, mod_api::ItemStack::of(keys.blade));
+        Some(InteractionResult::Success)
+    }
+}
+
+#[mod_api::horizon_part]
+impl mod_api::BlockEntityPart for Rotor {
+    fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
+        let mut c = Compound::new();
+        c.insert("blades".into(), Tag::Int(0));
+        Some(c)
+    }
+}
+
+pub fn register(r: &mut dyn Registrar) {
+    let g = |r: &mut dyn Registrar, n: &str| r.block_key(&format!("mekanismgenerators:{n}"));
+    let keys = Keys {
+        casing: g(r, "turbine_casing"),
+        valve: g(r, "turbine_valve"),
+        vent: g(r, "turbine_vent"),
+        glass: r.block_key("mekanism:structural_glass"),
+        disperser: r.block_key("mekanism:pressure_disperser"),
+        rotor: g(r, "turbine_rotor"),
+        complex: g(r, "rotational_complex"),
+        coil: g(r, "electromagnetic_coil"),
+        condenser: g(r, "saturating_condenser"),
+        air: [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")],
+        blade: r.item_key("mekanismgenerators:turbine_blade"),
+    };
+    let _ = KEYS.set(keys);
+    for name in ["turbine_casing", "turbine_valve", "turbine_vent"] {
+        let id = format!("mekanismgenerators:{name}");
+        let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
+        r.block_entity_part(&kind, TurbineBlock).expect("mekanism turbine type");
+        if name == "turbine_valve" {
+            r.block_entity_capability(&CHEMICAL, &kind, |_, at| Some(Box::new(Steam { at }) as Box<dyn ChemicalHandler>));
+            r.block_entity_capability(&ENERGY, &kind, |_, at| Some(Box::new(Power { at }) as Box<dyn EnergyHandler>));
+        }
+    }
+    let kind = r.block_entity_type("turbine_rotor").blocks(&["mekanismgenerators:turbine_rotor"]).build();
+    r.block_entity_part(&kind, Rotor).expect("mekanism turbine rotor type");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    /// A 5 by `h` by 5 turbine: rotors with two blades each up to the complex at `complex_y`,
+    /// dispersers around it, one coil above it, a vent at the top of the west wall.
+    fn world(h: i32, complex_y: i32) -> (Cuboid, HashMap<[i32; 3], Inner>, HashSet<[i32; 3]>) {
+        let cuboid = Cuboid { min: [0, 0, 0], max: [4, h - 1, 4] };
+        let mut inside = HashMap::new();
+        for y in 1..complex_y {
+            inside.insert([2, y, 2], Inner::Rotor(2));
+        }
+        inside.insert([2, complex_y, 2], Inner::Complex);
+        for x in 1..4 {
+            for z in 1..4 {
+                if (x, z) != (2, 2) {
+                    inside.insert([x, complex_y, z], Inner::Disperser);
+                }
+            }
+        }
+        inside.insert([2, complex_y + 1, 2], Inner::Coil);
+        (cuboid, inside, HashSet::from([[0, h - 2, 2]]))
+    }
+
+    fn form(w: &(Cuboid, HashMap<[i32; 3], Inner>, HashSet<[i32; 3]>)) -> Option<Turbine> {
+        shape(w.0, |p| w.1.get(&p).copied().unwrap_or(Inner::Air), |p| w.2.contains(&p))
+    }
+
+    #[test]
+    fn a_turbine_needs_rotors_under_a_centred_complex_dispersers_coils_and_a_vent() {
+        let w = world(7, 3);
+        let t = form(&w).expect("forms");
+        assert_eq!((t.blades, t.coils, t.condensers, t.vents.len()), (4, 1, 0, 1));
+        assert_eq!(t.lower_volume, 5 * 5 * 2);
+        assert_eq!(t.steam_capacity(), 50 * 64_000);
+        assert_eq!(t.energy_capacity(), 175 * 100);
+        assert_eq!(t.dispersers(), 8);
+        assert_eq!(t.max_flow(), 32_000.0);
+        assert_eq!(t.max_production(), 143);
+        // No blades; a gap in the rotors; a vent below the dispersers; a stray coil.
+        let mut bare = world(7, 3);
+        bare.1.insert([2, 1, 2], Inner::Rotor(0));
+        bare.1.insert([2, 2, 2], Inner::Rotor(0));
+        assert_eq!(form(&bare), None);
+        let mut gap = world(7, 3);
+        gap.1.remove(&[2, 1, 2]);
+        assert_eq!(form(&gap), None);
+        let mut low = world(7, 3);
+        low.2.insert([0, 1, 2]);
+        assert_eq!(form(&low), None);
+        let mut stray = world(7, 3);
+        stray.1.insert([1, 5, 1], Inner::Coil);
+        assert_eq!(form(&stray), None);
+        // Even widths don't form.
+        let mut even = world(7, 3);
+        even.0.max[0] = 5;
+        assert_eq!(form(&even), None);
+    }
+
+    #[test]
+    fn steam_flows_by_how_full_the_turbine_is_and_spins_it_past_the_blade_ratio() {
+        let (c, inside, vents) = world(7, 3);
+        let t = shape(c, |p| inside.get(&p).copied().unwrap_or(Inner::Air), |p| vents.contains(&p)).unwrap();
+        // Full: 32,000 mB a tick at ratio 1, all 143 J.
+        let mut s = State { steam: t.steam_capacity(), ..State::default() };
+        s.run(&t);
+        assert_eq!((s.flow, s.production, s.energy), (32_000, 143, 143));
+        // Ten percent full: 32,000 × 0.1 = 3,200 mB, ratio 0.1 under the 0.16 four blades need.
+        let mut low = State { steam: t.steam_capacity() / 10, ..State::default() };
+        low.run(&t);
+        assert_eq!((low.flow, low.production), (3_200, 0));
+        // Without condensers no water is made, and water left from removed ones doesn't stop it.
+        assert_eq!(low.water, 0);
+        let mut left = State { steam: t.steam_capacity(), water: 64_000, ..State::default() };
+        left.run(&t);
+        assert_eq!((left.flow, left.water), (32_000, 64_000));
+        // With a condenser, a full vent tank stops it.
+        let wet = Turbine { condensers: 1, ..t.clone() };
+        let mut full = State { steam: t.steam_capacity(), water: 64_000, ..State::default() };
+        full.run(&wet);
+        assert_eq!((full.flow, full.steam), (0, t.steam_capacity()));
+        let mut room = State { steam: t.steam_capacity(), ..State::default() };
+        room.run(&wet);
+        assert_eq!((room.flow, room.water), (32_000, 32_000));
+        assert_eq!(State::read(&s.write()), s);
+    }
+
+    #[test]
+    fn blades_fill_rotors_from_the_bottom_and_come_off_the_top() {
+        let column: HashMap<[i32; 3], u32> = HashMap::from([([0, 1, 0], 2), ([0, 2, 0], 1), ([0, 3, 0], 0)]);
+        let look = |p: [i32; 3]| column.get(&p).copied();
+        assert_eq!(add_at([0, 3, 0], look), Some([0, 2, 0]));
+        assert_eq!(remove_at([0, 1, 0], look), Some([0, 2, 0]));
+        let full: HashMap<[i32; 3], u32> = HashMap::from([([0, 1, 0], 2)]);
+        assert_eq!(add_at([0, 1, 0], |p| full.get(&p).copied()), None);
+    }
+}

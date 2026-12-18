@@ -248,3 +248,20 @@ boils `⌊0.2 × min((T − 373.15) × capacity × 0.7, 16,000,000 × elements) 
 valves answer the heat capability with the boiler's (`TileEntityBoilerCasing.java:42-44`). Valves take water on input,
 give steam on output steam and cooled coolant on output coolant (`TileEntityBoilerValve.java:51-58`), and a sneak
 click steps to the next mode, saying it in green, red or cyan (`:96-101`, `AttributeStateBoilerValveMode.java:45-47`).
+
+## Industrial turbine
+
+The shape (generators `content/turbine/TurbineValidator.java:57-203`): a cuboid at least 5 by 3 by 5 and at most 17 by 18 by 17
+(`MAX_BASE`), odd in length and width, of turbine casing (frame) with valves and vents (vents count as other casing)
+and structural glass in the walls. Inside: one rotational complex in the centre column, turbine rotors only in that
+column and in an unbroken run from the floor to under the complex, with blades on them; a full layer of pressure
+dispersers around the complex and no others; at least one electromagnetic coil, all connected to the block above the
+complex; saturating condensers only above the complex; at least one vent, none below the complex. The structure must
+be wide enough: `(min(length, width) − 3) ÷ 2 ≥ (complex height + 1) ÷ 4`. The rotor section holds 64,000 mB of steam a
+block (`TurbineMultiblockData.java:249-251`) and the whole turbine 100 J a block (`:258-263`). Each tick (`:146-201`) it
+uses `min(steam, max flow) × steam ÷ capacity`, max flow being the least of `section blocks × dispersers × 1,280` and
+`vents × 32,000` (`:209-212`); when the flow ratio reaches `0.1 + 0.015 × blades` (`:53-54`) it makes the ratio of
+`min(coils, 28 ÷ 4) × 143` J (`:214-216`, `:276-278`, `config/GeneratorsConfig.java:21-22`), and it condenses
+`min(flow, 64,000 × condensers)` mB of water, doing nothing that tick if the water would not fit (`:286-288`). A turbine
+blade click on a rotor adds a blade to the lowest rotor below with room, then upwards; an empty-hand click takes the
+top blade off (`tile/turbine/TileEntityTurbineRotor.java:83-140`, `block/turbine/BlockTurbineRotor.java:33-67`).
