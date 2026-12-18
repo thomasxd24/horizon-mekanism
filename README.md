@@ -81,8 +81,10 @@ rest are written and unit-tested only. The row ids are those of PORT.md.
 
 ### Not there yet
 
-- B49, B50: every multiblock but the dynamic tank (induction matrix, boiler, evaporation plant,
-  SPS, turbine, fission and fusion reactors),
+- B49, B50: every multiblock but the dynamic tank and the induction matrix (boiler, evaporation
+  plant, SPS, turbine, fission and fusion reactors),
+- B62: the induction matrix has no screen (a click says what it holds), no charge slots, and keeps
+  its energy in its lowest corner rather than in its cells, so breaking that corner loses it.
 - B61: the dynamic tank has no screen (a click says what it holds), no item slots, no fluid
   shown inside, and its contents sit in its lowest corner, so breaking that corner loses them.
 - QIO, teleporter, digital miner, Robit, radiation,

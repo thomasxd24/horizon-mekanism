@@ -252,6 +252,9 @@ impl mod_api::ItemPart for Configurator {
                 if let Some(done) = crate::transporters::configure(host, event.pos, &event.hit, event.player) {
                     return Some(done);
                 }
+                if let Some(done) = crate::induction::configure(host, event.pos, event.player) {
+                    return Some(done);
+                }
                 crate::sides::click(host, event.pos, event.face, event.player, &mode)
             }
         }

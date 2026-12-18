@@ -7,10 +7,8 @@
 //! (`setShape`, `dynamicTankFluidPerTank`), of one fluid or one chemical at a time
 //! (`MergedTank`).
 //!
-//! Horizon's `Pattern` matches one fixed shape, so the tank finds its cuboid itself
-//! (docs/API_GAPS.md, the cuboid multiblock gap): from the block asked about, it walks the
-//! connected casing, valves and glass, takes their bounds and checks every block in them. A
-//! result is kept for a second, so a pipe on a valve doesn't walk the walls every tick.
+//! The tank finds its cuboid with `crate::cuboid`: casing is the frame, valves and glass the
+//! faces, and the inside air.
 //!
 //! The contents live in the block entity of the cuboid's lowest corner (a casing, as every
 //! corner is), not in a world-wide cache as Mekanism keeps them, so breaking that corner loses
@@ -24,106 +22,19 @@
 use crate::chemical::ChemicalStack;
 use crate::transfer::{ChemicalHandler, CHEMICAL};
 use mod_api::{
-    fluid_util, BlockEntityEvent, BlockKey, BlockSide, Compound, Direction, FluidResource, FluidStack, Host, InteractionResult, LevelRef, LevelSide,
+    fluid_util, BlockEntityEvent, BlockKey, BlockSide, Compound, FluidResource, FluidStack, Host, InteractionResult, LevelRef, LevelSide,
     Registrar, ResourceHandler, ServerHost, Tag, Transaction, UseItemOnEvent, FLUIDS,
 };
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{Mutex, OnceLock};
+use crate::cuboid::{Cell, Cuboid};
+use std::sync::OnceLock;
 
-/// The smallest and largest cuboid along each axis (`CuboidStructureValidator`).
-pub const MIN: i32 = 3;
-pub const MAX: i32 = 18;
 /// Millibuckets per block of the cuboid (`dynamicTankFluidPerTank`: 16 buckets).
 pub const PER_BLOCK: u64 = 16_000;
 /// Where the corner keeps the contents.
 const KEY: &str = "dynamic_tank";
-/// How long a found shape is trusted, in game ticks.
-const TRUST: i64 = 20;
 
-/// What a block is to the tank.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Cell {
-    Casing,
-    Valve,
-    Glass,
-    Air,
-    Other,
-    /// Not loaded or outside the world: the shape can't be checked.
-    Unknown,
-}
-
-impl Cell {
-    fn is_structure(self) -> bool {
-        matches!(self, Cell::Casing | Cell::Valve | Cell::Glass)
-    }
-}
-
-/// A formed tank: its lowest and highest corners.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Cuboid {
-    pub min: [i32; 3],
-    pub max: [i32; 3],
-}
-
-impl Cuboid {
-    pub fn volume(&self) -> u64 {
-        (0..3).map(|i| (self.max[i] - self.min[i] + 1) as u64).product()
-    }
-
-    pub fn capacity(&self) -> u64 {
-        self.volume() * PER_BLOCK
-    }
-}
-
-/// The cuboid the structure block at `start` belongs to, if it forms one (`StructureHelper
-/// .fetchCuboid` and `CuboidStructureValidator.validate`), reading blocks through `cell`.
-pub fn find(start: [i32; 3], mut cell: impl FnMut([i32; 3]) -> Cell) -> Option<Cuboid> {
-    if !cell(start).is_structure() {
-        return None;
-    }
-    // Every connected casing, valve and glass, as long as the bounds stay within the limit.
-    let mut seen = HashSet::from([start]);
-    let mut queue = VecDeque::from([start]);
-    let (mut min, mut max) = (start, start);
-    while let Some(p) = queue.pop_front() {
-        for d in Direction::ALL {
-            let n = d.normal();
-            let q = [p[0] + n[0], p[1] + n[1], p[2] + n[2]];
-            if seen.contains(&q) || !cell(q).is_structure() {
-                continue;
-            }
-            for i in 0..3 {
-                min[i] = min[i].min(q[i]);
-                max[i] = max[i].max(q[i]);
-                if max[i] - min[i] + 1 > MAX {
-                    return None;
-                }
-            }
-            seen.insert(q);
-            queue.push_back(q);
-        }
-    }
-    if (0..3).any(|i| max[i] - min[i] + 1 < MIN) {
-        return None;
-    }
-    for x in min[0]..=max[0] {
-        for y in min[1]..=max[1] {
-            for z in min[2]..=max[2] {
-                let on = [x == min[0] || x == max[0], y == min[1] || y == max[1], z == min[2] || z == max[2]];
-                let walls = on.iter().filter(|b| **b).count();
-                let c = cell([x, y, z]);
-                let ok = match walls {
-                    0 => c == Cell::Air,
-                    1 => c.is_structure(),
-                    _ => c == Cell::Casing,
-                };
-                if !ok {
-                    return None;
-                }
-            }
-        }
-    }
-    Some(Cuboid { min, max })
+fn capacity(tank: &Cuboid) -> u64 {
+    tank.volume() * PER_BLOCK
 }
 
 struct Keys {
@@ -139,42 +50,16 @@ fn cell_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Cell {
     let Some(keys) = KEYS.get() else { return Cell::Unknown };
     match level.block(host, pos) {
         None => Cell::Unknown,
-        Some(k) if k == keys.casing => Cell::Casing,
-        Some(k) if k == keys.valve => Cell::Valve,
-        Some(k) if k == keys.glass => Cell::Glass,
+        Some(k) if k == keys.casing => Cell::Frame,
+        Some(k) if k == keys.valve || k == keys.glass => Cell::Face,
         Some(k) if keys.air.contains(&k) => Cell::Air,
         Some(_) => Cell::Other,
     }
 }
 
-/// Found shapes by level and asking position, with the game time they were found.
-type Found = HashMap<(LevelRef, [i32; 3]), (i64, Option<Cuboid>)>;
-static FOUND: Mutex<Option<Found>> = Mutex::new(None);
-
 /// The tank the block at `pos` is part of, if formed.
 pub fn tank_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<Cuboid> {
-    let now = level.game_time(host).unwrap_or(0);
-    if let Some((at, found)) = FOUND.lock().unwrap().get_or_insert_with(HashMap::new).get(&(level, pos)).copied()
-        && now >= at
-        && now - at < TRUST
-    {
-        return found;
-    }
-    let found = find(pos, |p| cell_at(host, level, p));
-    let mut cache = FOUND.lock().unwrap();
-    let map = cache.get_or_insert_with(HashMap::new);
-    if map.len() > 4096 {
-        map.clear();
-    }
-    map.insert((level, pos), (now, found));
-    found
-}
-
-/// Forgets every found shape: a tank block changed.
-pub fn forget() {
-    if let Some(map) = FOUND.lock().unwrap().as_mut() {
-        map.clear();
-    }
+    crate::cuboid::cached("dynamic_tank", host, level, pos, |p| cell_at(host, level, p))
 }
 
 /// What a tank holds: one fluid or one chemical, by id, and how much.
@@ -285,13 +170,13 @@ impl ResourceHandler<FluidResource> for Fluids {
         open(host, &self.at).filter(|(_, _, c)| c.fluid.is_some()).map_or(0, |(_, _, c)| c.amount.min(u64::from(u32::MAX)) as u32)
     }
     fn capacity(&self, host: &mut dyn ServerHost, _: usize, _: &FluidResource) -> u32 {
-        tank_at(&*host, self.at.level, self.at.pos).map_or(0, |t| t.capacity().min(u64::from(u32::MAX)) as u32)
+        tank_at(&*host, self.at.level, self.at.pos).map_or(0, |t| capacity(&t).min(u64::from(u32::MAX)) as u32)
     }
     fn insert(&self, host: &mut dyn ServerHost, _: &Transaction, _: usize, resource: &FluidResource, amount: u32) -> u32 {
         let Some(key) = resource.fluid().key() else { return 0 };
         let id = key.id(&*host);
         let Some((tank, corner, mut c)) = open(host, &self.at) else { return 0 };
-        let went = c.fill(&id, false, u64::from(amount), tank.capacity());
+        let went = c.fill(&id, false, u64::from(amount), capacity(&tank));
         if went > 0 && !save(host, corner, &c) {
             return 0;
         }
@@ -324,7 +209,7 @@ impl ChemicalHandler for Chemicals {
     }
     fn insert(&self, host: &mut dyn ServerHost, _: &Transaction, chemical: &str, amount: u64) -> u64 {
         let Some((tank, corner, mut c)) = open(host, &self.at) else { return 0 };
-        let went = c.fill(chemical, true, amount, tank.capacity());
+        let went = c.fill(chemical, true, amount, capacity(&tank));
         if went > 0 && !save(host, corner, &c) {
             return 0;
         }
@@ -379,7 +264,7 @@ fn say(host: &mut dyn ServerHost, player: mod_api::PlayerRef, level: LevelRef, t
         (_, Some(g)) => format!("{{\"translate\":\"chemical.{}\"}}", g.replacen(':', ".", 1)),
         _ => "{\"translate\":\"gui.mekanism.empty\"}".to_owned(),
     };
-    let amount = format!("{} / {}", c.amount, tank.capacity());
+    let amount = format!("{} / {}", c.amount, capacity(&tank));
     crate::configurator::actionbar(
         host,
         player,
@@ -421,61 +306,10 @@ pub fn register(r: &mut dyn Registrar) {
 mod tests {
     use super::*;
 
-    /// A world holding a hollow cuboid from `min` to `max`, with `valve` and `glass` set into
-    /// its walls.
-    fn world(min: [i32; 3], max: [i32; 3], valve: [i32; 3], glass: [i32; 3]) -> HashMap<[i32; 3], Cell> {
-        let mut w = HashMap::new();
-        for x in min[0]..=max[0] {
-            for y in min[1]..=max[1] {
-                for z in min[2]..=max[2] {
-                    let walls = [x == min[0] || x == max[0], y == min[1] || y == max[1], z == min[2] || z == max[2]].iter().filter(|b| **b).count();
-                    w.insert([x, y, z], if walls == 0 { Cell::Air } else { Cell::Casing });
-                }
-            }
-        }
-        w.insert(valve, Cell::Valve);
-        w.insert(glass, Cell::Glass);
-        w
-    }
-
-    fn look(w: &HashMap<[i32; 3], Cell>) -> impl FnMut([i32; 3]) -> Cell + '_ {
-        |p| w.get(&p).copied().unwrap_or(Cell::Air)
-    }
-
     #[test]
-    fn a_hollow_cuboid_forms_from_any_of_its_blocks() {
-        let w = world([0, 0, 0], [4, 3, 5], [2, 1, 0], [0, 2, 2]);
-        let want = Cuboid { min: [0, 0, 0], max: [4, 3, 5] };
-        assert_eq!(find([0, 0, 0], look(&w)), Some(want));
-        assert_eq!(find([2, 1, 0], look(&w)), Some(want));
-        assert_eq!(find([0, 2, 2], look(&w)), Some(want));
-        assert_eq!(want.volume(), 5 * 4 * 6);
-        assert_eq!(want.capacity(), 120 * 16_000);
-    }
-
-    #[test]
-    fn edges_must_be_casing_and_the_inside_air() {
-        // Glass on an edge.
-        let w = world([0, 0, 0], [3, 3, 3], [1, 1, 0], [0, 0, 1]);
-        assert_eq!(find([1, 1, 0], look(&w)), None);
-        // A block inside.
-        let mut w = world([0, 0, 0], [3, 3, 3], [1, 1, 0], [0, 1, 1]);
-        w.insert([1, 1, 1], Cell::Other);
-        assert_eq!(find([1, 1, 0], look(&w)), None);
-        // A hole in a wall.
-        let mut w = world([0, 0, 0], [3, 3, 3], [1, 1, 0], [0, 1, 1]);
-        w.insert([2, 2, 0], Cell::Air);
-        assert_eq!(find([1, 1, 0], look(&w)), None);
-    }
-
-    #[test]
-    fn sizes_run_from_three_to_eighteen() {
-        let w = world([0, 0, 0], [1, 2, 2], [1, 1, 0], [0, 1, 1]);
-        assert_eq!(find([0, 0, 0], look(&w)), None);
-        let w = world([0, 0, 0], [17, 2, 2], [1, 1, 0], [0, 1, 1]);
-        assert!(find([0, 0, 0], look(&w)).is_some());
-        let w = world([0, 0, 0], [18, 2, 2], [1, 1, 0], [0, 1, 1]);
-        assert_eq!(find([0, 0, 0], look(&w)), None);
+    fn a_tank_holds_sixteen_buckets_per_block() {
+        let tank = Cuboid { min: [0, 0, 0], max: [4, 3, 5] };
+        assert_eq!(capacity(&tank), 120 * 16_000);
     }
 
     #[test]

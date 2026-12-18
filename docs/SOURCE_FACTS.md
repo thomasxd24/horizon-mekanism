@@ -179,3 +179,17 @@ The tank holds the whole cuboid's volume, walls included, times `dynamicTankFlui
 `config/GeneralConfig.java:164-165`), in one `MergedTank` of a fluid or a chemical (`TankMultiblockData.java:68-76`).
 A plain click with a fluid or chemical container on a formed tank fills or empties it through the tank's handlers;
 any other plain click opens its screen (`tile/multiblock/TileEntityDynamicTank.java:32-46`).
+
+## Induction matrix
+
+The shape is the cuboid of the dynamic tank with induction casing as the frame and induction ports as the valves
+(`content/matrix/MatrixValidator.java:26-35`); inside, besides air, it takes induction cells and providers of every
+tier (`:37-57`), and fails to form without at least one of each (`:59-75`). A cell stores 8,000,000,000 J (basic),
+64 GJ, 512 GJ or 4 TJ (`tier/InductionCellTier.java:28-31`); a provider moves 256,000 J a tick (basic), 2,048,000,
+16,384,000 or 131,072,000 (`tier/InductionProviderTier.java:28-31`). The matrix stores the sum of its cells and takes
+in, and separately gives out, at most the sum of its providers a tick (`content/matrix/MatrixEnergyContainer.java:209`,
+`:260-266`). A port takes energy on input and gives it on output, its `active` state, and on output emits into the
+block beside it each tick (`tile/multiblock/TileEntityInductionPort.java:40-61`, `MatrixMultiblockData.updateEjectors`);
+a sneaking right click with a configurator switches it and says `matrix.mekanism.induction_port.configurator_mode`
+with Input in bright green or Output in red (`TileEntityInductionPort.java:64-70`,
+`util/text/BooleanStateDisplay.java`).

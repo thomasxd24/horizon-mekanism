@@ -16,7 +16,7 @@ Paste everything below the line as the issue body.
 
 Each has rules for its frame, faces and interior, and special blocks on its faces (valves, ports, glass, a controller). Every size would need its own `Pattern`.
 
-A mod can walk the frame itself with `LevelRef::block`; the Mekanism port does so for the dynamic tank (`src/dynamic_tank.rs`), reading up to every block of an 18×18×18 cuboid and keeping the result for a second so a pipe on a valve doesn't repeat the walk each tick. A shared matcher would read only loaded chunks, keep the work per call bounded, and spare every tech mod the same code.
+A mod can walk the frame itself with `LevelRef::block`; the Mekanism port does so for the dynamic tank and the induction matrix (`src/cuboid.rs`), reading up to every block of an 18×18×18 cuboid and keeping the result for a second so a pipe on a valve doesn't repeat the walk each tick. A shared matcher would read only loaded chunks, keep the work per call bounded, and spare every tech mod the same code.
 
 **Counterpart.** None in NeoForge or Fabric. Mekanism (`MultiblockManager`, `CuboidStructureValidator`), Thermal and Immersive Engineering each carry their own.
 

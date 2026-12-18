@@ -35,7 +35,9 @@ mod machines;
 pub mod power;
 mod pump;
 mod configurator;
+mod cuboid;
 mod dynamic_tank;
+mod induction;
 mod sides;
 
 use mod_api::{BreakBlockEvent, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
@@ -63,6 +65,7 @@ impl Hooks for Mekanism {
         pump::register(r);
         configurator::register(r);
         dynamic_tank::register(r);
+        induction::register(r);
         installers::register(r);
         power::register(r);
         heat::register(r);
@@ -96,7 +99,7 @@ impl Hooks for Mekanism {
     fn break_block(&self, host: &mut dyn ServerHost, event: &mut BreakBlockEvent<'_>) -> Flow {
         bins::break_block(host, event.pos);
         transporters::break_block(host, event.pos);
-        dynamic_tank::forget();
+        cuboid::forget();
         Flow::Continue
     }
 

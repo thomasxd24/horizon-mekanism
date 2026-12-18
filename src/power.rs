@@ -78,7 +78,7 @@ pub fn plan_push(budget: i64, mine: i64, receivers: &[(bool, i64, i64)]) -> Vec<
 }
 
 /// Pushes up to `max_out` of `stored` into the energy handlers on `sides`; returns what left.
-fn push(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], sides: &[Direction], stored: i64, max_out: i64) -> i64 {
+pub(crate) fn push(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], sides: &[Direction], stored: i64, max_out: i64) -> i64 {
     let budget = stored.min(max_out);
     if budget <= 0 {
         return 0;
