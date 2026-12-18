@@ -1,0 +1,30 @@
+{
+  "criteria": {
+    "death": {
+      "conditions": {
+        "damage": "mekanism:laser",
+        "killed": true
+      },
+      "trigger": "mekanism:damage"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.mekanism.laser_death.description"
+    },
+    "hidden": true,
+    "icon": {
+      "id": "minecraft:skeleton_skull"
+    },
+    "title": {
+      "translate": "advancements.mekanism.laser_death.title"
+    }
+  },
+  "parent": "mekanism:laser",
+  "requirements": [
+    [
+      "death"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

@@ -1,0 +1,12 @@
+{
+  "values": [
+    {
+      "id": "minecraft:emerald_ore",
+      "required": false
+    },
+    {
+      "id": "minecraft:deepslate_emerald_ore",
+      "required": false
+    }
+  ]
+}

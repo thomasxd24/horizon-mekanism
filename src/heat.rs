@@ -1,0 +1,510 @@
+//! Heat: thermodynamic conductors, the resistive heater and the fuelwood heater.
+//!
+//! Mekanism keeps heat in "heat capacitors": stored heat, a heat capacity (temperature is heat
+//! over capacity), an inverse conduction and an inverse insulation coefficient. Each tick a
+//! holder gives heat to every cooler neighbour that holds heat (calorimetry, slowed by both
+//! sides' inverse conduction), then loses heat to the air on each of its six sides
+//! (`ITileHeatHandler`, `HeatAPI`; values in `docs/SOURCE_FACTS.md`, Heat).
+//!
+//! Heat has no game capability, so this mod declares `mekanism:heat` ([`HEAT`]) as it declares
+//! `mekanism:chemical`. Every heat holder of this mod keeps its heat in its block entity's `heat`
+//! (a double) and answers the capability from it; neighbours change it through the host, inside
+//! the caller's transaction. Mekanism joins conductors into networks it ticks together; here each
+//! conductor ticks on its own, which moves the same heat a tick along a line.
+
+use crate::machine::Stack;
+use crate::transfer;
+use mod_api::{
+    BlockEntityEvent, BlockEntityTickEvent, BlockKey, BlockSide, CapabilityKey, Compound, Direction, Host, HostTransaction,
+    LevelRef, LevelSide, ModContainer, ModEnergyBuffer, Registrar, Screen, ScreenDrawEvent, ScreenEvent, ServerHost, Tag,
+    Transaction,
+};
+use std::sync::{Arc, OnceLock};
+
+/// `HeatAPI.AMBIENT_TEMP`, kelvin.
+pub const AMBIENT: f64 = 300.0;
+/// `HeatAPI.AIR_INVERSE_COEFFICIENT`.
+pub const AIR_INVERSE: f64 = 10_000.0;
+/// Changes smaller than this are ignored (`HeatAPI.EPSILON`, Mojang's `Constants.EPSILON`;
+/// `assumed` 1e-6, its value isn't in the sources read).
+pub const EPSILON: f64 = 1e-6;
+
+/// The air's temperature for a biome of base temperature `biome` (`HeatAPI.getAmbientTemp`):
+/// plains (0.8) is 300 K, each unit of biome temperature 25 K.
+pub fn ambient_for(biome: f32) -> f64 {
+    AMBIENT + 25.0 * (f64::from(biome).clamp(-5.0, 5.0) - 0.8)
+}
+
+/// A holder's heat constants.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spec {
+    pub capacity: f64,
+    pub inverse_conduction: f64,
+    pub inverse_insulation: f64,
+}
+
+/// Thermodynamic conductor tiers: inverse conduction, heat capacity, inverse insulation
+/// (`ConductorTier`).
+pub const CONDUCTORS: [(&str, Spec); 4] = [
+    ("basic", Spec { capacity: 1.0, inverse_conduction: 5.0, inverse_insulation: 10.0 }),
+    ("advanced", Spec { capacity: 1.0, inverse_conduction: 5.0, inverse_insulation: 400.0 }),
+    ("elite", Spec { capacity: 1.0, inverse_conduction: 5.0, inverse_insulation: 8_000.0 }),
+    ("ultimate", Spec { capacity: 1.0, inverse_conduction: 5.0, inverse_insulation: 100_000.0 }),
+];
+
+/// Both heaters (`TileEntityResistiveHeater`, `TileEntityFuelwoodHeater`).
+pub const HEATER: Spec = Spec { capacity: 100.0, inverse_conduction: 5.0, inverse_insulation: 10.0 };
+/// Resistive heater: FE a tick (`BASE_USAGE`), heat per FE (`resistiveEfficiency`), and its
+/// buffer, usage × 4 (`AttributeEnergy`, no process ticks).
+pub const RESISTIVE_USAGE: i64 = 100;
+pub const RESISTIVE_EFFICIENCY: f64 = 0.24;
+pub const RESISTIVE_BUFFER: i64 = RESISTIVE_USAGE * 4;
+/// Fuelwood heater: heat a burning tick (`heatPerFuelTick`); fuel burns half its furnace time.
+pub const FUELWOOD_HEAT: f64 = 400.0;
+
+/// A heat holder's state: its stored heat and constants.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Capacitor {
+    pub heat: f64,
+    pub spec: Spec,
+}
+
+impl Capacitor {
+    /// At `temperature` kelvin.
+    pub fn at(spec: Spec, temperature: f64) -> Self {
+        Self { heat: spec.capacity * temperature, spec }
+    }
+
+    pub fn temperature(&self) -> f64 {
+        self.heat / self.spec.capacity
+    }
+
+    /// Adds `amount` (negative takes), never below zero (`BasicHeatCapacitor.handleHeat`).
+    pub fn handle(&mut self, amount: f64) {
+        if amount.abs() > EPSILON {
+            self.heat = (self.heat + amount).max(0.0);
+        }
+    }
+}
+
+/// What a neighbour shows of itself: temperature, heat capacity, inverse conduction.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sink {
+    pub temperature: f64,
+    pub capacity: f64,
+    pub inverse_conduction: f64,
+}
+
+/// Heat `from` gives `sink` this tick (`ITileHeatHandler.simulateAdjacent`, one side): none to a
+/// neighbour as warm or warmer; otherwise the share that brings both to their common
+/// temperature, divided by both inverse conductions.
+pub fn to_neighbour(from: &Capacitor, sink: &Sink) -> f64 {
+    let temperature = from.temperature();
+    if temperature <= sink.temperature {
+        return 0.0;
+    }
+    let capacity = from.spec.capacity;
+    let settled = (temperature * capacity + sink.temperature * sink.capacity) / (capacity + sink.capacity);
+    let inverse = sink.inverse_conduction + from.spec.inverse_conduction;
+    (temperature - settled) / inverse * capacity
+}
+
+/// Heat one side loses to the air at `ambient` (`ITileHeatHandler.simulateEnvironment`):
+/// negative when the air is warmer, which warms the holder.
+pub fn to_air(from: &Capacitor, ambient: f64) -> f64 {
+    let inverse = AIR_INVERSE + from.spec.inverse_insulation + from.spec.inverse_conduction;
+    (from.temperature() - ambient) / inverse * from.spec.capacity
+}
+
+/// One tick of a holder's losses: heat to each neighbour that takes it (`sinks`, applied to the
+/// neighbour by the caller with the returned amounts), then to the air on all six sides.
+pub fn simulate(c: &mut Capacitor, sinks: &[Sink], ambient: f64) -> Vec<f64> {
+    let mut given = Vec::with_capacity(sinks.len());
+    for sink in sinks {
+        let heat = to_neighbour(c, sink);
+        c.handle(-heat);
+        given.push(heat);
+    }
+    for _ in 0..6 {
+        let heat = to_air(c, ambient);
+        c.handle(-heat);
+    }
+    given
+}
+
+/// A block's heat as other blocks reach it (Mekanism's `IHeatHandler`).
+pub trait HeatHandler: Send + Sync {
+    fn temperature(&self, host: &mut dyn ServerHost) -> f64;
+    fn heat_capacity(&self, host: &mut dyn ServerHost) -> f64;
+    fn inverse_conduction(&self, host: &mut dyn ServerHost) -> f64;
+    /// Adds `amount` of heat (negative takes); false if it couldn't.
+    fn handle_heat(&self, host: &mut dyn ServerHost, tx: &Transaction, amount: f64) -> bool;
+}
+
+/// Mekanism's heat capability (`Capabilities.HEAT`).
+pub const HEAT: CapabilityKey<dyn HeatHandler> = CapabilityKey::new("mekanism:heat");
+
+fn double(nbt: &Compound, key: &str) -> Option<f64> {
+    match nbt.get(&key.into()) {
+        Some(Tag::Double(bits)) => Some(f64::from_bits(*bits)),
+        Some(Tag::Float(bits)) => Some(f64::from(f32::from_bits(*bits))),
+        Some(Tag::Int(v)) => Some(f64::from(*v)),
+        _ => None,
+    }
+    .filter(|v| v.is_finite())
+}
+
+fn put_double(nbt: &mut Compound, key: &str, value: f64) {
+    nbt.insert(key.into(), Tag::Double(value.to_bits()));
+}
+
+/// The air's temperature at `pos`, by its biome's base temperature (Mekanism reads the
+/// temperature at the block, which also falls with height).
+pub fn ambient_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> f64 {
+    level
+        .biome_at(host, pos)
+        .and_then(|b| level.biome_properties(host, &b))
+        .map_or(AMBIENT, |p| ambient_for(p.temperature))
+}
+
+/// A holder's capacitor from its saved compound: `heat`, or the air's temperature when new.
+pub fn read(nbt: &Compound, spec: Spec) -> Capacitor {
+    let ambient = double(nbt, "ambient").unwrap_or(AMBIENT);
+    match double(nbt, "heat") {
+        Some(heat) => Capacitor { heat: heat.max(0.0), spec },
+        None => Capacitor::at(spec, ambient),
+    }
+}
+
+pub fn write(nbt: &mut Compound, c: &Capacitor) {
+    put_double(nbt, "heat", c.heat);
+}
+
+/// [`HEAT`] for a block entity of this mod: its saved `heat`.
+struct SavedHeat {
+    at: BlockSide,
+    spec: Spec,
+}
+
+impl SavedHeat {
+    fn capacitor(&self, host: &mut dyn ServerHost) -> Option<(mod_api::BlockEntityRef, Capacitor)> {
+        let entity = host.block_entity(self.at.level, self.at.pos)?;
+        let data = entity.data(&*host)?;
+        Some((entity, read(&data, self.spec)))
+    }
+}
+
+impl HeatHandler for SavedHeat {
+    fn temperature(&self, host: &mut dyn ServerHost) -> f64 {
+        self.capacitor(host).map_or(AMBIENT, |(_, c)| c.temperature())
+    }
+    fn heat_capacity(&self, _: &mut dyn ServerHost) -> f64 {
+        self.spec.capacity
+    }
+    fn inverse_conduction(&self, _: &mut dyn ServerHost) -> f64 {
+        self.spec.inverse_conduction.max(1.0)
+    }
+    fn handle_heat(&self, host: &mut dyn ServerHost, _: &Transaction, amount: f64) -> bool {
+        let Some((entity, mut c)) = self.capacitor(host) else { return false };
+        c.handle(amount);
+        let mut data = Compound::new();
+        write(&mut data, &c);
+        entity.merge_data(host, data).is_ok()
+    }
+}
+
+/// Which sides a holder passes heat through: a conductor's sides not set to `none`, every side
+/// of a heater.
+fn open_sides(nbt: &Compound, conductor: bool) -> Vec<Direction> {
+    if !conductor {
+        return Direction::ALL.to_vec();
+    }
+    let types = crate::transporters::connections(nbt);
+    Direction::ALL.into_iter().filter(|d| types[crate::transporters::side_index(*d)] != crate::transporters::Connection::None).collect()
+}
+
+/// One tick of a heat holder at `pos` with saved compound `nbt`: heat to the cooler neighbours
+/// holding heat, then to the air.
+fn exchange(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], nbt: &mut Compound, c: &mut Capacitor, conductor: bool) {
+    let ambient = match double(nbt, "ambient") {
+        Some(a) => a,
+        None => {
+            let a = ambient_at(&*host, level, pos);
+            put_double(nbt, "ambient", a);
+            a
+        }
+    };
+    let mut handlers = Vec::new();
+    let mut sinks = Vec::new();
+    for side in open_sides(nbt, conductor) {
+        let Some(cap) = level.capability(host, &HEAT, transfer::offset(pos, side), Some(side.opposite())) else { continue };
+        sinks.push(Sink { temperature: cap.temperature(host), capacity: cap.heat_capacity(host), inverse_conduction: cap.inverse_conduction(host) });
+        handlers.push(cap);
+    }
+    // Neighbours are handled one after another, each seeing this holder's heat after the last.
+    let mut given = Vec::new();
+    for sink in &sinks {
+        let heat = to_neighbour(c, sink);
+        c.handle(-heat);
+        given.push(heat);
+    }
+    for (cap, heat) in handlers.iter().zip(given) {
+        if heat > EPSILON {
+            let _: Result<bool, ()> = host.transaction(|h, tx| Ok(cap.handle_heat(h, tx, heat)));
+        }
+    }
+    simulate(c, &[], ambient);
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Conductor(Spec),
+    Resistive,
+    Fuelwood,
+}
+
+impl Kind {
+    fn spec(self) -> Spec {
+        match self {
+            Kind::Conductor(s) => s,
+            Kind::Resistive | Kind::Fuelwood => HEATER,
+        }
+    }
+}
+
+/// Fuelwood heater menu data: burn time left, burn time of the item, temperature in K.
+const DATA: usize = 3;
+
+struct Holder(Kind);
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for Holder {}
+
+#[mod_api::horizon_part]
+impl mod_api::BlockEntityPart for Holder {
+    fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
+        let mut nbt = Compound::new();
+        if matches!(self.0, Kind::Resistive) {
+            nbt.insert("energy".into(), Tag::Int(0));
+        }
+        Some(nbt)
+    }
+
+    fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
+    fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        let Some(level) = host.level(host.dimension()) else { return };
+        let pos = event.pos;
+        let before = (*event.entity).clone();
+        let mut fields = before.clone();
+        let mut c = read(&fields.nbt, self.0.spec());
+        let mut active = None;
+        match self.0 {
+            Kind::Conductor(_) => {}
+            Kind::Resistive => {
+                let energy = match fields.nbt.get(&"energy".into()) {
+                    Some(Tag::Int(v)) => i64::from(*v),
+                    _ => 0,
+                };
+                let used = energy.clamp(0, RESISTIVE_USAGE);
+                if used > 0 {
+                    c.handle(used as f64 * RESISTIVE_EFFICIENCY);
+                    fields.nbt.insert("energy".into(), Tag::Int((energy - used) as i32));
+                }
+                active = Some(used > 0);
+            }
+            Kind::Fuelwood => {
+                if fields.items.is_empty() {
+                    fields.items.resize(1, None);
+                }
+                if fields.data.len() < DATA {
+                    fields.data.resize(DATA, 0);
+                }
+                let mut burn = int(&fields.nbt, "burn_time");
+                let mut max = int(&fields.nbt, "max_burn_time");
+                if burn == 0 {
+                    max = 0;
+                    if let Some(stack) = fields.items[0].clone()
+                        && let Some(time) = host.item_burn_time(stack.item()).map(|t| t / 2).filter(|t| *t > 0)
+                    {
+                        // The fuel is used up; a lava bucket leaves its bucket.
+                        let left = stack.count().saturating_sub(1);
+                        fields.items[0] = if left > 0 {
+                            Some(stack.with_count(left))
+                        } else {
+                            BUCKETS.get().filter(|(_, lava)| *lava == stack.item()).map(|(bucket, _)| mod_api::ItemStack::of(*bucket))
+                        };
+                        burn = i64::from(time);
+                        max = burn;
+                    }
+                }
+                if burn > 0 {
+                    burn -= 1;
+                    c.handle(FUELWOOD_HEAT);
+                }
+                active = Some(burn > 0);
+                fields.nbt.insert("burn_time".into(), Tag::Int(burn as i32));
+                fields.nbt.insert("max_burn_time".into(), Tag::Int(max as i32));
+            }
+        }
+        exchange(host, level, pos, &mut fields.nbt, &mut c, matches!(self.0, Kind::Conductor(_)));
+        write(&mut fields.nbt, &c);
+        if matches!(self.0, Kind::Fuelwood) {
+            fields.data[0] = int(&fields.nbt, "burn_time").clamp(0, 0xFFFF) as i32;
+            fields.data[1] = int(&fields.nbt, "max_burn_time").clamp(0, 0xFFFF) as i32;
+            fields.data[2] = c.temperature().clamp(0.0, 65_535.0) as i32;
+        }
+        if let Some(active) = active {
+            let text = if active { "true" } else { "false" };
+            if level.block_property(&*host, pos, "active").is_some_and(|v| v != text) {
+                host.set_block_property(pos, "active", text);
+            }
+        }
+        if fields == before {
+            *event.reply = mod_api::BlockEntityTickReply::Unchanged;
+        } else {
+            *event.entity = fields;
+        }
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
+        matches!(self.0, Kind::Fuelwood)
+            .then(|| Screen { width: 176.0, height: 166.0, slots: vec![Some([15.0, 29.0])], inventory_y: 84.0, inventory_x: 8.0, ..Default::default() })
+    }
+
+    fn screen_draw(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        let d = event.data;
+        if d.len() < DATA {
+            return;
+        }
+        let [ox, oy] = event.origin;
+        let draw = &mut *event.draw;
+        // Burn time left, as a furnace's flame.
+        let (x, y, w, h) = (ox + 16.0, oy + 50.0, 14.0, 14.0);
+        let f = if d[1] > 0 { h * d[0] as f32 / d[1] as f32 } else { 0.0 };
+        draw.fill([x, y, w, h], 0xFF_37_37_37);
+        draw.fill([x, y + h - f, w, f], 0xFF_E0_80_20);
+        // Temperature: from the air's 300 K to 3,000 K.
+        let (x, y, w, h) = (ox + 48.0, oy + 24.0, 100.0, 8.0);
+        let t = ((d[2] as f32 - AMBIENT as f32) / 2_700.0).clamp(0.0, 1.0);
+        draw.fill([x, y, w, h], 0xFF_37_37_37);
+        draw.fill([x, y, w * t, h], 0xFF_D0_30_30);
+    }
+}
+
+fn int(nbt: &Compound, key: &str) -> i64 {
+    match nbt.get(&key.into()) {
+        Some(Tag::Int(v)) => i64::from(*v),
+        Some(Tag::Long(v)) => *v,
+        _ => 0,
+    }
+}
+
+static CONDUCTOR_BLOCKS: OnceLock<Vec<BlockKey>> = OnceLock::new();
+/// The empty bucket and the lava bucket, which leaves it when burnt.
+static BUCKETS: OnceLock<(mod_api::ItemKey, mod_api::ItemKey)> = OnceLock::new();
+
+/// Whether `block` is a thermodynamic conductor.
+pub fn is_conductor(block: BlockKey) -> bool {
+    CONDUCTOR_BLOCKS.get().is_some_and(|l| l.contains(&block))
+}
+
+pub fn register(r: &mut dyn Registrar) {
+    let _ = BUCKETS.set((r.item_key("minecraft:bucket"), r.item_key("minecraft:lava_bucket")));
+    let mut holders: Vec<(String, Kind)> = CONDUCTORS.iter().map(|(t, s)| (format!("mekanism:{t}_thermodynamic_conductor"), Kind::Conductor(*s))).collect();
+    let _ = CONDUCTOR_BLOCKS.set(holders.iter().map(|(id, _)| r.block_key(id)).collect());
+    holders.push(("mekanism:resistive_heater".into(), Kind::Resistive));
+    holders.push(("mekanism:fuelwood_heater".into(), Kind::Fuelwood));
+    for (id, kind) in holders {
+        let block = r.block_key(&id);
+        match kind {
+            Kind::Resistive => {
+                let cap = RESISTIVE_BUFFER as i32;
+                r.block_energy(
+                    &block,
+                    ModEnergyBuffer { capacity: cap, max_insert: cap, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() },
+                );
+            }
+            Kind::Fuelwood => {
+                r.block_container(
+                    &block,
+                    ModContainer { slots: 1, faces: std::array::from_fn(|_| vec![0]), inputs: vec![0], outputs: vec![], menu: Some(id.clone()), ..Default::default() },
+                );
+                r.block_part(block, crate::machines::OpenMenu);
+            }
+            Kind::Conductor(_) => {}
+        }
+        let name = id.split(':').nth(1).unwrap_or(&id).to_owned();
+        let be = r.block_entity_type(&name).blocks(&[id.as_str()]).build();
+        let spec = Arc::new(kind.spec());
+        r.block_entity_capability(&HEAT, &be, move |_, at| Some(Box::new(SavedHeat { at, spec: *spec }) as Box<dyn HeatHandler>));
+        r.block_entity_part(&be, Holder(kind)).expect("mekanism heat type");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BASIC: Spec = CONDUCTORS[0].1;
+
+    #[test]
+    fn plains_air_is_300_kelvin_and_deserts_are_warmer() {
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-4;
+        assert!(near(ambient_for(0.8), 300.0));
+        assert!(near(ambient_for(2.0), 330.0));
+        assert!(near(ambient_for(99.0), 300.0 + 25.0 * 4.2));
+    }
+
+    #[test]
+    fn heat_flows_only_to_cooler_neighbours() {
+        let hot = Capacitor::at(BASIC, 1_000.0);
+        let cold = Sink { temperature: 300.0, capacity: 1.0, inverse_conduction: 5.0 };
+        // Equal capacities settle at 650 K; both conductions of 5 slow it to a tenth: 35.
+        assert!((to_neighbour(&hot, &cold) - 35.0).abs() < 1e-9);
+        let warmer = Sink { temperature: 1_200.0, ..cold };
+        assert_eq!(to_neighbour(&hot, &warmer), 0.0);
+    }
+
+    #[test]
+    fn insulation_keeps_heat_in() {
+        let mut basic = Capacitor::at(BASIC, 1_000.0);
+        let mut ultimate = Capacitor::at(CONDUCTORS[3].1, 1_000.0);
+        simulate(&mut basic, &[], AMBIENT);
+        simulate(&mut ultimate, &[], AMBIENT);
+        // Basic: 6 × 700 / 10,015 lost; ultimate: 6 × 700 / 110,005.
+        assert!((1_000.0 - basic.temperature() - 0.4193).abs() < 1e-3);
+        assert!(1_000.0 - ultimate.temperature() < 0.04);
+        // Cold holders warm up from the air.
+        let mut cold = Capacitor::at(BASIC, 200.0);
+        simulate(&mut cold, &[], AMBIENT);
+        assert!(cold.temperature() > 200.0);
+    }
+
+    #[test]
+    fn a_line_of_conductors_carries_a_heaters_heat() {
+        // A heater at 1,000 K feeding a line of 5 basic conductors, each ticking in turn.
+        let mut heater = Capacitor::at(HEATER, 1_000.0);
+        let mut line = [Capacitor::at(BASIC, AMBIENT); 5];
+        for _ in 0..200 {
+            heater.handle(100.0 * RESISTIVE_EFFICIENCY);
+            let sink = Sink { temperature: line[0].temperature(), capacity: 1.0, inverse_conduction: 5.0 };
+            let given = simulate(&mut heater, &[sink], AMBIENT);
+            line[0].handle(given[0]);
+            for i in 0..line.len() {
+                let next = line.get(i + 1).map(|n| Sink { temperature: n.temperature(), capacity: 1.0, inverse_conduction: 5.0 });
+                let given = simulate(&mut line[i], next.as_slice(), AMBIENT);
+                if let Some(&g) = given.first() {
+                    line[i + 1].handle(g);
+                }
+            }
+        }
+        // Warmer near the heater, every conductor above the air.
+        for pair in line.windows(2) {
+            assert!(pair[0].temperature() > pair[1].temperature());
+        }
+        assert!(line[4].temperature() > AMBIENT + 1.0);
+    }
+}

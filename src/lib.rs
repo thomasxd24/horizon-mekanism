@@ -9,18 +9,33 @@
 // adds doesn't break the mod (`cargo horizon-mod check` asks for it).
 #![allow(clippy::needless_update)]
 
+pub mod chem_engine;
+pub mod chem_recipe;
 pub mod chemical;
 pub mod energy;
+pub mod energy_items;
+mod chem_machines;
 pub mod machine;
 pub mod recipe;
+pub mod tanks;
+pub mod transfer;
+pub mod heat;
+pub mod transporters;
 mod generated {
     include!("generated/tables.rs");
 }
+mod advancements;
+mod bins;
 mod facing;
+mod factories;
+mod fuel_generators;
+mod installers;
+mod logistics;
 mod machines;
 pub mod power;
+mod pump;
 
-use mod_api::{ComponentTypesEvent, Hooks, HostSide, Registrar, RegistrationContext, TagsUpdatedEvent};
+use mod_api::{BreakBlockEvent, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
 
 #[derive(Default)]
 struct Mekanism;
@@ -36,20 +51,57 @@ impl Hooks for Mekanism {
         }
         facing::register(r);
         machines::register(r);
+        chem_machines::register(r);
+        energy_items::register(r);
+        logistics::register(r);
+        fuel_generators::register(r);
+        factories::register(r);
+        bins::register(r);
+        pump::register(r);
+        installers::register(r);
         power::register(r);
+        heat::register(r);
+        transporters::register(r);
     }
 
     fn component_types(&self, _: &RegistrationContext, event: &mut ComponentTypesEvent<'_>) {
-        for id in generated::COMPONENT_TYPES {
+        for id in generated::COMPONENT_TYPES.iter().chain(&[energy_items::COMPONENT, bins::CONTENTS]) {
             if !event.types.iter().any(|t| t == id) {
                 event.types.push(id.to_string());
             }
         }
     }
 
+    fn explosion_detonate(&self, host: &mut dyn ServerHost, event: &mut ExplosionDetonateEvent<'_>) {
+        // Bins blown up keep their contents in their drop, as broken ones do.
+        for pos in event.blocks.iter() {
+            bins::break_block(host, *pos);
+            transporters::break_block(host, *pos);
+        }
+    }
+
+    fn loot_drops(&self, _: &mut dyn ServerHost, event: &mut LootDropsEvent<'_>) {
+        bins::loot_drops(event);
+    }
+
+    fn player_logged_in(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedInEvent<'_>) {
+        advancements::fire(host, event.player, "mekanism:logged_in");
+    }
+
+    fn break_block(&self, host: &mut dyn ServerHost, event: &mut BreakBlockEvent<'_>) -> Flow {
+        bins::break_block(host, event.pos);
+        transporters::break_block(host, event.pos);
+        Flow::Continue
+    }
+
+    fn left_click_block(&self, host: &mut dyn ServerHost, event: &mut LeftClickBlockEvent) -> Flow {
+        bins::left_click(host, event)
+    }
+
     fn tags_updated(&self, host: HostSide<'_>, _: &mut TagsUpdatedEvent) {
         if let HostSide::Server(host) = host {
             machines::load_recipes(host);
+            chem_machines::load_recipes(host);
         }
     }
 }

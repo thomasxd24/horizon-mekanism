@@ -1,0 +1,25 @@
+{
+  "criteria": {
+    "block": {
+      "trigger": "mekanism:block_laser"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.mekanism.stopping_lasers.description"
+    },
+    "icon": {
+      "id": "minecraft:shield"
+    },
+    "title": {
+      "translate": "advancements.mekanism.stopping_lasers.title"
+    }
+  },
+  "parent": "mekanism:laser",
+  "requirements": [
+    [
+      "block"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

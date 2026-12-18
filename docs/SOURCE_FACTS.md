@@ -1,0 +1,130 @@
+# Values read from Mekanism's source
+
+At the owner's request, facts are taken from Mekanism's own source (MIT) at commit
+`03ddc82a27eece35f8201f2d90f888614316ecfd` (branch `26.3`, after tag `v1.21.1-10.7.19.85`). Paths are relative to
+`src/main/java/mekanism/common/` unless they start with `generators/` (`src/generators/java/mekanism/generators/common/`).
+Energy is in FE. `PORT.md` cites these as `docs: Mekanism source, <file>`.
+
+## Basic machines
+
+| Fact | Value | Where |
+|---|---|---|
+| Ticks per operation | 200 for all nine | `tile/prefab/TileEntityElectricMachine.java:58`, `TileEntityAdvancedElectricMachine.java:81`, `TileEntityMetallurgicInfuser.java:84`, `TileEntityCombiner.java:66`, `TileEntityPrecisionSawmill.java:67` |
+| Usage FE/t | enrichment 5, compressor 15, combiner 5, crusher 8, infuser 5, purification 10, smelter 5, injection 15, sawmill 5 | `config/UsageConfig.java:52-80` |
+| Capacity | usage × max(ticks, 4) × ops per tick | `block/attribute/AttributeEnergy.java:31-45` |
+| Speed upgrades | ticks = max(1, (int)(base × 10^(−s/8))) | `util/UpgradeUtils.java:75-86` |
+| Energy per tick | ceil(base × 10^(2s/8 − e/8)) | `capabilities/energy/MachineEnergyContainer.java:115-129` |
+| Upgrade limits | speed 8, energy 8, chemical 8 | `registries/MekanismDatapackRegistries.java:203-207` |
+| Chemical upgrade | purification and injection only | `registries/MekanismBlockTypes.java:235,245` |
+| Tanks | compressor, purification, injection 210 mB; infuser 1,000 mB | `TileEntityAdvancedElectricMachine.java:82`, `TileEntityMetallurgicInfuser.java:83` |
+| Per-tick chemical | compressor total stays 200 a run; purification and injection use ≈ 200 × 10^((s − g)/8), randomised by default | `util/UpgradeUtils.java:49-68,107-117` |
+| Progress | pauses without energy, output room or per-tick chemical; resets when the main input or a one-off chemical is missing | api `CachedRecipe.java:316-320,396-401`, `InputResourceHandler.java:92-96` |
+
+## Factories
+
+| Fact | Value | Where |
+|---|---|---|
+| Processes | 3 / 5 / 7 / 9 | `tier/FactoryTier.java:17-20` |
+| Energy | the machine's usage per running process; capacity × processes | `tile/factory/TileEntityFactory.java:254`, `content/blocktype/Factory.java:44` |
+| Tank | 210 × processes (infusing 1,000 × processes) | `tile/factory/TileEntityItemStackChemicalToItemStackFactory.java:133-137` |
+| Extra slot | one shared chemical item or combiner extra slot; sawing has a secondary output per process | same file `:147`, `TileEntityCombiningFactory.java:80`, `TileEntitySawingFactory.java:102-111` |
+| Auto-sort | off by default; spreads inputs of one kind evenly over empty processes | `TileEntityFactory.java:101,602-760` |
+
+## Tier installer
+
+| Fact | Value | Where |
+|---|---|---|
+| Steps | basic: machine → basic factory; advanced, elite, ultimate: one tier up | `registries/MekanismItems.java:147-150`, `item/ItemTierInstaller.java:80` |
+| Blocks | factory machines, factories, bins, energy cubes, fluid tanks, chemical tanks; not transmitters | `content/blocktype/Machine.java:33`, `Factory.java:37-39`, `registries/MekanismBlockTypes.java:845-870,929-959` |
+| Kept | facing, energy, items, per-process progress, upgrades, side config, chemical tank | `upgrade/MachineUpgradeData.java`, `AdvancedMachineUpgradeData.java:19-21` |
+| Refused | while someone has the menu open | `item/ItemTierInstaller.java:87` |
+| Consumed | one item, not in creative | `item/ItemTierInstaller.java:146` |
+
+## Electric pump (`tile/machine/TileEntityElectricPump.java`)
+
+Ticks 19 (`:83`); 2 FE/t every tick while it can store another bucket (`config/UsageConfig.java:68`, `:150-172`);
+tank 10,000 mB (`:84`); pushes up to 256 × (speed + 1) mB/t into the block above (`:85,176-181,393-397`); energy
+from the back only (`:132`); range 80 (`config/GeneralConfig.java:234-235`). Search: the block below first, then
+neighbours of known sources within the range, one fluid kind at a time (`:202-250`). Water or lava stays when its
+source-conversion game rule is on (`:310-321`); with a filter upgrade water gives 10 mB of heavy water (`:323-328`).
+
+## Generators
+
+| Block | Facts | Where |
+|---|---|---|
+| Heat | 240 FE; lava tank 1,000 mB burning 100 mB/t for 100 heat; item fuel = 1,000 × burn time ÷ lava bucket's mB; +7 heat per adjacent lava, +10 in the Nether; up to 159 FE/t | `generators/config/GeneratorsConfig.java:121-130`, `GeneratorsStorageConfig.java:22-23`, `tile/TileEntityHeatGenerator.java:67-69,113,187-204` |
+| Gas-burning | 1,000 mB tank; 2,000 FE; hydrogen 2 FE/mB, ethene 8 FE/mB, at most 10 mB/t × tank fullness | `generators/config/GeneratorsConfig.java:136-137`, datagen `chemical_attribute_fuel.json` |
+| Bio | 600 FE; 64 mB per bio fuel; 576 mB tank; 25 FE/t burning 1 mB/t | `generators/config/GeneratorsConfig.java:108-115`, `GeneratorsStorageConfig.java:24-25` |
+| Solar, advanced solar | 2 / 12 FE/t peak; 40 / 240 FE | `generators/config/GeneratorsConfig.java:99-102` |
+| Wind | 1 to 5 FE/t by height; 100 FE | `generators/config/GeneratorsConfig.java:143-153` |
+
+Generators push energy from the front only (`generators/tile/TileEntityGenerator.java`).
+
+## Storage and transmitters
+
+| Fact | Value | Where |
+|---|---|---|
+| Energy cubes | 5,000 / 10,000 / 25,000 / 75,000 FE, output capacity ÷ 10 (ultimate unlimited) | `tier/EnergyCubeTier.java:28-32` |
+| Chemical tanks | 64,000/1,000, 256,000/16,000, 1,024,000/128,000, 8,192,000/512,000 mB and mB/t | `tier/ChemicalTankTier.java:27-31` |
+| Fluid tanks | 32,000/1,000, 64,000/4,000, 128,000/16,000, 256,000/64,000 | `tier/FluidTankTier.java:27-31` |
+| Universal cables | 8,000 / 128,000 / 1,024,000 / 8,192,000 FE/t | `tier/CableTier.java:29-32` |
+| Mechanical pipes | 2,000/250, 8,000/1,000, 32,000/8,000, 128,000/32,000 | `tier/PipeTier.java:30-33` |
+| Pressurized tubes | 4,000/750, 16,000/2,000, 256,000/64,000, 1,024,000/256,000 | `tier/TubeTier.java:30-33` |
+| Thermodynamic conductors | conduction 5, heat capacity 1, insulation 10 / 400 / 8,000 / 100,000 | `tier/ConductorTier.java:30-33` |
+| Logistical transporters | items per pull 1 / 16 / 32 / 64, speed 5 / 10 / 20 / 50 (100 = one block) | `tier/TransporterTier.java:32-35` |
+| Transporter pulls | every 3 ticks; 10 after a pull; back-off up to 40 | `content/network/transmitter/LogisticalTransporterBase.java:158-219` |
+| Lost items | go home, else idle along the line, else drop | `content/transporter/TransporterPathfinder.java:167-290` |
+| Transporter progress | 0 entering, 50 the middle, 100 leaving; + speed a tick; a stack turned back restarts at 0, one rerouted where it stands at 50 | `content/network/transmitter/LogisticalTransporterBase.java:244,295-297` |
+| Transporter pulls (exact) | every 3 ticks while nothing comes; 10 after a pull; after n failed pulls min(40, e^n) | `LogisticalTransporterBase.java:163,211,218` |
+| Transporter path cost | ultimate speed ÷ own speed per transporter (restrictive 1,000); cheapest destination first, then the shorter path | `LogisticalTransporterBase.java:429`, `RestrictiveTransporter.java:13-14`, `content/transporter/TransporterPathfinder.java:59,341,459,504` |
+| Inserting into a transporter | takes up to the pull amount on sides that accept, when a destination takes it | `capabilities/item/TransporterItemHandler.java:48,60` |
+| Connection modes | normal → push → pull → none (configurator sneak right-click on the side pointed at); normal and pull accept, normal and push send | `lib/transmitter/ConnectionType.java:66-71`, `tile/transmitter/TileEntityTransmitter.java:254-267` |
+
+## Bins
+
+| Fact | Value | Where |
+|---|---|---|
+| Capacity | 4,096 / 8,192 / 32,768 / 262,144; creative unlimited | `tier/BinTier.java:25-29` |
+| Front only | clicks on other faces pass | `block/basic/BlockBin.java:83-84` |
+| Right-click | inserts the held stack; a second right-click within 5 ticks inserts every matching item | `BlockBin.java:95-143` |
+| Left-click front | takes 1 item; a stack while sneaking | `BlockBin.java:37-69` |
+| Lock | sneak right-click front with an empty hand; locks to the stored item; not on empty or creative bins | `BlockBin.java:86-87`, `inventory/slot/BinInventorySlot.java:108-118` |
+| Automation | every face inserts and extracts | `tile/TileEntityBin.java:73-74` |
+| Dropped item | keeps contents in `mekanism:items` and lock in `mekanism:lock` | `registries/MekanismDataComponents.java:131-145` |
+| Comparator | amount ÷ capacity × 15 | `component/containers/type/ResourceContainerType.java:313-331` |
+| Creative | manual insert fills it; automation insert voids; contents never change | `BinInventorySlot.java:56-93` |
+| Bins in bins | refused | `BinInventorySlot.java:28` |
+
+## Advancement triggers
+
+| Trigger | Fired when | Where |
+|---|---|---|
+| `logged_in` | a player logs in | `CommonPlayerTracker.java:42-48` |
+| `use_tier_installer` | a block was upgraded; condition: tier | `item/ItemTierInstaller.java:147-149` |
+| `alloy_upgrade` | an alloy upgraded a transmitter | `tile/transmitter/TileEntityTransmitter.java:336-390` |
+| `use_gauge_dropper` | a tank was dumped, filled or drained; condition: action | `network/to_server/PacketDropperUse.java:108-156` |
+| `configuration_card` | data copied (`copy: true`) or pasted | `item/ItemConfigurationCard.java:83,105` |
+| `damage` | laser or radiation damage; condition: type, killed | `tile/laser/TileEntityBasicLaser.java:265`, `lib/radiation/capability/RadiationEntity.java:69` |
+| others | cardboard box unboxed, Robit skin, seismic reader, SPS experiment, laser blocked, teleport | see `advancements/MekanismCriteriaTriggers.java:35-46` |
+
+## Side configuration
+
+Data types: none, input, input 1, input 2, output, output 1, output 2, input-output, energy, extra
+(`tile/component/config/DataType.java:22-31`). The enrichment chamber starts with front, left, top and bottom on input,
+right on output and back on energy; energy enters from every side (`component/component/AttachedSideConfig.java:296-316`).
+Left is the facing turned clockwise. A configurator sneak right-click steps the clicked face to the next type
+(`item/ItemConfigurator.java:121-145`).
+
+## Heat
+
+Constants from the API (`src/api/java/mekanism/api/heat/HeatAPI.java`): ambient 300 K, air inverse coefficient 10,000,
+default heat capacity 1, inverse conduction 1, inverse insulation 0; ambient = 300 + 25 × (biome temperature − 0.8),
+the biome temperature clamped to ±5.
+
+| Fact | Value | Where |
+|---|---|---|
+| To a neighbour | only to a cooler one: (T − T_final) ÷ (both inverse conductions) × capacity, T_final by calorimetry | `capabilities/heat/ITileHeatHandler.java:63-90` |
+| To the air | each of six sides: (T − ambient) ÷ (10,000 + insulation + conduction) × capacity | `ITileHeatHandler.java:42-51` |
+| Conductors | inverse conduction 5, capacity 1, insulation 10 / 400 / 8,000 / 100,000 | `tier/ConductorTier.java:30-33` |
+| Resistive heater | capacity 100, conduction 5, insulation 10; 100 FE/t; 0.24 heat per FE; energy on its left and right | `tile/machine/TileEntityResistiveHeater.java:49-53,81,100`, `config/GeneralConfig.java:145` |
+| Fuelwood heater | capacity 100, conduction 5, insulation 10; 400 heat a tick while burning; fuel burns half its furnace time | `tile/machine/TileEntityFuelwoodHeater.java:34-36,64,80`, `inventory/slot/FuelInventorySlot.java:35`, `config/GeneralConfig.java:141` |

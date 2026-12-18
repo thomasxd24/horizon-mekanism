@@ -1,0 +1,108 @@
+//! Items that hold Mekanism energy: the energy tablet and the energy cubes as items.
+//!
+//! The joules sit in the item's `mekanism:energy` component, the id Mekanism's loot tables copy
+//! from its block entities (`data/mekanism/loot_table/blocks/*_energy_cube.json`). Its value
+//! here is one long; Mekanism's own encoding isn't in its data, so a stack carried over from a
+//! Java world reads as empty (PORT.md, `assumed`).
+
+use mod_api::{Host, ItemKey, ItemStack, Registrar, Tag};
+use std::sync::OnceLock;
+
+static KEYS: OnceLock<Vec<(ItemKey, i64)>> = OnceLock::new();
+
+/// Resolves the energy items' keys once, at registration.
+pub fn register(r: &mut dyn Registrar) {
+    let _ = KEYS.set(ENERGY_ITEMS.iter().map(|(id, cap)| (r.item_key(id), *cap)).collect());
+}
+
+pub const COMPONENT: &str = "mekanism:energy";
+
+/// Item id and joules it holds when full.
+pub const ENERGY_ITEMS: [(&str, i64); 6] = [
+    ("mekanism:energy_tablet", 1_000_000),
+    ("mekanism:basic_energy_cube", 5_000),
+    ("mekanism:advanced_energy_cube", 10_000),
+    ("mekanism:elite_energy_cube", 25_000),
+    ("mekanism:ultimate_energy_cube", 75_000),
+    ("mekanism:creative_energy_cube", i64::MAX),
+];
+
+struct Energy;
+impl mod_api::Component for Energy {
+    type Value = i64;
+    fn id(&self) -> &str {
+        COMPONENT
+    }
+    fn decode(&self, value: &Tag) -> Option<i64> {
+        match value {
+            Tag::Long(v) => Some(*v),
+            Tag::Int(v) => Some(i64::from(*v)),
+            _ => None,
+        }
+    }
+    fn encode(&self, value: i64) -> Tag {
+        Tag::Long(value)
+    }
+}
+
+/// The joules a stack holds, if it carries Mekanism energy.
+pub fn stored(stack: &ItemStack) -> Option<i64> {
+    stack.get(&Energy).map(|v| v.max(0))
+}
+
+/// How much an item of this kind holds when full, if it holds Mekanism energy at all.
+pub fn capacity(_: &dyn Host, stack: &ItemStack) -> Option<i64> {
+    KEYS.get()?.iter().find(|(key, _)| *key == stack.item()).map(|(_, c)| *c)
+}
+
+/// Takes up to `max` joules out of a stack holding `stored`: what came, and the stack after.
+/// A creative cube gives without emptying.
+pub fn discharge(stack: &ItemStack, stored: i64, max: i64) -> (i64, ItemStack) {
+    let taken = stored.min(max).max(0);
+    if stored == i64::MAX {
+        return (taken, stack.clone());
+    }
+    let mut out = stack.clone();
+    let _ = out.set(&Energy, stored - taken);
+    (taken, out)
+}
+
+/// Puts up to `max` joules into a stack: what went, and the stack after.
+pub fn charge(host: &dyn Host, stack: &ItemStack, max: i64) -> (i64, ItemStack) {
+    let Some(cap) = capacity(host, stack) else { return (0, stack.clone()) };
+    let now = stored(stack).unwrap_or(0);
+    let went = plan_charge(now, cap, max);
+    let mut out = stack.clone();
+    if went > 0 {
+        let _ = out.set(&Energy, now + went);
+    }
+    (went, out)
+}
+
+/// What a charge of up to `max` puts into an item holding `now` of `capacity`.
+pub fn plan_charge(now: i64, capacity: i64, max: i64) -> i64 {
+    (capacity - now).clamp(0, max.max(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn charging_stops_at_capacity() {
+        assert_eq!(plan_charge(0, 1_000, 300), 300);
+        assert_eq!(plan_charge(900, 1_000, 300), 100);
+        assert_eq!(plan_charge(1_000, 1_000, 300), 0);
+        assert_eq!(plan_charge(0, 1_000, -5), 0);
+    }
+
+    #[test]
+    fn energy_items_name_mekanism_items() {
+        let items = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/mekanism/horizon");
+        for (id, cap) in ENERGY_ITEMS {
+            let name = id.split(':').nth(1).unwrap();
+            assert!(items.join(format!("item/{name}.json")).exists() || items.join(format!("block/{name}.json")).exists(), "{id}");
+            assert!(cap > 0);
+        }
+    }
+}

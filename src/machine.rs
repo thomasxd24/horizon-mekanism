@@ -47,7 +47,7 @@ pub struct Slots {
 pub struct MachineDef {
     /// Block id path in the `mekanism` namespace.
     pub id: &'static str,
-    /// `UsageConfig` default, joules per tick.
+    /// Energy (FE) per tick: Mekanism 10.8's `UsageConfig` defaults.
     pub base_usage: u32,
     /// `BASE_TICKS_REQUIRED`.
     pub base_ticks: u32,

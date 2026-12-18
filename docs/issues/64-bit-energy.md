@@ -1,14 +1,23 @@
-# mod API: 64-bit energy amounts (EnergyHandler, ModEnergyBuffer)
+Title: `mod API: 64-bit energy amounts in EnergyHandler and ModEnergyBuffer`
 
-## Need
+Paste everything below the line as the issue body.
 
-`EnergyHandler::amount/capacity/insert/extract` use `u32` and `ModEnergyBuffer` uses `i32`. Tech mods store and move far more energy than that. Mekanism's induction matrix holds up to `Long.MAX_VALUE` joules, its creative cube is infinite, and high-tier cables and fusion reactors move more than 2.1 GJ per tick. NeoForge 26.3's `EnergyHandler` counts in `long` for the same reason.
+---
 
-The Mekanism port (github.com/thomasxd24/horizon-mekanism) clamps every buffer to `i32::MAX`. That breaks the induction matrix and the creative cube, and it caps cable throughput.
+🤖 Agent: drafted with Claude Code for the Mekanism port (https://github.com/thomasxd24/horizon-mekanism); checked against SDK 7ec3f5b and main 738a2172.
 
-## Sketch
+**What is missing.** `EnergyHandler::amount`, `capacity`, `insert` and `extract` (`horizon-mod-vocab/src/item/energy_capability.rs`) count in `u32`, and `ModEnergyBuffer { capacity, max_insert, max_extract }` (`src/item/containers.rs`) in `i32`. No call or buffer holds or moves more than about 2.1 billion FE at once.
 
-Widen the API types (a breaking change, best done before 1.0):
+**What the mod does with it.** Mekanism stores and moves energy as `long`:
+- the induction matrix holds up to `Long.MAX_VALUE`;
+- the creative energy cube is unlimited;
+- ultimate universal cables and the fusion reactor move more than 2.1 billion FE a tick at high configurations.
+
+The port clamps every buffer to `i32::MAX` and every transfer to `u32::MAX`. The creative cube ends up finite, and an induction matrix couldn't be ported faithfully.
+
+**Counterpart.** NeoForge 26.3's transfer API (`EnergyHandler`) counts in `long`. Fabric's Team Reborn Energy `EnergyStorage` also uses `long`.
+
+**Sketch.**
 
 ```rust
 pub trait EnergyHandler {
@@ -17,9 +26,8 @@ pub trait EnergyHandler {
     fn insert(&self, host: &mut dyn ServerHost, tx: &Transaction, amount: u64) -> u64;
     fn extract(&self, host: &mut dyn ServerHost, tx: &Transaction, amount: u64) -> u64;
 }
-pub struct ModEnergyBuffer { pub capacity: u64, pub max_insert: u64, pub max_extract: u64, .. }
-// The saved `energy` field becomes a Long (Int still read for old saves).
-pub fn move_energy(host, from, to, max: u64, tx) -> Result<u64, Overanswered>;
+pub struct ModEnergyBuffer { pub capacity: u64, pub max_insert: u64, pub max_extract: u64, /* .. */ }
+// The saved `energy` field written as a Long, still read from an Int.
 ```
 
-Alternatively, keep `ENERGY` as it is and add `ENERGY_LONG` with an adapter that clamps between the two.
+If changing `ENERGY` breaks too much, a second capability (`ENERGY_LONG`) with a clamping adapter between the two would also work.

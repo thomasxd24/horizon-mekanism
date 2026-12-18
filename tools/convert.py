@@ -160,6 +160,10 @@ def fit_shape(boxes: list) -> list:
     return out
 
 
+# Vanilla blocks with an item handler, which logistical transporters join.
+VANILLA_ITEM_HOLDERS = ["minecraft:chest", "minecraft:trapped_chest", "minecraft:barrel", "minecraft:hopper", "minecraft:dropper", "minecraft:dispenser", "minecraft:furnace", "minecraft:blast_furnace", "minecraft:smoker", "minecraft:brewing_stand", "minecraft:shulker_box", "minecraft:white_shulker_box", "minecraft:orange_shulker_box", "minecraft:magenta_shulker_box", "minecraft:light_blue_shulker_box", "minecraft:yellow_shulker_box", "minecraft:lime_shulker_box", "minecraft:pink_shulker_box", "minecraft:gray_shulker_box", "minecraft:light_gray_shulker_box", "minecraft:cyan_shulker_box", "minecraft:purple_shulker_box", "minecraft:blue_shulker_box", "minecraft:brown_shulker_box", "minecraft:green_shulker_box", "minecraft:red_shulker_box", "minecraft:black_shulker_box"]
+
+
 class Report:
     def __init__(self) -> None:
         self.counts: dict[str, int] = {}
@@ -902,10 +906,10 @@ class Converter:
         return d
 
     def fix_advancement(self, d, rel):
+        # Mekanism's own triggers are fired by src/advancements.rs (Horizon's trigger_criterion).
         triggers = {c.get("trigger", "") for c in d.get("criteria", {}).values()}
         if any(not t.startswith("minecraft:") for t in triggers):
-            self.report.note("advancements with Mekanism triggers (left out)", rel)
-            return None
+            self.report.count("advancement.mekanism_trigger")
         return d
 
     def ore_config(self, ore: dict):
@@ -1117,7 +1121,10 @@ class Converter:
         kinds = sorted({c.split(":")[1] for c in self.block_class.values() if c.startswith("transmitter:")})
         for kind in kinds:
             members = sorted(b for b, c in self.block_class.items() if c == f"transmitter:{kind}")
-            self.add_tag_values(("block", f"mekanism:transmitter_connects/{kind}"), members + machines)
+            # Transporters also join vanilla's item holders, as Mekanism joins anything with an
+            # item handler.
+            extra = VANILLA_ITEM_HOLDERS if kind == "logistical_transporter" else []
+            self.add_tag_values(("block", f"mekanism:transmitter_connects/{kind}"), members + machines + extra)
 
     def write_declarations(self) -> None:
         for full, decl in sorted(self.blocks.items()):

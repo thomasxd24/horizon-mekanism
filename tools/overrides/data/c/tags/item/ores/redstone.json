@@ -1,0 +1,12 @@
+{
+  "values": [
+    {
+      "id": "minecraft:redstone_ore",
+      "required": false
+    },
+    {
+      "id": "minecraft:deepslate_redstone_ore",
+      "required": false
+    }
+  ]
+}

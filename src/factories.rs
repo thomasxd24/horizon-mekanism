@@ -1,0 +1,465 @@
+//! Factories: a basic machine's recipes run in several processes side by side, one input and
+//! output per process, sharing one energy buffer, chemical tank and set of upgrades.
+//!
+//! Mekanism's wiki gives the process count of the basic, advanced and elite tiers (3, 5, 7) and
+//! says energy use grows with the process count (a basic smelting factory uses three smelters'
+//! worth). The ultimate tier's 9 and the shared tank's size are `assumed` (PORT.md).
+
+use crate::chemical::ChemicalTank;
+use crate::energy::{self, Upgrades};
+use crate::machine::{self, Layout, MachineDef, Step, MACHINES};
+use crate::machines::{self, Proc, RECIPES};
+use mod_api::{
+    BlockEntityEvent, BlockEntityTickEvent, Compound, Host, LevelSide, MenuContainer, MenuSlotRulesEvent, ModContainer,
+    ModEnergyBuffer, Registrar, Screen, ScreenDrawEvent, ScreenEvent, ServerHost, Tag,
+};
+
+/// Tier names and their process counts.
+pub const TIERS: [(&str, usize); 4] = [("basic", 3), ("advanced", 5), ("elite", 7), ("ultimate", 9)];
+
+/// The factory's word in its block id, and the machine whose recipes it runs.
+pub const KINDS: [(&str, &str); 9] = [
+    ("smelting", "energized_smelter"),
+    ("enriching", "enrichment_chamber"),
+    ("crushing", "crusher"),
+    ("compressing", "osmium_compressor"),
+    ("combining", "combiner"),
+    ("purifying", "purification_chamber"),
+    ("injecting", "chemical_injection_chamber"),
+    ("infusing", "metallurgic_infuser"),
+    ("sawing", "precision_sawmill"),
+];
+
+/// A factory's slots: inputs 0..n, outputs n..2n, the sawmill's secondary outputs 2n..3n, then
+/// the shared extra slot (combiner's extra input or the chemical item), energy and upgrades.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FactoryLayout {
+    pub processes: usize,
+    pub secondary: bool,
+    pub extra: Option<usize>,
+    pub energy: usize,
+    pub upgrades: [usize; 2],
+    pub count: usize,
+}
+
+impl FactoryLayout {
+    pub fn new(machine: Layout, processes: usize) -> Self {
+        let secondary = machine == Layout::Sawing;
+        let mut next = processes * if secondary { 3 } else { 2 };
+        let extra = matches!(machine, Layout::ItemChemical | Layout::Combining).then(|| {
+            next += 1;
+            next - 1
+        });
+        Self { processes, secondary, extra, energy: next, upgrades: [next + 1, next + 2], count: next + 3 }
+    }
+
+    pub(crate) fn proc(&self, p: usize) -> Proc {
+        let n = self.processes;
+        Proc { input: p, extra: self.extra, outputs: [Some(n + p), self.secondary.then_some(2 * n + p)] }
+    }
+
+    pub fn outputs(&self) -> Vec<usize> {
+        let n = self.processes;
+        (n..if self.secondary { 3 * n } else { 2 * n }).collect()
+    }
+}
+
+/// One factory block.
+#[derive(Debug)]
+pub struct FactoryDef {
+    pub id: String,
+    pub machine: &'static MachineDef,
+    pub layout: FactoryLayout,
+}
+
+impl FactoryDef {
+    pub fn tank_capacity(&self) -> u64 {
+        self.machine.chemical_capacity * self.layout.processes as u64
+    }
+    pub fn max_energy(&self, upgrades: &Upgrades) -> i64 {
+        let m = self.machine;
+        energy::max_energy(m.base_usage, m.base_ticks, self.layout.processes as u32, upgrades)
+    }
+    fn buffer_capacity(&self) -> i32 {
+        energy::clamp_i32(self.max_energy(&Upgrades { speed: energy::MAX_UPGRADES, ..Default::default() }))
+    }
+}
+
+/// Every factory, in tier then kind order.
+pub fn all() -> Vec<FactoryDef> {
+    let mut out = Vec::new();
+    for (tier, processes) in TIERS {
+        for (word, machine_id) in KINDS {
+            let machine = MACHINES.iter().find(|m| m.id == machine_id).expect("factory machine");
+            out.push(FactoryDef {
+                id: format!("{tier}_{word}_factory"),
+                machine,
+                layout: FactoryLayout::new(machine.layout, processes),
+            });
+        }
+    }
+    out
+}
+
+/// Menu data slots: ticks per operation, energy (2), max energy (2), tank amount, tank
+/// capacity, tank tint (2), then each process's progress.
+pub mod data {
+    pub const TICKS: usize = 0;
+    pub const ENERGY: usize = 1;
+    pub const MAX_ENERGY: usize = 3;
+    pub const TANK: usize = 5;
+    pub const TANK_MAX: usize = 6;
+    pub const TINT: usize = 7;
+    pub const PROGRESS: usize = 9;
+    pub const fn count(processes: usize) -> usize {
+        PROGRESS + processes
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct State {
+    energy: i64,
+    progress: Vec<u32>,
+    used_so_far: Vec<u32>,
+    tank: ChemicalTank,
+}
+
+fn ints(nbt: &Compound, key: &str, n: usize) -> Vec<u32> {
+    let mut out = match nbt.get(&key.into()) {
+        Some(Tag::IntArray(v)) => v.iter().map(|x| (*x).max(0) as u32).collect(),
+        _ => Vec::new(),
+    };
+    out.resize(n, 0);
+    out
+}
+
+impl State {
+    fn read(nbt: &Compound, def: &FactoryDef) -> Self {
+        let n = def.layout.processes;
+        let energy = match nbt.get(&"energy".into()) {
+            Some(Tag::Int(v)) => i64::from(*v),
+            Some(Tag::Long(v)) => *v,
+            _ => 0,
+        };
+        Self {
+            energy,
+            progress: ints(nbt, "progress", n),
+            used_so_far: ints(nbt, "used_so_far", n),
+            tank: crate::tanks::read_chemicals(nbt, &[def.tank_capacity()]).remove(0),
+        }
+    }
+
+    fn write(&self, nbt: &mut Compound) {
+        let arr = |v: &[u32]| Tag::IntArray(v.iter().map(|x| *x as i32).collect());
+        nbt.insert("energy".into(), Tag::Int(energy::clamp_i32(self.energy)));
+        nbt.insert("progress".into(), arr(&self.progress));
+        nbt.insert("used_so_far".into(), arr(&self.used_so_far));
+        crate::tanks::write_chemicals(nbt, std::slice::from_ref(&self.tank));
+    }
+}
+
+struct Factory(&'static FactoryDef);
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for Factory {}
+
+#[mod_api::horizon_part]
+impl mod_api::BlockEntityPart for Factory {
+    fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
+        let mut nbt = Compound::new();
+        let n = self.0.layout.processes;
+        State { progress: vec![0; n], used_so_far: vec![0; n], tank: ChemicalTank::new(self.0.tank_capacity()), ..Default::default() }
+            .write(&mut nbt);
+        Some(nbt)
+    }
+
+    fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
+    fn block_entity_tick(&self, server: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        let def = self.0;
+        let m = def.machine;
+        let l = def.layout;
+        let host: &dyn Host = &*server;
+        let before = (*event.entity).clone();
+        let mut fields = before.clone();
+        if fields.items.len() < l.count {
+            fields.items.resize(l.count, None);
+        }
+        let count = data::count(l.processes);
+        if fields.data.len() < count {
+            fields.data.resize(count, 0);
+        }
+        let mut state = State::read(&fields.nbt, def);
+        let upgrades = machines::upgrades_in(&fields.items, l.upgrades, host);
+        let ticks_required = m.ticks_required(&upgrades);
+        let per_tick = m.energy_per_tick(&upgrades);
+        let max = def.max_energy(&upgrades);
+        state.energy = state.energy.clamp(0, max);
+        machines::charge_from_slot(host, &mut fields.items, l.energy, &mut state.energy, max);
+
+        let mut active = false;
+        let guard = RECIPES.read().unwrap();
+        if let Some(recipes) = guard.as_ref() {
+            machines::fill_tank(m, recipes, host, &mut fields.items, &mut state.tank, l.extra);
+            let base_total = energy::base_chemical_usage(m.base_ticks, &upgrades, m.chemical_upgrades);
+            for p in 0..l.processes {
+                let proc = l.proc(p);
+                let found = machines::find_recipe(m, recipes, host, &fields.items, &state.tank, proc);
+                let mut can_run = found.is_some_and(|r| machines::outputs_fit(r, &fields.items, host, proc));
+                let mut chemical_now = 0;
+                let mut units = 0;
+                if let Some(crate::recipe::MachineRecipe::ItemChemicalToItem { chemical, per_tick: true, .. }) = found {
+                    units = energy::constant_use(base_total, state.used_so_far[p], ticks_required, state.progress[p]);
+                    chemical_now = chemical.amount * u64::from(units);
+                    can_run &= state.tank.amount >= chemical_now;
+                }
+                let step = machine::process(&mut state.energy, &mut state.progress[p], per_tick, ticks_required, can_run);
+                if matches!(step, Step::Running | Step::Finished) {
+                    active = true;
+                    if chemical_now > 0 {
+                        state.tank.extract(chemical_now, false);
+                        state.used_so_far[p] += units;
+                    }
+                }
+                match (step, found) {
+                    (Step::Finished, Some(recipe)) => {
+                        machines::finish(recipe, &mut fields.items, &mut state.tank, proc);
+                        state.used_so_far[p] = 0;
+                    }
+                    (Step::Idle, _) => state.used_so_far[p] = 0,
+                    _ => {}
+                }
+            }
+        }
+        drop(guard);
+
+        let active_text = if active { "true" } else { "false" };
+        if let Some(level) = host.level(host.dimension())
+            && level.block_property(host, event.pos, "active").is_some_and(|v| v != active_text)
+        {
+            server.set_block_property(event.pos, "active", active_text);
+        }
+        state.write(&mut fields.nbt);
+        let [e0, e1] = machine::split_data(state.energy);
+        let [m0, m1] = machine::split_data(max);
+        let [t0, t1] = machine::split_data(i64::from(state.tank.chemical.as_deref().map_or(0, crate::chemical::tint)));
+        let head = [
+            ticks_required.min(0xFFFF) as i32,
+            e0,
+            e1,
+            m0,
+            m1,
+            state.tank.amount.min(0xFFFF) as i32,
+            def.tank_capacity().min(0xFFFF) as i32,
+            t0,
+            t1,
+        ];
+        fields.data[..data::PROGRESS].copy_from_slice(&head);
+        for (p, progress) in state.progress.iter().enumerate() {
+            fields.data[data::PROGRESS + p] = (*progress).min(0xFFFF) as i32;
+        }
+        if fields == before {
+            *event.reply = mod_api::BlockEntityTickReply::Unchanged;
+        } else {
+            *event.entity = fields;
+        }
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
+        Some(screen_for(self.0))
+    }
+
+    fn screen_draw(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        draw(self.0, event);
+    }
+}
+
+fn width(processes: usize) -> f32 {
+    (30.0 + 19.0 * processes as f32 + 32.0).max(176.0)
+}
+
+fn slot_positions(l: &FactoryLayout) -> Vec<Option<[f32; 2]>> {
+    let mut out = vec![None; l.count];
+    for p in 0..l.processes {
+        let x = 30.0 + 19.0 * p as f32;
+        let proc = l.proc(p);
+        out[proc.input] = Some([x, 18.0]);
+        out[proc.outputs[0].unwrap()] = Some([x, 46.0]);
+        if let Some(s) = proc.outputs[1] {
+            out[s] = Some([x, 64.0]);
+        }
+    }
+    if let Some(e) = l.extra {
+        out[e] = Some([8.0, 16.0]);
+    }
+    out[l.energy] = Some([8.0, 34.0]);
+    out[l.upgrades[0]] = Some([8.0, 52.0]);
+    out[l.upgrades[1]] = Some([8.0, 70.0]);
+    out
+}
+
+fn screen_for(def: &FactoryDef) -> Screen {
+    let w = width(def.layout.processes);
+    Screen {
+        width: w,
+        height: 184.0,
+        slots: slot_positions(&def.layout),
+        inventory_y: 102.0,
+        inventory_x: ((w - 162.0) / 2.0).floor(),
+        ..Default::default()
+    }
+}
+
+fn draw(def: &FactoryDef, event: &mut ScreenDrawEvent<'_>) {
+    let n = def.layout.processes;
+    let d = event.data;
+    if d.len() < data::count(n) {
+        return;
+    }
+    let [ox, oy] = event.origin;
+    let w = width(n);
+    let draw = &mut *event.draw;
+    let ticks = d[data::TICKS].max(1) as f32;
+    for p in 0..n {
+        let x = ox + 30.0 + 19.0 * p as f32;
+        let f = (d[data::PROGRESS + p].max(0) as f32 / ticks).min(1.0);
+        draw.fill([x + 1.0, oy + 37.0, 16.0, 4.0], 0xFF_37_37_37);
+        draw.fill([x + 1.0, oy + 37.0, 16.0 * f, 4.0], 0xFF_3C_D3_3C);
+    }
+    let bar = |draw: &mut dyn mod_api::DrawContext, x: f32, frac: f32, color: u32| {
+        let (y, bw, h) = (oy + 8.0, 8.0, 80.0);
+        let f = h * frac.clamp(0.0, 1.0);
+        draw.fill([x, y, bw, h], 0xFF_37_37_37);
+        draw.fill([x, y + h - f, bw, f], color);
+    };
+    let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]) as f32;
+    let max = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]).max(1) as f32;
+    bar(draw, ox + w - 14.0, energy / max, 0xFF_D0_30_30);
+    if def.tank_capacity() > 0 {
+        let tint = machine::join_data(d[data::TINT], d[data::TINT + 1]) as u32;
+        let frac = d[data::TANK].max(0) as f32 / d[data::TANK_MAX].max(1) as f32;
+        bar(draw, ox + w - 26.0, frac, 0xFF00_0000 | (tint & 0x00FF_FFFF));
+    }
+}
+
+/// Upgrade slots take only upgrades; outputs take nothing from the player.
+struct FactorySlots(&'static FactoryDef);
+
+#[mod_api::horizon_part]
+impl mod_api::MenuPart for FactorySlots {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut MenuSlotRulesEvent<'_>) {
+        if event.container != MenuContainer::Main {
+            return;
+        }
+        let l = &self.0.layout;
+        if l.upgrades.contains(&event.slot) {
+            event.may_place &= machines::upgrade_type(host, event.stack).is_some();
+        }
+        if l.outputs().contains(&event.slot) {
+            event.may_place = false;
+        }
+    }
+}
+
+pub fn register(r: &mut dyn Registrar) {
+    for def in all() {
+        let def: &'static FactoryDef = Box::leak(Box::new(def));
+        let id = format!("mekanism:{}", def.id);
+        let block = r.block_key(&id);
+        let l = def.layout;
+        let mut inputs: Vec<usize> = (0..l.processes).collect();
+        inputs.extend(l.extra);
+        let all: Vec<usize> = (0..l.count).collect();
+        r.block_container(
+            &block,
+            ModContainer {
+                slots: l.count,
+                faces: std::array::from_fn(|_| all.clone()),
+                inputs,
+                outputs: l.outputs(),
+                menu: Some(id.clone()),
+                ..Default::default()
+            },
+        );
+        let cap = def.buffer_capacity();
+        r.block_energy(
+            &block,
+            ModEnergyBuffer { capacity: cap, max_insert: cap, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() },
+        );
+        let kind = r.block_entity_type(&def.id).blocks(&[id.as_str()]).build();
+        r.block_entity_part(&kind, Factory(def)).expect("mekanism factory type");
+        if def.tank_capacity() > 0 {
+            let machine = def.machine;
+            crate::transfer::provide(
+                r,
+                &kind,
+                crate::transfer::ChemicalPorts {
+                    capacities: vec![def.tank_capacity()],
+                    inputs: vec![0],
+                    outputs: vec![],
+                    accepts: Box::new(move |_, chemical| machines::uses_chemical(machine, chemical)),
+                },
+            );
+        }
+        r.menu_part(&id, FactorySlots(def));
+        r.block_part(block, machines::OpenMenu);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mod_api::serde_json::{self, Value};
+
+    #[test]
+    fn tiers_have_the_wikis_process_counts() {
+        let counts: Vec<usize> = TIERS.iter().map(|t| t.1).collect();
+        assert_eq!(&counts[..3], &[3, 5, 7]);
+    }
+
+    #[test]
+    fn slots_do_not_overlap_and_cover_the_container() {
+        for def in all() {
+            let l = def.layout;
+            let mut seen = vec![false; l.count];
+            let mut mark = |i: usize| {
+                assert!(!seen[i], "{}: slot {i} used twice", def.id);
+                seen[i] = true;
+            };
+            for p in 0..l.processes {
+                let proc = l.proc(p);
+                mark(proc.input);
+                proc.outputs.iter().flatten().for_each(|&o| mark(o));
+            }
+            l.extra.into_iter().chain([l.energy]).chain(l.upgrades).for_each(&mut mark);
+            assert!(seen.iter().all(|s| *s), "{}: unused slots", def.id);
+            assert_eq!(slot_positions(&l).iter().filter(|p| p.is_some()).count(), l.count);
+        }
+    }
+
+    #[test]
+    fn energy_grows_with_processes() {
+        let up = Upgrades::default();
+        let defs = all();
+        let smelting = |tier: &str| defs.iter().find(|d| d.id == format!("{tier}_smelting_factory")).unwrap();
+        let smelter = MACHINES.iter().find(|m| m.id == "energized_smelter").unwrap();
+        // Three processes running use three smelters' energy, and the buffer holds three times as much.
+        assert_eq!(smelting("basic").max_energy(&up), 3 * smelter.max_energy(&up));
+        assert_eq!(smelting("advanced").max_energy(&up), 5 * smelter.max_energy(&up));
+    }
+
+    #[test]
+    fn menus_match_the_factories() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/mekanism/horizon/menu");
+        for def in all() {
+            let path = root.join(format!("{}.json", def.id));
+            let json: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(json["slots"].as_u64(), Some(def.layout.count as u64), "{}", def.id);
+            assert_eq!(json["data_slots"].as_u64(), Some(data::count(def.layout.processes) as u64), "{}", def.id);
+            let results: Vec<usize> = json["results"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as usize).collect();
+            assert_eq!(results, def.layout.outputs(), "{}", def.id);
+        }
+    }
+}

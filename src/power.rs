@@ -124,7 +124,6 @@ enum HolderKind {
     Cable { rate: i64 },
     Cube { output: i64, creative: bool },
     Solar { max: i64 },
-    Heat,
     Wind,
 }
 
@@ -159,10 +158,6 @@ impl mod_api::BlockEntityPart for Holder {
             }
             HolderKind::Solar { max } => {
                 stored += solar_production(host, level, pos, max);
-                (generator_sides(host, level, pos), self.capacity)
-            }
-            HolderKind::Heat => {
-                stored += heat_production(host, level, pos);
                 (generator_sides(host, level, pos), self.capacity)
             }
             HolderKind::Wind => {
@@ -216,7 +211,7 @@ fn solar_production(host: &dyn Host, level: LevelRef, pos: [i32; 3], max: i64) -
     (max as f64 * factor) as i64
 }
 
-fn heat_production(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> i64 {
+pub fn heat_production(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> i64 {
     const LAVA_PER_SIDE: i64 = 7;
     const NETHER: i64 = 10;
     let lava = LAVA.get().copied();
@@ -264,7 +259,6 @@ pub fn register(r: &mut dyn Registrar) {
     }
     holders.push(("mekanismgenerators:solar_generator".into(), "solar_generator", HolderKind::Solar { max: 2 }, 40));
     holders.push(("mekanismgenerators:advanced_solar_generator".into(), "advanced_solar_generator", HolderKind::Solar { max: 12 }, 240));
-    holders.push(("mekanismgenerators:heat_generator".into(), "heat_generator", HolderKind::Heat, 240));
     holders.push(("mekanismgenerators:wind_generator".into(), "wind_generator", HolderKind::Wind, 200));
 
     for (id, family, kind, capacity) in holders {
@@ -273,7 +267,7 @@ pub fn register(r: &mut dyn Registrar) {
         let cap = energy::clamp_i32(capacity);
         // Cables and cubes take energy on every side (Mekanism's cube takes it on all but its
         // front, which Horizon's per-block buffer can't say); generators take none.
-        let takes = !matches!(kind, HolderKind::Solar { .. } | HolderKind::Heat | HolderKind::Wind);
+        let takes = !matches!(kind, HolderKind::Solar { .. } | HolderKind::Wind);
         r.block_energy(
             &block,
             ModEnergyBuffer {

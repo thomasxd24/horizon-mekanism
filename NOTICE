@@ -1,0 +1,10 @@
+Mekanism for Horizon is a port of Mekanism 10.8.0 to Horizon.
+
+Original authors: Aidan C. Brady and contributors; textures and models by CyanideX, Ridanisaurus, Cheapshot and Archadia
+Original project: https://github.com/mekanism/Mekanism
+Original licence: MIT, reproduced in LICENSE-MEKANISM
+
+Taken from the original: assets (textures, models, blockstates, sounds, languages) and data (recipes, tags, loot tables, worldgen), converted by tools/convert.py
+At the porting project owner's request, behaviour and default values are taken from the original's source code (MIT) at the commit in tools/MEKANISM_COMMIT; docs/SOURCE_FACTS.md lists each value and the file it comes from. The Rust code is written for Horizon and doesn't copy the original's Java code.
+
+The original authors did not make this port and do not support it. Report its problems at https://github.com/thomasxd24/horizon-mekanism/issues.

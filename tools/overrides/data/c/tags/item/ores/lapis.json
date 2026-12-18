@@ -1,0 +1,12 @@
+{
+  "values": [
+    {
+      "id": "minecraft:lapis_ore",
+      "required": false
+    },
+    {
+      "id": "minecraft:deepslate_lapis_ore",
+      "required": false
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "criteria": {
+    "cardboard_box": {
+      "conditions": {
+        "items": [
+          {
+            "items": "mekanism:cardboard_box"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    },
+    "unbox": {
+      "trigger": "mekanism:unbox_cardboard_box"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.mekanism.moving_blocks.description"
+    },
+    "icon": {
+      "id": "mekanism:cardboard_box"
+    },
+    "title": {
+      "translate": "advancements.mekanism.moving_blocks.title"
+    }
+  },
+  "parent": "mekanism:sawmill",
+  "requirements": [
+    [
+      "cardboard_box"
+    ],
+    [
+      "unbox"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

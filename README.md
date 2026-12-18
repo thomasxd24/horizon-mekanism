@@ -15,7 +15,8 @@ Java mods can't run on Horizon, so this is a rewrite: Mekanism's logic in Rust o
 four Mekanism modules (core, Generators, Additions, Tools) under their original namespaces
 (`mekanism`, `mekanismgenerators`, `mekanismadditions`, `mekanismtools`), so ids match the Java mod.
 
-How far along it is: see [PORT_STATUS.md](PORT_STATUS.md). What Horizon's mod API still lacks for
+How far along it is: see [PORT.md](PORT.md) (every behaviour, its evidence and its proof) and
+[PORT_STATUS.md](PORT_STATUS.md). What Horizon's mod API still lacks for
 a full port: [docs/API_GAPS.md](docs/API_GAPS.md).
 
 ## Layout
@@ -46,6 +47,7 @@ Then, from this folder:
 cargo horizon-mod build      # target/horizon-mod/mekanism.hmod (+ a local native library)
 cargo horizon-mod check      # the registry's checks on the project
 cargo test                   # unit tests of the machine logic
+python3 tools/host_tests.py  # the tests on the SDK's fake host (the launcher refuses SDK features in Cargo.toml)
 cargo clippy --all-targets
 ```
 
@@ -66,6 +68,66 @@ png files in `textures.txt`, then run `python3 tools/check_refs.py --snapshot <t
 
 ## Play
 
-Copy `target/horizon-mod/mekanism.hmod` into your instance's `horizon-mods/` folder and add
-`mod.mekanism:true` to `horizon-mods.txt` (or run `cargo horizon-mod run -- --resources <path>`).
-The launcher compiles the native code for your instance the first time.
+This is a native mod: copy `target/horizon-mod/mekanism.hmod` into your game folder's
+`horizon-native-mods/` folder (the folder that holds `options.txt`) and add `mod.mekanism:true` to
+`horizon-mods.txt` beside it (or run `cargo horizon-mod run -- --resources <path>`). The launcher
+compiles the native code for your instance before the next play. Native code is not sandboxed: it
+runs with your rights.
+
+## Differences from the original
+
+Rows marked `played:` in [PORT.md](PORT.md) were tried in a creative world on Horizon 7ec3f5b; the
+rest are written and unit-tested only. The row ids are those of PORT.md.
+
+### Not there yet
+
+- B49, B50: every multiblock (dynamic tank, induction matrix, boiler, evaporation plant, SPS,
+  turbine, fission and fusion reactors), QIO, teleporter, digital miner, Robit, radiation,
+  MekaSuit, Meka-Tool, jetpack, and the configurator's modes other than transmitter connections.
+  Their blocks and items exist; they do nothing yet.
+- B45, B56, B57, B58: logistical transporters, thermodynamic conductors, the two heaters and the
+  configurator's transmitter modes are written and unit-tested but not yet tried in a world.
+- B14: no side configuration yet. Every face reaches every slot and tank.
+- B5: no ore retrogen in old chunks.
+
+### Works differently
+
+- B3: `mek_data` and paxel recipes are plain shaped recipes; they don't copy the ingredient's contents.
+- B4: ores use Mekanism's default config, turned into vanilla placements; the config can't change them.
+- B8, B53: energy buffers stop at 2,147,483,647 J, and screens show amounts up to 4,294,967,295.
+- B15: cables pass energy neighbour to neighbour instead of through a network.
+- B6: Mekanism's advancements load, but only `logged_in` and `use_tier_installer` fire yet; the
+  others wait for their features (laser, radiation, Robit, SPS...).
+- B20: the heat generator turns heat into energy one for one, not through its temperature.
+- B48: the electric pump pumps only vanilla and Mekanism fluids, and takes energy on every face.
+- B27: the oxidizer uses 200 J/t; Mekanism's wiki also says 50 J/t.
+- B33: the rotary condensentrator's direction is set by redstone (powered: back to liquid), not a
+  button.
+- B36: the solar neutron activator only checks for sky and daytime.
+- B37, B38: chemical machines' tanks hold 10,000 mB; the pigment machines and the nucleosynthesizer
+  use estimated speeds and costs.
+- B39: chemical machines push their outputs to every side.
+- B40, B43: pressurized tube capacities and fluid tank sizes and rates are estimates.
+- B46: factories have no auto-sort (Mekanism's is off by default).
+- B47: a bin keeps its contents when a player breaks it or it is blown up, not when a command,
+  a piston or another mod destroys it.
+- B55: tier installers restart a factory's progress.
+- B45: transporters work out each stack's path from where it is, without Mekanism's network-wide
+  count of items already heading somewhere, so more can head for an almost full inventory and
+  come back. Lost stacks wait in their transporter instead of wandering the line. No colours or
+  round robin; the diversion transporter ignores redstone.
+- B56: conductors tick one by one rather than as a network; the air's temperature comes from the
+  biome alone, not the height.
+- B57: the resistive heater always uses 100 FE/t (no screen to change it) and takes energy on
+  every face.
+- B58: the configurator's connection modes don't change how a transmitter looks; cables, pipes and
+  tubes ignore them.
+- B51: paxels mine like a pickaxe only.
+- B54: the mod ships the vanilla members of the conventional `c:` tags its recipes use, which
+  NeoForge provides in the Java game.
+- B52: screens draw plain bars on Horizon's default panel, not Mekanism's GUI textures.
+
+### Written, not yet checked against the original
+
+The other `coded` rows of PORT.md follow the original's source, wiki and data, but nobody has
+compared them side by side with the Java game: B7 B9 B10 B11 B12 B13 B16 B17 B18 B19 B21 B22 B23 B24 B25 B26 B28 B29 B30 B31 B34 B35 B41 B42 B44.

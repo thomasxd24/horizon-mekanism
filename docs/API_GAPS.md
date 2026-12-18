@@ -3,21 +3,31 @@
 What `horizon-mod-api` (SDK 7ec3f5b) lacks for a full Mekanism port, and which Mekanism feature each gap
 blocks. Each one also has a ready-to-post issue in [issues/](issues/). Nothing here was patched in Horizon.
 
-Gaps are listed in order of impact. The first five are the top five.
+Gaps are listed in order of impact. The first four are the top four.
 
-| # | Gap | Blocks in Mekanism | Workaround in this port | Issue |
+| # | Gap | Blocks in Mekanism | Workaround in this port | Issue to post |
 | - | --- | --- | --- | --- |
-| 1 | **64-bit energy.** `EnergyHandler` counts `u32` and `ModEnergyBuffer` counts `i32`. | Induction Matrix (up to ~9.2 EJ), the creative energy cube, ultimate cables over 2.1 GJ/t at high configs, fusion reactor output, MekaSuit and energy tablets at high tiers. | Every buffer is clamped to `i32::MAX` (`energy::clamp_i32`). | [64-bit-energy](issues/64-bit-energy.md) |
-| 2 | **Mod datapack registries.** A mod can't declare a registry that data packs fill (NeoForge's `DataPackRegistryEvent.NewRegistry`). | Chemicals (`data/*/mekanism/chemical`), upgrades (`mekanism/upgrade`), MekaSuit modules, robit skins: other packs can't add chemicals and `/reload` can't change them. | The converter writes Mekanism's chemicals and upgrades to `src/generated/` and the crate compiles them in. | [datapack-registries](issues/datapack-registries.md) |
-| 3 | **Per-block-entity container faces and energy sides.** `ModContainer.faces/inputs/outputs` and `ModEnergyBuffer.insert_faces/extract_faces/capacity` are fixed per block. | Mekanism's side configuration (each face of each machine set to input, output, energy, chemical...), the energy cube's output face, and energy upgrades raising a machine's capacity. | Every face reaches every slot. The buffer is sized for the most any upgrades need, and the tick caps it. A custom `ITEMS`/`ENERGY` provider could answer other mods, but vanilla hoppers still read the static faces. | [per-entity-faces](issues/per-entity-faces.md) |
-| 4 | **Wide menu data slots.** Menu data slots cross the network as 16-bit shorts. | Every Mekanism GUI that shows energy, chemical or fluid amounts (`long` values). | Each value is split over two slots (`machine::split_data`), so values cap at 2³²−1. | [wide-menu-data](issues/wide-menu-data.md) |
-| 5 | **Mod advancement criterion triggers.** A mod can't register a `CriterionTrigger` type for advancements. | 17 Mekanism advancements (`mekanism:sps_experiment`, `mekanism:damage`, `mekanism:configuration_card`, ...). | Those advancements are left out (docs/CONVERTER_REPORT.md). | [criterion-triggers](issues/criterion-triggers.md) |
-| 6 | **Variable-size multiblock validation.** `mod_api::Pattern` matches fixed shapes only. | Dynamic tank, induction matrix, thermoelectric boiler, industrial turbine, fission and fusion reactors, SPS and thermal evaporation: hollow cuboids from 3×3×3 to 18×18×18 with frames, valves and inner structure. | None yet. A mod can walk the frame with `LevelRef::block` itself, so this is a convenience gap, not a blocker. | [cuboid-multiblocks](issues/cuboid-multiblocks.md) |
-| 7 | **Block entity energy during its own tick.** While a block entity ticks, it is out of the world, so a capability lookup at its own position finds nothing. | Mekanism's network code, which asks its own and its neighbours' handlers in one pass. | The tick edits its own `energy` field directly and only asks the neighbours. | [own-capability-in-tick](issues/own-capability-in-tick.md) |
+| 1 | **64-bit energy.** `EnergyHandler` counts `u32` and `ModEnergyBuffer` `i32`. | Induction matrix, creative energy cube, ultimate cables and fusion output at high configs. | Buffers clamped to `i32::MAX`, transfers to `u32::MAX`. | [64-bit-energy.md](issues/64-bit-energy.md) |
+| 2 | **Block entity components on its drop.** No `BlockEntityPart` hook puts components on the item a block becomes. | Bins, cubes and tanks keeping contents when destroyed by a command, a piston or another mod; Ctrl pick-block with contents. | Contents saved in `break_block` and `explosion_detonate`, patched onto the drop in `loot_drops` (`src/bins.rs`). | [block-entity-components.md](issues/block-entity-components.md) |
+| 3 | **Variable-size cuboid multiblocks.** `Pattern` matches fixed shapes only. | Dynamic tank, induction matrix, boiler, turbine, fission and fusion reactors, SPS, evaporation plant. | None yet (B49 todo). | [cuboid-multiblocks.md](issues/cuboid-multiblocks.md) |
+| 4 | **Registry names from keys.** No public key → name lookup. | Pumping another mod's fluid; item and block filters. | Names of vanilla and Mekanism fluids resolved at registration (`src/pump.rs`). | [registry-names-from-keys.md](issues/registry-names-from-keys.md) |
+| 5 | **Menu data wider than 16 bits.** Data slots reach the client as shorts. | Every machine screen's energy, fluid and chemical gauges. | Each value split over two slots (`machine::split_data`), capped at 2³²−1. | [wide-menu-data.md](issues/wide-menu-data.md) |
+| 6 | **Block entity data in the testing host.** `mod_api::testing` doesn't model `data`/`merge_data`. | End-to-end tests of tanks, tubes, bins and the pump. | Rule tests on the pure functions, then play-tests. | [test-host-block-entity-data.md](issues/test-host-block-entity-data.md) |
+
+Each file in [issues/](issues/) starts with the title to use (`mod API: ...`, as Horizon's CONTRIBUTING.md asks), then the body to paste. None has been posted. Before posting one, search open issues for a duplicate; #22536 (fixed-shape patterns) is the closest one found, and it doesn't cover gap 3.
 
 ## Not gaps (checked, the API has them)
 
 These looked like gaps at first. The API covers them; this port just doesn't use them yet (see PORT_STATUS.md):
+
+- Mod datapack registries: `Registrar::declare_datapack_registry` declares one with a field schema (lists and objects included), syncs it to clients and supports its tags. Mekanism's chemicals and upgrades can move there from the compiled-in table.
+- Per-block-entity sides: `block_entity_capability_before_game` answers `ITEMS`, `ENERGY` and `FLUIDS` per block entity and per side, ahead of the declared `ModContainer` faces, and hoppers ask capabilities too. That is enough for Mekanism's side configuration (B14).
+- A block entity's own capability during its tick: by design the entity is out of the world while it ticks and has its slots in hand (`hooks/notes.rs`); per-entity state attachments (`block_entity_part_with_state`) cover what this port needs.
+
+- Mod advancement triggers: `PlayerRef::trigger_criterion` fires a mod's own trigger id with no registration. The port fires `mekanism:logged_in` and `mekanism:use_tier_installer` (`src/advancements.rs`).
+- Mod capabilities: `CapabilityKey::new("mekanism:heat")` declares one as `mekanism:chemical` already is, so Mekanism's heat capability needs nothing new.
+- Level, chunk, player and entity attachments (`AttachmentHolder`): enough for radiation per chunk and per player, and for teleporter and QIO frequencies per level.
+- Block entity renderers: enough for items moving through logistical transporters.
 
 - OBJ models (`neoforge:obj`) and composite models load. Transmitters use generated multipart models instead, because their arms are chosen by Java code.
 - Custom blockstate definition types, special item model types, item tint sources and item model properties can be registered (`register_special_model_types`, `register_item_tint_sources`, `item_model_*_property`). That covers `mekanism:energy_cube_sided`, `mekanism:special/transmitter`, `mekanism:color_component`, and others. For now the converter falls back to each one's base model.

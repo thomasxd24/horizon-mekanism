@@ -1,0 +1,347 @@
+//! Generators that burn fuel: the heat generator (lava, furnace fuel turned into lava, and lava
+//! around it), the gas-burning generator (hydrogen, ethene) and the bio-generator (bio fuel).
+//!
+//! Values are Mekanism 10.8's defaults (`docs/SOURCE_FACTS.md`, Generators). Energy is in FE.
+
+use crate::chemical::ChemicalTank;
+use crate::machine;
+use crate::tanks::{self, FluidTank};
+use crate::transfer::{self, ChemicalPorts};
+use mod_api::{
+    BlockEntityEvent, BlockEntityTickEvent, Compound, Direction, Host, ItemStack, LevelRef, LevelSide, ModContainer,
+    ModEnergyBuffer, ModFluidTanks, Registrar, Screen, ScreenDrawEvent, ScreenEvent, ServerHost, Tag,
+};
+use std::sync::OnceLock;
+
+/// Heat generator: its lava tank, the lava it burns a tick for `HEAT_PER_BURN` heat, and the most
+/// it makes a tick (`GeneratorsConfig`, `TileEntityHeatGenerator`).
+pub const LAVA_TANK: u32 = 1_000;
+pub const LAVA_PER_TICK: u32 = 100;
+pub const HEAT_PER_BURN: i64 = 100;
+pub const HEAT_MAX: i64 = 159;
+/// A lava bucket's furnace burn time: furnace fuel becomes `1,000 × burn ÷ this` mB of lava.
+pub const LAVA_BUCKET_BURN: i64 = 20_000;
+/// Gas-burning generator's tank, mB.
+pub const GAS_TANK: u64 = 1_000;
+/// Bio-generator: its bioethanol tank, mB per bio fuel item, and FE a tick for 1 mB.
+pub const BIO_TANK: u32 = 576;
+pub const BIO_PER_ITEM: u32 = 64;
+pub const BIO_PER_TICK: i64 = 25;
+
+/// A gas fuel: FE per mB, and the most mB it burns a tick with a full tank.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GasFuel {
+    pub chemical: &'static str,
+    pub energy_per_mb: i64,
+    pub max_burn: u64,
+}
+
+pub const GAS_FUELS: [GasFuel; 2] = [
+    GasFuel { chemical: "mekanism:hydrogen", energy_per_mb: 2, max_burn: 10 },
+    GasFuel { chemical: "mekanism:ethene", energy_per_mb: 8, max_burn: 10 },
+];
+
+/// One tick of a gas-burning generator: `min(ceil(max_burn × fullness), stored)` mB, its energy
+/// limited by the buffer's room, and the mB that energy used (rounded up). `(mB, FE)`.
+pub fn gas_tick(fuel: &GasFuel, stored: u64, capacity: u64, energy_room: i64) -> (u64, i64) {
+    if capacity == 0 || stored == 0 || energy_room <= 0 {
+        return (0, 0);
+    }
+    let burn = (u128::from(fuel.max_burn) * u128::from(stored)).div_ceil(u128::from(capacity)) as u64;
+    let burn = burn.min(stored);
+    let made = (burn as i64 * fuel.energy_per_mb).min(energy_room);
+    let used = (made as u64).div_ceil(fuel.energy_per_mb.max(1) as u64);
+    (used, made)
+}
+
+/// Lava a furnace fuel with burn time `burn` turns into, mB.
+pub fn lava_for(burn: i32) -> u32 {
+    (i64::from(LAVA_TANK) * i64::from(burn.max(0)) / LAVA_BUCKET_BURN) as u32
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Heat,
+    Gas,
+    Bio,
+}
+
+impl Kind {
+    fn id(self) -> &'static str {
+        match self {
+            Kind::Heat => "mekanismgenerators:heat_generator",
+            Kind::Gas => "mekanismgenerators:gas_burning_generator",
+            Kind::Bio => "mekanismgenerators:bio_generator",
+        }
+    }
+    /// Energy buffer, FE (`GeneratorsStorageConfig`; the gas-burning generator holds a tank of
+    /// hydrogen's worth).
+    fn capacity(self) -> i64 {
+        match self {
+            Kind::Heat => 240,
+            Kind::Gas => GAS_TANK as i64 * GAS_FUELS[0].energy_per_mb,
+            Kind::Bio => 600,
+        }
+    }
+    /// Fuel slot, then the slot that charges an item from the generator.
+    fn slots(self) -> usize {
+        match self {
+            Kind::Gas => 1,
+            Kind::Heat | Kind::Bio => 2,
+        }
+    }
+}
+
+static BIO_FUEL: OnceLock<mod_api::ItemKey> = OnceLock::new();
+
+fn int(nbt: &Compound, key: &str) -> i64 {
+    match nbt.get(&key.into()) {
+        Some(Tag::Int(v)) => i64::from(*v),
+        Some(Tag::Long(v)) => *v,
+        _ => 0,
+    }
+}
+
+struct Generator(Kind);
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for Generator {}
+
+#[mod_api::horizon_part]
+impl mod_api::BlockEntityPart for Generator {
+    fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
+        let mut nbt = Compound::new();
+        nbt.insert("energy".into(), Tag::Int(0));
+        match self.0 {
+            Kind::Gas => tanks::write_chemicals(&mut nbt, &[ChemicalTank::new(GAS_TANK)]),
+            Kind::Bio => tanks::write_fluids(&mut nbt, &[FluidTank::new(BIO_TANK)]),
+            Kind::Heat => tanks::write_fluids(&mut nbt, &[FluidTank::new(LAVA_TANK)]),
+        }
+        Some(nbt)
+    }
+
+    fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
+    fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        let Some(level) = host.level(host.dimension()) else { return };
+        let pos = event.pos;
+        let before = (*event.entity).clone();
+        let mut fields = before.clone();
+        let kind = self.0;
+        if fields.items.len() < kind.slots() {
+            fields.items.resize(kind.slots(), None);
+        }
+        if fields.data.len() < DATA {
+            fields.data.resize(DATA, 0);
+        }
+        let cap = kind.capacity();
+        let mut energy = int(&fields.nbt, "energy").clamp(0, cap);
+        let mut active = false;
+        let fuel_fill = match kind {
+            Kind::Heat => {
+                let mut tank = tanks::read_fluids(&fields.nbt, &[LAVA_TANK]).remove(0);
+                // Furnace fuel becomes lava when all of it fits.
+                if let Some(stack) = fields.items[0].clone()
+                    && let Some(burn) = host.item_burn_time(stack.item()).filter(|t| *t > 0)
+                {
+                    let lava = lava_for(burn);
+                    // A lava bucket leaves its bucket, as a furnace does.
+                    let remainder = host.item_crafting_remainder(&stack);
+                    let single = stack.count() == 1;
+                    if lava > 0 && (remainder.is_none() || single) && tank.insert("minecraft:lava", lava, true) == lava {
+                        tank.insert("minecraft:lava", lava, false);
+                        machine::take(&mut fields.items[0], 1);
+                        if let Some(rest) = remainder {
+                            fields.items[0] = Some(rest);
+                        }
+                    }
+                }
+                let mut made = crate::power::heat_production(&*host, level, pos);
+                if tank.amount >= LAVA_PER_TICK && energy < cap {
+                    tank.extract(LAVA_PER_TICK);
+                    made += HEAT_PER_BURN;
+                    active = true;
+                }
+                energy = (energy + made.min(HEAT_MAX)).min(cap);
+                let fill = (u64::from(tank.amount) * 1000 / u64::from(LAVA_TANK)) as i32;
+                tanks::write_fluids(&mut fields.nbt, &[tank]);
+                fill
+            }
+            Kind::Gas => {
+                let mut tank = tanks::read_chemicals(&fields.nbt, &[GAS_TANK]).remove(0);
+                if let Some(fuel) = tank.chemical.as_deref().and_then(|c| GAS_FUELS.iter().find(|f| f.chemical == c)) {
+                    let (burnt, made) = gas_tick(fuel, tank.amount, tank.capacity, cap - energy);
+                    if burnt > 0 {
+                        tank.extract(burnt, false);
+                        energy += made;
+                        active = true;
+                    }
+                }
+                let fill = (tank.amount * 1000 / GAS_TANK) as i32;
+                tanks::write_chemicals(&mut fields.nbt, &[tank]);
+                fill
+            }
+            Kind::Bio => {
+                let mut tank = tanks::read_fluids(&fields.nbt, &[BIO_TANK]).remove(0);
+                let is_bio = |s: &ItemStack| BIO_FUEL.get().is_some_and(|k| *k == s.item());
+                if fields.items[0].as_ref().is_some_and(is_bio) && tank.insert("mekanismgenerators:bioethanol", BIO_PER_ITEM, true) == BIO_PER_ITEM {
+                    tank.insert("mekanismgenerators:bioethanol", BIO_PER_ITEM, false);
+                    machine::take(&mut fields.items[0], 1);
+                }
+                if tank.amount > 0 && cap - energy >= BIO_PER_TICK {
+                    tank.extract(1);
+                    energy += BIO_PER_TICK;
+                    active = true;
+                }
+                let fill = (u64::from(tank.amount) * 1000 / u64::from(BIO_TANK)) as i32;
+                tanks::write_fluids(&mut fields.nbt, &[tank]);
+                fill
+            }
+        };
+        // Charge an item in the charge slot.
+        if kind.slots() > 1
+            && let Some(stack) = fields.items[1].clone()
+        {
+            let (went, charged) = crate::energy_items::charge(&*host, &stack, energy.min(i64::from(i32::MAX)));
+            if went > 0 {
+                energy -= went;
+                fields.items[1] = Some(charged);
+            }
+        }
+        // Out of the front only (`TileEntityGenerator`).
+        let sides = match level.block_property(&*host, pos, "facing").and_then(|f| transfer::direction(&f)) {
+            Some(front) => vec![front],
+            None => Direction::ALL.to_vec(),
+        };
+        energy -= push_energy(host, level, pos, &sides, energy);
+        let active_text = if active { "true" } else { "false" };
+        if level.block_property(&*host, pos, "active").is_some_and(|v| v != active_text) {
+            host.set_block_property(pos, "active", active_text);
+        }
+        fields.nbt.insert("energy".into(), Tag::Int(crate::energy::clamp_i32(energy)));
+        let [e0, e1] = machine::split_data(energy);
+        let [m0, m1] = machine::split_data(cap);
+        fields.data[..DATA].copy_from_slice(&[e0, e1, m0, m1, fuel_fill, i32::from(active)]);
+        if fields == before {
+            *event.reply = mod_api::BlockEntityTickReply::Unchanged;
+        } else {
+            *event.entity = fields;
+        }
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
+        let mut slots = vec![Some([17.0, 35.0])];
+        if self.0.slots() > 1 {
+            slots.push(Some([138.0, 35.0]));
+        }
+        if matches!(self.0, Kind::Gas) {
+            slots = vec![Some([138.0, 35.0])];
+        }
+        Some(Screen { width: 176.0, height: 166.0, slots, inventory_y: 84.0, inventory_x: 8.0, ..Default::default() })
+    }
+
+    fn screen_draw(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        let d = event.data;
+        if d.len() < DATA {
+            return;
+        }
+        let [ox, oy] = event.origin;
+        let draw = &mut *event.draw;
+        let energy = machine::join_data(d[0], d[1]) as f32;
+        let max = machine::join_data(d[2], d[3]).max(1) as f32;
+        let (x, y, w, h) = (ox + 160.0, oy + 14.0, 8.0, 56.0);
+        let f = h * (energy / max).min(1.0);
+        draw.fill([x, y, w, h], 0xFF_37_37_37);
+        draw.fill([x, y + h - f, w, f], 0xFF_D0_30_30);
+        let (x, w) = (ox + 40.0, 12.0);
+        let f = h * (d[4].clamp(0, 1000) as f32 / 1000.0);
+        draw.fill([x, y, w, h], 0xFF_37_37_37);
+        draw.fill([x, y + h - f, w, f], 0xFF_E0_A0_30);
+    }
+}
+
+/// Menu data slots: energy (2), max energy (2), fuel fill in thousandths, burning.
+const DATA: usize = 6;
+
+/// Pushes up to `stored` joules into the energy handlers on `sides`; what went.
+fn push_energy(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], sides: &[Direction], stored: i64) -> i64 {
+    use mod_api::HostTransaction;
+    let mut moved = 0;
+    for &side in sides {
+        let left = stored - moved;
+        if left <= 0 {
+            break;
+        }
+        let Some(cap) = level.capability(host, &mod_api::ENERGY, transfer::offset(pos, side), Some(side.opposite())) else { continue };
+        let amount = left.min(i64::from(u32::MAX)) as u32;
+        let went: Result<u32, ()> = host.transaction(|h, tx| Ok(cap.insert(h, tx, amount)));
+        moved += i64::from(went.unwrap_or(0));
+    }
+    moved
+}
+
+fn gas_fuel(_: usize, chemical: &str) -> bool {
+    GAS_FUELS.iter().any(|f| f.chemical == chemical)
+}
+
+pub fn register(r: &mut dyn Registrar) {
+    let _ = BIO_FUEL.set(r.item_key("mekanism:bio_fuel"));
+    for kind in [Kind::Heat, Kind::Gas, Kind::Bio] {
+        let id = kind.id();
+        let block = r.block_key(id);
+        let all: Vec<usize> = (0..kind.slots()).collect();
+        r.block_container(
+            &block,
+            ModContainer { slots: kind.slots(), faces: std::array::from_fn(|_| all.clone()), inputs: all.clone(), outputs: vec![], menu: Some(id.to_owned()), ..Default::default() },
+        );
+        let cap = crate::energy::clamp_i32(kind.capacity());
+        // Generators take no energy in; they push it out themselves.
+        r.block_energy(&block, ModEnergyBuffer { capacity: cap, max_insert: 0, max_extract: 0, insert_faces: [false; 6], extract_faces: [false; 6], ..Default::default() });
+        if matches!(kind, Kind::Bio | Kind::Heat) {
+            let mut fluids = ModFluidTanks::default();
+            fluids.tanks = vec![if matches!(kind, Kind::Bio) { BIO_TANK } else { LAVA_TANK } as i32];
+            fluids.faces = std::array::from_fn(|_| vec![0]);
+            fluids.inputs = vec![0];
+            r.block_fluids(&block, fluids);
+        }
+        let name = id.split(':').nth(1).unwrap_or(id);
+        let be = r.block_entity_type(&format!("mekanismgenerators:{name}")).blocks(&[id]).build();
+        if matches!(kind, Kind::Gas) {
+            transfer::provide(r, &be, ChemicalPorts { capacities: vec![GAS_TANK], inputs: vec![0], outputs: vec![], accepts: Box::new(gas_fuel) });
+        }
+        r.block_entity_part(&be, Generator(kind)).expect("mekanism generator type");
+        r.block_part(block, crate::machines::OpenMenu);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_tank_burns_ten_mb_of_hydrogen_a_tick() {
+        let hydrogen = GAS_FUELS[0];
+        assert_eq!(gas_tick(&hydrogen, GAS_TANK, GAS_TANK, i64::MAX), (10, 20));
+        // A tenth full: one mB.
+        assert_eq!(gas_tick(&hydrogen, 100, GAS_TANK, i64::MAX), (1, 2));
+        // Room for 5 FE: 3 mB (rounded up) for 5 FE.
+        assert_eq!(gas_tick(&hydrogen, GAS_TANK, GAS_TANK, 5), (3, 5));
+        assert_eq!(gas_tick(&hydrogen, GAS_TANK, GAS_TANK, 0), (0, 0));
+    }
+
+    #[test]
+    fn furnace_fuel_turns_into_lava_by_burn_time() {
+        // A lava bucket is a bucket; coal (1,600 ticks) is 80 mB.
+        assert_eq!(lava_for(20_000), 1_000);
+        assert_eq!(lava_for(1_600), 80);
+    }
+
+    #[test]
+    fn generator_buffers_follow_the_source() {
+        assert_eq!(Kind::Heat.capacity(), 240);
+        assert_eq!(Kind::Gas.capacity(), 2_000);
+        assert_eq!(Kind::Bio.capacity(), 600);
+    }
+}

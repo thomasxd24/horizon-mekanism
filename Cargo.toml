@@ -15,6 +15,8 @@ path = "src/lib.rs"
 # pinned with `horizon-launcher native-lock .` before building, so the port uses none.
 horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
 
-[dev-dependencies]
-# `cargo test` only: the SDK's fake host (`mod_api::testing`). native-build never builds tests.
-horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api", features = ["testing"] }
+# No [dev-dependencies]: the launcher refuses SDK feature requests anywhere in this file. Tests that
+# need the SDK's fake host (`mod_api::testing`) build from `host-tests/`.
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(host_tests)"] }

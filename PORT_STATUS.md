@@ -2,7 +2,7 @@
 
 Mekanism 10.8.0 (branch 26.3, commit in `tools/MEKANISM_COMMIT`) on Horizon SDK 7ec3f5b. ✅ works · 🟡 partial · ⛔ stubbed or missing.
 
-Nothing has been played in the game yet. "Works" means the code is written, unit-tested, and passes `cargo horizon-mod check` and Horizon's own content loader (`horizon-mod-package`'s `Content::read`). It has not been tried in a world.
+Some of it has been played: see the `played:` proofs in [PORT.md](PORT.md). "Works" means the code is written, unit-tested, and passes `cargo horizon-mod check` and Horizon's own content loader (`horizon-mod-package`'s `Content::read`). It has not been tried in a world.
 
 ## Content (data, from `tools/convert.py`)
 
@@ -15,7 +15,8 @@ Nothing has been played in the game yet. "Works" means the code is written, unit
 | Models, textures, blockstates, lang, sounds, particles, atlases | ✅ | 70 Java-drawn blockstate variants and 27 item models fall back to their base model (energy cube sides, tanks' fluid, QIO, shields). |
 | Transmitter models | 🟡 | Generated multipart core plus arms per side (Mekanism uses an OBJ model with Java-picked parts). Mekanism's tier colours and transporter glass are approximate. |
 | Ores and worldgen | ✅ | Tin, osmium, uranium, fluorite and lead veins and salt disks, with Mekanism's default config values resolved to vanilla placements. Retrogen left out. |
-| Advancements | 🟡 | 17 on Mekanism's own triggers left out ([API gap 5](docs/API_GAPS.md)). |
+| Tier installers | ✅ | Machine to factory and factory, bin, cube and tank tiers up, keeping contents. |
+| Advancements | 🟡 | All load; `logged_in` and `use_tier_installer` fire, the rest wait for their features. |
 | Creative tabs | ✅ | One per module. |
 
 ## Native code (`src/`)
@@ -23,24 +24,28 @@ Nothing has been played in the game yet. "Works" means the code is written, unit
 | System | Status | Notes |
 | --- | --- | --- |
 | Energy in joules, upgrade math (`energy.rs`) | ✅ | Speed, energy and chemical upgrades follow Mekanism's formulas; unit-tested. Buffers are clamped to `i32` ([gap 1](docs/API_GAPS.md)). |
-| Chemicals (`chemical.rs`) | 🟡 | Ids, tags, tints and tanks inside machines. No chemical capability, pipes or chemical items yet. |
+| Chemicals (`chemical.rs`, `tanks.rs`, `transfer.rs`) | 🟡 | Ids, tags, tints, saved tanks, and a `mekanism:chemical` capability between blocks. No chemical items yet. |
 | Recipes (`recipe.rs`) | ✅ | Enriching, crushing, smelting, compressing, purifying, injecting, infusing, combining, sawing, chemical conversion and oxidizing parsed. A test parses every converted file. |
 | Block facing on placement | ✅ | 90 four-way and 28 six-way blocks face the placer. |
 | Basic machines (9) | ✅ | Enrichment chamber, crusher, energized smelter, metallurgic infuser, osmium compressor, combiner, purification chamber, chemical injection chamber, precision sawmill. Each has energy, processing, chemical tank filled from items, upgrade slots, the `active` state, hopper I/O, a menu, and a screen with progress, energy and chemical bars. |
-| Side configuration | ⛔ | Every face reaches every slot ([gap 3](docs/API_GAPS.md)). |
-| Energy items in machines' energy slot | ⛔ | The slot exists; charging from items isn't written. |
+| Side configuration | ⛔ | Not done yet: every face reaches every slot. Per-side capability providers make it possible. |
+| Energy items in machines' energy slot | ✅ | Energy items (`mekanism:energy` component) and energy-conversion recipes charge machines; generators charge items. |
 | GUI look | 🟡 | Plain bars over Horizon's default panel; Mekanism's GUI textures aren't drawn. |
 | Universal cables | ✅ | Four tiers with Mekanism's rates. Energy passes cable to cable down the gradient and freely into machines (no network object). |
 | Energy cubes | ✅ | Five tiers; output from the front face, input on all faces (Mekanism: all but the front). |
-| Generators: solar, advanced solar, heat (passive lava and nether), wind | ✅ | Heat generator fuel burning isn't written. |
-| Generators: gas-burning, bio | ⛔ | Need fuel tanks. |
-| Mechanical pipes, pressurized tubes, logistical transporters, thermodynamic conductors | ⛔ | Blocks, models and connections only. |
-| Ore processing ×3 to ×5 (dissolution, washing, crystallizing), chemical machines | ⛔ | Recipes load; machines not written. |
-| Factories, bins, tanks, teleporter, digital miner, QIO, Robit | ⛔ | Blocks and items only. |
-| Multiblocks (dynamic tank, induction matrix, boiler, evaporation, SPS, turbine, fission, fusion) | ⛔ | Blocks only ([gap 6](docs/API_GAPS.md)). |
+| Generators: solar, advanced solar, heat (lava, nether and furnace fuel), wind | ✅ | `fuel_generators.rs` has the heat generator. |
+| Generators: gas-burning, bio | ✅ | Hydrogen and ethene with the wiki's burn rate; bio fuel to bioethanol. |
+| Mechanical pipes, pressurized tubes, chemical and fluid tanks (`logistics.rs`) | ✅ | Four tiers each, moving down the gradient; tanks output from the front (chemical) or downwards (fluid). |
+| Logistical transporters, thermodynamic conductors, heaters (`transporters.rs`, `heat.rs`) | 🟡 | Transporters: five kinds, Mekanism's speeds and pull amounts, cheapest-path routing, pull sides, hopper input, return home, drops, items drawn moving. Conductors and resistive and fuelwood heaters with Mekanism's heat model through a `mekanism:heat` capability. Configurator sneak right-click sets transporter and conductor sides to normal, push, pull or none. Unit-tested, not played yet. |
+| Chemical machines (`chem_machines.rs`, `chem_engine.rs`): oxidizer, dissolution chamber, washer, crystallizer, infuser, electrolytic separator, rotary condensentrator, isotopic centrifuge, solar neutron activator, PRC, pigment extractor and mixer, painting machine, nucleosynthesizer | ✅ | Ore processing to ×4 works end to end. ×5 needs the purification and injection chain plus the chemical machines; all are there. |
+| Factories (`factories.rs`) | ✅ | 36 factories, 3 / 5 / 7 / 9 processes, shared energy, tank and upgrades. No tier installers. Smelting and sawing played. |
+| Bins (`bins.rs`) | ✅ | Five bins: hopper I/O, right-click and double-click insert, front left-click takes one (sneak: a stack), sneak lock; a broken or blown-up bin keeps its contents. Played. |
+| Electric pump (`pump.rs`) | ✅ | Pumps source blocks below and around within 80, pushes fluid up, filter makes heavy water. Played. |
+| Teleporter, digital miner, QIO, Robit | ⛔ | Blocks and items only. |
+| Multiblocks (dynamic tank, induction matrix, boiler, evaporation, SPS, turbine, fission, fusion) | ⛔ | Blocks only ([gap 3](docs/API_GAPS.md)). |
 | Tools module | 🟡 | All tools, armour and shields as vanilla-template items with Mekanism's durability. Paxel multi-tool mining, horse and nautilus armour textures and shield rendering are approximate. |
 | Additions module | 🟡 | Plastic blocks, glow panels, fences, slabs, stairs, roads; balloons, obsidian TNT, baby mobs and spawn eggs are items/blocks only. |
-| Radiation, MekaSuit, Meka-Tool, jetpack, gauges, configurator | ⛔ | Items only. |
+| Radiation, MekaSuit, Meka-Tool, jetpack, gauges, configurator | ⛔ | Items only; the configurator sets transmitter connection modes. |
 
 ## Checks
 

@@ -1,0 +1,12 @@
+{
+  "values": [
+    {
+      "id": "minecraft:iron_ore",
+      "required": false
+    },
+    {
+      "id": "minecraft:deepslate_iron_ore",
+      "required": false
+    }
+  ]
+}

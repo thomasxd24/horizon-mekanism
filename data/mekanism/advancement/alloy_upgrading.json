@@ -1,0 +1,27 @@
+{
+  "criteria": {
+    "upgrade": {
+      "trigger": "mekanism:alloy_upgrade"
+    }
+  },
+  "display": {
+    "announce_to_chat": false,
+    "description": {
+      "translate": "advancements.mekanism.alloy_upgrading.description"
+    },
+    "frame": "goal",
+    "icon": {
+      "id": "mekanism:alloy_infused"
+    },
+    "title": {
+      "translate": "advancements.mekanism.alloy_upgrading.title"
+    }
+  },
+  "parent": "mekanism:infused_alloy",
+  "requirements": [
+    [
+      "upgrade"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

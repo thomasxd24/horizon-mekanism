@@ -19,9 +19,9 @@ use std::sync::RwLock;
 type Recipe = MachineRecipe<mod_api::Ingredient, ItemStack>;
 
 /// Every recipe of the types the machines read, by type, as of the last reload.
-static RECIPES: RwLock<Option<HashMap<&'static str, Vec<Recipe>>>> = RwLock::new(None);
+pub(crate) static RECIPES: RwLock<Option<HashMap<&'static str, Vec<Recipe>>>> = RwLock::new(None);
 
-struct GameItems<'a>(&'a dyn Host);
+pub(crate) struct GameItems<'a>(pub(crate) &'a dyn Host);
 impl ItemCodec for GameItems<'_> {
     type In = mod_api::Ingredient;
     type Out = ItemStack;
@@ -53,6 +53,54 @@ pub fn load_recipes(host: &dyn Host) {
         by_type.insert(kind, list);
     }
     *RECIPES.write().unwrap() = Some(by_type);
+    let conversions = host
+        .recipes_of_type("mekanism:energy_conversion")
+        .iter()
+        .filter_map(|r| {
+            let input = &r.json["input"];
+            let ingredient = codec.ingredient(&input["ingredient"])?;
+            let count = input["count"].as_u64().unwrap_or(1).clamp(1, 64) as u32;
+            let joules = r.json["output"].as_i64().filter(|j| *j > 0)?;
+            Some(EnergyConversion { ingredient, count, joules })
+        })
+        .collect();
+    *CONVERSIONS.write().unwrap() = conversions;
+}
+
+/// `mekanism:energy_conversion`: an item a machine's energy slot burns for joules.
+struct EnergyConversion {
+    ingredient: mod_api::Ingredient,
+    count: u32,
+    joules: i64,
+}
+
+static CONVERSIONS: RwLock<Vec<EnergyConversion>> = RwLock::new(Vec::new());
+
+/// Charges a machine from the item in its energy slot: an item that holds Mekanism energy gives
+/// what fits; an item with an energy conversion recipe (redstone) is used up whole once its
+/// joules fit, as Mekanism's energy slot does.
+pub(crate) fn charge_from_slot(host: &dyn Host, items: &mut [Option<ItemStack>], slot: usize, energy: &mut i64, capacity: i64) {
+    let Some(stack) = items.get(slot).cloned().flatten() else { return };
+    let room = capacity - *energy;
+    if room <= 0 {
+        return;
+    }
+    if let Some(stored) = crate::energy_items::stored(&stack) {
+        let (taken, rest) = crate::energy_items::discharge(&stack, stored, room);
+        if taken > 0 {
+            *energy += taken;
+            items[slot] = Some(rest);
+        }
+        return;
+    }
+    let conversions = CONVERSIONS.read().unwrap();
+    for c in conversions.iter() {
+        if stack.count() >= c.count && c.joules <= room && c.ingredient.test(host, &stack) {
+            *energy += c.joules;
+            machine::take(&mut items[slot], c.count);
+            return;
+        }
+    }
 }
 
 impl Stack for ItemStack {
@@ -101,6 +149,19 @@ pub fn register(r: &mut dyn Registrar) {
         );
         let kind = r.block_entity_type(def.id).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, Machine(def)).expect("mekanism machine type");
+        if def.chemical_capacity > 0 {
+            // Tubes fill the chemical tank directly, with what one of the machine's recipes uses.
+            crate::transfer::provide(
+                r,
+                &kind,
+                crate::transfer::ChemicalPorts {
+                    capacities: vec![def.chemical_capacity],
+                    inputs: vec![0],
+                    outputs: vec![],
+                    accepts: Box::new(move |_, chemical| uses_chemical(def, chemical)),
+                },
+            );
+        }
         r.menu_part(&id, MachineSlots(def));
         // Horizon opens a container's menu on right-click only for blocks whose vanilla template
         // is a container (chest, barrel, furnace...). The machines copy `minecraft:iron_block`,
@@ -109,8 +170,15 @@ pub fn register(r: &mut dyn Registrar) {
     }
 }
 
+/// Whether one of `def`'s recipes takes `chemical`.
+pub(crate) fn uses_chemical(def: &MachineDef, chemical: &str) -> bool {
+    let guard = RECIPES.read().unwrap();
+    let Some(recipes) = guard.as_ref() else { return false };
+    def.recipe_types.iter().flat_map(|k| recipes.get(k).into_iter().flatten()).any(|r| r.chemical().is_some_and(|c| c.ingredient.test(chemical)))
+}
+
 /// Right-clicking a machine opens its menu (`ServerPlayer.openMenu` on its block entity).
-struct OpenMenu;
+pub(crate) struct OpenMenu;
 
 #[mod_api::horizon_part]
 impl mod_api::BlockPart for OpenMenu {
@@ -129,6 +197,21 @@ fn open_machine_menu(host: &mut dyn ServerHost, pos: [i32; 3], player: u128) -> 
     let entity = host.block_entity(level, pos)?;
     let _ = player.open_menu(host, entity);
     Some(InteractionResult::Success)
+}
+
+/// Where one process of a machine or factory finds its items: its input, the extra input
+/// (combiner) or chemical item slot, and its main and secondary output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Proc {
+    pub input: usize,
+    pub extra: Option<usize>,
+    pub outputs: [Option<usize>; 2],
+}
+
+impl Proc {
+    pub(crate) fn of(slots: &machine::Slots) -> Self {
+        Self { input: slots.input, extra: slots.extra, outputs: [slots.outputs.first().copied(), slots.outputs.get(1).copied()] }
+    }
 }
 
 /// What a machine keeps in its saved compound besides its slots.
@@ -150,12 +233,14 @@ fn int(nbt: &Compound, key: &str) -> i64 {
 
 impl State {
     fn read(nbt: &Compound, capacity: u64) -> Self {
-        let mut tank = ChemicalTank::new(capacity);
-        if let Some(Tag::Compound(c)) = nbt.get(&"chemical".into())
+        let mut tank = crate::tanks::read_chemicals(nbt, &[capacity]).remove(0);
+        // Saves from before the `chemicals` list kept one tank under `chemical`.
+        if tank.is_empty()
+            && let Some(Tag::Compound(c)) = nbt.get(&"chemical".into())
             && let Some(Tag::String(id)) = c.get(&"id".into())
         {
             tank.chemical = Some(id.to_string_lossy());
-            tank.amount = int(c, "amount").max(0) as u64;
+            tank.amount = (int(c, "amount").max(0) as u64).min(capacity);
         }
         Self {
             energy: int(nbt, "energy"),
@@ -169,23 +254,14 @@ impl State {
         nbt.insert("energy".into(), Tag::Int(crate::energy::clamp_i32(self.energy)));
         nbt.insert("progress".into(), Tag::Int(self.progress as i32));
         nbt.insert("used_so_far".into(), Tag::Int(self.used_so_far as i32));
-        match &self.tank.chemical {
-            Some(id) if self.tank.amount > 0 => {
-                let mut c = Compound::new();
-                c.insert("id".into(), Tag::String(id.as_str().into()));
-                c.insert("amount".into(), Tag::Long(self.tank.amount as i64));
-                nbt.insert("chemical".into(), Tag::Compound(c));
-            }
-            _ => {
-                nbt.remove(&"chemical".into());
-            }
-        }
+        nbt.remove(&"chemical".into());
+        crate::tanks::write_chemicals(nbt, std::slice::from_ref(&self.tank));
     }
 }
 
 /// The upgrades in a machine's upgrade slots: `mekanism:upgrade` items with their
 /// `mekanism:upgrade_type` component, a stack's count being how many are installed.
-fn upgrades_in(items: &[Option<ItemStack>], slots: [usize; 2], host: &dyn Host) -> Upgrades {
+pub(crate) fn upgrades_in(items: &[Option<ItemStack>], slots: [usize; 2], host: &dyn Host) -> Upgrades {
     let mut up = Upgrades::default();
     for i in slots {
         let Some(stack) = items.get(i).and_then(Option::as_ref) else { continue };
@@ -202,7 +278,7 @@ fn upgrades_in(items: &[Option<ItemStack>], slots: [usize; 2], host: &dyn Host) 
     up
 }
 
-fn upgrade_type(host: &dyn Host, stack: &ItemStack) -> Option<String> {
+pub(crate) fn upgrade_type(host: &dyn Host, stack: &ItemStack) -> Option<String> {
     let nbt = stack.to_nbt(host)?;
     if !matches!(nbt.get(&"id".into()), Some(Tag::String(id)) if id.to_string_lossy() == "mekanism:upgrade") {
         return None;
@@ -262,13 +338,15 @@ impl mod_api::BlockEntityPart for Machine {
         // The buffer Horizon fills holds the most any upgrades need; Mekanism's own capacity
         // follows the upgrades installed, so cap what this machine keeps to that.
         state.energy = state.energy.min(def.max_energy(&upgrades)).max(0);
+        charge_from_slot(host, &mut fields.items, slots.energy, &mut state.energy, def.max_energy(&upgrades));
 
         let mut active = false;
         let guard = RECIPES.read().unwrap();
         if let Some(recipes) = guard.as_ref() {
-            fill_tank(def, recipes, host, &mut fields.items, &mut state);
-            let found = find_recipe(def, recipes, host, &fields.items, &state);
-            let can_run = found.is_some_and(|r| outputs_fit(def, r, &fields.items, host));
+            let proc = Proc::of(&slots);
+            fill_tank(def, recipes, host, &mut fields.items, &mut state.tank, slots.extra);
+            let found = find_recipe(def, recipes, host, &fields.items, &state.tank, proc);
+            let can_run = found.is_some_and(|r| outputs_fit(r, &fields.items, host, proc));
             let base_total = crate::energy::base_chemical_usage(def.base_ticks, &upgrades, def.chemical_upgrades);
             // Chemical a per-tick recipe uses this tick, checked before the energy is spent.
             let mut chemical_now = 0;
@@ -288,7 +366,10 @@ impl mod_api::BlockEntityPart for Machine {
             }
             active = matches!(step, Step::Running | Step::Finished);
             match (step, found) {
-                (Step::Finished, Some(recipe)) => finish(def, recipe, &mut fields.items, &mut state),
+                (Step::Finished, Some(recipe)) => {
+                    finish(recipe, &mut fields.items, &mut state.tank, proc);
+                    state.used_so_far = 0;
+                }
                 (Step::Idle, _) => state.used_so_far = 0,
                 _ => {}
             }
@@ -337,11 +418,11 @@ impl mod_api::BlockEntityPart for Machine {
 
 /// Fills the chemical tank from the item in the extra slot, when the item converts to a
 /// chemical one of this machine's recipes uses (`ItemStackToChemicalRecipe`).
-fn fill_tank(def: &MachineDef, recipes: &HashMap<&str, Vec<Recipe>>, host: &dyn Host, items: &mut [Option<ItemStack>], state: &mut State) {
+pub(crate) fn fill_tank(def: &MachineDef, recipes: &HashMap<&str, Vec<Recipe>>, host: &dyn Host, items: &mut [Option<ItemStack>], tank: &mut ChemicalTank, extra: Option<usize>) {
     if def.layout != Layout::ItemChemical {
         return;
     }
-    let Some(slot) = def.layout.slots().extra else { return };
+    let Some(slot) = extra else { return };
     let Some(stack) = items[slot].clone() else { return };
     for kind in def.fill_types {
         for r in recipes.get(kind).into_iter().flatten() {
@@ -352,8 +433,8 @@ fn fill_tank(def: &MachineDef, recipes: &HashMap<&str, Vec<Recipe>>, host: &dyn 
             let used = def.recipe_types.iter().flat_map(|k| recipes.get(k).into_iter().flatten()).any(|m| {
                 m.chemical().is_some_and(|c| c.ingredient.test(&output.id))
             });
-            if used && state.tank.insert(&output.id, output.amount, true) == output.amount {
-                state.tank.insert(&output.id, output.amount, false);
+            if used && tank.insert(&output.id, output.amount, true) == output.amount {
+                tank.insert(&output.id, output.amount, false);
                 machine::take(&mut items[slot], input.count);
                 return;
             }
@@ -361,84 +442,86 @@ fn fill_tank(def: &MachineDef, recipes: &HashMap<&str, Vec<Recipe>>, host: &dyn 
     }
 }
 
-fn find_recipe<'a>(def: &MachineDef, recipes: &'a HashMap<&str, Vec<Recipe>>, host: &dyn Host, items: &[Option<ItemStack>], state: &State) -> Option<&'a Recipe> {
-    let slots = def.layout.slots();
-    let input = items[slots.input].as_ref()?;
+pub(crate) fn find_recipe<'a>(def: &MachineDef, recipes: &'a HashMap<&str, Vec<Recipe>>, host: &dyn Host, items: &[Option<ItemStack>], tank: &ChemicalTank, proc: Proc) -> Option<&'a Recipe> {
+    let input = items[proc.input].as_ref()?;
     def.recipe_types.iter().flat_map(|k| recipes.get(k).into_iter().flatten()).find(|r| {
         let main = r.input();
         if input.count() < main.count || !main.ingredient.test(host, input) {
             return false;
         }
         match r {
-            Recipe::Combining { extra, .. } => slots.extra.and_then(|i| items[i].as_ref()).is_some_and(|s| s.count() >= extra.count && extra.ingredient.test(host, s)),
+            Recipe::Combining { extra, .. } => proc.extra.and_then(|i| items[i].as_ref()).is_some_and(|s| s.count() >= extra.count && extra.ingredient.test(host, s)),
             Recipe::ItemChemicalToItem { chemical, per_tick, .. } => {
-                state.tank.holds(&chemical.ingredient) && (*per_tick || state.tank.amount >= chemical.amount)
+                tank.holds(&chemical.ingredient) && (*per_tick || tank.amount >= chemical.amount)
             }
             _ => true,
         }
     })
 }
 
-fn outputs_fit(def: &MachineDef, recipe: &Recipe, items: &[Option<ItemStack>], host: &dyn Host) -> bool {
-    let outs = def.layout.slots().outputs;
+pub(crate) fn outputs_fit(recipe: &Recipe, items: &[Option<ItemStack>], host: &dyn Host, proc: Proc) -> bool {
+    let fits = |slot: Option<usize>, out: &ItemStack, max: u32| slot.is_some_and(|i| machine::fits(&items[i], out, max));
     let max = |s: &ItemStack| host.max_stack_size(s.item()).unwrap_or(64);
     match recipe {
         Recipe::ItemToItem { output, .. } | Recipe::ItemChemicalToItem { output, .. } | Recipe::Combining { output, .. } => {
-            machine::fits(&items[outs[0]], output, max(output))
+            fits(proc.outputs[0], output, max(output))
         }
         Recipe::Sawing { main, secondary, .. } => {
-            main.as_ref().is_none_or(|m| machine::fits(&items[outs[0]], m, max(m)))
-                && secondary.as_ref().is_none_or(|s| machine::fits(&items[outs[1]], s, max(s)))
+            main.as_ref().is_none_or(|m| fits(proc.outputs[0], m, max(m)))
+                && secondary.as_ref().is_none_or(|s| fits(proc.outputs[1], s, max(s)))
         }
         Recipe::ItemToChemical { .. } => false,
     }
 }
 
 /// Applies a finished operation: takes the inputs, gives the outputs.
-fn finish(def: &MachineDef, recipe: &Recipe, items: &mut [Option<ItemStack>], state: &mut State) {
-    let slots = def.layout.slots();
-    machine::take(&mut items[slots.input], recipe.input().count);
+pub(crate) fn finish(recipe: &Recipe, items: &mut [Option<ItemStack>], tank: &mut ChemicalTank, proc: Proc) {
+    machine::take(&mut items[proc.input], recipe.input().count);
+    let put = |items: &mut [Option<ItemStack>], slot: Option<usize>, out: &ItemStack| {
+        if let Some(i) = slot {
+            machine::put(&mut items[i], out);
+        }
+    };
     match recipe {
-        Recipe::ItemToItem { output, .. } => machine::put(&mut items[slots.outputs[0]], output),
+        Recipe::ItemToItem { output, .. } => put(items, proc.outputs[0], output),
         Recipe::ItemChemicalToItem { output, chemical, per_tick, .. } => {
             if !per_tick {
-                state.tank.extract(chemical.amount, false);
+                tank.extract(chemical.amount, false);
             }
-            machine::put(&mut items[slots.outputs[0]], output);
+            put(items, proc.outputs[0], output);
         }
         Recipe::Combining { extra, output, .. } => {
-            if let Some(i) = slots.extra {
+            if let Some(i) = proc.extra {
                 machine::take(&mut items[i], extra.count);
             }
-            machine::put(&mut items[slots.outputs[0]], output);
+            put(items, proc.outputs[0], output);
         }
         Recipe::Sawing { main, secondary, chance, .. } => {
             if let Some(m) = main {
-                machine::put(&mut items[slots.outputs[0]], m);
+                put(items, proc.outputs[0], m);
             }
-            if let Some(s) = secondary
+            if let Some(sec) = secondary
                 && roll() < *chance
             {
-                machine::put(&mut items[slots.outputs[1]], s);
+                put(items, proc.outputs[1], sec);
             }
         }
         Recipe::ItemToChemical { .. } => {}
     }
-    state.used_so_far = 0;
 }
 
 /// Slot positions on the machine screen, in GUI pixels from its top left.
 fn slot_positions(layout: Layout) -> Vec<Option<[f32; 2]>> {
     match layout {
-        Layout::ItemToItem => vec![Some([56.0, 17.0]), Some([116.0, 35.0]), Some([56.0, 53.0]), Some([8.0, 8.0]), Some([8.0, 26.0])],
+        Layout::ItemToItem => vec![Some([56.0, 17.0]), Some([116.0, 35.0]), Some([56.0, 53.0]), Some([8.0, 26.0]), Some([8.0, 44.0])],
         Layout::ItemChemical => {
-            vec![Some([56.0, 17.0]), Some([30.0, 53.0]), Some([116.0, 35.0]), Some([56.0, 53.0]), Some([8.0, 8.0]), Some([8.0, 26.0])]
+            vec![Some([56.0, 17.0]), Some([30.0, 53.0]), Some([116.0, 35.0]), Some([56.0, 53.0]), Some([8.0, 26.0]), Some([8.0, 44.0])]
         }
         Layout::Combining => {
-            vec![Some([56.0, 17.0]), Some([30.0, 35.0]), Some([116.0, 35.0]), Some([56.0, 53.0]), Some([8.0, 8.0]), Some([8.0, 26.0])]
+            vec![Some([56.0, 17.0]), Some([30.0, 35.0]), Some([116.0, 35.0]), Some([56.0, 53.0]), Some([8.0, 26.0]), Some([8.0, 44.0])]
         }
         Layout::Sawing => {
-            vec![Some([56.0, 17.0]), Some([116.0, 35.0]), Some([134.0, 35.0]), Some([56.0, 53.0]), Some([8.0, 8.0]), Some([8.0, 26.0])]
+            vec![Some([56.0, 17.0]), Some([116.0, 35.0]), Some([134.0, 35.0]), Some([56.0, 53.0]), Some([8.0, 26.0]), Some([8.0, 44.0])]
         }
     }
 }
@@ -486,8 +569,6 @@ fn draw(def: &MachineDef, event: &mut ScreenDrawEvent<'_>) {
         draw.fill([x, y, w, h], 0xFF_37_37_37);
         draw.fill([x, y + h - filled, w, filled], 0xFF00_0000 | (tint & 0x00FF_FFFF));
     }
-    let title = def.id.replace('_', " ");
-    draw.text(&title, [ox + 70.0, oy + 6.0], 0xFF_40_40_40, false);
 }
 
 /// Which items a machine's slots take: only upgrades in the upgrade slots.
@@ -507,8 +588,10 @@ impl mod_api::MenuPart for MachineSlots {
     }
 }
 
-#[cfg(test)]
-mod tests {
+/// Tests on the SDK's fake host. The launcher refuses any SDK feature request, even under
+/// `[dev-dependencies]`, so these build only from `tools/host_tests.py`, which turns on `testing`.
+#[cfg(all(test, host_tests))]
+mod host_tests {
     use super::*;
     use mod_api::testing::FakeHost;
 
@@ -547,6 +630,28 @@ mod tests {
         assert_eq!(open_machine_menu(&mut host, POS, PLAYER), None);
         let mut host = world(true);
         assert_eq!(open_machine_menu(&mut host, POS, PLAYER + 1), None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A machine saved before the `chemicals` list keeps its chemical, cut to its tank, and
+    /// writes it back in the new place.
+    #[test]
+    fn old_saves_keep_their_chemical() {
+        let mut nbt = Compound::new();
+        let mut c = Compound::new();
+        c.insert("id".into(), Tag::String("mekanism:osmium".into()));
+        c.insert("amount".into(), Tag::Long(500));
+        nbt.insert("chemical".into(), Tag::Compound(c));
+        let state = State::read(&nbt, 210);
+        assert_eq!((state.tank.chemical.as_deref(), state.tank.amount), (Some("mekanism:osmium"), 210));
+        let mut out = Compound::new();
+        state.write(&mut out);
+        assert!(!out.contains_key(&"chemical".into()));
+        assert_eq!(State::read(&out, 210).tank, state.tank);
     }
 
     /// Horizon drops a container's menu silently unless its menu type has exactly the

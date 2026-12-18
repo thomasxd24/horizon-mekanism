@@ -30,10 +30,11 @@ pub const RECIPE_TYPES: [&str; 25] = [
 ];
 
 /// Item component types Mekanism's data uses, registered so items, recipes and models load.
-pub const COMPONENT_TYPES: [&str; 5] = [
+pub const COMPONENT_TYPES: [&str; 6] = [
     "mekanism:block_data",
     "mekanism:configurator_mode",
     "mekanism:module_type",
+    "mekanism:robit_skin",
     "mekanism:upgrade_type",
     "mekanismadditions:walkie_data",
 ];
