@@ -14,6 +14,7 @@ pub mod chem_recipe;
 pub mod chemical;
 pub mod energy;
 pub mod energy_items;
+mod boiler;
 mod chem_machines;
 pub mod machine;
 pub mod recipe;
@@ -70,6 +71,7 @@ impl Hooks for Mekanism {
         induction::register(r);
         evaporation::register(r);
         sps::register(r);
+        boiler::register(r);
         installers::register(r);
         power::register(r);
         heat::register(r);

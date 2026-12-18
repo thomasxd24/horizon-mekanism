@@ -231,3 +231,20 @@ needs `(1,000 − processed) + 1,000 × (room − 1)` mB to fill up, processes `
 (`:104-106`), the output tank 1,000 mB, and each port buffers 1 GJ (`config/StorageConfig.java:26-27`). A port on
 input takes chemicals, on output gives them and pushes antimatter out of its face; a sneak click toggles it
 (`TileEntitySPSPort.java:66-69`, `:95-100`).
+
+## Thermoelectric boiler
+
+The shape (`content/boiler/BoilerValidator.java:43-144`): a cuboid of boiler casing (frame), boiler valves and
+structural glass; inside, air, pressure dispersers and superheating elements. There must be dispersers and elements;
+the dispersers must fill one whole inner layer and be the only ones; the elements must all touch one another below
+that layer (`HEATING_ELEMENT_CHECKER`). The water cavity is every air or frame block from the floor up to under the
+dispersers, connected from one of them, and every air block above the floor must be in it; the steam cavity is the full
+width and length from above the dispersers to the roof (`renderLocation` is the lowest corner moved up one,
+`MultiblockData.java:186`). Water holds 16,000 mB and steam 160,000 mB a block (`BoilerMultiblockData.java:315-329`,
+`config/GeneralConfig.java:272-275`). The heat capacity is 50 per wall block (`:64`, `:150`); the boiler loses
+`(T − ambient) ÷ 110,001` of it a tick (`simulateEnvironment`, `:304-309`). Above 373.15 K (`util/HeatUtils.java:17`) it
+boils `⌊0.2 × min((T − 373.15) × capacity × 0.7, 16,000,000 × elements) ÷ 10⌋` mB, limited by the steam room, and loses
+`10 ÷ 0.2` heat a mB (`:166-232`, `:298-301`, `maxEnergyPerSteam` 10 at `config/GeneralConfig.java:185`). The casing and
+valves answer the heat capability with the boiler's (`TileEntityBoilerCasing.java:42-44`). Valves take water on input,
+give steam on output steam and cooled coolant on output coolant (`TileEntityBoilerValve.java:51-58`), and a sneak
+click steps to the next mode, saying it in green, red or cyan (`:96-101`, `AttributeStateBoilerValveMode.java:45-47`).
