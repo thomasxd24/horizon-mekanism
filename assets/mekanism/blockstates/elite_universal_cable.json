@@ -2,60 +2,55 @@
   "multipart": [
     {
       "apply": {
-        "model": "mekanism:block/transmitter_gen/elite_universal_cable_core"
+        "model": "mekanism:block/transmitter_gen/elite_universal_cable/particle"
       }
     },
     {
       "apply": {
-        "model": "mekanism:block/transmitter_gen/elite_universal_cable_arm"
+        "model": "mekanism:block/transmitter_gen/elite_universal_cable/down_none"
       },
       "when": {
-        "north": "true"
+        "down": "false"
       }
     },
     {
       "apply": {
-        "model": "mekanism:block/transmitter_gen/elite_universal_cable_arm",
-        "y": 90
+        "model": "mekanism:block/transmitter_gen/elite_universal_cable/up_none"
       },
       "when": {
-        "east": "true"
+        "up": "false"
       }
     },
     {
       "apply": {
-        "model": "mekanism:block/transmitter_gen/elite_universal_cable_arm",
-        "y": 180
+        "model": "mekanism:block/transmitter_gen/elite_universal_cable/north_none"
       },
       "when": {
-        "south": "true"
+        "north": "false"
       }
     },
     {
       "apply": {
-        "model": "mekanism:block/transmitter_gen/elite_universal_cable_arm",
-        "y": 270
+        "model": "mekanism:block/transmitter_gen/elite_universal_cable/south_none"
       },
       "when": {
-        "west": "true"
+        "south": "false"
       }
     },
     {
       "apply": {
-        "model": "mekanism:block/transmitter_gen/elite_universal_cable_arm",
-        "x": 270
+        "model": "mekanism:block/transmitter_gen/elite_universal_cable/west_none"
       },
       "when": {
-        "up": "true"
+        "west": "false"
       }
     },
     {
       "apply": {
-        "model": "mekanism:block/transmitter_gen/elite_universal_cable_arm",
-        "x": 90
+        "model": "mekanism:block/transmitter_gen/elite_universal_cable/east_none"
       },
       "when": {
-        "down": "true"
+        "east": "false"
       }
     }
   ]

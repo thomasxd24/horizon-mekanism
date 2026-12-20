@@ -94,6 +94,7 @@ mod hud;
 mod helmet_hud;
 mod radial;
 mod paxel;
+mod transmitter_model;
 
 use mod_api::{BreakBlockEvent, ServerTickEvent, ServerTickPhase, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
 
@@ -358,6 +359,14 @@ impl Hooks for Mekanism {
         configurator::client_tick(host, event);
         gear::client_tick(host);
         text_input::client_tick(host);
+    }
+
+    fn standalone_models(&self, _: &RegistrationContext, event: &mut mod_api::StandaloneModelsEvent<'_>) {
+        transmitter_model::standalone_models(event);
+    }
+
+    fn model_baking_completed(&self, host: &mut dyn mod_api::ClientHost, _: &mut mod_api::ModelBakingCompletedEvent) {
+        transmitter_model::resolve(&*host);
     }
 
     fn register_gui_layers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterGuiLayersEvent<'_>) {

@@ -2,60 +2,55 @@
   "multipart": [
     {
       "apply": {
-        "model": "mekanism:block/transmitter_gen/advanced_logistical_transporter_core"
+        "model": "mekanism:block/transmitter_gen/advanced_logistical_transporter/particle"
       }
     },
     {
       "apply": {
-        "model": "mekanism:block/transmitter_gen/advanced_logistical_transporter_arm"
+        "model": "mekanism:block/transmitter_gen/advanced_logistical_transporter/down_none"
       },
       "when": {
-        "north": "true"
+        "down": "false"
       }
     },
     {
       "apply": {
-        "model": "mekanism:block/transmitter_gen/advanced_logistical_transporter_arm",
-        "y": 90
+        "model": "mekanism:block/transmitter_gen/advanced_logistical_transporter/up_none"
       },
       "when": {
-        "east": "true"
+        "up": "false"
       }
     },
     {
       "apply": {
-        "model": "mekanism:block/transmitter_gen/advanced_logistical_transporter_arm",
-        "y": 180
+        "model": "mekanism:block/transmitter_gen/advanced_logistical_transporter/north_none"
       },
       "when": {
-        "south": "true"
+        "north": "false"
       }
     },
     {
       "apply": {
-        "model": "mekanism:block/transmitter_gen/advanced_logistical_transporter_arm",
-        "y": 270
+        "model": "mekanism:block/transmitter_gen/advanced_logistical_transporter/south_none"
       },
       "when": {
-        "west": "true"
+        "south": "false"
       }
     },
     {
       "apply": {
-        "model": "mekanism:block/transmitter_gen/advanced_logistical_transporter_arm",
-        "x": 270
+        "model": "mekanism:block/transmitter_gen/advanced_logistical_transporter/west_none"
       },
       "when": {
-        "up": "true"
+        "west": "false"
       }
     },
     {
       "apply": {
-        "model": "mekanism:block/transmitter_gen/advanced_logistical_transporter_arm",
-        "x": 90
+        "model": "mekanism:block/transmitter_gen/advanced_logistical_transporter/east_none"
       },
       "when": {
-        "down": "true"
+        "east": "false"
       }
     }
   ]

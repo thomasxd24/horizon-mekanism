@@ -2,60 +2,55 @@
   "multipart": [
     {
       "apply": {
-        "model": "mekanism:block/transmitter_gen/basic_mechanical_pipe_core"
+        "model": "mekanism:block/transmitter_gen/basic_mechanical_pipe/particle"
       }
     },
     {
       "apply": {
-        "model": "mekanism:block/transmitter_gen/basic_mechanical_pipe_arm"
+        "model": "mekanism:block/transmitter_gen/basic_mechanical_pipe/down_none"
       },
       "when": {
-        "north": "true"
+        "down": "false"
       }
     },
     {
       "apply": {
-        "model": "mekanism:block/transmitter_gen/basic_mechanical_pipe_arm",
-        "y": 90
+        "model": "mekanism:block/transmitter_gen/basic_mechanical_pipe/up_none"
       },
       "when": {
-        "east": "true"
+        "up": "false"
       }
     },
     {
       "apply": {
-        "model": "mekanism:block/transmitter_gen/basic_mechanical_pipe_arm",
-        "y": 180
+        "model": "mekanism:block/transmitter_gen/basic_mechanical_pipe/north_none"
       },
       "when": {
-        "south": "true"
+        "north": "false"
       }
     },
     {
       "apply": {
-        "model": "mekanism:block/transmitter_gen/basic_mechanical_pipe_arm",
-        "y": 270
+        "model": "mekanism:block/transmitter_gen/basic_mechanical_pipe/south_none"
       },
       "when": {
-        "west": "true"
+        "south": "false"
       }
     },
     {
       "apply": {
-        "model": "mekanism:block/transmitter_gen/basic_mechanical_pipe_arm",
-        "x": 270
+        "model": "mekanism:block/transmitter_gen/basic_mechanical_pipe/west_none"
       },
       "when": {
-        "up": "true"
+        "west": "false"
       }
     },
     {
       "apply": {
-        "model": "mekanism:block/transmitter_gen/basic_mechanical_pipe_arm",
-        "x": 90
+        "model": "mekanism:block/transmitter_gen/basic_mechanical_pipe/east_none"
       },
       "when": {
-        "down": "true"
+        "east": "false"
       }
     }
   ]

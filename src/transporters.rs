@@ -79,40 +79,8 @@ pub fn side_index(side: Direction) -> usize {
 /// The names of `Direction::ALL`, as the block's state properties.
 pub const SIDE_NAMES: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
 
-/// The painted glass and the box a painted stack travels in.
-const GLASS: &str = "mekanism:block/models/multipart/logistical_transporter_glass_colored";
+/// The box a painted stack travels in.
 const BOX: &str = "mekanism:block/transporter_box";
-
-/// The boxes (texels) a painted transporter's glass covers: a shell just outside the core
-/// (4 to 12) and one arm toward each joined side (`Direction::ALL` order).
-pub fn glass_boxes(joined: [bool; 6]) -> Vec<([f32; 3], [f32; 3])> {
-    let (lo, hi) = (3.9, 12.1);
-    let mut out = vec![([lo; 3], [hi; 3])];
-    for (i, on) in joined.iter().enumerate() {
-        if !on {
-            continue;
-        }
-        let (axis, toward_max) = match i {
-            0 => (1, false),
-            1 => (1, true),
-            2 => (2, false),
-            3 => (2, true),
-            4 => (0, false),
-            _ => (0, true),
-        };
-        let mut from = [lo; 3];
-        let mut to = [hi; 3];
-        if toward_max {
-            from[axis] = hi;
-            to[axis] = 16.0;
-        } else {
-            from[axis] = 0.0;
-            to[axis] = lo;
-        }
-        out.push((from, to));
-    }
-    out
-}
 
 /// A transmitter's side modes, saved as `connections` (all `normal` when unset).
 pub fn connections(nbt: &Compound) -> [Connection; 6] {
@@ -785,7 +753,7 @@ impl mod_api::BlockEntityPart for Transporter {
                 Tag::Compound(c)
             })
             .collect();
-        let mut tag = Compound::new();
+        let mut tag = crate::transmitter_model::update_tag(nbt);
         tag.insert("view".into(), Tag::List(view));
         tag.insert("synced".into(), nbt.get(&"synced".into()).cloned().unwrap_or(Tag::Long(0)));
         if let Some(color) = color_of(nbt) {
@@ -795,21 +763,20 @@ impl mod_api::BlockEntityPart for Transporter {
     }
 
     fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
-        let nbt = &event.entity.nbt;
-        // Paint: Mekanism's coloured glass over the core and each joined arm
+        // Arms by side mode, and paint: Mekanism's coloured glass over every side
         // (`TransmitterBlockStateModel`'s glass parts, tinted by `EnumColor`).
-        if let Some(color) = color_of(nbt) {
-            let states = mod_api::HostBlockStates::block_states(host);
-            let joined: [bool; 6] = std::array::from_fn(|i| event.state.property(&states, SIDE_NAMES[i]).ok().flatten() == Some("true"));
-            let face = Some(mod_api::CubeFace::new(GLASS));
-            for (from, to) in glass_boxes(joined) {
-                event.draw.cube(from, to, [face; 6], COLORS[usize::from(color)].1);
+        let drawn = crate::transmitter_model::submit(host, event, color_of(&event.entity.nbt));
+        let nbt = &event.entity.nbt;
+        let view = match nbt.get(&"view".into()) {
+            Some(Tag::List(view)) if !view.is_empty() => view,
+            _ => {
+                // Nothing moving: what was drawn stays until the block entity changes.
+                if drawn {
+                    event.draw.keep();
+                }
+                return;
             }
-        }
-        let Some(Tag::List(view)) = nbt.get(&"view".into()) else { return };
-        if view.is_empty() {
-            return;
-        }
+        };
         let synced = match nbt.get(&"synced".into()) {
             Some(Tag::Long(t)) => *t,
             _ => 0,
@@ -864,8 +831,13 @@ pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], hit: &mod_api::BlockH
         0.25
     } else if CONDUCTOR_KEYS.get()?.contains(&block) {
         0.1875
+    } else if let Some(core) = crate::logistics::arm_core(block) {
+        core
+    } else if block.id(&*host).ends_with("_universal_cable") {
+        // Cables take the modes too; they only change the arms drawn (B58).
+        0.1875
     } else {
-        crate::logistics::arm_core(block)?
+        return None;
     };
     let local = [0, 1, 2].map(|i| hit.point[i] - f64::from(pos[i]) - 0.5);
     let side = side_pointed_at(local, hit.face, core)?;
@@ -891,6 +863,8 @@ pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], hit: &mod_api::BlockH
     let mut patch = Compound::new();
     patch.insert("connections".into(), connections_tag(&types));
     let _ = entity.merge_data(host, patch);
+    // Clients draw the side's new arm.
+    level.send_block_updated(host, pos);
     let mode = types[i].name();
     let _ = host.commands().run_command(&format!(
         "title {name} actionbar {{\"translate\":\"configurator.mekanism.mode_change\",\"with\":[{{\"translate\":\"connection.mekanism.{mode}\"}}]}}"
@@ -1136,14 +1110,7 @@ mod tests {
     }
 
     #[test]
-    fn paint_covers_the_core_and_each_joined_arm() {
-        assert_eq!(glass_boxes([false; 6]).len(), 1);
-        let boxes = glass_boxes([false, true, false, false, false, true]);
-        assert_eq!(boxes.len(), 3);
-        // Up: from the core's top to the block's.
-        assert_eq!(boxes[1], ([3.9, 12.1, 3.9], [12.1, 16.0, 12.1]));
-        // East: x out to 16.
-        assert_eq!(boxes[2], ([12.1, 3.9, 3.9], [16.0, 12.1, 12.1]));
+    fn side_names_follow_direction_order() {
         assert_eq!(SIDE_NAMES.iter().map(|n| crate::transfer::direction(n).map(side_index)).collect::<Vec<_>>(), (0..6).map(Some).collect::<Vec<_>>());
     }
 

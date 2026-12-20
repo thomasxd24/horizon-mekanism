@@ -294,6 +294,16 @@ impl mod_api::BlockEntityPart for Holder {
         event.ticks = true;
     }
 
+    fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
+        matches!(self.0, Kind::Conductor(_)).then(|| crate::transmitter_model::update_tag(&event.entity.nbt))
+    }
+
+    fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
+        if matches!(self.0, Kind::Conductor(_)) {
+            crate::transmitter_model::submit_kept(host, event);
+        }
+    }
+
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
         let Some(level) = host.level(host.dimension()) else { return };
         let pos = event.pos;

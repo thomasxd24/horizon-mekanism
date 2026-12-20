@@ -52,6 +52,10 @@ MODULES = [
 ]
 OWN = {ns for ns, _ in MODULES}
 TIERS = ["basic", "advanced", "elite", "ultimate", "creative"]
+# Mekanism's transmitter OBJ groups are `<side><STATUS>` (`VisualConnectionStatus.partName`);
+# sides in `Direction` order, as `src/transmitter_model.rs` reads them.
+TRANSMITTER_SIDES = ["down", "up", "north", "south", "west", "east"]
+TRANSMITTER_STATUSES = ["none", "normal", "push", "pull"]
 # Vanilla 26.3 ToolMaterial durability and speed, which Mekanism's vanilla-material paxels use.
 VANILLA_TOOL_MATERIALS = {
     "wood": (59, 2.0),
@@ -1324,71 +1328,32 @@ class Converter:
 
     # ------------------------------------------------------------------ transmitters
     def write_transmitters(self) -> None:
-        """Multipart models for transmitters: a core and an arm per joined side (Mekanism draws
-        them with an OBJ model and Java code choosing parts from its block entity)."""
+        """Transmitter models from Mekanism's own OBJ (`TransmitterBlockStateModel`): one model per
+        OBJ group (`<side><STATUS>`, every other group hidden), plus its glass on transporters.
+        The blockstate draws the core's cap (`NONE`) on each side that isn't joined; the block
+        entity renderer (`src/transmitter_model.rs`) draws the joined sides' arms (`NORMAL`,
+        `PUSH`, `PULL`, or the cap for a side set to none), which Java picks from the block
+        entity."""
         for full, cls in sorted(self.block_class.items()):
             if not cls.startswith("transmitter:"):
                 continue
             ns, name = full.split(":")
-            kind = cls.split(":")[1]
-            size = 8 if kind in ("mechanical_pipe", "logistical_transporter") else 6
-            lo, hi = 8 - size / 2, 8 + size / 2
-            tex = self.transmitter_textures(name)
-            core = {
-                "parent": "minecraft:block/block",
-                "textures": {"particle": tex["center"], "center": tex["center"], "side": tex["side"]},
-                "elements": [{"from": [lo, lo, lo], "to": [hi, hi, hi], "faces": {f: {"texture": "#center"} for f in ("north", "south", "east", "west", "up", "down")}}],
-            }
-            arm = {
-                "parent": "minecraft:block/block",
-                "textures": {"particle": tex["center"], "side": tex["side"]},
-                "elements": [{
-                    "from": [lo, lo, 0], "to": [hi, hi, lo],
-                    "faces": {
-                        "north": {"texture": "#side"},
-                        "east": {"texture": "#side", "uv": [0, 0, lo, 16], "rotation": 90},
-                        "west": {"texture": "#side", "uv": [0, 0, lo, 16], "rotation": 90},
-                        "up": {"texture": "#side", "uv": [0, 0, 16, lo]},
-                        "down": {"texture": "#side", "uv": [0, 0, 16, lo]},
-                    },
-                }],
-            }
-            dump(self.out / "assets" / ns / "models" / "block" / "transmitter_gen" / f"{name}_core.json", core)
-            dump(self.out / "assets" / ns / "models" / "block" / "transmitter_gen" / f"{name}_arm.json", arm)
-            rot = {"north": (0, 0), "east": (0, 90), "south": (0, 180), "west": (0, 270), "up": (270, 0), "down": (90, 0)}
-            parts = [{"apply": {"model": f"{ns}:block/transmitter_gen/{name}_core"}}]
-            for side, (x, y) in rot.items():
-                apply = {"model": f"{ns}:block/transmitter_gen/{name}_arm"}
-                if x:
-                    apply["x"] = x
-                if y:
-                    apply["y"] = y
-                parts.append({"when": {side: "true"}, "apply": apply})
+            variant = load(self.assets[f"{ns}/blockstates/{name}.json"])["variants"][""]
+            groups = [f"{d}{s.upper()}" for d in TRANSMITTER_SIDES for s in TRANSMITTER_STATUSES]
+            gen = self.out / "assets" / ns / "models" / "block" / "transmitter_gen" / name
+            sources = [("", variant["model"])] + ([("glass_", variant["glass"])] if variant.get("glass") else [])
+            for prefix, model in sources:
+                for d in TRANSMITTER_SIDES:
+                    for s in TRANSMITTER_STATUSES:
+                        shown = f"{d}{s.upper()}"
+                        dump(gen / f"{prefix}{d}_{s}.json", {"parent": model, "visibility": {g: g == shown for g in groups}})
+            # Nothing drawn, but the particle (`#center_down`) for breaking, when every side is joined.
+            dump(gen / "particle.json", {"parent": variant["model"], "visibility": {g: False for g in groups}})
+            parts = [{"apply": {"model": f"{ns}:block/transmitter_gen/{name}/particle"}}]
+            for d in TRANSMITTER_SIDES:
+                parts.append({"when": {d: "false"}, "apply": {"model": f"{ns}:block/transmitter_gen/{name}/{d}_none"}})
             dump(self.out / "assets" / ns / "blockstates" / f"{name}.json", {"multipart": parts})
             self.report.count("transmitter_models")
-
-    def transmitter_textures(self, name: str) -> dict:
-        tier = name.split("_")[0] if name.split("_")[0] in TIERS else None
-        kind = re.sub(r"^(basic|advanced|elite|ultimate)_", "", name)
-        base = "mekanism:block/models/multipart"
-        candidates = {
-            "center": [f"{base}/{name}", f"{base}/{kind}_{tier}" if tier else f"{base}/{kind}", f"{base}/{kind}"],
-            "side": [f"{base}/{name}_vertical", f"{base}/{kind}_vertical", f"{base}/{name}"],
-        }
-        if kind.endswith("transporter"):
-            candidates["center"] = [f"{base}/logistical_transporter_glass", f"{base}/{kind}", f"{base}/logistical_transporter"] + candidates["center"]
-            candidates["side"] = [f"{base}/logistical_transporter_vertical", f"{base}/{kind}_vertical"] + candidates["side"]
-        out = {}
-        for key, options in candidates.items():
-            for opt in options:
-                ns, path = opt.split(":")
-                if f"{ns}/textures/{path}.png" in self.assets:
-                    out[key] = opt
-                    break
-            else:
-                out[key] = "mekanism:block/models/multipart/basic_universal_cable"
-                self.report.note("transmitter textures not found (placeholder used)", f"{name} {key}")
-        return out
 
     # ------------------------------------------------------------------ generated code
     def write_generated(self) -> None:
