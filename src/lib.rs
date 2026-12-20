@@ -77,6 +77,7 @@ mod stabilizer;
 mod liquifier;
 mod security;
 mod sorter;
+mod seismic;
 mod entangloporter;
 mod text_input;
 mod world_data;
@@ -143,6 +144,7 @@ impl Hooks for Mekanism {
         security::register(r);
         sorter::register(r);
         entangloporter::register(r);
+        seismic::register(r);
         text_input::register(r, &[(security::ID, security::add_trusted), (entangloporter::ID, entangloporter::set_frequency)]);
         alarm::register(r);
         light::register(r);
@@ -296,6 +298,18 @@ impl Hooks for Mekanism {
         configurator::client_tick(host, event);
         gear::client_tick(host);
         text_input::client_tick(host);
+    }
+
+    fn screen_render_post(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenRenderPostEvent<'_>) {
+        seismic::render(host, event);
+    }
+
+    fn screen_mouse_button_pressed_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
+        seismic::clicked(host, event)
+    }
+
+    fn screen_mouse_scrolled_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> Flow {
+        seismic::scrolled(host, event)
     }
 
     fn screen_key_pressed_pre(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenKeyPressedPreEvent<'_>) -> Flow {

@@ -34,3 +34,11 @@ account) who is not an operator.
 6. Make a Private frequency with the second player watching: they don't see it in their list.
 7. Save and quit, reload: the frequency and what it holds are still there.
 8. Security desk check after the reload: the trusted list from the first section is still there (world data).
+
+## Seismic vibrator and reader (~5 min)
+
+1. Use a seismic reader anywhere: red "Unable to discover any vibrations" in chat.
+2. Place a seismic vibrator, power it (energy cube or a battery in its slot). Its screen says Vibrating.
+3. Stand in the same chunk and use the reader: a screen opens showing the blocks under you. Scroll down: the height number drops, the selected block's name and "Abundancy" change (count of that block in the column). The arrows do the same.
+4. Escape closes it. The "Just Vibing" advancement unlocks.
+5. Power a lever next to the vibrator: it stops, and the reader stops working a moment later.
