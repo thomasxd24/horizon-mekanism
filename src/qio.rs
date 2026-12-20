@@ -1,0 +1,836 @@
+//! QIO (`QIOFrequency`, `QIODriveData`, `TileEntityQIODriveArray`, `TileEntityQIODashboard`,
+//! `TileEntityQIOImporter`, `TileEntityQIOExporter`, `TileEntityQIORedstoneAdapter`).
+//!
+//! - Items live in QIO drives: base 16,000 items of 128 types, hyper-dense 128,000 / 256,
+//!   time-dilating 1,024,000 / 1,024, supermassive 16,000,000,000 / 8,192. A drive keeps its
+//!   items in `mekanism:drive_contents` wherever it goes.
+//! - A drive array holds 12 drives and puts them on its frequency; every QIO block on that
+//!   frequency sees all of them.
+//! - The dashboard shows what the frequency holds, most first, 45 types a page: take items out of
+//!   its slots, put items in its deposit slot.
+//! - The importer pulls a stack (one type) every half second from the inventory behind it into
+//!   the frequency, only what its filters name when it has any. The exporter pushes a stack of
+//!   what its filters name into the inventory behind it.
+//! - The redstone adapter gives a signal while the frequency holds at least as many of its
+//!   target item as the target slot holds.
+//!
+//! Adapted: as with the teleporter, the frequency is the item in each block's frequency slot (the
+//! same item and name links them), not Mekanism's named public or private frequencies; filters
+//! are item slots matching the item id (Mekanism: item, tag and mod id filters with fuzzy mode);
+//! no upgrades, crafting windows, search box or portable dashboard; only loaded drive arrays count.
+
+use mod_api::{
+    BlockEntityEvent, BlockEntityTickEvent, Compound, Host, ItemResource, ItemStack, LevelRef, LevelSide, ModContainer, Registrar, Screen,
+    HostTransaction, ScreenDrawEvent, ScreenEvent, ServerHost, Tag,
+};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+pub const DRIVE_ARRAY: &str = "mekanism:qio_drive_array";
+pub const DASHBOARD: &str = "mekanism:qio_dashboard";
+pub const IMPORTER: &str = "mekanism:qio_importer";
+pub const EXPORTER: &str = "mekanism:qio_exporter";
+pub const REDSTONE_ADAPTER: &str = "mekanism:qio_redstone_adapter";
+pub const CONTENTS: &str = "mekanism:drive_contents";
+
+/// `MekanismItems.registerQIODrive`: id, items, types.
+pub const DRIVES: [(&str, u64, usize); 4] = [
+    ("mekanism:qio_drive_base", 16_000, 128),
+    ("mekanism:qio_drive_hyper_dense", 128_000, 256),
+    ("mekanism:qio_drive_time_dilating", 1_024_000, 1_024),
+    ("mekanism:qio_drive_supermassive", 16_000_000_000, 8_192),
+];
+pub const DRIVE_SLOTS: usize = 12;
+/// `TileEntityQIOImporter.MAX_DELAY`, `TileEntityQIOFilterHandler.BASE_TRANSIT_COUNT`.
+const DELAY: i32 = 10;
+const TRANSIT: u32 = 64;
+const FILTERS: usize = 9;
+pub const VIEW: usize = 45;
+
+/// What a drive holds: each item (a one-item stack's saved form) and how many.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Contents(pub Vec<(Compound, u64)>);
+
+impl Contents {
+    pub fn total(&self) -> u64 {
+        self.0.iter().map(|(_, n)| n).sum()
+    }
+
+    /// `QIODriveData.add`: how many of `count` fit in a drive of `cap` items and `types`.
+    pub fn add(&mut self, item: &Compound, count: u64, cap: u64, types: usize) -> u64 {
+        let room = cap.saturating_sub(self.total()).min(count);
+        if room == 0 {
+            return 0;
+        }
+        let types_now = self.0.len();
+        match self.0.iter_mut().find(|(i, _)| i == item) {
+            Some((_, n)) => *n += room,
+            None if types_now < types => self.0.push((item.clone(), room)),
+            None => return 0,
+        }
+        room
+    }
+
+    /// `QIODriveData.remove`: how many of `count` came out.
+    pub fn remove(&mut self, item: &Compound, count: u64) -> u64 {
+        let Some(at) = self.0.iter().position(|(i, _)| i == item) else { return 0 };
+        let took = self.0[at].1.min(count);
+        self.0[at].1 -= took;
+        if self.0[at].1 == 0 {
+            self.0.remove(at);
+        }
+        took
+    }
+
+    pub fn read(tag: Option<&Tag>) -> Self {
+        let Some(Tag::List(list)) = tag else { return Self::default() };
+        Contents(
+            list.iter()
+                .filter_map(|t| match t {
+                    Tag::Compound(c) => match (c.get(&"item".into()), c.get(&"count".into())) {
+                        (Some(Tag::Compound(i)), Some(Tag::Long(n))) if *n > 0 => Some((i.clone(), *n as u64)),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+
+    pub fn tag(&self) -> Tag {
+        Tag::List(
+            self.0
+                .iter()
+                .map(|(i, n)| {
+                    let mut c = Compound::new();
+                    c.insert("item".into(), Tag::Compound(i.clone()));
+                    c.insert("count".into(), Tag::Long(*n as i64));
+                    Tag::Compound(c)
+                })
+                .collect(),
+        )
+    }
+}
+
+/// Adds `list`'s counts into `into`, by item.
+pub fn merge(into: &mut Vec<(Compound, u64)>, list: &[(Compound, u64)]) {
+    for (item, n) in list {
+        match into.iter_mut().find(|(i, _)| i == item) {
+            Some((_, m)) => *m += n,
+            None => into.push((item.clone(), *n)),
+        }
+    }
+}
+
+/// The dashboard's order: most first, then by saved form.
+pub fn sorted(mut list: Vec<(Compound, u64)>) -> Vec<(Compound, u64)> {
+    list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| format!("{:?}", a.0).cmp(&format!("{:?}", b.0))));
+    list
+}
+
+struct Raw(&'static str);
+impl mod_api::Component for Raw {
+    type Value = Tag;
+    fn id(&self) -> &str {
+        self.0
+    }
+    fn decode(&self, value: &Tag) -> Option<Tag> {
+        Some(value.clone())
+    }
+    fn encode(&self, value: Tag) -> Tag {
+        value
+    }
+}
+
+fn drive_of(host: &dyn Host, stack: &ItemStack) -> Option<(u64, usize)> {
+    let id = stack.item().id(host);
+    DRIVES.iter().find(|(d, _, _)| *d == id).map(|(_, c, t)| (*c, *t))
+}
+
+fn contents(stack: &ItemStack) -> Contents {
+    Contents::read(stack.get(&Raw(CONTENTS)).as_ref())
+}
+
+fn with_contents(stack: &ItemStack, c: &Contents) -> ItemStack {
+    let mut out = stack.clone();
+    let _ = out.set(&Raw(CONTENTS), c.tag());
+    out
+}
+
+/// One item's saved form, as a single item.
+fn key_of(host: &dyn Host, stack: &ItemStack) -> Option<Compound> {
+    ItemResource::of(stack).to_stack(1)?.to_nbt(host)
+}
+
+fn stack_of(host: &dyn Host, key: &Compound, count: u32) -> Option<ItemStack> {
+    let mut s = ItemStack::from_nbt(host, key)?;
+    s.set_count(count).ok()?;
+    Some(s)
+}
+
+/// Loaded drive arrays by frequency, with the game time each last ticked.
+type Place = (String, [i32; 3]);
+static ARRAYS: Mutex<BTreeMap<String, BTreeMap<Place, i64>>> = Mutex::new(BTreeMap::new());
+
+fn arrays(freq: &str) -> Vec<Place> {
+    ARRAYS.lock().unwrap().get(freq).map(|m| m.keys().cloned().collect()).unwrap_or_default()
+}
+
+/// Every drive on `freq`: where it is and what it is.
+fn drives(host: &dyn Host, freq: &str) -> Vec<(LevelRef, [i32; 3], u32, ItemStack)> {
+    let mut out = Vec::new();
+    for (dim, pos) in arrays(freq) {
+        let Some(level) = host.level(&dim) else { continue };
+        let Some(entity) = host.block_entity(level, pos) else { continue };
+        for slot in 0..DRIVE_SLOTS as u32 {
+            if let Ok(Some(stack)) = entity.item_slot(host, slot)
+                && drive_of(host, &stack).is_some()
+            {
+                out.push((level, pos, slot, stack));
+            }
+        }
+    }
+    out
+}
+
+/// Everything on `freq`, and the item and type capacity of its drives.
+pub fn stored(host: &dyn Host, freq: &str) -> (Vec<(Compound, u64)>, u64, usize) {
+    let mut all = Vec::new();
+    let (mut items, mut types) = (0, 0);
+    for (_, _, _, stack) in drives(host, freq) {
+        let (c, t) = drive_of(host, &stack).unwrap_or_default();
+        items += c;
+        types += t;
+        merge(&mut all, &contents(&stack).0);
+    }
+    (all, items, types)
+}
+
+fn write_drive(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], slot: u32, stack: ItemStack) -> bool {
+    let Some(entity) = host.block_entity(level, pos) else { return false };
+    let r: Result<bool, ()> = host.transaction(|h, tx| Ok(entity.set_item_slot(h, tx, slot, Some(stack)).unwrap_or(false)));
+    r.unwrap_or(false)
+}
+
+/// `QIOFrequency.addItem`: drives that already hold the item first.
+pub fn add(host: &mut dyn ServerHost, freq: &str, item: &Compound, count: u64) -> u64 {
+    let mut list = drives(&*host, freq);
+    list.sort_by_key(|(_, _, _, s)| !contents(s).0.iter().any(|(i, _)| i == item));
+    let mut left = count;
+    for (level, pos, slot, stack) in list {
+        if left == 0 {
+            break;
+        }
+        let (cap, types) = drive_of(&*host, &stack).unwrap_or_default();
+        let mut c = contents(&stack);
+        let went = c.add(item, left, cap, types);
+        if went > 0 && write_drive(host, level, pos, slot, with_contents(&stack, &c)) {
+            left -= went;
+        }
+    }
+    count - left
+}
+
+/// `QIOFrequency.removeItem`.
+pub fn remove(host: &mut dyn ServerHost, freq: &str, item: &Compound, count: u64) -> u64 {
+    let mut left = count;
+    for (level, pos, slot, stack) in drives(&*host, freq) {
+        if left == 0 {
+            break;
+        }
+        let mut c = contents(&stack);
+        let took = c.remove(item, left);
+        if took > 0 && write_drive(host, level, pos, slot, with_contents(&stack, &c)) {
+            left -= took;
+        }
+    }
+    count - left
+}
+
+fn freq_in(host: &dyn Host, items: &[Option<ItemStack>], slot: usize) -> Option<String> {
+    items.get(slot)?.as_ref().map(|s| crate::teleporter::frequency(host, s))
+}
+
+fn resize(fields: &mut mod_api::item::containers::ModBlockEntityFields, slots: usize, data: usize) {
+    let (n, m) = (fields.items.len().max(slots), fields.data.len().max(data));
+    fields.items.resize(n, None);
+    fields.data.resize(m, 0);
+}
+
+fn finish(before: &mod_api::item::containers::ModBlockEntityFields, fields: mod_api::item::containers::ModBlockEntityFields, event: &mut BlockEntityTickEvent<'_>) {
+    if &fields == before {
+        *event.reply = mod_api::BlockEntityTickReply::Unchanged;
+    } else {
+        *event.entity = fields;
+    }
+}
+
+fn set_active(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], on: bool) {
+    let want = if on { "true" } else { "false" };
+    if level.block_property(&*host, pos, "active").as_deref() != Some(want) {
+        host.set_block_property(pos, "active", want);
+    }
+}
+
+fn split(v: u64) -> [i32; 2] {
+    crate::machine::split_data(v.min(i64::MAX as u64) as i64)
+}
+
+fn join(d: &[i32], i: usize) -> u64 {
+    crate::machine::join_data(d[i], d[i + 1]).max(0) as u64
+}
+
+fn grid(x: f32, y: f32, cols: usize, n: usize) -> Vec<Option<[f32; 2]>> {
+    (0..n).map(|i| Some([x + (i % cols) as f32 * 18.0, y + (i / cols) as f32 * 18.0])).collect()
+}
+
+// ------------------------------------------------------------------ drive array
+
+struct DriveArray;
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for DriveArray {}
+
+const ARRAY_FREQ: usize = DRIVE_SLOTS;
+const ARRAY_DATA: usize = 8;
+
+#[mod_api::horizon_part]
+impl mod_api::BlockEntityPart for DriveArray {
+    fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
+        Some(Compound::new())
+    }
+
+    fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
+    fn can_place_item(&self, event: &mut mod_api::CanPlaceItemEvent<'_>) -> Option<bool> {
+        if (event.slot as usize) < DRIVE_SLOTS {
+            return Some(DRIVE_KEYS.get().is_some_and(|k| k.contains(&event.stack.item())));
+        }
+        None
+    }
+
+    fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        let Some(level) = host.level(host.dimension()) else { return };
+        let before = (*event.entity).clone();
+        let mut fields = before.clone();
+        resize(&mut fields, DRIVE_SLOTS + 1, ARRAY_DATA);
+        let here: Place = (host.dimension().to_owned(), event.pos);
+        let now = level.game_time(&*host).unwrap_or(0);
+        let freq = freq_in(&*host, &fields.items, ARRAY_FREQ);
+        {
+            let mut all = ARRAYS.lock().unwrap();
+            for list in all.values_mut() {
+                list.remove(&here);
+                list.retain(|_, t| now - *t <= 20);
+            }
+            if let Some(f) = &freq {
+                all.entry(f.clone()).or_default().insert(here, now);
+            }
+        }
+        // What its own drives hold, for the screen.
+        let (mut items, mut cap, mut types, mut cap_types) = (0, 0, 0, 0);
+        for stack in fields.items[..DRIVE_SLOTS].iter().flatten() {
+            if let Some((c, t)) = drive_of(&*host, stack) {
+                let held = contents(stack);
+                items += held.total();
+                types += held.0.len() as u64;
+                cap += c;
+                cap_types += t as u64;
+            }
+        }
+        let [a, b] = split(items);
+        let [c, d] = split(cap);
+        let [e, f] = split(types);
+        let [g, h] = split(cap_types);
+        fields.data[..ARRAY_DATA].copy_from_slice(&[a, b, c, d, e, f, g, h]);
+        set_active(host, level, event.pos, freq.is_some() && cap > 0);
+        finish(&before, fields, event);
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
+        let mut slots = grid(44.0, 18.0, 6, DRIVE_SLOTS);
+        slots.push(Some([8.0, 27.0]));
+        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slots), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
+    }
+
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        let d = event.data;
+        if d.len() < ARRAY_DATA {
+            return;
+        }
+        let [ox, oy] = event.origin;
+        let mut slots = grid(44.0, 18.0, 6, DRIVE_SLOTS);
+        slots.push(Some([8.0, 27.0]));
+        crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &slots, |_| crate::gui::SlotKind::Extra, [8.0, 84.0]);
+        let items = format!("{} / {}", join(d, 0), join(d, 2));
+        let types = format!("{} / {}", join(d, 4), join(d, 6));
+        let label = host.translate("qio.mekanism.items").unwrap_or_else(|| "Items".into());
+        let label_t = host.translate("qio.mekanism.types").unwrap_or_else(|| "Types".into());
+        event.draw.text_scaled(&format!("{label}: {items}"), [ox + 44.0, oy + 58.0], 0xFF_40_40_40, false, 0.75);
+        event.draw.text_scaled(&format!("{label_t}: {types}"), [ox + 44.0, oy + 67.0], 0xFF_40_40_40, false, 0.75);
+    }
+}
+
+static DRIVE_KEYS: std::sync::OnceLock<Vec<mod_api::ItemKey>> = std::sync::OnceLock::new();
+
+// ------------------------------------------------------------------ dashboard
+
+struct Dashboard;
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for Dashboard {}
+
+const DASH_FREQ: usize = 0;
+const DEPOSIT: usize = 1;
+const FIRST_VIEW: usize = 2;
+const DASH_SLOTS: usize = FIRST_VIEW + VIEW;
+const DASH_DATA: usize = 8;
+
+fn read_view(nbt: &Compound) -> Vec<Option<(Compound, u32)>> {
+    let mut out = vec![None; VIEW];
+    if let Some(Tag::List(list)) = nbt.get(&"view".into()) {
+        for t in list {
+            let Tag::Compound(c) = t else { continue };
+            let (Some(Tag::Int(slot)), Some(Tag::Compound(item)), Some(Tag::Int(n))) = (c.get(&"slot".into()), c.get(&"item".into()), c.get(&"count".into())) else { continue };
+            if let Some(v) = out.get_mut(*slot as usize) {
+                *v = Some((item.clone(), *n as u32));
+            }
+        }
+    }
+    out
+}
+
+fn view_tag(view: &[Option<(Compound, u32)>]) -> Tag {
+    Tag::List(
+        view.iter()
+            .enumerate()
+            .filter_map(|(i, v)| {
+                let (item, n) = v.as_ref()?;
+                let mut c = Compound::new();
+                c.insert("slot".into(), Tag::Int(i as i32));
+                c.insert("item".into(), Tag::Compound(item.clone()));
+                c.insert("count".into(), Tag::Int(*n as i32));
+                Some(Tag::Compound(c))
+            })
+            .collect(),
+    )
+}
+
+/// How many of each shown item the player took since the last tick: what was shown less what is
+/// still there.
+pub fn taken(shown: &[Option<(Compound, u32)>], now: &[Option<(Compound, u32)>]) -> Vec<(Compound, u64)> {
+    let mut out = Vec::new();
+    for (was, is) in shown.iter().zip(now) {
+        let Some((item, n)) = was else { continue };
+        let left = match is {
+            Some((i, m)) if i == item => *m,
+            _ => 0,
+        };
+        if left < *n {
+            out.push((item.clone(), u64::from(n - left)));
+        }
+    }
+    out
+}
+
+#[mod_api::horizon_part]
+impl mod_api::BlockEntityPart for Dashboard {
+    fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
+        Some(Compound::new())
+    }
+
+    fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
+    fn can_place_item(&self, event: &mut mod_api::CanPlaceItemEvent<'_>) -> Option<bool> {
+        Some(event.slot as usize == DEPOSIT || event.slot as usize == DASH_FREQ)
+    }
+
+    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        let mut fields = (*event.entity).clone();
+        resize(&mut fields, DASH_SLOTS, DASH_DATA);
+        let page = fields.data[0];
+        let pages = fields.data[1].max(1);
+        fields.data[0] = match event.context.id {
+            0 => (page - 1).rem_euclid(pages),
+            _ => (page + 1).rem_euclid(pages),
+        };
+        *event.entity = fields;
+    }
+
+    fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        let Some(level) = host.level(host.dimension()) else { return };
+        let before = (*event.entity).clone();
+        let mut fields = before.clone();
+        resize(&mut fields, DASH_SLOTS, DASH_DATA);
+        let freq = freq_in(&*host, &fields.items, DASH_FREQ);
+        let shown = read_view(&fields.nbt);
+        let Some(freq) = freq else {
+            for s in &mut fields.items[FIRST_VIEW..DASH_SLOTS] {
+                *s = None;
+            }
+            fields.nbt.insert("view".into(), Tag::List(Vec::new()));
+            fields.data[..DASH_DATA].fill(0);
+            set_active(host, level, event.pos, false);
+            return finish(&before, fields, event);
+        };
+        // Items taken out of the view leave the frequency.
+        let now: Vec<Option<(Compound, u32)>> = fields.items[FIRST_VIEW..DASH_SLOTS]
+            .iter()
+            .map(|s| s.as_ref().and_then(|s| Some((key_of(&*host, s)?, s.count()))))
+            .collect();
+        for (item, n) in taken(&shown, &now) {
+            remove(host, &freq, &item, n);
+        }
+        // The deposit slot empties into it.
+        if let Some(stack) = fields.items[DEPOSIT].clone()
+            && let Some(key) = key_of(&*host, &stack)
+        {
+            let went = add(host, &freq, &key, u64::from(stack.count())) as u32;
+            let left = stack.count() - went.min(stack.count());
+            fields.items[DEPOSIT] = if left == 0 { None } else { stack_of(&*host, &key, left) };
+        }
+        let (all, cap, cap_types) = stored(&*host, &freq);
+        let total: u64 = all.iter().map(|(_, n)| n).sum();
+        let types = all.len();
+        let list = sorted(all);
+        let pages = list.len().div_ceil(VIEW).max(1) as i32;
+        let page = fields.data[0].clamp(0, pages - 1);
+        let mut view = vec![None; VIEW];
+        for (i, (item, n)) in list.iter().skip(page as usize * VIEW).take(VIEW).enumerate() {
+            let max = ItemStack::from_nbt(&*host, item).and_then(|s| host.max_stack_size(s.item())).unwrap_or(64);
+            let shown_n = (*n).min(u64::from(max)) as u32;
+            fields.items[FIRST_VIEW + i] = stack_of(&*host, item, shown_n);
+            view[i] = Some((item.clone(), shown_n));
+        }
+        for s in &mut fields.items[FIRST_VIEW + list.len().saturating_sub(page as usize * VIEW).min(VIEW)..DASH_SLOTS] {
+            *s = None;
+        }
+        fields.nbt.insert("view".into(), view_tag(&view));
+        let [a, b] = split(total);
+        let [c, d] = split(cap);
+        fields.data[..DASH_DATA].copy_from_slice(&[page, pages, a, b, c, d, types as i32, cap_types as i32]);
+        set_active(host, level, event.pos, true);
+        finish(&before, fields, event);
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
+        Some(Screen { width: 176.0, height: 222.0, slots: crate::machine::screen_slots(dash_slots()), inventory_y: 140.0, inventory_x: 8.0, own_background: true, ..Default::default() })
+    }
+
+    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        let [x, y] = event.at;
+        if !(4.0..16.0).contains(&y) {
+            return None;
+        }
+        if (128.0..144.0).contains(&x) {
+            return Some(0);
+        }
+        (152.0..168.0).contains(&x).then_some(1)
+    }
+
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        let d = event.data;
+        if d.len() < DASH_DATA {
+            return;
+        }
+        let [ox, oy] = event.origin;
+        let slots = dash_slots();
+        crate::gui::background(&mut *event.draw, event.origin, [176.0, 222.0], &slots, |_| crate::gui::SlotKind::Extra, [8.0, 140.0]);
+        let draw = &mut *event.draw;
+        for (x, label) in [(128.0, "<"), (152.0, ">")] {
+            draw.fill([ox + x, oy + 4.0, 16.0, 12.0], 0xFF_55_55_55);
+            draw.text(label, [ox + x + 5.0, oy + 6.0], 0xFF_FF_FF_FF, false);
+        }
+        draw.text_scaled(&format!("{}/{}", d[0] + 1, d[1].max(1)), [ox + 100.0, oy + 7.0], 0xFF_40_40_40, false, 0.75);
+        let items = host.translate("qio.mekanism.items").unwrap_or_else(|| "Items".into());
+        let types = host.translate("qio.mekanism.types").unwrap_or_else(|| "Types".into());
+        draw.text_scaled(&format!("{items}: {} / {}", join(d, 2), join(d, 4)), [ox + 8.0, oy + 116.0], 0xFF_40_40_40, false, 0.7);
+        draw.text_scaled(&format!("{types}: {} / {}", d[6], d[7]), [ox + 8.0, oy + 124.0], 0xFF_40_40_40, false, 0.7);
+    }
+}
+
+fn dash_slots() -> Vec<Option<[f32; 2]>> {
+    let mut s = vec![Some([8.0, 4.0]), Some([152.0, 118.0])];
+    s.extend(grid(8.0, 22.0, 9, VIEW));
+    s
+}
+
+// ------------------------------------------------------------------ importer and exporter
+
+const IO_FREQ: usize = 0;
+const IO_SLOTS: usize = 1 + FILTERS;
+
+fn filter_ids(host: &dyn Host, items: &[Option<ItemStack>]) -> Vec<String> {
+    items[1..IO_SLOTS].iter().flatten().map(|s| s.item().id(host)).collect()
+}
+
+/// `tryImport`: one type, up to a stack, from the last slot back.
+fn import(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], freq: &str, filters: &[String]) {
+    let facing = crate::sides::facing(&*host, level, pos);
+    let behind = crate::transfer::offset(pos, facing.opposite());
+    let Some(cap) = level.capability(host, &mod_api::ITEMS, behind, Some(facing)) else { return };
+    for slot in (0..cap.size(host)).rev() {
+        let Some(resource) = cap.resource(host, slot) else { continue };
+        if cap.amount(host, slot) == 0 {
+            continue;
+        }
+        let Some(stack) = resource.to_stack(1) else { continue };
+        if !filters.is_empty() && !filters.contains(&stack.item().id(&*host)) {
+            continue;
+        }
+        let Some(key) = key_of(&*host, &stack) else { continue };
+        let r = resource.clone();
+        let can: Result<(), u32> = host.transaction(|h, tx| Err(cap.extract(h, tx, slot, &r, TRANSIT)));
+        let can = can.err().unwrap_or(0);
+        if can == 0 {
+            continue;
+        }
+        let went = add(host, freq, &key, u64::from(can)) as u32;
+        if went > 0 {
+            let _: Result<u32, ()> = host.transaction(|h, tx| Ok(cap.extract(h, tx, slot, &resource, went)));
+            return;
+        }
+    }
+}
+
+/// `tryEject` with filters: up to a stack of the first named item the inventory takes.
+fn export(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], freq: &str, filters: &[String]) {
+    if filters.is_empty() {
+        return;
+    }
+    let facing = crate::sides::facing(&*host, level, pos);
+    let behind = crate::transfer::offset(pos, facing.opposite());
+    let Some(cap) = level.capability(host, &mod_api::ITEMS, behind, Some(facing)) else { return };
+    let (all, _, _) = stored(&*host, freq);
+    for (key, n) in all {
+        let Some(stack) = stack_of(&*host, &key, 1) else { continue };
+        if !filters.contains(&stack.item().id(&*host)) {
+            continue;
+        }
+        let resource = ItemResource::of(&stack);
+        let want = n.min(u64::from(TRANSIT)) as u32;
+        let r = resource.clone();
+        let fits: Result<(), u32> = host.transaction(|h, tx| Err(cap.insert_any(h, tx, &r, want)));
+        let fits = fits.err().unwrap_or(0).min(want);
+        if fits == 0 {
+            continue;
+        }
+        let took = remove(host, freq, &key, u64::from(fits)) as u32;
+        if took > 0 {
+            let _: Result<u32, ()> = host.transaction(|h, tx| Ok(cap.insert_any(h, tx, &resource, took)));
+            return;
+        }
+    }
+}
+
+struct Mover {
+    export: bool,
+}
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for Mover {}
+
+#[mod_api::horizon_part]
+impl mod_api::BlockEntityPart for Mover {
+    fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
+        Some(Compound::new())
+    }
+
+    fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
+    fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        let Some(level) = host.level(host.dimension()) else { return };
+        let before = (*event.entity).clone();
+        let mut fields = before.clone();
+        resize(&mut fields, IO_SLOTS, 0);
+        let freq = freq_in(&*host, &fields.items, IO_FREQ);
+        set_active(host, level, event.pos, freq.is_some());
+        let delay = match fields.nbt.get(&"delay".into()) {
+            Some(Tag::Int(d)) => *d,
+            _ => 0,
+        };
+        let delay = if delay > 0 {
+            delay - 1
+        } else {
+            if let Some(freq) = &freq {
+                let filters = filter_ids(&*host, &fields.items);
+                if self.export { export(host, level, event.pos, freq, &filters) } else { import(host, level, event.pos, freq, &filters) }
+            }
+            DELAY
+        };
+        fields.nbt.insert("delay".into(), Tag::Int(delay));
+        finish(&before, fields, event);
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
+        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(io_slots()), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
+    }
+
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        let [ox, oy] = event.origin;
+        crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &io_slots(), |_| crate::gui::SlotKind::Extra, [8.0, 84.0]);
+        let key = if self.export { "qio.mekanism.export_without_filter" } else { "qio.mekanism.import_without_filter" };
+        let label = host.translate(key).unwrap_or_else(|| key.to_owned());
+        // Exporters need a filter; importers take everything without one.
+        let state = host.translate(if self.export { "boolean.mekanism.off" } else { "boolean.mekanism.on" }).unwrap_or_default();
+        let text = format!("{label} {state}");
+        event.draw.text_scaled(&text, [ox + 44.0, oy + 18.0], 0xFF_40_40_40, false, 0.75);
+    }
+}
+
+fn io_slots() -> Vec<Option<[f32; 2]>> {
+    let mut s = vec![Some([8.0, 27.0])];
+    s.extend(grid(44.0, 30.0, 9, FILTERS).into_iter().map(|p| p.map(|[x, y]| [x - 8.0, y])));
+    s
+}
+
+// ------------------------------------------------------------------ redstone adapter
+
+const RA_FREQ: usize = 0;
+const TARGET: usize = 1;
+
+struct RedstoneAdapter;
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for RedstoneAdapter {
+    fn is_signal_source(&self, _: &dyn mod_api::LevelHost, event: &mut mod_api::IsSignalSourceEvent) {
+        event.source = true;
+    }
+
+    fn block_signal(&self, level: &dyn mod_api::LevelHost, event: &mut mod_api::BlockSignalEvent) {
+        if level.state_property(event.state, "active") == Some("true") {
+            event.signal = 15;
+        }
+    }
+}
+
+/// `TileEntityQIORedstoneAdapter.getRedstoneLevel`: on while at least `want` are stored.
+pub fn signal(stored: u64, want: u64) -> bool {
+    want > 0 && stored >= want
+}
+
+#[mod_api::horizon_part]
+impl mod_api::BlockEntityPart for RedstoneAdapter {
+    fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
+        Some(Compound::new())
+    }
+
+    fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
+    fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        let Some(level) = host.level(host.dimension()) else { return };
+        let mut fields = (*event.entity).clone();
+        resize(&mut fields, 2, 0);
+        let freq = freq_in(&*host, &fields.items, RA_FREQ);
+        let on = match (freq, fields.items[TARGET].as_ref()) {
+            (Some(freq), Some(target)) => {
+                let key = key_of(&*host, target);
+                let (all, _, _) = stored(&*host, &freq);
+                let n = all.iter().find(|(i, _)| Some(i) == key.as_ref()).map_or(0, |(_, n)| *n);
+                signal(n, u64::from(target.count()))
+            }
+            _ => false,
+        };
+        set_active(host, level, event.pos, on);
+        *event.reply = mod_api::BlockEntityTickReply::Unchanged;
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
+        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(vec![Some([8.0, 27.0]), Some([80.0, 34.0])]), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
+    }
+
+    fn screen_draw(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &[Some([8.0, 27.0]), Some([80.0, 34.0])], |_| crate::gui::SlotKind::Extra, [8.0, 84.0]);
+    }
+}
+
+fn container(r: &mut dyn Registrar, id: &str, slots: usize) -> mod_api::BlockKey {
+    let block = r.block_key(id);
+    r.block_container(&block, ModContainer { slots, faces: std::array::from_fn(|_| Vec::new()), inputs: vec![], outputs: vec![], menu: Some(id.to_owned()), ..Default::default() });
+    block
+}
+
+pub fn register(r: &mut dyn Registrar) {
+    let _ = DRIVE_KEYS.set(DRIVES.iter().map(|(id, _, _)| r.item_key(id)).collect());
+    let block = container(r, DRIVE_ARRAY, DRIVE_SLOTS + 1);
+    let be = r.block_entity_type(DRIVE_ARRAY).blocks(&[DRIVE_ARRAY]).build();
+    r.block_entity_part(&be, DriveArray).expect("mekanism qio drive array type");
+    r.block_part(block, DriveArray);
+    r.block_part(block, crate::machines::OpenMenu);
+
+    let block = container(r, DASHBOARD, DASH_SLOTS);
+    let be = r.block_entity_type(DASHBOARD).blocks(&[DASHBOARD]).build();
+    r.block_entity_part(&be, Dashboard).expect("mekanism qio dashboard type");
+    r.block_part(block, Dashboard);
+    r.block_part(block, crate::machines::OpenMenu);
+
+    for (id, export) in [(IMPORTER, false), (EXPORTER, true)] {
+        let block = container(r, id, IO_SLOTS);
+        let be = r.block_entity_type(id).blocks(&[id]).build();
+        r.block_entity_part(&be, Mover { export }).expect("mekanism qio importer/exporter type");
+        r.block_part(block, Mover { export });
+        r.block_part(block, crate::machines::OpenMenu);
+    }
+
+    let block = container(r, REDSTONE_ADAPTER, 2);
+    let be = r.block_entity_type(REDSTONE_ADAPTER).blocks(&[REDSTONE_ADAPTER]).build();
+    r.block_entity_part(&be, RedstoneAdapter).expect("mekanism qio redstone adapter type");
+    r.block_part(block, RedstoneAdapter);
+    r.block_part(block, crate::machines::OpenMenu);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: &str) -> Compound {
+        let mut c = Compound::new();
+        c.insert("id".into(), Tag::String(id.into()));
+        c.insert("count".into(), Tag::Int(1));
+        c
+    }
+
+    #[test]
+    fn a_drive_holds_up_to_its_items_and_types() {
+        let mut d = Contents::default();
+        assert_eq!(d.add(&item("a"), 10, 16, 2), 10);
+        assert_eq!(d.add(&item("b"), 10, 16, 2), 6, "only 6 items of room left");
+        assert_eq!(d.add(&item("c"), 1, 100, 2), 0, "no third type");
+        assert_eq!(d.add(&item("a"), 1, 100, 2), 1, "a known type still fits");
+        assert_eq!(d.total(), 17);
+        assert_eq!(d.remove(&item("b"), 100), 6);
+        assert_eq!(d.0.len(), 1, "an emptied type is forgotten");
+        assert_eq!(Contents::read(Some(&d.tag())), d);
+    }
+
+    #[test]
+    fn the_dashboard_sees_what_was_taken_from_its_view() {
+        let shown = vec![Some((item("a"), 64)), Some((item("b"), 5)), Some((item("c"), 3)), None];
+        let now = vec![Some((item("a"), 32)), None, Some((item("c"), 3)), None];
+        assert_eq!(taken(&shown, &now), vec![(item("a"), 32), (item("b"), 5)]);
+    }
+
+    #[test]
+    fn the_view_lists_most_first_and_merges_drives() {
+        let mut all = vec![(item("a"), 5)];
+        merge(&mut all, &[(item("b"), 9), (item("a"), 1)]);
+        assert_eq!(sorted(all), vec![(item("b"), 9), (item("a"), 6)]);
+    }
+
+    #[test]
+    fn drives_match_mekanisms_sizes_and_the_adapter_needs_its_count() {
+        assert_eq!(DRIVES[0], ("mekanism:qio_drive_base", 16_000, 128));
+        assert_eq!(DRIVES[3].1, 16_000_000_000);
+        assert!(signal(10, 10));
+        assert!(!signal(9, 10));
+        assert!(!signal(5, 0));
+    }
+}

@@ -170,7 +170,7 @@ impl mod_api::Component for Raw {
 }
 
 /// The frequency an item names: its id and its custom name.
-fn frequency(host: &dyn Host, stack: &ItemStack) -> String {
+pub(crate) fn frequency(host: &dyn Host, stack: &ItemStack) -> String {
     let name = stack.get(&Raw("minecraft:custom_name")).map(|t| format!("{t:?}")).unwrap_or_default();
     format!("{}|{name}", stack.item().id(host))
 }
