@@ -592,6 +592,25 @@ class Converter:
         rules += [{"blocks": f"#minecraft:mineable/{m}", "correct_for_drops": True, "speed": speed} for m in mines]
         return {"rules": rules, "default_mining_speed": 1.0, "damage_per_block": 1, "can_destroy_blocks_in_creative": True}
 
+    @staticmethod
+    def attack(mat: dict, kind: str) -> list:
+        """Vanilla's `Item.Properties.tool`/`sword` attribute modifiers: damage is the kind's plus the
+        material's bonus (BaseMekanismMaterial's defaults; axes per material; paxels an axe's + 1)."""
+        bonus = mat["attack_bonus"]
+        axe_damage, axe_speed = mat["axe"]
+        damage, speed = {
+            "sword": (3.0, -2.4),
+            "shovel": (1.5, -3.0),
+            "pickaxe": (1.0, -2.8),
+            "axe": (axe_damage, axe_speed),
+            "hoe": (-bonus, bonus - 3.0),
+            "paxel": (axe_damage + 1.0, -2.4),
+        }[kind]
+        return [
+            {"type": "minecraft:attack_damage", "id": "minecraft:base_attack_damage", "amount": round(damage + bonus, 4), "operation": "add_value", "slot": "mainhand"},
+            {"type": "minecraft:attack_speed", "id": "minecraft:base_attack_speed", "amount": round(speed, 4), "operation": "add_value", "slot": "mainhand"},
+        ]
+
     def tool_item(self, name: str) -> dict:
         tools = self.stats["tools"]
         paxel_mines = ["pickaxe", "axe", "shovel"]
@@ -609,6 +628,7 @@ class Converter:
                         "minecraft:max_damage": mat["durability"] * 2,
                         "minecraft:tool": self.tool_component(paxel_mines, mat["speed"], incorrect),
                         "minecraft:block_transformer": "minecraft:axe",
+                        "minecraft:attribute_modifiers": self.attack(mat, kind),
                     },
                 }
             if kind in ("pickaxe", "axe", "shovel", "hoe"):
@@ -617,10 +637,14 @@ class Converter:
                     "components": {
                         "minecraft:max_damage": mat["durability"],
                         "minecraft:tool": self.tool_component([kind], mat["speed"], incorrect),
+                        "minecraft:attribute_modifiers": self.attack(mat, kind),
                     },
                 }
             if kind == "sword":
-                return {"template": f"minecraft:{mat['vanilla']}_{kind}", "components": {"minecraft:max_damage": mat["durability"]}}
+                return {
+                    "template": f"minecraft:{mat['vanilla']}_{kind}",
+                    "components": {"minecraft:max_damage": mat["durability"], "minecraft:attribute_modifiers": self.attack(mat, kind)},
+                }
             if kind in ("helmet", "chestplate", "leggings", "boots"):
                 slot = {"helmet": "head", "chestplate": "chest", "leggings": "legs", "boots": "feet"}[kind]
                 return {
