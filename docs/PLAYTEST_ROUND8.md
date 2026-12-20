@@ -37,3 +37,9 @@ marks every row that only needs playing with "needs play-test".
 5. Any machine with item sides (an enrichment chamber): under the side tab there is a second tab (Transporter Config). Click it: a window with "Strict Input (Off)", an exclamation button, an output colour square and the six faces with grey squares.
 6. Click the output colour square: it turns black; right click: back to none, right click again: pink. Turn on auto-eject in the side window, set the chamber's right face to output and put a basic logistical transporter there leading to a chest: ejected dust travels in a pink box.
 7. Back in the transporter window, click the chamber's top face square twice (blue) and press the exclamation button (Strict Input (On)). Feed the top from a transporter carrying unpainted ore: it doesn't go in (it goes back or waits); paint that transporter blue (sneak configurator): the ore goes in.
+
+## Transporters reckon items on their way (~3 min)
+
+1. Chest A full of cobblestone (27 stacks) → a basic logistical transporter set to pull → a 20-block line of basic transporters → a hopper (5 slots) at the end, with nothing under the hopper.
+2. Watch the line: about 5 stacks set off for the hopper and the rest wait in chest A (before round 8, stack after stack left and bounced back home from the full hopper).
+3. Put a chest under the hopper: as it drains, new stacks leave A.

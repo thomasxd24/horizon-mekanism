@@ -26,7 +26,7 @@ use mod_api::{
     ITEMS,
 };
 use std::collections::{BinaryHeap, HashMap};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// A transmitter side's mode, which the configurator steps through (`ConnectionType`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -407,6 +407,72 @@ impl Transit {
     }
 }
 
+/// A stack on its way to an inventory: the inventory and its face, the item and how many.
+pub type Flight = (([i32; 3], Direction), Compound, u32);
+
+/// Stacks heading for inventories, by the transporter carrying them and when it last said so
+/// (`TransporterManager`'s reckoning of what is already on its way). Each transporter replaces
+/// its own entry every tick; a transporter handing a stack on adds it to the next one's entry.
+/// Entries older than a tick (unloaded or broken transporters) don't count.
+type Flights = HashMap<(LevelRef, [i32; 3]), (i64, Vec<Flight>)>;
+static FLIGHTS: Mutex<Option<Flights>> = Mutex::new(None);
+
+/// Where `s` is heading, if to an inventory: the inventory and its face toward the line.
+pub fn flight_of(s: &Transit) -> Option<Flight> {
+    if s.heading != Heading::Dest || s.path.len() < 2 {
+        return None;
+    }
+    let dest = s.path[s.path.len() - 1];
+    let face = between(dest, s.path[s.path.len() - 2])?;
+    Some(((dest, face), s.item.clone(), s.count))
+}
+
+fn record_flights(level: LevelRef, pos: [i32; 3], now: i64, list: &[Transit]) {
+    let flights: Vec<Flight> = list.iter().filter_map(flight_of).collect();
+    let mut guard = FLIGHTS.lock().unwrap_or_else(|e| e.into_inner());
+    let map = guard.get_or_insert_with(HashMap::new);
+    if flights.is_empty() {
+        map.remove(&(level, pos));
+    } else {
+        map.insert((level, pos), (now, flights));
+    }
+    // Forget what no transporter has spoken for in a while.
+    if map.len() > 4096 {
+        map.retain(|_, (t, _)| *t + 1 >= now);
+    }
+}
+
+fn add_flight(level: LevelRef, pos: [i32; 3], now: i64, s: &Transit) {
+    let Some(f) = flight_of(s) else { return };
+    let mut guard = FLIGHTS.lock().unwrap_or_else(|e| e.into_inner());
+    let entry = guard.get_or_insert_with(HashMap::new).entry((level, pos)).or_insert((now, Vec::new()));
+    entry.0 = entry.0.max(now);
+    entry.1.push(f);
+}
+
+/// Takes `s`'s own reservation out of `pos`'s entry before it looks for a new way.
+fn drop_flight(level: LevelRef, pos: [i32; 3], s: &Transit) {
+    let Some(f) = flight_of(s) else { return };
+    let mut guard = FLIGHTS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, list)) = guard.as_mut().and_then(|m| m.get_mut(&(level, pos)))
+        && let Some(i) = list.iter().position(|x| *x == f)
+    {
+        list.remove(i);
+    }
+}
+
+/// What is already on its way to `face` of the inventory at `dest`.
+fn flights_to(level: LevelRef, dest: [i32; 3], face: Direction, now: i64) -> Vec<(Compound, u32)> {
+    let guard = FLIGHTS.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(map) = guard.as_ref() else { return Vec::new() };
+    map.iter()
+        .filter(|((l, _), (t, _))| *l == level && *t + 1 >= now)
+        .flat_map(|(_, (_, list))| list.iter())
+        .filter(|((d, f), _, _)| *d == dest && *f == face)
+        .map(|(_, item, count)| (item.clone(), *count))
+        .collect()
+}
+
 pub fn read_transit(nbt: &Compound) -> Vec<Transit> {
     match nbt.get(&"transit".into()) {
         Some(Tag::List(list)) => list.iter().filter_map(|t| if let Tag::Compound(c) = t { Transit::read(c) } else { None }).collect(),
@@ -476,7 +542,18 @@ fn would_take(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], face: D
         return 0;
     }
     let Some(cap) = level.capability(host, &ITEMS, pos, Some(face)) else { return 0 };
-    let tried: Result<(), u32> = host.transaction(|h, tx| Err(cap.insert_any(h, tx, resource, count)));
+    // What is already heading there goes in first (`TransporterManager.getPredictedInsert`).
+    let now = level.game_time(&*host).unwrap_or(0);
+    let ahead: Vec<(ItemResource, u32)> = flights_to(level, pos, face, now)
+        .into_iter()
+        .filter_map(|(item, n)| ItemStack::from_nbt(&*host, &item).map(|s| (ItemResource::of(&s), n)))
+        .collect();
+    let tried: Result<(), u32> = host.transaction(|h, tx| {
+        for (r, n) in &ahead {
+            cap.insert_any(h, tx, r, *n);
+        }
+        Err(cap.insert_any(h, tx, resource, count))
+    });
     tried.err().unwrap_or(0).min(count)
 }
 
@@ -509,6 +586,7 @@ fn resource_of(host: &dyn Host, s: &Transit) -> Option<(ItemStack, ItemResource)
 
 /// A new path for `s` from `pos`: a destination, else home, else waiting (`recalculate`).
 fn recalculate(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], s: &mut Transit) {
+    drop_flight(level, pos, s);
     let Some((_, resource)) = resource_of(&*host, s) else {
         s.path = vec![pos];
         s.heading = Heading::Idle;
@@ -538,6 +616,7 @@ fn hand_to(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], s: Transit
     let Some(entity) = host.block_entity(level, pos) else { return false };
     let Some(data) = entity.data(&*host) else { return false };
     let mut list = read_transit(&data);
+    add_flight(level, pos, level.game_time(&*host).unwrap_or(0), &s);
     list.push(s);
     let mut patch = Compound::new();
     patch.insert("transit".into(), transit_tag(&list));
@@ -728,6 +807,7 @@ impl mod_api::BlockEntityPart for Transporter {
             }
             kept.push(s);
         }
+        record_flights(level, pos, level.game_time(&*host).unwrap_or(0), &kept);
         nbt.insert("transit".into(), transit_tag(&kept));
         if changed {
             nbt.insert("synced".into(), Tag::Long(level.game_time(&*host).unwrap_or(0)));
@@ -1114,6 +1194,21 @@ mod tests {
         assert_eq!(draw_position(0.0, from, to), [0.0, 0.5, 0.5]);
         assert_eq!(draw_position(50.0, from, to), [0.5, 0.5, 0.5]);
         assert_eq!(draw_position(100.0, from, to), [0.5, 1.0, 0.5]);
+    }
+
+    #[test]
+    fn a_stack_heading_for_an_inventory_reserves_its_face() {
+        let mut item = Compound::new();
+        item.insert("id".into(), Tag::String("minecraft:cobblestone".into()));
+        // Two transporters going east, then the chest east of the second.
+        let mut s = Transit { item: item.clone(), count: 8, progress: 0, path: vec![[0, 0, 0], [1, 0, 0], [2, 0, 0]], heading: Heading::Dest, home: None, origin: None, color: None };
+        assert_eq!(flight_of(&s), Some((([2, 0, 0], Direction::West), item, 8)));
+        // Going home or waiting reserves nothing.
+        s.heading = Heading::Home;
+        assert_eq!(flight_of(&s), None);
+        s.heading = Heading::Dest;
+        s.path.truncate(1);
+        assert_eq!(flight_of(&s), None);
     }
 
     #[test]
