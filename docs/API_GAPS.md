@@ -32,6 +32,8 @@ These looked like gaps at first. The API covers them; this port just doesn't use
 - Registry names from keys: `key.id(host)` gives the registry name of a `BlockKey`, `ItemKey` or `FluidKey` (Horizon's `docs/modding/src/concepts/registry-keys.md`, "Registry lookup and enumeration"), already at SDK 7ec3f5b. A Horizon maintainer pointed this out on the issue drafted for it. The pump now names any mod's fluid this way.
 - A block entity's own capability during its tick: by design the entity is out of the world while it ticks and has its slots in hand (`hooks/notes.rs`); per-entity state attachments (`block_entity_part_with_state`) cover what this port needs.
 
+- Damage type tags: `Tags::damage_type_in_tag` (through `LevelHost::tags()`, e.g. in `living_incoming_damage`) answers the loaded tags, so the MekaSuit reads `#mekanism:mekasuit_always_supported`, `#minecraft:bypasses_armor` and the rest live.
+- Item-entity pulls, jump boosts, gliding and flight: `HostItemEntities::item_entity`, `living_jump_velocity`, `item_can_glide` / `item_glide_tick` and `PlayerRef::set_abilities` cover the MekaSuit's magnetic, hydraulic, elytra and gravitational units.
 - Mod advancement triggers: `PlayerRef::trigger_criterion` fires a mod's own trigger id with no registration. The port fires `mekanism:logged_in` and `mekanism:use_tier_installer` (`src/advancements.rs`).
 - Mod capabilities: `CapabilityKey::new("mekanism:heat")` declares one as `mekanism:chemical` already is, so Mekanism's heat capability needs nothing new.
 - Level, chunk, player and entity attachments (`AttachmentHolder`): enough for radiation per chunk and per player, and for teleporter and QIO frequencies per level.
