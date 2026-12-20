@@ -47,6 +47,7 @@ mod bounding;
 mod miner;
 mod teleporter;
 mod obsidian_tnt;
+mod radiation;
 mod alloys;
 mod gui;
 mod laser;
@@ -98,6 +99,7 @@ impl Hooks for Mekanism {
         bounding::register(r);
         miner::register(r);
         teleporter::register(r);
+        radiation::register(r);
     }
 
     fn player_tick_pre(&self, host: HostSide<'_>, event: &mut mod_api::PlayerTickPreEvent) {
@@ -105,7 +107,12 @@ impl Hooks for Mekanism {
     }
 
     fn player_tick_post(&self, host: HostSide<'_>, event: &mut mod_api::PlayerTickPostEvent) {
-        gear::player_tick_post(host, event.player);
+        if let HostSide::Server(server) = host {
+            radiation::player_tick(server, event.player);
+            gear::player_tick_post(HostSide::Server(server), event.player);
+        } else {
+            gear::player_tick_post(host, event.player);
+        }
     }
 
     fn living_fall(&self, context: &dyn mod_api::LoopContext, event: &mut mod_api::LivingFallEvent<'_>) -> Flow {

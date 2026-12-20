@@ -143,7 +143,9 @@ pub fn break_block(host: &mut dyn ServerHost, pos: [i32; 3]) {
             break;
         }
     }
-    let kept = Kept::of(&data, items.clone());
+    let mut kept = Kept::of(&data, items.clone());
+    // Radioactive chemicals escape into the world, and leave the drop (`dumpRadiation`).
+    crate::radiation::dump_chemicals(host, pos, &mut kept.saved);
     if !items.is_empty() {
         let _: Result<(), ()> = host.transaction(|h, tx| {
             for (slot, _) in &items {

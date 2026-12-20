@@ -9,7 +9,7 @@
 use crate::chemical::ChemicalTank;
 use mod_api::{Compound, Tag};
 
-const EMPTY_CHEMICAL: &str = "mekanism:empty";
+pub(crate) const EMPTY_CHEMICAL: &str = "mekanism:empty";
 const EMPTY_FLUID: &str = "minecraft:empty";
 
 fn int(c: &Compound, key: &str) -> i64 {

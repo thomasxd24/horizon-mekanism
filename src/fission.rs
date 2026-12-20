@@ -179,6 +179,8 @@ pub struct State {
     /// The last tick's burn and boil rates, for the click.
     pub burn_rate: f64,
     pub boil_rate: u64,
+    /// Waste made this tick that didn't fit the tank (not saved).
+    pub vented_waste: u64,
 }
 
 impl State {
@@ -209,6 +211,7 @@ impl State {
             force_disabled: flag("force_disabled"),
             burn_rate: double("burn_rate"),
             boil_rate: long("boil_rate"),
+            vented_waste: 0,
         }
     }
 
@@ -247,6 +250,7 @@ impl State {
     /// in [0, 1) for the meltdown chance. True when it melts down.
     pub fn run(&mut self, reactor: &Reactor, ambient: f64, roll: f64) -> bool {
         let capacity = reactor.heat_capacity();
+        self.vented_waste = 0;
         let mut t = self.temperature.unwrap_or(ambient);
         // `burnFuel`.
         self.burn_rate = 0.0;
@@ -261,7 +265,9 @@ impl State {
             let made = self.partial_waste.floor();
             if made > 0.0 {
                 self.partial_waste %= 1.0;
-                self.waste = (self.waste + made as u64).min(reactor.fuel_capacity());
+                let total = self.waste + made as u64;
+                self.waste = total.min(reactor.fuel_capacity());
+                self.vented_waste = total - self.waste;
             }
             self.burn_rate = burn;
         }
@@ -580,9 +586,15 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         let air = ambient(&*host, level, &reactor);
         let now = level.game_time(&*host).unwrap_or(0) as u64;
         let roll = (now.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 11) as f64 / (1u64 << 53) as f64;
-        if s.run(&reactor, air, roll) {
+        let melted = s.run(&reactor, air, roll);
+        let (a, b) = (reactor.cuboid.min, reactor.cuboid.max);
+        let center = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+        // Waste with no room escapes as radiation (`burnFuel`); a meltdown releases the waste tank's ×50.
+        crate::radiation::radiate(host, center, s.vented_waste as f64 * crate::radiation::radioactivity(WASTE));
+        if melted {
             let heat = s.temperature.unwrap_or(air) * reactor.heat_capacity();
             meltdown(level, reactor.cuboid, heat);
+            crate::radiation::radiate(host, center, s.waste as f64 * crate::radiation::radioactivity(WASTE) * crate::radiation::MELTDOWN_MULTIPLIER);
         }
         // Output ports push their chemicals out of their faces.
         let ports: Vec<([i32; 3], Direction)> = faces.iter().copied().filter(|(p, _)| level.block(&*host, *p) == Some(keys.port)).collect();
