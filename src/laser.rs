@@ -10,8 +10,14 @@
 //! What is left hits the block: an amplifier takes what fits, a fusion reactor's laser focus
 //! matrix takes it all as heat, and any other block is dug once 100,000 per point of hardness
 //! has hit it, dropping as to an atomic disassembler. No beam is drawn.
+//!
+//! The laser tractor beam (`TileEntityLaserTractorBeam`) takes beams as an amplifier does (up to
+//! 5,000,000) and fires all it holds every tick; what its beam digs, and dropped items its beam
+//! touches, go into its 27 slots, the rest dropping two blocks in front of it. No experience
+//! containment: dug blocks drop their experience as usual.
 
 use mod_api::{BlockEntityEvent, BlockEntityTickEvent, BlockKey, Compound, Direction, Host, InteractionResult, LevelRef, LevelSide, ModEnergyBuffer, Registrar, ServerHost, Tag};
+use crate::machine::Stack as _;
 use std::sync::OnceLock;
 
 /// `usage.laser`, and the storage machines get: four ticks of it (`AttributeEnergy`).
@@ -19,6 +25,10 @@ pub const LASER_USAGE: i64 = 20;
 pub const LASER_STORAGE: i64 = LASER_USAGE * 4;
 /// `storage.laserAmplifier`.
 pub const AMPLIFIER_STORAGE: i64 = 5_000_000;
+/// `storage.laserTractorBeam`.
+pub const TRACTOR_STORAGE: i64 = 5_000_000;
+/// The tractor beam's slots: three rows of nine from 8,16.
+pub const TRACTOR_SLOTS: usize = 27;
 /// `general.laserRange`.
 pub const RANGE: i32 = 64;
 /// `general.laserEnergyPerHardness`, `general.laserEnergyPerDamage`.
@@ -30,6 +40,7 @@ const CONTROLS: [&str; 4] = ["disabled", "high", "low", "pulse"];
 struct Keys {
     laser: BlockKey,
     amplifier: BlockKey,
+    tractor: BlockKey,
     air: [BlockKey; 3],
     disassembler: mod_api::ItemKey,
 }
@@ -76,9 +87,47 @@ fn beam_box(facing: Direction, from: [f64; 3], to: [f64; 3], width: f64) -> ([f6
     (min, max)
 }
 
+/// Puts as much of `stack` as fits into `items`, stacking first, then into empty slots
+/// (`IMekanismResourceHandler.insert`). What didn't fit.
+pub fn collect<S: crate::machine::Stack>(items: &mut [Option<S>], stack: &S, max: u32) -> u32 {
+    let mut left = stack.count();
+    for pass in 0..2 {
+        for slot in items.iter_mut() {
+            if left == 0 {
+                return 0;
+            }
+            let room = match slot {
+                Some(held) if pass == 0 && held.stacks_with(stack) => max.saturating_sub(held.count()),
+                None if pass == 1 => max,
+                _ => continue,
+            };
+            let n = room.min(left);
+            if n > 0 {
+                crate::machine::put(slot, &stack.with_count(n));
+                left -= n;
+            }
+        }
+    }
+    left
+}
+
+/// A beam's catch for a tractor beam: its slots, and where what doesn't fit drops.
+struct Catch<'a> {
+    items: &'a mut Vec<Option<mod_api::ItemStack>>,
+    drop_at: [i32; 3],
+}
+
+impl Catch<'_> {
+    fn take(&mut self, host: &dyn Host, stack: mod_api::ItemStack) -> u32 {
+        self.items.resize(self.items.len().max(TRACTOR_SLOTS), None);
+        let max = host.max_stack_size(stack.item()).unwrap_or(64).max(1);
+        collect(&mut self.items[..TRACTOR_SLOTS], &stack, max)
+    }
+}
+
 /// Fires `energy` out of the front of the laser at `pos` (`TileEntityBasicLaser.fireLaser`),
-/// keeping its digging in `nbt`.
-fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direction, energy: i64, nbt: &mut Compound) {
+/// keeping its digging in `nbt`; a tractor beam's catch goes into `catch`.
+fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direction, energy: i64, nbt: &mut Compound, mut catch: Option<Catch<'_>>) {
     let Some(keys) = KEYS.get() else { return };
     let n = facing.normal();
     let centre = |p: [i32; 3]| [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
@@ -111,6 +160,17 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
         .collect();
     entities.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (_, e) in entities {
+        // A tractor beam takes dropped items it touches (`handleHitItem`).
+        if let (Some(c), Some(item)) = (catch.as_mut(), host.item_entity(e))
+            && let Some(stack) = item.stack(&*host)
+        {
+            let left = c.take(&*host, stack.clone());
+            if left == 0 {
+                let _ = e.discard(host);
+                continue;
+            }
+            let _ = item.set_stack(host, stack.with_count(left));
+        }
         // Worn MekaSuit pieces with a laser dissipation unit soak up part of the beam and let part
         // through (`ILaserDissipation`).
         let living = host.living(e);
@@ -161,11 +221,12 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
         Some(Tag::Long(v)) if digging == Some(at) => *v,
         _ => 0,
     };
-    if block == keys.amplifier {
+    if block == keys.amplifier || block == keys.tractor {
+        let cap = if block == keys.amplifier { AMPLIFIER_STORAGE } else { TRACTOR_STORAGE };
         let Some(be) = host.block_entity(level, at) else { return };
         let data = be.data(&*host).unwrap_or_default();
         let now = crate::power::energy_of(&data);
-        let went = remaining.min(AMPLIFIER_STORAGE - now).max(0);
+        let went = remaining.min(cap - now).max(0);
         if went > 0 {
             let mut patch = Compound::new();
             crate::power::set_energy(&mut patch, now + went);
@@ -178,7 +239,22 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
             progress += remaining;
             if progress as f64 >= f64::from(hardness) * ENERGY_PER_HARDNESS {
                 let tool = mod_api::ItemStack::of(keys.disassembler);
-                let _ = level.destroy_block(host, at, true, Some(&tool), false);
+                match catch.as_mut() {
+                    // `handleBreakBlock`: the drops go into the slots, the rest out in front.
+                    Some(c) => {
+                        let drops = level.block_drops(host, at, Some(&tool), None).ok().flatten().unwrap_or_default();
+                        let _ = level.destroy_block(host, at, false, Some(&tool), false);
+                        for d in drops {
+                            let left = c.take(&*host, d.clone());
+                            if left > 0 {
+                                let _ = level.pop_resource(host, c.drop_at, d.with_count(left));
+                            }
+                        }
+                    }
+                    None => {
+                        let _ = level.destroy_block(host, at, true, Some(&tool), false);
+                    }
+                }
                 progress = 0;
             }
         }
@@ -199,7 +275,7 @@ impl mod_api::BlockEntityPart for Laser {
     }
 
     fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
-        event.ticks = matches!(event.block, "mekanism:laser" | "mekanism:laser_amplifier");
+        event.ticks = matches!(event.block, "mekanism:laser" | "mekanism:laser_amplifier" | "mekanism:laser_tractor_beam");
     }
 
     /// A laser fires 20 a tick when it has it; an amplifier fires all it holds when its
@@ -211,8 +287,12 @@ impl mod_api::BlockEntityPart for Laser {
         let pos = event.pos;
         let Some(facing) = level.block_property(&*host, pos, "facing").and_then(|f| crate::transfer::direction(&f)) else { return };
         let stored = crate::power::energy_of(&event.entity.nbt);
-        let amplifier = level.block(&*host, pos) == Some(keys.amplifier);
-        let firing = if amplifier {
+        let block = level.block(&*host, pos);
+        let amplifier = block == Some(keys.amplifier);
+        let tractor = block == Some(keys.tractor);
+        let firing = if tractor {
+            stored.clamp(0, TRACTOR_STORAGE)
+        } else if amplifier {
             let control = text(&event.entity.nbt, "redstone_control").unwrap_or_else(|| CONTROLS[0].into());
             let powered = level.has_neighbor_signal(&*host, pos);
             let was = matches!(event.entity.nbt.get(&"powered".into()), Some(Tag::Byte(1)));
@@ -229,12 +309,70 @@ impl mod_api::BlockEntityPart for Laser {
         if firing > 0 {
             crate::power::set_energy(&mut event.entity.nbt, stored - firing);
             *event.reply = mod_api::BlockEntityTickReply::Changed;
-            fire(host, level, pos, facing, firing, &mut event.entity.nbt);
+            if tractor {
+                let n = facing.normal();
+                let mut fields = (*event.entity).clone();
+                let mut data = std::mem::take(&mut fields.nbt);
+                let catch = Catch { items: &mut fields.items, drop_at: [pos[0] + 2 * n[0], pos[1] + 2 * n[1], pos[2] + 2 * n[2]] };
+                fire(host, level, pos, facing, firing, &mut data, Some(catch));
+                fields.nbt = data;
+                *event.entity = fields;
+            } else {
+                fire(host, level, pos, facing, firing, &mut event.entity.nbt, None);
+            }
         } else if event.entity.nbt.remove(&"digging".into()).is_some() {
             // Digging starts over once the laser stops.
             *event.reply = mod_api::BlockEntityTickReply::Changed;
         }
+        if tractor {
+            let shown = crate::mb_screen::split64(crate::power::energy_of(&event.entity.nbt).max(0) as u64);
+            if event.entity.data.len() < 4 || event.entity.data[..4] != shown {
+                let mut fields = (*event.entity).clone();
+                fields.data.resize(fields.data.len().max(4), 0);
+                fields.data[..4].copy_from_slice(&shown);
+                *event.entity = fields;
+                *event.reply = mod_api::BlockEntityTickReply::Changed;
+            }
+        }
     }
+
+    fn screen(&self, _: &dyn Host, event: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
+        (event.block == "mekanism:laser_tractor_beam").then(|| mod_api::Screen {
+            width: TRACTOR_SCREEN[0],
+            height: TRACTOR_SCREEN[1],
+            slots: crate::machine::screen_slots(tractor_slots()),
+            inventory_x: 8.0,
+            inventory_y: 84.0,
+            own_background: true,
+            ..Default::default()
+        })
+    }
+
+    fn screen_tooltip(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        if crate::mb_screen::inside(event.at, [165.0, 16.0, 6.0, 52.0]) && event.data.len() >= 4 {
+            let e = crate::mb_screen::join64(&event.data[..4]);
+            event.lines.push(format!("{} / {}", crate::mb_screen::joules(e), crate::mb_screen::joules(TRACTOR_STORAGE as u64)));
+        }
+    }
+
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
+        let [ox, oy] = event.origin;
+        crate::gui::background(&mut *event.draw, event.origin, TRACTOR_SCREEN, &tractor_slots(), |_| crate::gui::SlotKind::Normal, [8.0, 84.0]);
+        let draw = &mut *event.draw;
+        if event.data.len() >= 4 {
+            let e = crate::mb_screen::join64(&event.data[..4]);
+            crate::gui::power_bar(draw, [ox + 165.0, oy + 16.0, 6.0, 52.0], (e as f64 / TRACTOR_STORAGE as f64) as f32);
+        }
+        let title = crate::mb_screen::tr(host, "block.mekanism.laser_tractor_beam", &[]);
+        draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
+    }
+}
+
+/// The tractor beam's screen: its slots and energy (`GuiLaserTractorBeam`).
+const TRACTOR_SCREEN: [f32; 2] = [176.0, 166.0];
+
+fn tractor_slots() -> Vec<Option<[f32; 2]>> {
+    (0..TRACTOR_SLOTS).map(|i| Some([8.0 + (i % 9) as f32 * 18.0, 16.0 + (i / 9) as f32 * 18.0])).collect()
 }
 
 /// A sneaking configurator click in a configurating mode on an amplifier steps its redstone
@@ -261,6 +399,7 @@ pub fn register(r: &mut dyn Registrar) {
     let keys = Keys {
         laser: r.block_key("mekanism:laser"),
         amplifier: r.block_key("mekanism:laser_amplifier"),
+        tractor: r.block_key("mekanism:laser_tractor_beam"),
         air: [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")],
         // Mekanism digs with a charged atomic disassembler, which is right for every block; the
         // port's disassembler is a plain item, so a netherite pickaxe stands in.
@@ -283,8 +422,25 @@ pub fn register(r: &mut dyn Registrar) {
             ..Default::default()
         },
     );
+    r.block_energy(
+        &keys.tractor,
+        ModEnergyBuffer { capacity: TRACTOR_STORAGE as i32, max_insert: 0, max_extract: 0, insert_faces: [false; 6], extract_faces: [false; 6], ..Default::default() },
+    );
+    let all: Vec<usize> = (0..TRACTOR_SLOTS).collect();
+    r.block_container(
+        &keys.tractor,
+        mod_api::ModContainer {
+            slots: TRACTOR_SLOTS,
+            faces: std::array::from_fn(|_| all.clone()),
+            inputs: vec![],
+            outputs: all.clone(),
+            menu: Some("mekanism:laser_tractor_beam".to_owned()),
+            ..Default::default()
+        },
+    );
+    r.block_part(keys.tractor, crate::machines::OpenMenu);
     let _ = KEYS.set(keys);
-    for name in ["laser", "laser_amplifier"] {
+    for name in ["laser", "laser_amplifier", "laser_tractor_beam"] {
         let id = format!("mekanism:{name}");
         let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, Laser).expect("mekanism laser type");
@@ -294,6 +450,32 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct S(&'static str, u32);
+    impl crate::machine::Stack for S {
+        fn count(&self) -> u32 {
+            self.1
+        }
+        fn with_count(&self, count: u32) -> Self {
+            S(self.0, count)
+        }
+        fn stacks_with(&self, other: &Self) -> bool {
+            self.0 == other.0
+        }
+    }
+
+    #[test]
+    fn a_tractor_beam_stacks_its_catch_first_and_says_what_is_left() {
+        let mut items: Vec<Option<S>> = vec![None, Some(S("dirt", 60)), Some(S("stone", 64))];
+        // Tops up the dirt stack, then the empty slot.
+        assert_eq!(collect(&mut items, &S("dirt", 10), 64), 0);
+        assert_eq!(items, vec![Some(S("dirt", 6)), Some(S("dirt", 64)), Some(S("stone", 64))]);
+        // No room for more than fits.
+        assert_eq!(collect(&mut items, &S("stone", 70), 64), 70);
+        assert_eq!(collect(&mut items, &S("dirt", 70), 64), 12);
+        assert_eq!(tractor_slots()[26], Some([152.0, 52.0]));
+    }
 
     #[test]
     fn amplifiers_fire_as_their_redstone_control_says() {
