@@ -60,7 +60,7 @@ pub const TRIGGERS: [(&str, bool); 12] = [
     ("mekanism:use_gauge_dropper", false),
     ("mekanism:configuration_card", true),
     ("mekanism:damage", true),
-    ("mekanism:unbox_cardboard_box", false),
+    ("mekanism:unbox_cardboard_box", true),
     ("mekanism:change_robit_skin", false),
     ("mekanism:view_vibrations", false),
     ("mekanism:sps_experiment", false),
