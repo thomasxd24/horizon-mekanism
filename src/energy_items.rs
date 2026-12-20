@@ -22,7 +22,9 @@ pub fn register(r: &mut dyn Registrar) {
 pub const COMPONENT: &str = "mekanism:energy";
 
 /// Item id and joules it holds when full.
-pub const ENERGY_ITEMS: [(&str, i64); 10] = [
+pub const ENERGY_ITEMS: [(&str, i64); 11] = [
+    // `GearConfig.electricBowMaxEnergy` (`weapons.rs`).
+    ("mekanism:electric_bow", crate::weapons::BOW_CAPACITY),
     // `GearConfig.portableTeleporterMaxEnergy` (`teleporter.rs`).
     ("mekanism:portable_teleporter", crate::teleporter::PORTABLE_CAPACITY),
     // `GearConfig.disassemblerMaxEnergy` (`disassembler.rs`).

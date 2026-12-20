@@ -762,6 +762,10 @@
   "items": {
     "mekanism:upgrade": {
       "template": "minecraft:iron_ingot"
+    },
+    "mekanism:electric_bow": {
+      "template": "minecraft:bow",
+      "max_stack_size": 1
     }
   },
   "plain_item_prefixes": [

@@ -624,8 +624,14 @@ pub fn living_fall(context: &dyn LoopContext, event: &mut LivingFallEvent<'_>) -
 }
 
 /// A jetpack or scuba tank used on a block that gives its chemical fills from it.
-struct Tank {
+pub(crate) struct Tank {
     chemical: &'static str,
+    capacity: u64,
+}
+
+/// A hydrogen tank filled by a click on a block giving hydrogen (the flamethrower's).
+pub(crate) fn hydrogen_tank(capacity: u64) -> Tank {
+    Tank { chemical: HYDROGEN, capacity }
 }
 
 #[mod_api::horizon_part]
@@ -639,7 +645,7 @@ impl mod_api::ItemPart for Tank {
         let player = host.player(event.player)?;
         let level = player.level(&*host)?;
         let have = held(event.stack, self.chemical);
-        let room = TANK_CAPACITY.saturating_sub(have);
+        let room = self.capacity.saturating_sub(have);
         if room == 0 {
             return None;
         }
@@ -667,11 +673,11 @@ pub fn register(r: &mut dyn Registrar) {
         scuba_tank: r.item_key("mekanism:scuba_tank"),
         scuba_mask: r.item_key("mekanism:scuba_mask"),
     };
-    r.item_part(keys.jetpack, Tank { chemical: HYDROGEN });
-    r.item_part(keys.jetpack_armored, Tank { chemical: HYDROGEN });
-    r.item_part(keys.scuba_tank, Tank { chemical: OXYGEN });
+    r.item_part(keys.jetpack, Tank { chemical: HYDROGEN, capacity: TANK_CAPACITY });
+    r.item_part(keys.jetpack_armored, Tank { chemical: HYDROGEN, capacity: TANK_CAPACITY });
+    r.item_part(keys.scuba_tank, Tank { chemical: OXYGEN, capacity: TANK_CAPACITY });
     let bodyarmor = r.item_key("mekanism:mekasuit_bodyarmor");
-    r.item_part(bodyarmor, Tank { chemical: HYDROGEN });
+    r.item_part(bodyarmor, Tank { chemical: HYDROGEN, capacity: TANK_CAPACITY });
     let _ = KEYS.set(keys);
     for (key, code) in [(HEAD_KEY, "key.keyboard.v"), (CHEST_KEY, "key.keyboard.g"), (LEGS_KEY, "key.keyboard.j"), (FEET_KEY, "key.keyboard.b")] {
         r.register_key_mapping(

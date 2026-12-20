@@ -45,10 +45,20 @@ account) who is not an operator.
 
 ## Formulaic assemblicator (~10 min)
 
-1. Place a formulaic assemblicator, power it. Put 3 oak planks and 2 sticks... simpler: lay out a crafting table recipe (4 oak planks in a square) in the 3×3 grid. The check mark turns green.
+1. Place a formulaic assemblicator, power it. Lay out a crafting table recipe (4 oak planks in a square) in the 3×3 grid. The check mark turns green.
 2. Click "1" (Craft Single): a crafting table lands in the outputs, one plank goes from each grid slot.
 3. Put a blank crafting formula in the top-left slot and click "E": its name becomes "Crafting Formula (Encoded)" and its tooltip lists "Oak Planks (4)".
 4. Empty the grid ("↑" without a formula moves it to the inputs). Put a stack of oak planks in the inputs, the encoded formula back in its slot. Click "↓" (Fill Grid): four planks jump into place.
 5. Click "M" to switch to Auto ("A"): every 2 s a crafting table is made until the planks run out. A hopper into the top feeding planks keeps it going.
-6. Water bucket recipe check: a cake (3 milk buckets...) puts the empty buckets in the outputs too.
+6. Lay out a cake recipe (3 milk buckets, 2 sugar, an egg, 3 wheat) and craft it: the 3 empty buckets land in the outputs with the cake.
 7. Sneak-right-click the formula in your hand: it's blank again.
+
+## Electric bow and flamethrower (~8 min)
+
+1. Charge an electric bow (energy cube slot or chargepad). With arrows, draw and shoot it: it shoots as a bow; its energy bar drops a little.
+2. Hold it and press N: "Fire Mode: On" in the actionbar, the bow glints. Shots land burning.
+3. Drain it (shoot until empty): it no longer draws.
+4. Fill a flamethrower: right-click a chemical tank or electrolytic separator holding hydrogen with it.
+5. Hold right-click facing a zombie: flame particles, the zombie takes damage and burns. The hydrogen bar drops.
+6. N to Heat: aim at cobblestone, it turns to stone; at a dropped stack of raw iron, it becomes iron ingots.
+7. N to Inferno: aim at grass: fire appears on it.
