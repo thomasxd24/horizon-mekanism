@@ -632,6 +632,14 @@ static ENERGY_CONFIGURABLE: Mutex<Vec<BlockKey>> = Mutex::new(Vec::new());
 /// The blocks with a chemical configuration.
 static CHEM_CONFIGURABLE: Mutex<Vec<(BlockKey, Arc<ChemSides>)>> = Mutex::new(Vec::new());
 
+/// Whether `block` has a side configuration (or redstone control) a configuration card can copy.
+pub fn configurable(block: BlockKey) -> bool {
+    CONFIGURABLE.lock().unwrap().iter().any(|(k, _)| *k == block)
+        || ENERGY_CONFIGURABLE.lock().unwrap().contains(&block)
+        || CHEM_CONFIGURABLE.lock().unwrap().iter().any(|(k, _)| *k == block)
+        || crate::laser::is_amplifier(block)
+}
+
 /// A sneaking configurator click in a configurating mode on face `face` of the block at `pos`
 /// (`ItemConfigurator.useOn`): steps the face's type for `mode`'s transmission and says the new
 /// one (a click without sneak says the current one). None when the block has no side

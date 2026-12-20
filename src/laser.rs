@@ -36,6 +36,11 @@ struct Keys {
 
 static KEYS: OnceLock<Keys> = OnceLock::new();
 
+/// Whether `block` is the laser amplifier (its redstone control rides on configuration cards).
+pub fn is_amplifier(block: mod_api::BlockKey) -> bool {
+    KEYS.get().is_some_and(|k| k.amplifier == block)
+}
+
 /// Whether an amplifier with redstone control `control` may fire (`canFunction`).
 pub fn can_fire(control: &str, powered: bool, was_powered: bool) -> bool {
     match control {
