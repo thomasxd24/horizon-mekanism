@@ -88,3 +88,11 @@ waiting too; [PORT_STATUS.md](../PORT_STATUS.md) marks every row that only needs
 1. Place a personal chest facing each way: a chest with Mekanism's grey-and-blue texture shows (before this it was invisible), its latch to the front.
 2. Open it: the chest-open sound plays, the lid swings up over half a second; close: it swings down with the close sound. A second player opening it while open: no second sound.
 3. Personal barrel: barrel open/close sounds, and it shows open while viewed.
+
+## MekaSuit body model (~4 min)
+
+1. Put on the MekaSuit helmet only, F5 to see yourself: Mekanism's white helmet with its visor shows on your head and turns with it; its blue LEDs glow in the dark.
+2. Add the bodyarmor, pants, boots one at a time: each adds its plates on the right limbs; arms and legs swing with walking, sneaking bends the body.
+3. Boots without pants: a shin plate shows on each leg; put pants on: it goes and the leg frame stays (no flicker or double plates).
+4. Look at another player wearing it (or ask a second client): same model.
+5. Known gaps: no jetpack/elytra module models, no colour from the colour modulation unit, no enchanted glint, first-person arm shows your skin.

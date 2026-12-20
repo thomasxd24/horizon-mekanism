@@ -65,6 +65,7 @@ mod mb_screen;
 mod side_screen;
 mod sps;
 mod mekasuit;
+mod mekasuit_model;
 mod mekatool;
 pub mod modules;
 mod station;
@@ -361,6 +362,14 @@ impl Hooks for Mekanism {
 
     fn register_gui_layers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterGuiLayersEvent<'_>) {
         event.layers.extend(hud::layers());
+    }
+
+    fn register_entity_layers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterEntityLayersEvent<'_>) {
+        mekasuit_model::register_layers(event);
+    }
+
+    fn register_entity_render_state_modifiers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterEntityRenderStateModifiersEvent<'_>) {
+        mekasuit_model::register_modifiers(event);
     }
 
     fn gui_layer_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::GuiLayerDrawEvent<'_>) {
