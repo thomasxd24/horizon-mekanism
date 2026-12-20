@@ -154,7 +154,7 @@ pub fn tr(host: &dyn ClientHost, key: &str, args: &[&str]) -> String {
             s.replace_range(at..at + 2, a);
         }
     }
-    s
+    s.replace("%%", "%")
 }
 
 /// A panel in Mekanism's style (`base` nine-slice), grey where the sprite is missing.

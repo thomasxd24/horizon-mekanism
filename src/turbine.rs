@@ -416,32 +416,18 @@ impl mod_api::BlockPart for TurbineBlock {
         if player.entity().is_shift_key_down(&*host) == Some(true) {
             return None;
         }
-        say(host, player, event.click.pos)
+        let level = player.level(&*host)?;
+        turbine_at(&*host, level, event.click.pos)?;
+        // Any item opens the screen, as an empty hand does.
+        Some(InteractionResult::TryWithEmptyHand)
     }
 
+    /// A formed turbine's casing, valve or vent opens its screen (`GuiIndustrialTurbine`).
     fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut mod_api::UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
         let player = host.player(event.click.player)?;
-        say(host, player, event.click.pos)
+        let level = player.level(&*host)?;
+        if turbine_at(&*host, level, event.click.pos).is_some() { None } else { Some(InteractionResult::Pass) }
     }
-}
-
-/// Says the turbine's tanks, energy, flow and production, where Mekanism's screen shows them.
-fn say(host: &mut dyn ServerHost, player: mod_api::PlayerRef, pos: [i32; 3]) -> Option<InteractionResult> {
-    let level = player.level(&*host)?;
-    let (turbine, _, s) = open(host, level, pos)?;
-    let ratio = if turbine.max_flow() > 0.0 { s.flow as f64 * 100.0 / turbine.max_flow() } else { 0.0 };
-    let json = format!(
-        "[{{\"translate\":\"turbine.mekanismgenerators.industrial_turbine\",\"color\":\"gray\"}},\": \",{{\"translate\":\"generic.mekanism.stored.mb\",\"with\":[{{\"translate\":\"chemical.mekanism.steam\"}},\"{} / {}\"]}},\", \",{{\"translate\":\"gui.mekanism.energy\",\"with\":[\"{} / {} J\"]}},\", \",{{\"translate\":\"turbine.mekanismgenerators.flow_rate\",\"with\":[\"{}\",\"{:.1}\"]}},\", \",{{\"translate\":\"turbine.mekanismgenerators.production_amount\",\"with\":[\"{} J/t\"]}}]",
-        s.steam,
-        turbine.steam_capacity(),
-        s.energy,
-        turbine.energy_capacity(),
-        s.flow,
-        ratio,
-        s.production
-    );
-    crate::configurator::actionbar(host, player, &json);
-    Some(InteractionResult::Success)
 }
 
 #[mod_api::horizon_part]
@@ -451,7 +437,7 @@ impl mod_api::BlockEntityPart for TurbineBlock {
     }
 
     fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
-        event.ticks = event.block == "mekanismgenerators:turbine_casing";
+        event.ticks = true;
     }
 
     /// The casing at the lowest corner runs the turbine, gives water out of the vents and
@@ -460,6 +446,12 @@ impl mod_api::BlockEntityPart for TurbineBlock {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         let Some(level) = host.level(host.dimension()) else { return };
         let pos = event.pos;
+        if crate::mb_screen::viewed(host.dimension(), pos) {
+            show(host, level, pos, event);
+        }
+        if KEYS.get().is_none_or(|k| level.block(&*host, pos) != Some(k.casing)) {
+            return;
+        }
         let part = |p: [i32; 3]| matches!(cell_at(&*host, level, p), Cell::Frame | Cell::Face);
         if part([pos[0] - 1, pos[1], pos[2]]) || part([pos[0], pos[1] - 1, pos[2]]) || part([pos[0], pos[1], pos[2] - 1]) {
             return;
@@ -496,6 +488,122 @@ impl mod_api::BlockEntityPart for TurbineBlock {
             }
             *event.reply = mod_api::BlockEntityTickReply::Changed;
         }
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
+        Some(mod_api::Screen { width: WIDTH, height: 166.0, slots: Vec::new(), inventory_y: 84.0, inventory_x: 15.0, own_background: true, ..Default::default() })
+    }
+
+    fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        let Some(v) = Shown::read(event.data) else { return };
+        let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+        let j = crate::mb_screen::joules;
+        if crate::mb_screen::inside(event.at, GAUGE) {
+            event.lines.push(if v.steam.kind == 0 { tr("gui.mekanism.empty", &[]) } else { format!("{}: {} mB", v.steam.name(host), crate::mb_screen::format(v.steam.amount)) });
+        } else if crate::mb_screen::inside(event.at, POWER_BAR) {
+            event.lines.push(format!("{} / {}", j(v.energy), j(v.energy_capacity)));
+        } else if crate::mb_screen::inside(event.at, RATE_BAR) {
+            event.lines.push(tr("turbine.mekanismgenerators.flow_rate", &[&crate::mb_screen::format(v.flow), &format!("{:.0}", v.ratio * 100.0)]));
+        }
+    }
+
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
+        let Some(v) = Shown::read(event.data) else { return };
+        let [ox, oy] = event.origin;
+        crate::gui::background(&mut *event.draw, event.origin, [WIDTH, 166.0], &[], |_| crate::gui::SlotKind::Normal, [15.0, 84.0]);
+        let draw = &mut *event.draw;
+        let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+        let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+        let f = crate::mb_screen::format;
+        crate::gui::gauge(draw, at(GAUGE), v.steam.fill(), v.steam.tint);
+        let fill = if v.energy_capacity == 0 { 0.0 } else { (v.energy as f64 / v.energy_capacity as f64) as f32 };
+        crate::gui::power_bar(draw, at(POWER_BAR), fill);
+        let r = at(RATE_BAR);
+        draw.fill(r, 0xFF_37_37_37);
+        let h = (v.ratio.clamp(0.0, 1.0) * f64::from(r[3] - 2.0)) as f32;
+        draw.fill([r[0] + 1.0, r[1] + r[3] - 1.0 - h, r[2] - 2.0, h], 0xFF_FF_6A_00);
+        let lines = vec![
+            tr("turbine.mekanismgenerators.production_amount", &[&format!("{}/t", crate::mb_screen::joules(v.production))]),
+            tr("turbine.mekanismgenerators.flow_rate", &[&f(v.flow), &format!("{:.0}", v.ratio * 100.0)]),
+            tr("turbine.mekanismgenerators.flow_ratio_required", &[&format!("{:.0}", v.min_ratio * 100.0)]),
+            tr("turbine.mekanismgenerators.capacity", &[&f(v.steam.capacity)]),
+            tr("turbine.mekanismgenerators.stats.max_flow", &[&f(v.max_flow)]),
+        ];
+        crate::mb_screen::inner_screen(draw, at([50.0, 13.0, 126.0, 60.0]), &lines, 0.7);
+        let title = tr("turbine.mekanismgenerators.industrial_turbine", &[]);
+        draw.text_scaled(&title, [ox + 50.0, oy + 4.0], 0xFF_40_40_40, false, 0.9);
+    }
+}
+
+/// The screen (`GuiIndustrialTurbine`), 190 wide: steam gauge, flow bar, energy bar.
+const WIDTH: f32 = 190.0;
+const GAUGE: [f32; 4] = [6.0, 13.0, 34.0, 56.0];
+const RATE_BAR: [f32; 4] = [40.0, 13.0, 8.0, 60.0];
+const POWER_BAR: [f32; 4] = [178.0, 13.0, 6.0, 58.0];
+/// Menu data: energy and its capacity, production, flow, max flow (four slots each, the
+/// energy reaching past 2^32), flow ratio and the minimum ratio (thousandths), then the steam.
+pub const DATA: usize = 20 + 2 + crate::mb_screen::TANK;
+
+pub struct Shown {
+    pub energy: u64,
+    pub energy_capacity: u64,
+    pub production: u64,
+    pub flow: u64,
+    pub max_flow: u64,
+    pub ratio: f64,
+    pub min_ratio: f64,
+    pub steam: crate::mb_screen::Tank,
+}
+
+impl Shown {
+    pub fn read(d: &[i32]) -> Option<Self> {
+        if d.len() < DATA {
+            return None;
+        }
+        let w = |k: usize| crate::mb_screen::join64(&d[4 * k..4 * k + 4]);
+        Some(Shown {
+            energy: w(0),
+            energy_capacity: w(1),
+            production: w(2),
+            flow: w(3),
+            max_flow: w(4),
+            ratio: f64::from(d[20]) / 1000.0,
+            min_ratio: f64::from(d[21]) / 1000.0,
+            steam: crate::mb_screen::Tank::read(&d[22..DATA])?,
+        })
+    }
+}
+
+/// Puts what the screen shows in the menu data of the block at `pos`.
+fn show(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], event: &mut BlockEntityTickEvent<'_>) {
+    let Some(turbine) = turbine_at(&*host, level, pos) else { return };
+    let s = if pos == turbine.cuboid.min {
+        State::read(&event.entity.nbt)
+    } else {
+        State::read(&host.block_entity(level, turbine.cuboid.min).and_then(|e| e.data(&*host)).unwrap_or_default())
+    };
+    let max_flow = turbine.max_flow();
+    let ratio = if max_flow > 0.0 { s.flow as f64 / max_flow } else { 0.0 };
+    let mut values = Vec::with_capacity(DATA);
+    for v in [s.energy, turbine.energy_capacity(), s.production, s.flow, max_flow as u64] {
+        values.extend(crate::mb_screen::split64(v));
+    }
+    values.push((ratio * 1000.0).round().clamp(0.0, 32_000.0) as i32);
+    values.push((turbine.min_flow_ratio() * 1000.0).round().clamp(0.0, 32_000.0) as i32);
+    let steam = crate::mb_screen::Tank {
+        kind: if s.steam > 0 { 2 } else { 0 },
+        amount: s.steam,
+        capacity: turbine.steam_capacity(),
+        tint: crate::chemical::tint("mekanism:steam"),
+        id: "mekanism:steam".to_owned(),
+    };
+    values.extend(steam.write());
+    if event.entity.data.len() < DATA {
+        event.entity.data.resize(DATA, 0);
+    }
+    if event.entity.data[..DATA] != values[..] {
+        event.entity.data[..DATA].copy_from_slice(&values);
+        *event.reply = mod_api::BlockEntityTickReply::Changed;
     }
 }
 
@@ -629,6 +737,9 @@ pub fn register(r: &mut dyn Registrar) {
     let _ = KEYS.set(keys);
     for name in ["turbine_casing", "turbine_valve", "turbine_vent"] {
         let id = format!("mekanismgenerators:{name}");
+        let block = r.block_key(&id);
+        // Horizon menus have at least one slot; the screen leaves it out, so nothing reaches it.
+        r.block_container(&block, mod_api::ModContainer { slots: 1, menu: Some("mekanismgenerators:industrial_turbine".to_owned()), ..Default::default() });
         let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, TurbineBlock).expect("mekanism turbine type");
         if name == "turbine_valve" {
@@ -644,6 +755,23 @@ pub fn register(r: &mut dyn Registrar) {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn the_screen_reads_back_energy_flow_and_steam() {
+        let mut d = Vec::new();
+        for v in [5_000_000_000u64, 16_000_000_000, 48_000, 1_200, 6_400] {
+            d.extend(crate::mb_screen::split64(v));
+        }
+        d.extend([188, 110]);
+        let steam = crate::mb_screen::Tank { kind: 2, amount: 64_000, capacity: 640_000, tint: 1, id: "mekanism:steam".into() };
+        d.extend(steam.write());
+        let v = Shown::read(&d).unwrap();
+        assert_eq!((v.energy, v.energy_capacity, v.production, v.flow, v.max_flow), (5_000_000_000, 16_000_000_000, 48_000, 1_200, 6_400));
+        assert!((v.ratio - 0.188).abs() < 1e-9 && (v.min_ratio - 0.11).abs() < 1e-9);
+        assert_eq!(v.steam, steam);
+        // Mekanism's `%%` reads as one percent sign.
+        assert_eq!("%1$s%%".replace("%1$s", "18").replace("%%", "%"), "18%");
+    }
 
     /// A 5 by `h` by 5 turbine: rotors with two blades each up to the complex at `complex_y`,
     /// dispersers around it, one coil above it, a vent at the top of the west wall.
