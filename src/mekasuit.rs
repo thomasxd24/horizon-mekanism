@@ -129,7 +129,7 @@ static LOCAL_JUMPED: AtomicBool = AtomicBool::new(false);
 const SLOTS: [(EquipmentSlot, Kind); 4] = [(EquipmentSlot::Head, Kind::Helmet), (EquipmentSlot::Chest, Kind::Chest), (EquipmentSlot::Legs, Kind::Legs), (EquipmentSlot::Feet, Kind::Feet)];
 
 /// `#mekanism:mekasuit_always_supported` and `#mekanism:is_preventable_magic` as shipped (a test
-/// checks them against the tag files; the game's damage type tags aren't readable from a mod).
+/// checks them against the tag files): the fallback when the game's loaded tags don't answer.
 const ALWAYS_SUPPORTED: [&str; 13] = [
     "minecraft:on_fire",
     "minecraft:in_wall",
@@ -172,17 +172,46 @@ const BYPASSES_ARMOR: [&str; 19] = [
 const IS_FIRE: [&str; 7] = ["minecraft:in_fire", "minecraft:campfire", "minecraft:on_fire", "minecraft:lava", "minecraft:hot_floor", "minecraft:fireball", "minecraft:unattributed_fireball"];
 const TECHNICAL: [&str; 2] = ["minecraft:generic_kill", "minecraft:outside_border"];
 
-fn in_tag(tag: &[&str], id: &str) -> bool {
-    tag.contains(&id)
+/// The damage type tags the suit reads for a hit.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DamageTags {
+    pub always_supported: bool,
+    pub preventable_magic: bool,
+    pub bypasses_armor: bool,
+    pub is_fire: bool,
+    pub technical: bool,
+    pub sonic_boom: bool,
 }
 
-/// The share of a hit of `damage_type` the suit's armour takes (`MekaSuitAbsorption` data map,
+/// `damage_type`'s tags, from the game's loaded damage type tags where it answers, else from the
+/// lists above (vanilla's and Mekanism's own tag files).
+pub fn classify(damage_type: &str, tags: Option<&dyn mod_api::Tags>) -> DamageTags {
+    let check = |tag: &str, fallback: &[&str]| -> bool {
+        tags.and_then(|t| {
+            let id = mod_api::Identifier::parse(tag).ok()?;
+            let key = t.key(&id)?;
+            t.damage_type_in_tag(damage_type, key)
+        })
+        .unwrap_or_else(|| fallback.contains(&damage_type))
+    };
+    DamageTags {
+        always_supported: check("mekanism:mekasuit_always_supported", &ALWAYS_SUPPORTED),
+        preventable_magic: check("mekanism:is_preventable_magic", &PREVENTABLE_MAGIC),
+        bypasses_armor: check("minecraft:bypasses_armor", &BYPASSES_ARMOR),
+        is_fire: check("minecraft:is_fire", &IS_FIRE),
+        // NeoForge's `c:is_technical`, which Horizon may not define: the list decides then.
+        technical: TECHNICAL.contains(&damage_type) || tags.is_some() && check("c:is_technical", &TECHNICAL),
+        sonic_boom: damage_type == "minecraft:sonic_boom",
+    }
+}
+
+/// The share of a hit the suit's armour takes (`MekaSuitAbsorption` data map,
 /// `mekaSuitUnspecifiedDamageRatio`), `None` when it takes none.
-pub fn armor_ratio(damage_type: &str) -> Option<f32> {
-    if TECHNICAL.contains(&damage_type) || (!in_tag(&ALWAYS_SUPPORTED, damage_type) && BYPASSES_ARMOR.contains(&damage_type)) {
+pub fn armor_ratio(t: &DamageTags) -> Option<f32> {
+    if t.technical || (!t.always_supported && t.bypasses_armor) {
         return None;
     }
-    Some(if damage_type == "minecraft:sonic_boom" { 0.75 } else { 1.0 })
+    Some(if t.sonic_boom { 0.75 } else { 1.0 })
 }
 
 /// A worn piece, as the absorption sees it.
@@ -252,13 +281,13 @@ pub fn damage_absorbed(pieces: &[Piece; 4], amount: f32, armor: Option<f32>) -> 
 
 /// The modules of a piece that take a hit of `damage_type` (`getDamageAbsorbInfo`): inhalation
 /// purification takes preventable magic, the geothermal generator fire.
-pub fn module_absorbs(c: &Container, damage_type: &str) -> Vec<(f32, f32)> {
+pub fn module_absorbs(c: &Container, t: &DamageTags) -> Vec<(f32, f32)> {
     let mut out = Vec::new();
-    if c.enabled("mekanism:inhalation_purification_unit").is_some() && in_tag(&PREVENTABLE_MAGIC, damage_type) {
+    if c.enabled("mekanism:inhalation_purification_unit").is_some() && t.preventable_magic {
         out.push((1.0, MAGIC_USAGE));
     }
     if let Some(m) = c.enabled("mekanismgenerators:geothermal_generator_unit")
-        && IS_FIRE.contains(&damage_type)
+        && t.is_fire
     {
         out.push((HEAT_REDUCTION * f32::from(m.amount) / 8.0, 0.0));
     }
@@ -274,21 +303,21 @@ static BILLS: Mutex<BTreeMap<i32, [i64; 4]>> = Mutex::new(BTreeMap::new());
 
 /// `onEntityAttacked`: the worn suit takes its share of the hit; the joules are billed on the
 /// wearer's next tick.
-pub fn incoming_damage(event: &mut mod_api::LivingIncomingDamageEvent<'_>) -> mod_api::Flow {
+pub fn incoming_damage(level: &dyn mod_api::LevelRandomHost, event: &mut mod_api::LivingIncomingDamageEvent<'_>) -> mod_api::Flow {
     let worn = WORN.lock().unwrap();
     let Some(suit) = worn.get(&event.entity) else { return mod_api::Flow::Continue };
     let amount = event.container.new_damage();
     if amount <= 0.0 {
         return mod_api::Flow::Continue;
     }
-    let ty = event.source.damage_type;
+    let tags = classify(event.source.damage_type, Some(level.tags()));
     let mut bills = BILLS.lock().unwrap();
     let owed = bills.entry(event.entity).or_insert([0; 4]);
     let pieces: [Piece; 4] = std::array::from_fn(|i| {
         let (kind, energy, c) = &suit[i];
-        Piece { kind: *kind, energy: (energy - owed[i]).max(0), modules: module_absorbs(c, ty) }
+        Piece { kind: *kind, energy: (energy - owed[i]).max(0), modules: module_absorbs(c, &tags) }
     });
-    let (ratio, used) = damage_absorbed(&pieces, amount, armor_ratio(ty));
+    let (ratio, used) = damage_absorbed(&pieces, amount, armor_ratio(&tags));
     for i in 0..4 {
         owed[i] += used[i];
     }
@@ -832,24 +861,25 @@ mod tests {
 
     #[test]
     fn damage_types_follow_mekanisms_tags() {
-        assert_eq!(armor_ratio("minecraft:mob_attack"), Some(1.0));
-        assert_eq!(armor_ratio("minecraft:fall"), Some(1.0), "always supported");
-        assert_eq!(armor_ratio("minecraft:sonic_boom"), Some(0.75));
-        assert_eq!(armor_ratio("minecraft:starve"), None, "bypasses armour");
-        assert_eq!(armor_ratio("minecraft:generic_kill"), None, "technical");
+        let ratio = |ty: &str| armor_ratio(&classify(ty, None));
+        assert_eq!(ratio("minecraft:mob_attack"), Some(1.0));
+        assert_eq!(ratio("minecraft:fall"), Some(1.0), "always supported");
+        assert_eq!(ratio("minecraft:sonic_boom"), Some(0.75));
+        assert_eq!(ratio("minecraft:starve"), None, "bypasses armour");
+        assert_eq!(ratio("minecraft:generic_kill"), None, "technical");
         // Inhalation purification stops magic at 1,000 J a point.
         let mut c = Container::default();
         c.install(Kind::Helmet, "mekanism:inhalation_purification_unit", 1);
-        assert_eq!(module_absorbs(&c, "minecraft:magic"), vec![(1.0, 1_000.0)]);
+        assert_eq!(module_absorbs(&c, &classify("minecraft:magic", None)), vec![(1.0, 1_000.0)]);
         let mut pieces = suit(0);
         pieces[0].energy = 10_000;
-        pieces[0].modules = module_absorbs(&c, "minecraft:magic");
-        let (ratio, used) = damage_absorbed(&pieces, 4.0, armor_ratio("minecraft:magic"));
+        pieces[0].modules = module_absorbs(&c, &classify("minecraft:magic", None));
+        let (ratio, used) = damage_absorbed(&pieces, 4.0, armor_ratio(&classify("minecraft:magic", None)));
         assert!((ratio - 1.0).abs() < 1e-6);
         assert_eq!(used[0], 4_000);
         let mut l = Container::default();
         l.install(Kind::Legs, "mekanismgenerators:geothermal_generator_unit", 4);
-        assert_eq!(module_absorbs(&l, "minecraft:lava"), vec![(0.4, 0.0)]);
+        assert_eq!(module_absorbs(&l, &classify("minecraft:lava", None)), vec![(0.4, 0.0)]);
     }
 
     #[test]

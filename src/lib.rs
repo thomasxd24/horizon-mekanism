@@ -139,8 +139,8 @@ impl Hooks for Mekanism {
         mekasuit::jump_velocity(context, event);
     }
 
-    fn living_incoming_damage(&self, _: &mut dyn mod_api::LevelRandomHost, event: &mut mod_api::LivingIncomingDamageEvent<'_>) -> Flow {
-        mekasuit::incoming_damage(event)
+    fn living_incoming_damage(&self, level: &mut dyn mod_api::LevelRandomHost, event: &mut mod_api::LivingIncomingDamageEvent<'_>) -> Flow {
+        mekasuit::incoming_damage(&*level, event)
     }
 
     fn get_enchantment_level(&self, event: &mut mod_api::GetEnchantmentLevelEvent<'_>) {
