@@ -2,9 +2,10 @@
 //! `BlockPersonalBarrel`): 54 slots in six rows of nine, an owner (whoever placed it) and a
 //! security mode (`SecurityMode`: public, private, trusted).
 //!
-//! Anyone may open a public one; a private or trusted one only its owner (trusted lists come
-//! from Mekanism's security desk, which isn't ported, so nobody else is trusted). Automation
-//! reaches the slots only while public, as Mekanism's `canInteract` allows. The owner switches
+//! Anyone may open a public one; a private one only its owner, a trusted one also the players
+//! on the owner's security desk list, and the desk's override puts its mode on every one of the
+//! owner's (`security.rs`). Automation reaches the slots only while public in effect, as
+//! Mekanism's `canInteract` allows. The owner switches
 //! the mode with the security tab on the screen. The barrel shows itself `open` while someone
 //! looks. Owner and mode stay with the item when broken (`keep.rs`), as Mekanism's components do.
 
@@ -50,11 +51,6 @@ impl Security {
         nbt.insert("security".into(), Tag::Byte(self.mode as i8));
     }
 
-    /// `ISecurityUtils.canAccess`: anyone when public or without an owner, else the owner.
-    pub fn can_access(&self, player: u128) -> bool {
-        self.mode == 0 || self.owner.is_none_or(|o| o == player)
-    }
-
     /// Whether automation may reach the slots.
     pub fn public(&self) -> bool {
         self.mode == 0
@@ -97,7 +93,7 @@ impl mod_api::BlockPart for Personal {
         let player = host.player(event.click.player)?;
         let level = player.level(&*host)?;
         let data = host.block_entity(level, event.click.pos)?.data(&*host).unwrap_or_default();
-        if Security::read(&data).can_access(event.click.player) {
+        if crate::security::can_access(host, &Security::read(&data), event.click.player) {
             return None;
         }
         crate::configurator::actionbar(host, player, "{\"translate\":\"security.mekanism.no_access\",\"color\":\"red\"}");
@@ -225,7 +221,8 @@ impl Reach {
     }
 
     fn open(&self, host: &mut dyn ServerHost) -> bool {
-        host.block_entity(self.at.level, self.at.pos).and_then(|e| e.data(&*host)).is_some_and(|d| Security::read(&d).public())
+        let Some(data) = host.block_entity(self.at.level, self.at.pos).and_then(|e| e.data(&*host)) else { return false };
+        crate::security::public(host, &Security::read(&data))
     }
 }
 
@@ -299,15 +296,15 @@ mod tests {
     fn only_the_owner_opens_a_private_chest_and_changes_its_mode() {
         let owner = 0x1234_u128;
         let mut s = Security { owner: Some(owner), mode: 0 };
-        assert!(s.can_access(99) && s.public());
+        assert!(crate::security::allows(&s, None, 99) && s.public());
         // Someone else can't change it.
         assert!(!s.step(99));
         assert!(s.step(owner));
         assert_eq!(MODES[s.mode], "private");
-        assert!(!s.can_access(99) && s.can_access(owner) && !s.public());
+        assert!(!crate::security::allows(&s, None, 99) && crate::security::allows(&s, None, owner) && !s.public());
         assert!(s.step(owner));
         assert_eq!(MODES[s.mode], "trusted");
-        assert!(!s.can_access(99));
+        assert!(!crate::security::allows(&s, None, 99));
         assert!(s.step(owner));
         assert!(s.public());
         // Saved and read back.
@@ -317,7 +314,7 @@ mod tests {
         assert_eq!(Security::read(&nbt), s);
         // Without an owner anyone may.
         let nobody = Security { owner: None, mode: 1 };
-        assert!(nobody.can_access(7));
+        assert!(crate::security::allows(&nobody, None, 7));
         assert_eq!(slot_positions()[53], Some([152.0, 108.0]));
     }
 }

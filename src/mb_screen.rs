@@ -168,6 +168,15 @@ pub fn panel(draw: &mut dyn DrawContext, r: [f32; 4]) {
     }
 }
 
+/// A plain button: dark frame, light face (grey when disabled or pressed), centred label.
+pub fn button(draw: &mut dyn DrawContext, r: [f32; 4], label: &str, enabled: bool, color: u32) {
+    draw.fill(r, 0xFF_37_37_37);
+    draw.fill([r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], if enabled { 0xFF_C6_C6_C6 } else { 0xFF_8B_8B_8B });
+    let scale = 0.8;
+    let w = label.chars().count() as f32 * 6.0 * scale;
+    draw.text_scaled(label, [r[0] + (r[2] - w) / 2.0, r[1] + (r[3] - 7.0) / 2.0], color, false, scale);
+}
+
 /// `GuiInnerScreen`: the dark green readout with its lines.
 pub fn inner_screen(draw: &mut dyn DrawContext, r: [f32; 4], lines: &[String], scale: f32) {
     let mut ok = true;
