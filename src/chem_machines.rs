@@ -337,6 +337,69 @@ pub fn chem_slots(def: &ChemDef) -> Vec<(usize, usize, ChemSlot)> {
         .collect()
 }
 
+/// The item side configuration (`AttachedSideConfig` and each tile's `setupItemIO*Config`) over
+/// the layout's slots and the chemical item slots; none for a machine without either.
+pub fn item_slots(def: &ChemDef) -> crate::sides::ItemSlots {
+    use crate::sides::{DataType, ItemSlots, Relative, NO_ENERGY, TWO_INPUT_ITEM, TWO_OUTPUT_ITEM};
+    let l = &def.layout;
+    let chem = chem_slots(def);
+    let of = |kind: ChemSlot| chem.iter().filter(|(_, _, k)| *k == kind).map(|(s, _, _)| *s).collect::<Vec<_>>();
+    let (fills, drains) = (of(ChemSlot::Fill), of(ChemSlot::Drain));
+    let mut layout = ItemSlots {
+        inputs: l.item_in.into_iter().collect(),
+        outputs: l.item_out.into_iter().collect(),
+        energy: l.energy.unwrap_or(NO_ENERGY),
+        chemical: chem
+            .iter()
+            .map(|(s, _, k)| {
+                // A slot filling its tank empties the item; one draining it fills the item.
+                (*s, match k {
+                    ChemSlot::Fill => Some(false),
+                    ChemSlot::Drain => Some(true),
+                    ChemSlot::Rotary => None,
+                })
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let no_top = |mut sides: [DataType; 6]| {
+        sides[Relative::Top as usize] = DataType::None;
+        sides
+    };
+    let name = def.id.strip_prefix("mekanism:").unwrap_or(def.id);
+    match name {
+        // `setupItemIOExtraConfig(input, output, chemical input, energy)`: `EXTRA_MACHINE`.
+        "chemical_dissolution_chamber" | "painting_machine" | "antiprotonic_nucleosynthesizer" => {
+            layout.extra = fills.first().copied();
+            layout.outputs.extend(&drains);
+        }
+        // `TWO_INPUT_ITEM`: each input tank's slot its own type.
+        "chemical_infuser" | "pigment_mixer" => {
+            layout.numbered = vec![(DataType::Input1, vec![fills[0]]), (DataType::Input2, vec![fills[1]])];
+            layout.outputs.extend(&drains);
+            layout.preset = Some(TWO_INPUT_ITEM);
+        }
+        // `TWO_OUTPUT_ITEM` (its fluid slot isn't ported).
+        "electrolytic_separator" => {
+            layout.numbered = vec![(DataType::Output1, vec![drains[0]]), (DataType::Output2, vec![drains[1]])];
+            layout.preset = Some(TWO_OUTPUT_ITEM);
+        }
+        // `MACHINE` with the chemical slots as the inputs and outputs (`setupItemIOConfig`).
+        _ => {
+            layout.inputs.extend(&fills);
+            layout.inputs.extend(of(ChemSlot::Rotary));
+            layout.outputs.extend(&drains);
+        }
+    }
+    match name {
+        "isotopic_centrifuge" => layout.preset = Some(no_top(layout.defaults())),
+        // `without(OUT_NO_EJECT, TOP)`: no energy slot.
+        "solar_neutron_activator" => layout.preset = Some(no_top(layout.defaults())),
+        _ => {}
+    }
+    layout
+}
+
 /// Every menu slot: the layout's and the chemical item slots.
 pub fn total_slots(def: &ChemDef) -> usize {
     def.layout.slots + chem_slots(def).len()
@@ -637,7 +700,7 @@ pub fn register(r: &mut dyn Registrar) {
         let block = r.block_key(def.id);
         // Item side configuration (Mekanism's `MACHINE` preset) for the machines with an energy
         // slot: their item input and output, and the energy slot.
-        let item_sides = l.energy.map(|energy| crate::sides::ItemSlots { inputs: l.item_in.into_iter().collect(), outputs: l.item_out.into_iter().collect(), energy, extra: None, pair: false });
+        let item_sides = Some(item_slots(def));
         let (inputs, outputs) = match &item_sides {
             Some(s) => crate::sides::container_slots(s),
             None => (l.item_in.into_iter().collect(), l.item_out.into_iter().collect()),
@@ -881,5 +944,26 @@ mod tests {
         // They come after the layout's own slots.
         let oxidizer = def("mekanism:chemical_oxidizer");
         assert_eq!(chem_slots(oxidizer)[0].0, oxidizer.layout.slots);
+    }
+
+    #[test]
+    fn item_presets_follow_mekanisms_attached_side_config() {
+        use crate::sides::DataType::*;
+        let def = |id: &str| CHEM_MACHINES.iter().find(|d| d.id == id).unwrap();
+        // Front, left, right, back, top, bottom.
+        assert_eq!(item_slots(def("mekanism:chemical_infuser")).defaults(), [Output, Input1, Input2, Energy, None, None]);
+        assert_eq!(item_slots(def("mekanism:electrolytic_separator")).defaults(), [Input, Output1, Output2, Energy, None, None]);
+        assert_eq!(item_slots(def("mekanism:chemical_dissolution_chamber")).defaults(), [Input, Input, Output, Energy, Input, Extra]);
+        assert_eq!(item_slots(def("mekanism:chemical_oxidizer")).defaults(), [Input, Input, Output, Energy, Input, Input]);
+        assert_eq!(item_slots(def("mekanism:isotopic_centrifuge")).defaults(), [Input, Input, Output, Energy, None, Input]);
+        assert_eq!(item_slots(def("mekanism:solar_neutron_activator")).defaults(), [Input, Input, Output, Input, None, Input]);
+        // The oxidizer's output face reaches its chemical slot; the infuser's input 1 its left slot.
+        let oxidizer = item_slots(def("mekanism:chemical_oxidizer"));
+        assert_eq!(oxidizer.reach(Output).0, vec![chem_slots(def("mekanism:chemical_oxidizer"))[0].0]);
+        let infuser = item_slots(def("mekanism:chemical_infuser"));
+        let slots = chem_slots(def("mekanism:chemical_infuser"));
+        assert_eq!(infuser.reach(Input1).0, vec![slots[0].0]);
+        assert_eq!(infuser.reach(InputOutput).0.len(), 3);
+        assert!(!infuser.supports(Extra));
     }
 }

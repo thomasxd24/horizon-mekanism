@@ -27,3 +27,13 @@ marks every row that only needs playing with "needs play-test".
 6. Put a tank item of hydrogen in a chemical crystallizer's red slot (crystallizers use slurries only): nothing moves.
 7. A creative chemical tank item (holding hydrogen) in a red slot of a machine that uses hydrogen: the machine's tank fills and the item keeps its hydrogen.
 8. Rotary condensentrator: with a tank item of water vapour in its slot while condensentrating (no redstone), it empties into the machine; with a redstone signal (decondensentrating) an empty tank item fills.
+
+## Chemical machine item sides and the transporter tab (~6 min)
+
+1. Place a chemical infuser facing you and open it. Click the side tab (right edge, top): with Items picked, the left face is dark red (input 1), the right orange (input 2), the front blue (output), the back green (energy), top and bottom grey.
+2. Put a hopper above the infuser's left side pointing into it, holding a chemical tank item of hydrogen: it goes into the left red slot under the left gauge. Same on the right: the right slot.
+3. Open an electrolytic separator's side tab: left face output 1 (blue), right output 2 (cyan), front input. With auto-eject on, a full tank item in the left output slot goes into a chest on the left; a tank item still filling stays.
+4. Open a chemical dissolution chamber's side tab: its bottom face is yellow (extra). Put a basic logistical transporter under it set to pull (sneak configurator on that arm twice) leading to a chest. A tank item of sulfuric acid in the chamber's left chemical slot empties into the chamber; only once empty does the transporter pull it out to the chest.
+5. Any machine with item sides (an enrichment chamber): under the side tab there is a second tab (Transporter Config). Click it: a window with "Strict Input (Off)", an exclamation button, an output colour square and the six faces with grey squares.
+6. Click the output colour square: it turns black; right click: back to none, right click again: pink. Turn on auto-eject in the side window, set the chamber's right face to output and put a basic logistical transporter there leading to a chest: ejected dust travels in a pink box.
+7. Back in the transporter window, click the chamber's top face square twice (blue) and press the exclamation button (Strict Input (On)). Feed the top from a transporter carrying unpainted ore: it doesn't go in (it goes back or waits); paint that transporter blue (sneak configurator): the ore goes in.

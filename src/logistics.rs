@@ -575,7 +575,7 @@ pub fn register(r: &mut dyn Registrar) {
                     },
                 );
                 // `setupIOConfig(ITEM, drainSlot, fillSlot, true)`, `FRONT_OUT_NO_EJECT`.
-                let layout = crate::sides::ItemSlots { inputs: vec![tank_slot::DRAIN], outputs: vec![tank_slot::FILL], energy: crate::sides::NO_ENERGY, extra: None, pair: true };
+                let layout = crate::sides::ItemSlots { inputs: vec![tank_slot::DRAIN], outputs: vec![tank_slot::FILL], energy: crate::sides::NO_ENERGY, extra: None, pair: true, ..Default::default() };
                 let items = crate::sides::provide(r, block, &be, layout, |_, _| false);
                 let _ = TANK_SIDES.set(std::sync::Arc::new(crate::sides::BlockSides { items: Some(items), chem: crate::sides::chem_config_of(&id), ..Default::default() }));
                 r.block_part(block, crate::machines::OpenMenu);

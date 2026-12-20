@@ -12,13 +12,21 @@
 //! to none, with sneak every face of every one (`PacketBatchConfiguration`). Each press is a
 //! menu button the server applies with [`crate::sides::press`]. Which transmission is shown and
 //! whether the window is open live on the client only.
+//!
+//! Blocks with an item configuration get a second tab under it, the transporter configuration
+//! (`GuiTransporterConfigTab`, `GuiTransporterConfig`): the strict input readout and its button,
+//! the output colour button (the colour ejected stacks are painted; click on, right click back,
+//! sneak none), and the six faces in the same cross, each showing its input colour over its item
+//! type (click steps it, faces set to none are inactive).
 
-use crate::sides::{button, shown, DataType, Transmission};
+use crate::sides::{button, shown, shown_ejector, DataType, Transmission};
 use mod_api::{ClientHost, DrawContext};
 use std::cell::Cell;
 
 thread_local! {
     static OPEN: Cell<bool> = const { Cell::new(false) };
+    /// The transporter configuration window instead of the side configuration.
+    static TRANSPORTER: Cell<bool> = const { Cell::new(false) };
     static PICKED: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -40,6 +48,29 @@ fn inside(at: [f32; 2], r: [f32; 4]) -> bool {
 
 fn tab(width: f32) -> [f32; 4] {
     [width, 6.0, TAB[0], TAB[1]]
+}
+
+fn transporter_tab(width: f32) -> [f32; 4] {
+    [width, 6.0 + TAB[1] + 2.0, TAB[0], TAB[1]]
+}
+
+/// The transporter window's strict input button and output colour button (`GuiTransporterConfig`).
+const STRICT: [f32; 4] = [136.0, 20.0, 14.0, 14.0];
+const OUT_COLOR: [f32; 4] = [112.0, 63.0, 16.0, 16.0];
+
+/// Whether the block has the transporter tab: an item configuration.
+fn has_items(d: &[i32]) -> bool {
+    shown(d, Transmission::Item).is_some()
+}
+
+fn color_click(right: bool, sneak: bool) -> i32 {
+    if sneak {
+        2
+    } else if right {
+        1
+    } else {
+        0
+    }
 }
 
 fn in_window(r: [f32; 4]) -> [f32; 4] {
@@ -69,11 +100,34 @@ pub fn click(d: &[i32], at: [f32; 2], right: bool, sneak: bool, width: f32) -> O
         return None;
     }
     if inside(at, tab(width)) {
-        OPEN.with(|o| o.set(!o.get()));
+        let reopen = TRANSPORTER.with(Cell::get);
+        TRANSPORTER.with(|t| t.set(false));
+        OPEN.with(|o| o.set(reopen || !o.get()));
+        return Some(button::NOTHING);
+    }
+    if has_items(d) && inside(at, transporter_tab(width)) {
+        let reopen = !TRANSPORTER.with(Cell::get);
+        TRANSPORTER.with(|t| t.set(true));
+        OPEN.with(|o| o.set(reopen || !o.get()));
         return Some(button::NOTHING);
     }
     if !OPEN.with(Cell::get) || !inside(at, WINDOW) {
         return None;
+    }
+    if TRANSPORTER.with(Cell::get) {
+        if inside(at, in_window(STRICT)) {
+            return Some(button::STRICT);
+        }
+        if inside(at, in_window(OUT_COLOR)) {
+            return Some(button::OUT_COLOR + color_click(right, sneak));
+        }
+        let (faces, _, _) = shown(d, Transmission::Item)?;
+        for (face, [x, y]) in FACES.iter().enumerate() {
+            if inside(at, in_window([*x, *y, FACE, FACE])) && faces[face] != DataType::None {
+                return Some(button::IN_COLOR + 10 * face as i32 + color_click(right, sneak));
+            }
+        }
+        return Some(button::NOTHING);
     }
     for (k, t) in supported(d).into_iter().enumerate() {
         if inside(at, transmission_icon(k)) {
@@ -140,7 +194,26 @@ pub fn tooltip(host: &dyn ClientHost, d: &[i32], at: [f32; 2], width: f32) -> Ve
     if inside(at, tab(width)) {
         return vec![tr("configuration.mekanism.side")];
     }
+    if has_items(d) && inside(at, transporter_tab(width)) {
+        return vec![tr("configuration.mekanism.transporter")];
+    }
     if !OPEN.with(Cell::get) {
+        return Vec::new();
+    }
+    if TRANSPORTER.with(Cell::get) {
+        let e = shown_ejector(d);
+        let color_name = |c: Option<u8>| c.map_or_else(|| tr("gui.mekanism.none"), |c| tr(&format!("color.mekanism.{}", crate::transporters::COLORS[usize::from(c)].0)));
+        if inside(at, in_window(STRICT)) {
+            return vec![tr("configuration.mekanism.strict_input")];
+        }
+        if inside(at, in_window(OUT_COLOR)) {
+            return vec![tr("boolean.mekanism.output"), color_name(e.output)];
+        }
+        for (face, [x, y]) in FACES.iter().enumerate() {
+            if inside(at, in_window([*x, *y, FACE, FACE])) {
+                return vec![tr(&format!("side.mekanism.{}", SIDE_NAMES[face])), color_name(e.inputs[face])];
+            }
+        }
         return Vec::new();
     }
     for (k, t) in supported(d).into_iter().enumerate() {
@@ -175,7 +248,18 @@ pub fn draw(host: &dyn ClientHost, draw: &mut dyn DrawContext, origin: [f32; 2],
     let t = tab(width);
     panel(draw, at(t));
     draw.sprite("mekanism:button/configuration", [0.0, 0.0, 18.0, 18.0], at([t[0] + 3.0, t[1] + 3.0, 18.0, 18.0]), None);
+    if has_items(d) {
+        let t = transporter_tab(width);
+        panel(draw, at(t));
+        if !draw.sprite("mekanism:button/transporter_config", [0.0, 0.0, 18.0, 18.0], at([t[0] + 3.0, t[1] + 3.0, 18.0, 18.0]), None) {
+            draw.text_scaled("T", [ox + t[0] + 9.0, oy + t[1] + 8.0], 0xFF_40_40_40, false, 0.9);
+        }
+    }
     if !OPEN.with(Cell::get) {
+        return;
+    }
+    if TRANSPORTER.with(Cell::get) && has_items(d) {
+        draw_transporter(host, draw, origin, d);
         return;
     }
     let Some(current) = picked(d) else { return };
@@ -209,6 +293,42 @@ pub fn draw(host: &dyn ClientHost, draw: &mut dyn DrawContext, origin: [f32; 2],
     }
     let slots = tr("configuration.mekanism.slots");
     draw.text_scaled(&slots, [ox + WINDOW[0] + 6.0, oy + WINDOW[1] + 122.0], 0xFF_40_40_40, false, 0.6);
+}
+
+/// The transporter configuration window (`GuiTransporterConfig`).
+fn draw_transporter(host: &dyn ClientHost, draw: &mut dyn DrawContext, origin: [f32; 2], d: &[i32]) {
+    let [ox, oy] = origin;
+    let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+    let tr = |key: &str| host.translate(key).unwrap_or_else(|| key.to_owned());
+    let e = shown_ejector(d);
+    let Some((faces, _, _)) = shown(d, Transmission::Item) else { return };
+    panel(draw, at(WINDOW));
+    draw.text_scaled(&tr("configuration.mekanism.transporter"), [ox + WINDOW[0] + 6.0, oy + WINDOW[1] + 6.0], 0xFF_40_40_40, false, 0.8);
+    // The strict input readout (`GuiInnerScreen`) and its button.
+    let screen = at(in_window([38.0, 21.0, 80.0, 12.0]));
+    draw.fill(screen, 0xFF_1A_2A_1A);
+    let on = tr(if e.strict { "boolean.mekanism.on" } else { "boolean.mekanism.off" });
+    let line = tr("configuration.mekanism.strict_input.enabled").replace("%1$s", &on).replace("%s", &on);
+    draw.text_scaled(&line, [screen[0] + 3.0, screen[1] + 3.0], 0xFF_3C_FE_9A, false, 0.65);
+    icon_button(draw, at(in_window(STRICT)), "mekanism:button/exclamation", true);
+    let swatch = |draw: &mut dyn DrawContext, r: [f32; 4], c: Option<u8>| match c {
+        Some(c) => draw.fill(r, 0xFF00_0000 | crate::transporters::COLORS[usize::from(c)].1),
+        None => draw.fill(r, 0xFF_8B_8B_8B),
+    };
+    // The output colour in a slot.
+    let slot = at(in_window([OUT_COLOR[0] - 1.0, OUT_COLOR[1] - 1.0, 18.0, 18.0]));
+    draw.fill(slot, 0xFF_37_37_37);
+    swatch(draw, at(in_window(OUT_COLOR)), e.output);
+    draw.text_scaled(&tr("boolean.mekanism.output"), [ox + WINDOW[0] + 100.0, oy + WINDOW[1] + 84.0], 0xFF_40_40_40, false, 0.65);
+    draw.text_scaled(&tr("boolean.mekanism.input"), [ox + WINDOW[0] + 50.0, oy + WINDOW[1] + 50.0], 0xFF_40_40_40, false, 0.65);
+    for (face, [x, y]) in FACES.iter().enumerate() {
+        let r = at(in_window([*x, *y, FACE, FACE]));
+        // The face's item type as the border, its input colour inside.
+        draw.fill(r, if faces[face] == DataType::None { 0xFF_55_55_55 } else { faces[face].argb() });
+        swatch(draw, [r[0] + 3.0, r[1] + 3.0, r[2] - 6.0, r[3] - 6.0], e.inputs[face]);
+        let letter = name_initial(&tr(&format!("side.mekanism.{}", SIDE_NAMES[face])));
+        draw.text_scaled(&letter, [r[0] + 8.0, r[1] + 7.0], 0xFF_FF_FF_FF, true, 0.9);
+    }
 }
 
 fn name_initial(s: &str) -> String {
@@ -249,7 +369,7 @@ mod tests {
 
     fn machine() -> BlockSides {
         BlockSides {
-            items: Some(Arc::new(ItemSlots { inputs: vec![0], outputs: vec![2], energy: 3, extra: Some(1), pair: false })),
+            items: Some(Arc::new(ItemSlots { inputs: vec![0], outputs: vec![2], energy: 3, extra: Some(1), pair: false, ..Default::default() })),
             chem: crate::sides::chem_config("mekanism:purification_chamber").map(Arc::new),
             fluid: None::<Arc<ChemSides>>,
             energy: true,
@@ -263,7 +383,7 @@ mod tests {
         let d = menu_data(&Compound::new(), &sides);
         assert!(d.iter().all(|v| (0..0x8000).contains(v)), "fits a signed short");
         let (items, eject, can) = shown(&d, Transmission::Item).unwrap();
-        assert_eq!(items, ItemSlots { inputs: vec![0], outputs: vec![2], energy: 3, extra: Some(1), pair: false }.defaults());
+        assert_eq!(items, ItemSlots { inputs: vec![0], outputs: vec![2], energy: 3, extra: Some(1), pair: false, ..Default::default() }.defaults());
         assert!(!eject && can, "items can eject and don't by default");
         let (_, _, can) = shown(&d, Transmission::Chemical).unwrap();
         assert!(!can, "an input-only chemical configuration can't eject");
@@ -315,5 +435,32 @@ mod tests {
         assert_eq!(click(&d, [WINDOW[0] + 2.0, 2.0], false, false, 176.0), Some(button::NOTHING), "the window swallows its clicks");
         assert_eq!(click(&d, [180.0, 10.0], false, false, 176.0), Some(button::NOTHING));
         assert!(!OPEN.with(Cell::get));
+    }
+
+    #[test]
+    fn the_transporter_tab_opens_its_own_window() {
+        let sides = machine();
+        let mut data = Compound::new();
+        let d = menu_data(&data, &sides);
+        OPEN.with(|o| o.set(false));
+        TRANSPORTER.with(|t| t.set(false));
+        let t = transporter_tab(176.0);
+        assert_eq!(click(&d, [t[0] + 2.0, t[1] + 2.0], false, false, 176.0), Some(button::NOTHING));
+        assert!(OPEN.with(Cell::get) && TRANSPORTER.with(Cell::get));
+        assert_eq!(click(&d, [WINDOW[0] + STRICT[0] + 1.0, STRICT[1] + 1.0], false, false, 176.0), Some(button::STRICT));
+        assert_eq!(click(&d, [WINDOW[0] + OUT_COLOR[0] + 1.0, OUT_COLOR[1] + 1.0], true, false, 176.0), Some(button::OUT_COLOR + 1));
+        let [fx, fy] = FACES[5];
+        let id = click(&d, [WINDOW[0] + fx + 3.0, fy + 3.0], false, false, 176.0).unwrap();
+        assert_eq!(id, button::IN_COLOR + 50);
+        press(&mut data, &sides, id);
+        assert_eq!(shown_ejector(&menu_data(&data, &sides)).inputs[5], Some(0));
+        // A face set to none can't take a colour.
+        press(&mut data, &sides, button::BUTTONS + 50 + 2);
+        let d = menu_data(&data, &sides);
+        assert_eq!(click(&d, [WINDOW[0] + fx + 3.0, fy + 3.0], false, false, 176.0), Some(button::NOTHING));
+        // The side tab switches back to the side window, still open.
+        assert_eq!(click(&d, [180.0, 10.0], false, false, 176.0), Some(button::NOTHING));
+        assert!(OPEN.with(Cell::get) && !TRANSPORTER.with(Cell::get));
+        OPEN.with(|o| o.set(false));
     }
 }

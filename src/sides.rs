@@ -380,7 +380,29 @@ pub struct ItemSlots {
     /// (`FRONT_OUT_NO_EJECT`), no energy face, no item ejecting; an item leaves the filling slot
     /// only when full, the emptying one only when empty.
     pub pair: bool,
+    /// The block's own defaults where Mekanism's preset isn't `MACHINE` or `EXTRA_MACHINE`
+    /// (`TWO_INPUT_ITEM`, `TWO_OUTPUT_ITEM`, `without(..., TOP)`).
+    pub preset: Option<[DataType; 6]>,
+    /// Numbered types and their slots (`INPUT_1`, `INPUT_2`, `OUTPUT_1`, `OUTPUT_2`), reached
+    /// both ways as Mekanism's `InventorySlotInfo(true, true, ...)`.
+    pub numbered: Vec<(DataType, Vec<usize>)>,
+    /// Chemical item slots (`ChemicalInventorySlot`): automation may put items in them whatever
+    /// their type, and an item leaves one filling it (`Some(true)`) only once full, one emptying
+    /// it (`Some(false)`) only once empty, one doing either (`None`, the rotary condensentrator's)
+    /// once full or empty.
+    pub chemical: Vec<(usize, Option<bool>)>,
 }
+
+impl Default for ItemSlots {
+    fn default() -> Self {
+        ItemSlots { inputs: Vec::new(), outputs: Vec::new(), energy: NO_ENERGY, extra: None, pair: false, preset: None, numbered: Vec::new(), chemical: Vec::new() }
+    }
+}
+
+/// `LightConfigInfo.TWO_INPUT_ITEM`: left input 1, right input 2, front output, back energy.
+pub const TWO_INPUT_ITEM: [DataType; 6] = [DataType::Output, DataType::Input1, DataType::Input2, DataType::Energy, DataType::None, DataType::None];
+/// `LightConfigInfo.TWO_OUTPUT_ITEM`: front input, left output 1, right output 2, back energy.
+pub const TWO_OUTPUT_ITEM: [DataType; 6] = [DataType::Input, DataType::Output1, DataType::Output2, DataType::Energy, DataType::None, DataType::None];
 
 /// `ItemSlots::energy` of a block with no energy slot (the oredictionificator,
 /// `setupIOConfig(ITEM, input, output)`): no energy face, the back takes input.
@@ -390,6 +412,9 @@ impl ItemSlots {
     /// The defaults: `EXTRA_MACHINE` with an extra slot, else `MACHINE`; without an energy
     /// slot `OUT_NO_EJECT` (input everywhere, output right).
     pub fn defaults(&self) -> [DataType; 6] {
+        if let Some(preset) = self.preset {
+            return preset;
+        }
         let mut sides = [DataType::Input; 6];
         if self.pair {
             sides[Relative::Front as usize] = DataType::Output;
@@ -410,7 +435,7 @@ impl ItemSlots {
             DataType::None | DataType::Input | DataType::Output | DataType::InputOutput => true,
             DataType::Energy => self.energy != NO_ENERGY,
             DataType::Extra => self.extra.is_some(),
-            _ => false,
+            t => self.numbered.iter().any(|(n, _)| *n == t),
         }
     }
 
@@ -420,17 +445,25 @@ impl ItemSlots {
         match t {
             DataType::Input => (self.inputs.clone(), true, self.pair),
             DataType::Output => (self.outputs.clone(), self.pair, true),
-            DataType::InputOutput => (self.inputs.iter().chain(&self.outputs).copied().collect(), true, true),
+            DataType::InputOutput => (self.inputs.iter().chain(&self.outputs).chain(self.numbered.iter().flat_map(|(_, s)| s)).copied().collect(), true, true),
             DataType::Energy if self.energy != NO_ENERGY => (vec![self.energy], true, true),
             DataType::Extra => (self.extra.into_iter().collect(), true, true),
-            _ => (Vec::new(), false, false),
+            t => match self.numbered.iter().find(|(n, _)| *n == t) {
+                Some((_, slots)) => (slots.clone(), true, true),
+                None => (Vec::new(), false, false),
+            },
         }
     }
 
     /// Whether anything may be put into `slot` from outside: inputs, the extra slot and the
     /// energy slot, never an output (`OutputInventorySlot`).
     fn takes_in(&self, slot: usize) -> bool {
-        self.inputs.contains(&slot) || self.extra == Some(slot) || self.energy == slot || (self.pair && self.outputs.contains(&slot))
+        self.inputs.contains(&slot)
+            || self.extra == Some(slot)
+            || self.energy == slot
+            || (self.pair && self.outputs.contains(&slot))
+            || self.numbered.iter().any(|(t, slots)| matches!(t, DataType::Input1 | DataType::Input2) && slots.contains(&slot))
+            || self.chemical.iter().any(|(s, _)| *s == slot)
     }
 }
 
@@ -563,7 +596,21 @@ impl ResourceHandler<ItemResource> for Sided {
         if self.layout.pair && resource.to_stack(1).is_some_and(|s| !pair_item_leaves(&*host, &s, self.layout.inputs.contains(&slot))) {
             return 0;
         }
+        if resource.to_stack(1).is_some_and(|s| !chemical_item_leaves(&self.layout, slot, &s)) {
+            return 0;
+        }
         game_items(host, self.at).map_or(0, |h| h.extract(host, tx, slot, resource, amount))
+    }
+}
+
+/// Whether an item may leave chemical item slot `slot` of `layout` (any other slot: yes).
+fn chemical_item_leaves(layout: &ItemSlots, slot: usize, stack: &ItemStack) -> bool {
+    let Some((_, filling)) = layout.chemical.iter().find(|(s, _)| *s == slot) else { return true };
+    let Some(h) = crate::chem_items::holds(stack) else { return true };
+    let amount = crate::chem_items::contents(stack).map_or(0, |(_, a)| a);
+    match filling {
+        Some(f) => crate::chem_items::leaves(h, amount, *f),
+        None => crate::chem_items::leaves(h, amount, true) || crate::chem_items::leaves(h, amount, false),
     }
 }
 
@@ -592,9 +639,26 @@ pub fn container_slots(layout: &ItemSlots) -> (Vec<usize>, Vec<usize>) {
     if layout.energy != NO_ENERGY {
         ins.push(layout.energy);
     }
+    for (t, slots) in &layout.numbered {
+        if matches!(t, DataType::Input1 | DataType::Input2) {
+            ins.extend(slots);
+        }
+    }
     let mut outs = ins.clone();
     outs.extend(&layout.outputs);
+    for (t, slots) in &layout.numbered {
+        if matches!(t, DataType::Output1 | DataType::Output2) {
+            outs.extend(slots);
+        }
+    }
+    for (slot, _) in &layout.chemical {
+        if !ins.contains(slot) {
+            ins.push(*slot);
+        }
+    }
+    ins.sort_unstable();
     outs.sort_unstable();
+    outs.dedup();
     (ins, outs)
 }
 
@@ -730,13 +794,27 @@ pub fn eject_items(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], da
             continue;
         }
         let target = crate::transfer::offset(pos, side);
-        let Some(cap) = level.capability(host, &ITEMS, target, Some(side.opposite())) else { continue };
-        for slot in slots.into_iter().filter(|s| layout.outputs.contains(s)) {
+        // Into a transporter, painted with the configured colour (`TileComponentEjector`'s
+        // `outputColor`).
+        let transporter = crate::transporters::is_transporter(&*host, level, target);
+        let color = ejector(data).output;
+        let cap = if transporter { None } else { level.capability(host, &ITEMS, target, Some(side.opposite())) };
+        if !transporter && cap.is_none() {
+            continue;
+        }
+        let ejects = |s: &usize| layout.outputs.contains(s) || layout.numbered.iter().any(|(t, slots)| matches!(t, DataType::Output1 | DataType::Output2) && slots.contains(s));
+        for slot in slots.into_iter().filter(ejects) {
             let Some(stack) = items.get(slot).cloned().flatten() else { continue };
+            if !chemical_item_leaves(layout, slot, &stack) {
+                continue;
+            }
             let resource = ItemResource::of(&stack);
             let n = stack.count();
-            let took: Result<u32, ()> = host.transaction(|h, tx| Ok(cap.insert_any(h, tx, &resource, n)));
-            let took = took.unwrap_or(0).min(n);
+            let took = match &cap {
+                Some(cap) => host.transaction(|h, tx| Ok::<u32, ()>(cap.insert_any(h, tx, &resource, n))).unwrap_or(0),
+                None => crate::transporters::insert(host, level, target, side.opposite(), &resource, n, color),
+            };
+            let took = took.min(n);
             if took > 0 {
                 crate::machine::take(&mut items[slot], took);
             }
@@ -805,8 +883,12 @@ impl BlockSides {
 
 /// The menu data slots the side configuration window reads: the supported, ejecting and
 /// can-eject transmissions as bits, then two slots per transmission of three faces each
-/// (four bits a face, the data type's index).
-pub const MENU_SLOTS: usize = 11;
+/// (four bits a face, the data type's index), then the transporter configuration: strict input
+/// and the output colour (colour + 1, 0 for none) shifted one, then two slots of three input
+/// colours, five bits each.
+pub const MENU_SLOTS: usize = 14;
+/// Where the transporter configuration starts in the side data.
+pub const EJECTOR_DATA: usize = 11;
 
 pub fn menu_data(data: &Compound, sides: &BlockSides) -> [i32; MENU_SLOTS] {
     let mut out = [0; MENU_SLOTS];
@@ -825,7 +907,22 @@ pub fn menu_data(data: &Compound, sides: &BlockSides) -> [i32; MENU_SLOTS] {
             out[1 + 2 * bit + i / 3] |= (f.index() as i32) << (4 * (i % 3));
         }
     }
+    let e = ejector(data);
+    out[EJECTOR_DATA] = i32::from(e.strict) | (i32::from(color_byte(e.output)) << 1);
+    for (i, c) in e.inputs.iter().enumerate() {
+        out[EJECTOR_DATA + 1 + i / 3] |= i32::from(color_byte(*c)) << (5 * (i % 3));
+    }
     out
+}
+
+/// The transporter configuration in side data `d`.
+pub fn shown_ejector(d: &[i32]) -> Ejector {
+    let at = |i: usize| d.get(EJECTOR_DATA + i).copied().unwrap_or(0);
+    let mut e = Ejector { strict: at(0) & 1 != 0, output: byte_color(((at(0) >> 1) & 0x1F) as u8), ..Default::default() };
+    for (i, c) in e.inputs.iter_mut().enumerate() {
+        *c = byte_color(((at(1 + i / 3) >> (5 * (i % 3))) & 0x1F) as u8);
+    }
+    e
 }
 
 /// What the window shows of `d` (the slots [`menu_data`] wrote) for `t`: whether the block has
@@ -849,6 +946,11 @@ pub fn shown(d: &[i32], t: Transmission) -> Option<([DataType; 6], bool, bool)> 
 /// sets every face of the transmission to none and `+ 92` every face of every transmission.
 pub mod button {
     pub const BUTTONS: i32 = 10_000;
+    /// Transporter configuration: strict input toggle, then the output colour (`+ click`, 0 on,
+    /// 1 back, 2 none), then each relative side's input colour (`+ 10 × face + click`).
+    pub const STRICT: i32 = 10_500;
+    pub const OUT_COLOR: i32 = 10_510;
+    pub const IN_COLOR: i32 = 10_520;
     pub const EJECT: i32 = 90;
     pub const CLEAR: i32 = 91;
     pub const CLEAR_ALL: i32 = 92;
@@ -861,6 +963,28 @@ pub mod button {
 /// whether it was one.
 pub fn press(data: &mut Compound, sides: &BlockSides, id: i32) -> bool {
     if id == button::NOTHING {
+        return true;
+    }
+    if (button::STRICT..button::IN_COLOR + 60).contains(&id) {
+        // Only blocks with an item configuration have the transporter tab.
+        if sides.items.is_none() {
+            return true;
+        }
+        let mut e = ejector(data);
+        let step = |c: Option<u8>, click: i32| match click {
+            0 => crate::transporters::next_color(c),
+            1 => previous_color(c),
+            _ => None,
+        };
+        match id {
+            button::STRICT => e.strict = !e.strict,
+            i if i < button::IN_COLOR => e.output = step(e.output, i - button::OUT_COLOR),
+            i => {
+                let face = ((i - button::IN_COLOR) / 10) as usize;
+                e.inputs[face] = step(e.inputs[face], (i - button::IN_COLOR) % 10);
+            }
+        }
+        merge(data, write_ejector(data, e));
         return true;
     }
     if !(button::BUTTONS..button::BUTTONS + 500).contains(&id) {
@@ -1054,6 +1178,79 @@ pub fn write_eject(data: &Compound, transmission: Transmission, on: bool) -> Com
     patch
 }
 
+/// The transporter configuration (`TileComponentEjector`, set in `GuiTransporterConfig`): strict
+/// input, the colour ejected stacks are painted, and each relative side's input colour.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ejector {
+    pub strict: bool,
+    pub output: Option<u8>,
+    pub inputs: [Option<u8>; 6],
+}
+
+const EJECTOR: &str = "ejector";
+
+fn color_byte(c: Option<u8>) -> u8 {
+    c.map_or(0, |c| c + 1)
+}
+
+fn byte_color(b: u8) -> Option<u8> {
+    (b > 0 && usize::from(b) <= crate::transporters::COLORS.len()).then(|| b - 1)
+}
+
+/// The block's transporter configuration, saved in its side configuration.
+pub fn ejector(data: &Compound) -> Ejector {
+    let Some(Tag::Compound(config)) = data.get(&KEY.into()) else { return Ejector::default() };
+    let Some(Tag::Compound(e)) = config.get(&EJECTOR.into()) else { return Ejector::default() };
+    let mut out = Ejector { strict: matches!(e.get(&"strict".into()), Some(Tag::Byte(b)) if *b != 0), ..Default::default() };
+    if let Some(Tag::Byte(b)) = e.get(&"color".into()) {
+        out.output = byte_color(*b as u8);
+    }
+    if let Some(Tag::ByteArray(bytes)) = e.get(&"inputs".into()) {
+        for (i, b) in bytes.iter().take(6).enumerate() {
+            out.inputs[i] = byte_color(*b);
+        }
+    }
+    out
+}
+
+/// The patch that saves `e`, keeping the rest of the configuration.
+pub fn write_ejector(data: &Compound, e: Ejector) -> Compound {
+    let mut config = match data.get(&KEY.into()) {
+        Some(Tag::Compound(c)) => c.clone(),
+        _ => Compound::new(),
+    };
+    let mut c = Compound::new();
+    c.insert("strict".into(), Tag::Byte(i8::from(e.strict)));
+    c.insert("color".into(), Tag::Byte(color_byte(e.output) as i8));
+    c.insert("inputs".into(), Tag::ByteArray(e.inputs.iter().map(|c| color_byte(*c)).collect()));
+    config.insert(EJECTOR.into(), Tag::Compound(c));
+    let mut patch = Compound::new();
+    patch.insert(KEY.into(), Tag::Compound(config));
+    patch
+}
+
+/// Whether a stack painted `color` coming from a transporter may go into face `face` of the
+/// block at `pos` (`TransporterUtils.canInsert`): with strict input on, a face with an input
+/// colour takes only that colour.
+pub fn accepts_color(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], face: Direction, color: Option<u8>) -> bool {
+    let Some(data) = host.block_entity(level, pos).and_then(|e| e.data(&*host)) else { return true };
+    let e = ejector(&data);
+    if !e.strict {
+        return true;
+    }
+    let rel = relative(facing(&*host, level, pos), face);
+    e.inputs[rel as usize].is_none_or(|want| Some(want) == color)
+}
+
+/// `TransporterUtils.decrement`: none, then each colour backwards.
+pub fn previous_color(color: Option<u8>) -> Option<u8> {
+    match color {
+        None => Some(crate::transporters::COLORS.len() as u8 - 1),
+        Some(0) => None,
+        Some(c) => Some(c - 1),
+    }
+}
+
 /// Records `block`'s chemical configuration for the configurator.
 pub fn register_chemicals(block: BlockKey, sides: Arc<ChemSides>) {
     CHEM_CONFIGURABLE.lock().unwrap().push((block, sides));
@@ -1218,13 +1415,13 @@ mod tests {
     }
 
     fn machine(extra: bool) -> ItemSlots {
-        ItemSlots { inputs: vec![0], outputs: vec![2], energy: 3, extra: extra.then_some(1), pair: false }
+        ItemSlots { inputs: vec![0], outputs: vec![2], energy: 3, extra: extra.then_some(1), pair: false, ..Default::default() }
     }
 
     #[test]
     fn an_energy_cube_takes_items_everywhere_and_gives_them_at_the_front() {
         use DataType::{Energy, Input, InputOutput, Output};
-        let cube = ItemSlots { inputs: vec![1], outputs: vec![0], energy: NO_ENERGY, extra: None, pair: true };
+        let cube = ItemSlots { inputs: vec![1], outputs: vec![0], energy: NO_ENERGY, extra: None, pair: true, ..Default::default() };
         assert_eq!(cube.defaults(), [Output, Input, Input, Input, Input, Input]);
         assert!(!cube.supports(Energy) && cube.supports(InputOutput));
         // `alwaysAllow`: each face reaches its slot both ways.
@@ -1240,7 +1437,7 @@ mod tests {
         assert_eq!(energy, cube_defaults());
         assert!(eject && can);
         assert!(!shown(&d, Transmission::Item).unwrap().2);
-        let plain = ItemSlots { inputs: vec![0], outputs: vec![1], energy: NO_ENERGY, extra: None, pair: false };
+        let plain = ItemSlots { inputs: vec![0], outputs: vec![1], energy: NO_ENERGY, extra: None, pair: false, ..Default::default() };
         assert_eq!(plain.defaults(), [Input, Input, Output, Input, Input, Input]);
         assert_eq!(container_slots(&plain).0, vec![0]);
     }
@@ -1341,5 +1538,29 @@ mod tests {
         assert_eq!(eject_sides(&Compound::new(), Direction::North, &separator, 1), vec![Direction::West]);
         let tank = chem_config("mekanism:basic_chemical_tank").unwrap();
         assert_eq!(eject_sides(&Compound::new(), Direction::South, &tank, 0), vec![Direction::South]);
+    }
+
+    #[test]
+    fn transporter_configuration_round_trips_through_the_menu_data() {
+        let sides = BlockSides { items: Some(Arc::new(ItemSlots { inputs: vec![0], outputs: vec![1], energy: 2, ..Default::default() })), ..Default::default() };
+        let mut data = Compound::new();
+        assert_eq!(ejector(&data), Ejector::default());
+        press(&mut data, &sides, button::STRICT);
+        press(&mut data, &sides, button::OUT_COLOR + 1);
+        press(&mut data, &sides, button::IN_COLOR + 10 * 5);
+        press(&mut data, &sides, button::IN_COLOR + 10 * 5);
+        let e = ejector(&data);
+        assert!(e.strict);
+        // Back from none is the last colour; on twice from none is the second.
+        assert_eq!(e.output, Some(17));
+        assert_eq!(e.inputs, [None, None, None, None, None, Some(1)]);
+        let d = menu_data(&data, &sides);
+        assert!(d.iter().all(|v| (0..0x8000).contains(v)), "fits a signed short");
+        assert_eq!(shown_ejector(&d), e);
+        press(&mut data, &sides, button::IN_COLOR + 10 * 5 + 2);
+        assert_eq!(ejector(&data).inputs[5], None);
+        // The side configuration is kept.
+        press(&mut data, &sides, button::BUTTONS);
+        assert!(ejector(&data).strict);
     }
 }

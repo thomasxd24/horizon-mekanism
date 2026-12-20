@@ -508,7 +508,7 @@ pub fn register(r: &mut dyn Registrar) {
         },
     );
     let be = r.block_entity_type("oredictionificator").blocks(&[ID]).build();
-    let layout = crate::sides::ItemSlots { inputs: vec![INPUT], outputs: vec![OUTPUT], energy: crate::sides::NO_ENERGY, extra: None, pair: false };
+    let layout = crate::sides::ItemSlots { inputs: vec![INPUT], outputs: vec![OUTPUT], energy: crate::sides::NO_ENERGY, extra: None, pair: false, ..Default::default() };
     let items = crate::sides::provide_with_rule(r, block, &be, layout, |_, _| false, Some(accepts));
     let _ = SIDES.set(std::sync::Arc::new(crate::sides::BlockSides { items: Some(items), ..Default::default() }));
     r.block_entity_part(&be, Oredictionificator).expect("mekanism oredictionificator type");

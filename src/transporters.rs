@@ -467,8 +467,14 @@ fn node_at(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Option<
 }
 
 /// How much of `count` of `resource` the inventory at `pos` takes through `face`, tried and
-/// undone.
-fn would_take(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], face: Direction, resource: &ItemResource, count: u32) -> u32 {
+/// undone. `color` is the stack's paint, checked against the face's input colour; `None` when
+/// forced (sent home).
+fn would_take(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], face: Direction, resource: &ItemResource, count: u32, color: Option<Option<u8>>) -> u32 {
+    if let Some(color) = color
+        && !crate::sides::accepts_color(host, level, pos, face, color)
+    {
+        return 0;
+    }
     let Some(cap) = level.capability(host, &ITEMS, pos, Some(face)) else { return 0 };
     let tried: Result<(), u32> = host.transaction(|h, tx| Err(cap.insert_any(h, tx, resource, count)));
     tried.err().unwrap_or(0).min(count)
@@ -479,7 +485,7 @@ fn would_take(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], face: D
 fn find_destination(host: &mut dyn ServerHost, level: LevelRef, start: [i32; 3], resource: &ItemResource, count: u32, home: Option<([i32; 3], Direction)>, color: Option<u8>) -> Option<(Route, u32)> {
     let found = routes(start, SEARCH_LIMIT, color, |p| node_at(host, level, p));
     for route in found.into_iter().filter(|r| r.side.can_send() && Some((r.dest, r.face)) != home).take(TRIES) {
-        let took = would_take(host, level, route.dest, route.face, resource, count);
+        let took = would_take(host, level, route.dest, route.face, resource, count, Some(color));
         if took > 0 {
             return Some((route, took));
         }
@@ -491,7 +497,8 @@ fn find_destination(host: &mut dyn ServerHost, level: LevelRef, start: [i32; 3],
 fn find_home(host: &mut dyn ServerHost, level: LevelRef, start: [i32; 3], resource: &ItemResource, count: u32, home: ([i32; 3], Direction), color: Option<u8>) -> Option<Route> {
     let found = routes(start, SEARCH_LIMIT, color, |p| node_at(host, level, p));
     let route = found.into_iter().find(|r| (r.dest, r.face) == home)?;
-    (would_take(host, level, home.0, home.1, resource, count) > 0).then_some(route)
+    // Sent home, a stack goes back whatever its colour (`force`).
+    (would_take(host, level, home.0, home.1, resource, count, None) > 0).then_some(route)
 }
 
 fn resource_of(host: &dyn Host, s: &Transit) -> Option<(ItemStack, ItemResource)> {
@@ -674,7 +681,7 @@ impl mod_api::BlockEntityPart for Transporter {
                     if s.is_final(pos) {
                         let open = side.is_some_and(|d| if s.heading == Heading::Home { sides[side_index(d)] != Connection::None } else { sides[side_index(d)].can_send() });
                         let went = match (open, side, resource_of(&*host, &s)) {
-                            (true, Some(d), Some((_, resource))) => match level.capability(host, &ITEMS, next, Some(d.opposite())) {
+                            (true, Some(d), Some((_, resource))) if s.heading == Heading::Home || crate::sides::accepts_color(host, level, next, d.opposite(), s.color) => match level.capability(host, &ITEMS, next, Some(d.opposite())) {
                                 Some(cap) => {
                                     let count = s.count;
                                     let r: Result<u32, ()> = host.transaction(|h, tx| Ok(cap.insert_any(h, tx, &resource, count)));

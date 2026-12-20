@@ -410,7 +410,7 @@ pub fn register(r: &mut dyn Registrar) {
         let id = format!("mekanism:{}", def.id);
         let block = r.block_key(&id);
         let l = def.layout;
-        let sides = crate::sides::ItemSlots { inputs: (0..l.processes).collect(), outputs: l.outputs(), energy: l.energy, extra: l.extra, pair: false };
+        let sides = crate::sides::ItemSlots { inputs: (0..l.processes).collect(), outputs: l.outputs(), energy: l.energy, extra: l.extra, pair: false, ..Default::default() };
         let (inputs, outputs) = crate::sides::container_slots(&sides);
         let all: Vec<usize> = (0..l.count).collect();
         r.block_container(
