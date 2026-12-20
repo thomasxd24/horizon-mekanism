@@ -692,6 +692,18 @@ pub struct BlockSides {
     pub fluid: Option<Arc<ChemSides>>,
     pub chem: Option<Arc<ChemSides>>,
     pub energy: bool,
+    /// The quantum entangloporter's configuration: every transmission, none on every face by
+    /// default, input, output or both (heat: both), ejecting what it can.
+    pub qe: bool,
+}
+
+/// What the quantum entangloporter's configuration of `t` takes (`setupConfig`: input, output,
+/// input-output; heat only input-output).
+pub fn qe_supports(t: Transmission, d: DataType) -> bool {
+    match t {
+        Transmission::Heat => matches!(d, DataType::None | DataType::InputOutput),
+        _ => matches!(d, DataType::None | DataType::Input | DataType::Output | DataType::InputOutput),
+    }
 }
 
 /// Which data types a configuration takes.
@@ -709,6 +721,9 @@ struct TypeConfig<'a> {
 impl BlockSides {
     /// The configuration of `t`, if the block has one.
     fn config(&self, t: Transmission) -> Option<TypeConfig<'_>> {
+        if self.qe {
+            return Some(TypeConfig { defaults: [DataType::None; 6], supports: Box::new(move |d| qe_supports(t, d)), eject: false, can_eject: t != Transmission::Heat });
+        }
         let chem = |c: &'_ Arc<ChemSides>| {
             let s = c.clone();
             TypeConfig { defaults: c.defaults, supports: Box::new(move |d| s.supports(d)), eject: c.eject, can_eject: c.can_eject() }
@@ -986,6 +1001,12 @@ static ENERGY_CONFIGURABLE: Mutex<Vec<BlockKey>> = Mutex::new(Vec::new());
 static CHEM_CONFIGURABLE: Mutex<Vec<(BlockKey, Arc<ChemSides>)>> = Mutex::new(Vec::new());
 /// The blocks with a fluid configuration.
 static FLUID_CONFIGURABLE: Mutex<Vec<(BlockKey, Arc<ChemSides>)>> = Mutex::new(Vec::new());
+/// Blocks configured as the quantum entangloporter is.
+static QE_CONFIGURABLE: Mutex<Vec<BlockKey>> = Mutex::new(Vec::new());
+
+pub fn register_qe(block: BlockKey) {
+    QE_CONFIGURABLE.lock().unwrap().push(block);
+}
 
 /// Whether `block` has a side configuration (or redstone control) a configuration card can copy.
 pub fn configurable(block: BlockKey) -> bool {
@@ -993,6 +1014,7 @@ pub fn configurable(block: BlockKey) -> bool {
         || ENERGY_CONFIGURABLE.lock().unwrap().contains(&block)
         || CHEM_CONFIGURABLE.lock().unwrap().iter().any(|(k, _)| *k == block)
         || FLUID_CONFIGURABLE.lock().unwrap().iter().any(|(k, _)| *k == block)
+        || QE_CONFIGURABLE.lock().unwrap().contains(&block)
         || crate::laser::is_amplifier(block)
 }
 
@@ -1006,13 +1028,16 @@ pub fn click(host: &mut dyn ServerHost, pos: [i32; 3], face: [i32; 3], player: u
         "configurate_fluids" => Transmission::Fluid,
         "configurate_energy" => Transmission::Energy,
         "configurate_chemicals" => Transmission::Chemical,
-        // Only the quantum entangloporter has a heat configuration in Mekanism.
+        "configurate_heat" => Transmission::Heat,
         _ => return None,
     };
     let player = host.player(player)?;
     let level = player.level(&*host)?;
     let block = level.block(&*host, pos)?;
+    let qe = QE_CONFIGURABLE.lock().unwrap().contains(&block);
     let (defaults, supports): ([DataType; 6], Box<dyn Fn(DataType) -> bool>) = match transmission {
+        // Only the quantum entangloporter has a heat configuration in Mekanism.
+        t if qe => ([DataType::None; 6], Box::new(move |d| qe_supports(t, d))),
         Transmission::Item => {
             let layout = CONFIGURABLE.lock().unwrap().iter().find(|(k, _)| *k == block).map(|(_, l)| l.clone())?;
             (layout.defaults(), Box::new(move |t| layout.supports(t)))

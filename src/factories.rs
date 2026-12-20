@@ -432,7 +432,7 @@ pub fn register(r: &mut dyn Registrar) {
         let kind = r.block_entity_type(&def.id).blocks(&[id.as_str()]).build();
         let items = crate::sides::provide(r, block, &kind, sides, machines::charges);
         let chem = if def.tank_capacity() > 0 { crate::sides::chem_config_of(def.machine.id) } else { None };
-        let block_sides = std::sync::Arc::new(crate::sides::BlockSides { items: Some(items), chem, fluid: None, energy: true });
+        let block_sides = std::sync::Arc::new(crate::sides::BlockSides { items: Some(items), chem, fluid: None, energy: true, qe: false });
         r.block_entity_part(&kind, Factory(def, block_sides)).expect("mekanism factory type");
         if def.tank_capacity() > 0 {
             let machine = def.machine;

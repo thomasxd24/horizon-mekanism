@@ -77,6 +77,9 @@ mod stabilizer;
 mod liquifier;
 mod security;
 mod sorter;
+mod entangloporter;
+mod text_input;
+mod world_data;
 
 use mod_api::{BreakBlockEvent, ServerTickEvent, ServerTickPhase, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
 
@@ -139,6 +142,8 @@ impl Hooks for Mekanism {
         liquifier::register(r);
         security::register(r);
         sorter::register(r);
+        entangloporter::register(r);
+        text_input::register(r, &[(security::ID, security::add_trusted), (entangloporter::ID, entangloporter::set_frequency)]);
         alarm::register(r);
         light::register(r);
         comparator::register(r);
@@ -182,6 +187,18 @@ impl Hooks for Mekanism {
     fn mod_container_viewers(&self, host: &mut dyn ServerHost, event: &mut mod_api::ModContainerViewersEvent<'_>) {
         mb_screen::viewers(event.dimension, event.pos, event.viewers);
         personal::viewers(host, event.dimension, event.pos, event.viewers);
+    }
+
+    fn level_load(&self, host: &mut dyn ServerHost, event: &mut mod_api::LevelLoadEvent<'_>) {
+        world_data::level_load(host, event.dimension);
+    }
+
+    fn level_save(&self, host: &mut dyn ServerHost, event: &mut mod_api::LevelSaveEvent<'_>) {
+        world_data::level_save(host, event.dimension);
+    }
+
+    fn server_stopped(&self, _: &mut dyn ServerHost, _: &mut mod_api::ServerStoppedEvent) {
+        world_data::clear();
     }
 
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
@@ -250,7 +267,6 @@ impl Hooks for Mekanism {
 
     fn player_logged_in(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedInEvent<'_>) {
         advancements::fire(host, event.player, "mekanism:logged_in");
-        security::logged_in(host, event.player);
     }
 
     fn break_block(&self, host: &mut dyn ServerHost, event: &mut BreakBlockEvent<'_>) -> Flow {
@@ -279,15 +295,15 @@ impl Hooks for Mekanism {
     fn client_tick_post(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::ClientTickPostEvent) {
         configurator::client_tick(host, event);
         gear::client_tick(host);
-        security::client_tick(host);
+        text_input::client_tick(host);
     }
 
     fn screen_key_pressed_pre(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenKeyPressedPreEvent<'_>) -> Flow {
-        security::key_pressed(event)
+        text_input::key_pressed(event)
     }
 
     fn screen_char_typed_pre(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenCharTypedPreEvent<'_>) -> Flow {
-        security::char_typed(event)
+        text_input::char_typed(event)
     }
 
     fn tags_updated(&self, host: HostSide<'_>, _: &mut TagsUpdatedEvent) {

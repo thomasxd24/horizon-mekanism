@@ -9,15 +9,13 @@
 //! owner's items off them (`unlock`), its bottom slot puts them on the owner and gives them the
 //! frequency's mode (`lock`). Only the owner opens a desk.
 //!
-//! Mekanism keeps frequencies in world saved data; Horizon gives mods attachments, so a frequency
-//! lives in a server-wide map, mirrored into the level of each desk that edits or holds it, into
-//! the owner's player data while they are online, and into the desk itself, and is read back
-//! from whichever of those loads first.
+//! Frequencies are world data, as in Mekanism (`world_data.rs`); each desk also keeps a copy of
+//! its owner's, which brings it back if the world data lacks it.
 
 use crate::personal::Security;
 use mod_api::{
-    AttachmentCodec, AttachmentError, AttachmentType, BlockEntityEvent, BlockEntityTickEvent, Compound, Holder, Host, InteractionResult, ItemKey, ItemStack, LevelSide,
-    ModContainer, PayloadCodec, PayloadId, Registrar, ServerHost, Tag, ToServer,
+    BlockEntityEvent, BlockEntityTickEvent, Compound, Host, InteractionResult, ItemKey, ItemStack, LevelSide,
+    ModContainer, Registrar, ServerHost, Tag,
 };
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -135,12 +133,13 @@ pub fn allows(security: &Security, freq: Option<&Frequency>, player: u128) -> bo
     }
 }
 
-static FREQUENCIES: Mutex<Option<HashMap<u128, Frequency>>> = Mutex::new(None);
+/// The frequencies by owner, read from the world data (`world_data.rs`) of the generation noted.
+static FREQUENCIES: Mutex<Option<(u64, HashMap<u128, Frequency>)>> = Mutex::new(None);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Frequencies(Vec<(u128, Frequency)>);
 
-fn encode_all(f: &Frequencies) -> Result<Compound, AttachmentError> {
+fn encode_all(f: &Frequencies) -> Compound {
     let list = f
         .0
         .iter()
@@ -152,12 +151,12 @@ fn encode_all(f: &Frequencies) -> Result<Compound, AttachmentError> {
         .collect();
     let mut out = Compound::new();
     out.insert("frequencies".into(), Tag::List(list));
-    Ok(out)
+    out
 }
 
-fn decode_all(c: &Compound) -> Result<Frequencies, AttachmentError> {
-    let Some(Tag::List(list)) = c.get(&"frequencies".into()) else { return Ok(Frequencies::default()) };
-    Ok(Frequencies(
+fn decode_all(c: &Compound) -> Frequencies {
+    let Some(Tag::List(list)) = c.get(&"frequencies".into()) else { return Frequencies::default() };
+    Frequencies(
         list.iter()
             .filter_map(|t| match t {
                 Tag::Compound(e) => match e.get(&"owner".into()) {
@@ -167,66 +166,33 @@ fn decode_all(c: &Compound) -> Result<Frequencies, AttachmentError> {
                 _ => None,
             })
             .collect(),
-    ))
+    )
 }
 
-fn encode_one(f: &Frequency) -> Result<Compound, AttachmentError> {
-    Ok(f.write())
-}
-
-fn decode_one(c: &Compound) -> Result<Frequency, AttachmentError> {
-    Ok(Frequency::read(c))
-}
-
-/// The frequencies desks in this level edited or hold.
-static LEVEL: AttachmentType<Frequencies> = AttachmentType {
-    namespace: "mekanism",
-    name: "security_frequencies",
-    default: Frequencies::default,
-    codec: Some(AttachmentCodec { encode: encode_all, decode: decode_all }),
-    copy_on_death: false,
-    sync: false,
-};
-
-/// The owner's own frequency, on the owner.
-static PLAYER: AttachmentType<Frequency> = AttachmentType {
-    namespace: "mekanism",
-    name: "security_frequency",
-    default: Frequency::default,
-    codec: Some(AttachmentCodec { encode: encode_one, decode: decode_one }),
-    copy_on_death: true,
-    sync: false,
-};
-
-/// `owner`'s frequency: the server's map, else this level's, else the owner's own if online.
-pub fn frequency(host: &mut dyn ServerHost, owner: u128) -> Option<Frequency> {
-    if let Some(f) = FREQUENCIES.lock().unwrap().as_ref().and_then(|m| m.get(&owner)) {
-        return Some(f.clone());
+fn with_frequencies<T>(f: impl FnOnce(&mut HashMap<u128, Frequency>) -> T) -> T {
+    let generation = crate::world_data::generation();
+    let mut guard = FREQUENCIES.lock().unwrap();
+    if guard.as_ref().is_none_or(|(g, _)| *g != generation) {
+        let saved = crate::world_data::section("security").map(|c| decode_all(&c)).unwrap_or_default();
+        *guard = Some((generation, saved.0.into_iter().collect()));
     }
-    let from_level = LEVEL.get_existing(host.attachments(), Holder::Level).ok().flatten().and_then(|all| all.0.into_iter().find(|(o, _)| *o == owner).map(|(_, f)| f));
-    let found = from_level.or_else(|| {
-        host.player(owner)?;
-        PLAYER.get_existing(host.attachments(), Holder::Player(owner)).ok().flatten()
-    })?;
-    FREQUENCIES.lock().unwrap().get_or_insert_with(HashMap::new).insert(owner, found.clone());
-    Some(found)
+    f(&mut guard.as_mut().expect("loaded").1)
 }
 
-/// Stores `owner`'s frequency everywhere it is kept.
-pub fn save(host: &mut dyn ServerHost, owner: u128, freq: &Frequency) {
-    FREQUENCIES.lock().unwrap().get_or_insert_with(HashMap::new).insert(owner, freq.clone());
-    let mut all = LEVEL.get_existing(host.attachments(), Holder::Level).ok().flatten().unwrap_or_default();
-    all.0.retain(|(o, _)| *o != owner);
-    all.0.push((owner, freq.clone()));
-    let _ = LEVEL.set(host.attachments(), Holder::Level, all);
-    if host.player(owner).is_some() {
-        let _ = PLAYER.set(host.attachments(), Holder::Player(owner), freq.clone());
-    }
+/// `owner`'s frequency, if they have set one up.
+pub fn frequency(_: &mut dyn ServerHost, owner: u128) -> Option<Frequency> {
+    with_frequencies(|m| m.get(&owner).cloned())
 }
 
-/// An owner logging in brings their frequency into the server's map if nothing loaded it yet.
-pub fn logged_in(host: &mut dyn ServerHost, player: u128) {
-    let _ = frequency(host, player);
+/// Stores `owner`'s frequency in the world data.
+pub fn save(_: &mut dyn ServerHost, owner: u128, freq: &Frequency) {
+    let all = with_frequencies(|m| {
+        m.insert(owner, freq.clone());
+        let mut v: Vec<(u128, Frequency)> = m.iter().map(|(o, f)| (*o, f.clone())).collect();
+        v.sort_by_key(|(o, _)| *o);
+        Frequencies(v)
+    });
+    crate::world_data::set_section("security", encode_all(&all));
 }
 
 /// `ISecurityUtils.canAccess` for player `player` on a block or item secured as `security`:
@@ -302,15 +268,6 @@ pub fn lock(stack: &mut ItemStack, owner: u128, mode: usize) -> bool {
 fn lockable(stack: &ItemStack) -> bool {
     LOCKABLE.get().is_some_and(|l| l.contains(&stack.item()))
 }
-
-/// `PacketAddTrusted`: a name typed at the desk at `pos`.
-#[derive(PayloadCodec)]
-pub struct AddTrusted {
-    pos: Vec<i32>,
-    name: String,
-}
-
-static ADD_TRUSTED: OnceLock<ToServer<AddTrusted>> = OnceLock::new();
 
 fn owner_of(nbt: &Compound) -> Option<u128> {
     Security::read(nbt).owner
@@ -467,8 +424,9 @@ impl mod_api::BlockEntityPart for Desk {
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
         let mut ui = UI.lock().unwrap();
-        ui.focused = crate::mb_screen::inside(event.at, FIELD);
-        if ui.focused {
+        let focused = crate::mb_screen::inside(event.at, FIELD);
+        crate::text_input::set_focus(ID, focused);
+        if focused {
             return None;
         }
         if let Some(row) = row_at(event.at) {
@@ -520,7 +478,7 @@ impl mod_api::BlockEntityPart for Desk {
         let draw = &mut *event.draw;
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         let mut ui = UI.lock().unwrap();
-        ui.pos = Some([join(&d[D_POS..]), join(&d[D_POS + 2..]), join(&d[D_POS + 4..])]);
+        crate::text_input::attach(ID, [join(&d[D_POS..]), join(&d[D_POS + 2..]), join(&d[D_POS + 4..])], 16, valid_name_char);
         let count = (d[D_COUNT].max(0) as usize).min(MAX_TRUSTED);
         if ui.selected.is_some_and(|s| s >= count) {
             ui.selected = None;
@@ -545,11 +503,7 @@ impl mod_api::BlockEntityPart for Desk {
         draw.text_scaled(&tr("security.mekanism.trusted_players", &[]), [ox + 13.0, oy + 57.0], 0xFF_40_40_40, false, 0.8);
         // Name field.
         draw.text_scaled(&tr("security.mekanism.add", &[]), [ox + 13.0, oy + 70.0], 0xFF_40_40_40, false, 0.8);
-        let f = at(FIELD);
-        draw.fill(f, if ui.focused { 0xFF_FF_FF_FF } else { 0xFF_A0_A0_A0 });
-        draw.fill([f[0] + 1.0, f[1] + 1.0, f[2] - 2.0, f[3] - 2.0], 0xFF_00_00_00);
-        let shown = if ui.focused { format!("{}_", ui.typed) } else { ui.typed.clone() };
-        draw.text_scaled(&shown, [f[0] + 2.0, f[1] + 2.0], 0xFF_E0_E0_E0, false, 0.8);
+        field(draw, at(FIELD), ID);
         crate::mb_screen::button(draw, at(REMOVE), &tr("button.mekanism.remove", &[]), ui.selected.is_some(), 0xFF_40_40_40);
         let mode = (d[D_MODE].max(0) as usize).min(2);
         for (i, key) in ["public", "private", "trusted"].iter().enumerate() {
@@ -574,93 +528,36 @@ fn row_at(at: [f32; 2]) -> Option<usize> {
     (0..ROWS).find(|r| crate::mb_screen::inside(at, row_rect(*r)))
 }
 
-/// The desk screen's client side: the name being typed, the selected and first shown trusted
-/// player, the desk's position, and a name waiting to go to the server.
+/// The desk screen's client side: the selected and first shown trusted player.
 #[derive(Default)]
 struct Ui {
-    focused: bool,
-    typed: String,
     selected: Option<usize>,
     scroll: usize,
-    pos: Option<[i32; 3]>,
-    pending: Option<([i32; 3], String)>,
 }
 
-static UI: Mutex<Ui> = Mutex::new(Ui { focused: false, typed: String::new(), selected: None, scroll: 0, pos: None, pending: None });
+static UI: Mutex<Ui> = Mutex::new(Ui { selected: None, scroll: 0 });
 
-fn on_desk(menu: Option<&str>) -> bool {
-    menu == Some(ID)
-}
-
-/// Keys while the name field has focus: Backspace deletes, Enter sends, Escape lets go; the rest
-/// stay out of the screen (no inventory key closing it).
-pub fn key_pressed(event: &mut mod_api::ScreenKeyPressedPreEvent<'_>) -> mod_api::Flow {
-    if !on_desk(event.screen.menu) {
-        return mod_api::Flow::Continue;
-    }
-    let mut ui = UI.lock().unwrap();
-    if !ui.focused {
-        return mod_api::Flow::Continue;
-    }
-    match event.key {
-        "key.keyboard.escape" => {
-            ui.focused = false;
-            return mod_api::Flow::Continue;
-        }
-        "key.keyboard.backspace" => {
-            ui.typed.pop();
-        }
-        "key.keyboard.enter" | "key.keyboard.keypad.enter" => {
-            let name = std::mem::take(&mut ui.typed);
-            if let (Some(pos), false) = (ui.pos, name.is_empty()) {
-                ui.pending = Some((pos, name));
-            }
-        }
-        _ => {}
-    }
-    mod_api::Flow::Cancel
-}
-
-/// Characters typed into the focused name field (Minecraft names: letters, digits, underscore).
-pub fn char_typed(event: &mut mod_api::ScreenCharTypedPreEvent<'_>) -> mod_api::Flow {
-    if !on_desk(event.screen.menu) {
-        return mod_api::Flow::Continue;
-    }
-    let mut ui = UI.lock().unwrap();
-    if !ui.focused {
-        return mod_api::Flow::Continue;
-    }
-    if valid_name_char(event.c) && ui.typed.chars().count() < 16 {
-        ui.typed.push(event.c);
-    }
-    mod_api::Flow::Cancel
+/// Draws the text field of `menu` in `r`.
+pub fn field(draw: &mut dyn mod_api::DrawContext, r: [f32; 4], menu: &'static str) {
+    let (text, focused) = crate::text_input::shown(menu);
+    draw.fill(r, if focused { 0xFF_FF_FF_FF } else { 0xFF_A0_A0_A0 });
+    draw.fill([r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], 0xFF_00_00_00);
+    draw.text_scaled(&text, [r[0] + 2.0, r[1] + 2.0], 0xFF_E0_E0_E0, false, 0.8);
 }
 
 pub fn valid_name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-/// Sends a name entered at the desk.
-pub fn client_tick(host: &mut dyn mod_api::ClientHost) {
-    let pending = UI.lock().unwrap().pending.take();
-    if let (Some((pos, name)), Some(token)) = (pending, ADD_TRUSTED.get()) {
-        let _ = token.send(host, &AddTrusted { pos: pos.to_vec(), name });
-    }
-}
-
 /// `TileEntitySecurityDesk.addTrusted`: the owner, within reach of their desk, trusts a player
 /// the server knows by name.
-fn add_trusted(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], name: &str) -> Option<()> {
-    let p = host.player(player)?;
-    let level = p.level(&*host)?;
-    let here = p.entity().position(&*host)?;
-    if (0..3).any(|i| (here[i] - f64::from(pos[i]) - 0.5).abs() > 10.0) {
-        return None;
-    }
+pub fn add_trusted(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], name: &str) {
+    let _ = try_add_trusted(host, player, pos, name);
+}
+
+fn try_add_trusted(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], name: &str) -> Option<()> {
+    let level = crate::text_input::near(host, player, pos, ID)?;
     let be = host.block_entity(level, pos)?;
-    if level.block(&*host, pos) != host.block_key(ID) {
-        return None;
-    }
     let data = be.data(&*host)?;
     if owner_of(&data) != Some(player) {
         return None;
@@ -691,16 +588,6 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_entity_part(&be, Desk).expect("mekanism security desk type");
     r.block_part(block, Desk);
     let _ = LOCKABLE.set(["mekanism:personal_chest", "mekanism:personal_barrel"].iter().map(|id| r.item_key(id)).collect());
-    let token = r.payload_handlers().registrar("1").play_to_server_typed::<AddTrusted>(PayloadId("mekanism:add_trusted".into()), |value, cx| {
-        let player = cx.player().map_err(|e| format!("{e:?}"))?;
-        let host = cx.server_host().map_err(|e| format!("{e:?}"))?;
-        if let [x, y, z] = value.pos[..] {
-            let uuid = player.uuid();
-            add_trusted(host, uuid, [x, y, z], &value.name);
-        }
-        Ok(())
-    });
-    let _ = ADD_TRUSTED.set(token);
 }
 
 #[cfg(test)]
@@ -745,7 +632,7 @@ mod tests {
         assert_eq!(f.trusted.len(), MAX_TRUSTED);
         assert_eq!(Frequency::read(&f.write()), f);
         let all = Frequencies(vec![(7, f.clone())]);
-        assert_eq!(decode_all(&encode_all(&all).unwrap()).unwrap(), all);
+        assert_eq!(decode_all(&encode_all(&all)), all);
     }
 
     #[test]

@@ -155,7 +155,7 @@ pub fn register(r: &mut dyn Registrar) {
         let kind = r.block_entity_type(def.id).blocks(&[id.as_str()]).build();
         let items = crate::sides::provide(r, block, &kind, sides, charges);
         let chem = if def.chemical_capacity > 0 { crate::sides::chem_config_of(def.id) } else { None };
-        let block_sides = Arc::new(BlockSides { items: Some(items), chem, fluid: None, energy: true });
+        let block_sides = Arc::new(BlockSides { items: Some(items), chem, fluid: None, energy: true, qe: false });
         r.block_entity_part(&kind, Machine(def, block_sides)).expect("mekanism machine type");
         if def.chemical_capacity > 0 {
             // Tubes fill the chemical tank directly, with what one of the machine's recipes uses.

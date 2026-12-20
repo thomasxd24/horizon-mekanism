@@ -253,6 +253,7 @@ mod tests {
             chem: crate::sides::chem_config("mekanism:purification_chamber").map(Arc::new),
             fluid: None::<Arc<ChemSides>>,
             energy: true,
+            qe: false,
         }
     }
 

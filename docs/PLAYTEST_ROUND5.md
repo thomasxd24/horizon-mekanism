@@ -23,3 +23,14 @@ account) who is not an operator.
 4. Fill chest A with cobblestone, dirt and sand. Cobblestone goes to B, dirt to C, sand stays in A.
 5. Click "Eject" (green) and set the default colour square to none: sand now goes out too, along an unpainted transporter if there is one (painted lines refuse it).
 6. "Single" on: items go one at a time.
+
+## Quantum entangloporter (~10 min)
+
+1. Place two entangloporters, one in the overworld and one in the Nether.
+2. Open the first. Click the name field, type `base`, leave the button on Public, press Enter: "base (Public)" is listed and highlighted. Open the second and click "base" in its list.
+3. With a configurator in item mode, sneak-right-click the first entangloporter's top face until it says Input; on the second, set a face to Output. In the second's side configuration tab, turn item ejecting on.
+4. A hopper into the first one's top, a chest against the second one's output face: items arrive in the Nether chest.
+5. Same with energy (energy mode: a powered cable or generator in, a machine out), a fluid (bucket of water through a pump or tank) and a chemical. The screen shows what the frequency holds.
+6. Make a Private frequency with the second player watching: they don't see it in their list.
+7. Save and quit, reload: the frequency and what it holds are still there.
+8. Security desk check after the reload: the trusted list from the first section is still there (world data).
