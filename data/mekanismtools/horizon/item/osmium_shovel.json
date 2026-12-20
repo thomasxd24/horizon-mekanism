@@ -1,6 +1,22 @@
 {
   "components": {
-    "minecraft:max_damage": 1024
+    "minecraft:max_damage": 1024,
+    "minecraft:tool": {
+      "can_destroy_blocks_in_creative": true,
+      "damage_per_block": 1,
+      "default_mining_speed": 1.0,
+      "rules": [
+        {
+          "blocks": "#minecraft:incorrect_for_iron_tool",
+          "correct_for_drops": false
+        },
+        {
+          "blocks": "#minecraft:mineable/shovel",
+          "correct_for_drops": true,
+          "speed": 4.0
+        }
+      ]
+    }
   },
   "template": "minecraft:diamond_shovel"
 }

@@ -1,6 +1,22 @@
 {
   "components": {
-    "minecraft:max_damage": 128
+    "minecraft:max_damage": 128,
+    "minecraft:tool": {
+      "can_destroy_blocks_in_creative": true,
+      "damage_per_block": 1,
+      "default_mining_speed": 1.0,
+      "rules": [
+        {
+          "blocks": "#minecraft:incorrect_for_stone_tool",
+          "correct_for_drops": false
+        },
+        {
+          "blocks": "#minecraft:mineable/hoe",
+          "correct_for_drops": true,
+          "speed": 9.0
+        }
+      ]
+    }
   },
   "template": "minecraft:stone_hoe"
 }

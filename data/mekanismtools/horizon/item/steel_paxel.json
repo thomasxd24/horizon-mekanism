@@ -1,6 +1,33 @@
 {
   "components": {
-    "minecraft:max_damage": 1000
+    "minecraft:block_transformer": "minecraft:axe",
+    "minecraft:max_damage": 1000,
+    "minecraft:tool": {
+      "can_destroy_blocks_in_creative": true,
+      "damage_per_block": 1,
+      "default_mining_speed": 1.0,
+      "rules": [
+        {
+          "blocks": "#minecraft:incorrect_for_diamond_tool",
+          "correct_for_drops": false
+        },
+        {
+          "blocks": "#minecraft:mineable/pickaxe",
+          "correct_for_drops": true,
+          "speed": 8.0
+        },
+        {
+          "blocks": "#minecraft:mineable/axe",
+          "correct_for_drops": true,
+          "speed": 8.0
+        },
+        {
+          "blocks": "#minecraft:mineable/shovel",
+          "correct_for_drops": true,
+          "speed": 8.0
+        }
+      ]
+    }
   },
   "template": "minecraft:iron_pickaxe"
 }

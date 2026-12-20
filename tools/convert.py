@@ -52,6 +52,16 @@ MODULES = [
 ]
 OWN = {ns for ns, _ in MODULES}
 TIERS = ["basic", "advanced", "elite", "ultimate", "creative"]
+# Vanilla 26.3 ToolMaterial durability and speed, which Mekanism's vanilla-material paxels use.
+VANILLA_TOOL_MATERIALS = {
+    "wood": (59, 2.0),
+    "stone": (131, 4.0),
+    "copper": (190, 5.0),
+    "iron": (250, 6.0),
+    "gold": (32, 12.0),
+    "diamond": (1561, 8.0),
+    "netherite": (2031, 9.0),
+}
 COLORS = [
     "black", "red", "green", "brown", "blue", "purple", "cyan", "light_gray", "gray", "pink",
     "lime", "yellow", "light_blue", "magenta", "orange", "white", "dark_red", "aqua",
@@ -564,18 +574,52 @@ class Converter:
                 return {"template": "minecraft:iron_ingot"}
         return {"template": "minecraft:stick", "max_stack_size": 1}
 
+    def incorrect_tag(self, tag: str) -> str:
+        """A mod `incorrect_for_*` block tag that only names one vanilla tag resolves to it, so the
+        tool rule doesn't depend on mod block tags loading."""
+        ns, _, path = tag.partition(":")
+        src = self.data.get(f"{ns}/tags/block/{path}.json")
+        values = load(src).get("values", []) if src else []
+        if len(values) == 1 and isinstance(values[0], str) and values[0].startswith("#minecraft:"):
+            return values[0][1:]
+        return tag
+
+    @staticmethod
+    def tool_component(mines: list[str], speed: float, incorrect: str) -> dict:
+        """Vanilla's `ToolMaterial.applyToolProperties`: blocks of `incorrect` drop nothing, blocks
+        of each `mines` tag mine at `speed` and drop."""
+        rules = [{"blocks": f"#{incorrect}", "correct_for_drops": False}]
+        rules += [{"blocks": f"#minecraft:mineable/{m}", "correct_for_drops": True, "speed": speed} for m in mines]
+        return {"rules": rules, "default_mining_speed": 1.0, "damage_per_block": 1, "can_destroy_blocks_in_creative": True}
+
     def tool_item(self, name: str) -> dict:
         tools = self.stats["tools"]
+        paxel_mines = ["pickaxe", "axe", "shovel"]
         for material, mat in tools["materials"].items():
             if not name.startswith(material + "_"):
                 continue
             kind = name[len(material) + 1:]
+            incorrect = self.incorrect_tag(f"mekanismtools:incorrect_for_{material}_tool")
             if kind == "paxel":
+                # ToolsItems.paxel: the material's tool properties over the paxel tag, and the
+                # axe's block transformer (stripping); twice the durability (BaseMekanismMaterial).
                 return {
                     "template": f"minecraft:{mat['vanilla']}_pickaxe",
-                    "components": {"minecraft:max_damage": mat["durability"] * 2},
+                    "components": {
+                        "minecraft:max_damage": mat["durability"] * 2,
+                        "minecraft:tool": self.tool_component(paxel_mines, mat["speed"], incorrect),
+                        "minecraft:block_transformer": "minecraft:axe",
+                    },
                 }
-            if kind in ("sword", "pickaxe", "axe", "shovel", "hoe"):
+            if kind in ("pickaxe", "axe", "shovel", "hoe"):
+                return {
+                    "template": f"minecraft:{mat['vanilla']}_{kind}",
+                    "components": {
+                        "minecraft:max_damage": mat["durability"],
+                        "minecraft:tool": self.tool_component([kind], mat["speed"], incorrect),
+                    },
+                }
+            if kind == "sword":
                 return {"template": f"minecraft:{mat['vanilla']}_{kind}", "components": {"minecraft:max_damage": mat["durability"]}}
             if kind in ("helmet", "chestplate", "leggings", "boots"):
                 slot = {"helmet": "head", "chestplate": "chest", "leggings": "legs", "boots": "feet"}[kind]
@@ -598,7 +642,16 @@ class Converter:
         m = re.match(r"(wood|stone|copper|iron|gold|diamond|netherite)_paxel$", name)
         if m:
             vanilla = {"wood": "wooden", "gold": "golden"}.get(m.group(1), m.group(1))
-            return {"template": f"minecraft:{vanilla}_pickaxe"}
+            # VanillaPaxelMaterialCreator: the vanilla material's speed and tier, twice its durability.
+            durability, speed = VANILLA_TOOL_MATERIALS[m.group(1)]
+            return {
+                "template": f"minecraft:{vanilla}_pickaxe",
+                "components": {
+                    "minecraft:max_damage": durability * 2,
+                    "minecraft:tool": self.tool_component(paxel_mines, speed, f"minecraft:incorrect_for_{'wooden' if m.group(1) == 'wood' else m.group(1)}_tool"),
+                    "minecraft:block_transformer": "minecraft:axe",
+                },
+            }
         self.report.note("tool items with no stats (plain item)", name)
         return {"template": "minecraft:stick", "max_stack_size": 1}
 

@@ -1,3 +1,33 @@
 {
+  "components": {
+    "minecraft:block_transformer": "minecraft:axe",
+    "minecraft:max_damage": 380,
+    "minecraft:tool": {
+      "can_destroy_blocks_in_creative": true,
+      "damage_per_block": 1,
+      "default_mining_speed": 1.0,
+      "rules": [
+        {
+          "blocks": "#minecraft:incorrect_for_copper_tool",
+          "correct_for_drops": false
+        },
+        {
+          "blocks": "#minecraft:mineable/pickaxe",
+          "correct_for_drops": true,
+          "speed": 5.0
+        },
+        {
+          "blocks": "#minecraft:mineable/axe",
+          "correct_for_drops": true,
+          "speed": 5.0
+        },
+        {
+          "blocks": "#minecraft:mineable/shovel",
+          "correct_for_drops": true,
+          "speed": 5.0
+        }
+      ]
+    }
+  },
   "template": "minecraft:copper_pickaxe"
 }

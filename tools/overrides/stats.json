@@ -806,6 +806,7 @@
         "vanilla": "iron",
         "armor_vanilla": "iron",
         "durability": 375,
+        "speed": 7.0,
         "shield_durability": 403,
         "armor": {
           "helmet": 198,
@@ -818,6 +819,7 @@
         "vanilla": "stone",
         "armor_vanilla": "chainmail",
         "durability": 128,
+        "speed": 9.0,
         "shield_durability": 224,
         "armor": {
           "helmet": 110,
@@ -830,6 +832,7 @@
         "vanilla": "diamond",
         "armor_vanilla": "diamond",
         "durability": 1024,
+        "speed": 4.0,
         "shield_durability": 672,
         "armor": {
           "helmet": 330,
@@ -842,6 +845,7 @@
         "vanilla": "iron",
         "armor_vanilla": "iron",
         "durability": 384,
+        "speed": 15.0,
         "shield_durability": 381,
         "armor": {
           "helmet": 187,
@@ -854,6 +858,7 @@
         "vanilla": "netherite",
         "armor_vanilla": "netherite",
         "durability": 4096,
+        "speed": 12.0,
         "shield_durability": 1680,
         "armor": {
           "helmet": 825,
@@ -866,6 +871,7 @@
         "vanilla": "iron",
         "armor_vanilla": "iron",
         "durability": 500,
+        "speed": 8.0,
         "shield_durability": 448,
         "armor": {
           "helmet": 220,

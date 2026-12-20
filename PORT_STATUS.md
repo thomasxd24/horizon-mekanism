@@ -9,7 +9,7 @@ Some of it has been played: see the `played:` proofs in [PORT.md](PORT.md). "Wor
 | Area | Status | Notes |
 | --- | --- | --- |
 | Blocks (477: 182 core, 24 generators, 271 additions) | ✅ | Declarations from vanilla templates, with Mekanism's strengths, light, state properties and outline shapes computed from the models. |
-| Items (265) and buckets of 22 fluids | ✅ | Tools and armour get vanilla templates with Mekanism's durability. Paxels copy the pickaxe; they don't mine as an axe or shovel yet. |
+| Items (265) and buckets of 22 fluids | ✅ | Tools and armour get vanilla templates with Mekanism's durability; pickaxes, axes, shovels, hoes and paxels carry Mekanism's mining speed and tier as a `minecraft:tool` component. |
 | Recipes (3,221) | ✅ | Crafting, smelting and all machine recipe types load. `mek_data` and `paxel` recipes become plain shaped recipes (no data copying from ingredients). 3 special recipes left out. |
 | Tags, loot tables, damage types, trim materials | ✅ | Loot `copy_components` from block entities is done by native code (`keep.rs`, below); the cardboard box's `mekanism:block_data` is still unfilled. |
 | Models, textures, blockstates, lang, sounds, particles, atlases | ✅ | 70 Java-drawn blockstate variants and 27 item models fall back to their base model (energy cube sides, tanks' fluid, QIO, shields). |
@@ -52,7 +52,7 @@ Some of it has been played: see the `played:` proofs in [PORT.md](PORT.md). "Wor
 | Fission reactor (`fission.rs`) | 🟡 | Forms with fuel columns under control rods; burns fuel, heats, boils water to steam or sodium to superheated sodium, takes damage; ports switch modes; a logic adapter starts it with redstone. Played. Melts down. No screen or rate limit, no radiation. |
 | Fusion reactor (`fusion.rs`) | 🟡 | Forms; lasers heat it, a hohlraum lights it, burns deuterium and tritium, makes steam and energy, kills what is inside it; ports switch input/output. Played. No screen, no logic adapter output. |
 | Laser, laser amplifier (`laser.rs`) | 🟡 | Fire into amplifiers and focus matrices, dig blocks, burn and hurt entities; amplifier redstone control. Played. No beam drawn. | |
-| Tools module | 🟡 | All tools, armour and shields as vanilla-template items with Mekanism's durability. Paxel multi-tool mining, horse and nautilus armour textures and shield rendering are approximate. |
+| Tools module | 🟡 | All tools, armour and shields as vanilla-template items with Mekanism's durability. Tools mine at their material's speed and tier (osmium at iron tier, refined glowstone at diamond...); paxels mine everything a pickaxe, axe or shovel does and strip logs like an axe, with twice the durability. Not played. Attack damage and speed are the template's; paxels don't flatten paths or till; horse and nautilus armour textures and shield rendering are approximate. |
 | Additions module | 🟡 | Plastic blocks, glow panels, fences, slabs, stairs, roads; balloons, obsidian TNT, baby mobs and spawn eggs are items/blocks only. |
 | Configurator (`configurator.rs`) | 🟡 | Mode switch key (N, sneak for back), item and energy sides, transmitter connections, empty, rotate and wrench. Played. Fluid and heat modes do nothing yet. |
 | Radiation, MekaSuit, Meka-Tool, jetpack, gauges | ⛔ | Items only. |
