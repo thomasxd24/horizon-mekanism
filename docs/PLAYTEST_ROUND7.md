@@ -82,3 +82,9 @@ waiting too; [PORT_STATUS.md](../PORT_STATUS.md) marks every row that only needs
 5. Unpower one (break its power): its portal goes.
 6. Put an anchor upgrade in the slot next to the energy slot (only an anchor fits). Fly 300+ blocks away from the second teleporter, walk into the first: you arrive at the second (its chunk stayed loaded). Take the anchor out and repeat from far away: "no destination".
 7. Break an anchored teleporter: its chunk is let go (no error in the log on the next restart).
+
+## Personal chest drawn, lid and sounds (~2 min)
+
+1. Place a personal chest facing each way: a chest with Mekanism's grey-and-blue texture shows (before this it was invisible), its latch to the front.
+2. Open it: the chest-open sound plays, the lid swings up over half a second; close: it swings down with the close sound. A second player opening it while open: no second sound.
+3. Personal barrel: barrel open/close sounds, and it shows open while viewed.

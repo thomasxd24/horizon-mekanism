@@ -222,7 +222,7 @@ impl Hooks for Mekanism {
 
     fn mod_container_viewers(&self, host: &mut dyn ServerHost, event: &mut mod_api::ModContainerViewersEvent<'_>) {
         mb_screen::viewers(event.dimension, event.pos, event.viewers);
-        personal::viewers(host, event.dimension, event.pos, event.viewers);
+        personal::viewers(host, event.dimension, event.pos, event.viewers, event.previous);
     }
 
     fn level_load(&self, host: &mut dyn ServerHost, event: &mut mod_api::LevelLoadEvent<'_>) {

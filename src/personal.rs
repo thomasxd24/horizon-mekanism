@@ -13,6 +13,10 @@
 //! `PersonalStorageItemContainer`), for whoever its owner and mode let in; what is in it lives
 //! on the item (`keep.rs`'s saved data), so placing it puts it all back.
 //!
+//! The chest is drawn as the game's chest model with Mekanism's texture
+//! (`RenderPersonalChest`), its lid opening while someone looks, and both blocks play the
+//! chest's or barrel's open and close sounds (`ContainerOpenersCounter`).
+//!
 //! Adapted: the item's screen is the game's six-row chest screen, and a click moves a whole
 //! stack across (a click on the chest's stack gives it to you; one on your inventory puts it
 //! in), as Horizon's mod-opened menus move nothing themselves; a personal chest or barrel can't
@@ -122,6 +126,55 @@ impl mod_api::BlockEntityPart for Personal {
         event.ticks = true;
     }
 
+    fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
+        let mut tag = Compound::new();
+        if let Some(v) = event.entity.nbt.get(&LID.into()) {
+            tag.insert(LID.into(), v.clone());
+        }
+        Some(tag)
+    }
+
+    /// The chest (`RenderPersonalChest`): vanilla's chest model in Mekanism's texture, turned to
+    /// its facing, its lid swinging.
+    fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
+        if event.block != CHEST {
+            return;
+        }
+        let states = mod_api::HostBlockStates::block_states(host);
+        let yaw = match event.state.property(&states, "facing").ok().flatten() {
+            Some("south") => 0.0,
+            Some("west") => 90.0,
+            Some("east") => 270.0,
+            _ => 180.0,
+        };
+        let open = matches!(event.entity.nbt.get(&LID.into()), Some(Tag::Byte(b)) if *b != 0);
+        let now = event.draw.game_time();
+        let since = LIDS.with(|l| {
+            let mut l = l.borrow_mut();
+            let entry = l.entry(event.pos).or_insert((open, now - 100));
+            if entry.0 != open {
+                *entry = (open, now);
+            }
+            (now - entry.1) as f32 + event.draw.partial()
+        });
+        let angle = lid_angle(open, since);
+        CHEST_MODEL.with(|m| {
+            let mut m = m.borrow_mut();
+            let model = m.get_or_insert_with(|| host.bake_layer("minecraft:chest#main"));
+            let Some(model) = model.as_mut() else { return };
+            for part in ["lid", "lock"] {
+                if let Some(p) = model.get_child_mut(part) {
+                    p.x_rot = angle;
+                }
+            }
+            let draw = &mut *event.draw;
+            draw.push();
+            draw.rotate_about([0.0, 1.0, 0.0], -yaw, [0.5, 0.5, 0.5]);
+            draw.model_part(model, "mekanism:block/models/personal_chest", 0xFF_FF_FF);
+            draw.pop();
+        });
+    }
+
     /// Keeps the screen's data (the mode) up to date while someone looks.
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;
@@ -197,13 +250,35 @@ pub fn slot_positions() -> Vec<Option<[f32; 2]>> {
 }
 
 /// A barrel shows itself open while someone looks (`TileEntityPersonalBarrel.onOpen`/`onClose`).
-pub fn viewers(host: &mut dyn ServerHost, dimension: &str, pos: [i32; 3], viewers: u32) {
+/// Both play their open and close sounds, and the chest tells its clients to swing its lid.
+pub fn viewers(host: &mut dyn ServerHost, dimension: &str, pos: [i32; 3], viewers: u32, previous: u32) {
     if host.dimension() != dimension {
         return;
     }
     let Some(level) = host.level(dimension) else { return };
     let Some(block) = level.block(&*host, pos) else { return };
-    if BARREL_KEY.get() != Some(&block) {
+    let barrel = BARREL_KEY.get() == Some(&block);
+    if !barrel && CHEST_KEY.get() != Some(&block) {
+        return;
+    }
+    let at = pos.map(|v| f64::from(v) + 0.5);
+    // `random.nextFloat() * 0.1 + 0.9`, from the game time and place.
+    let now = level.game_time(&*host).unwrap_or(0);
+    let pitch = |_: &mut dyn ServerHost| 0.9 + 0.1 * ((now.wrapping_mul(31).wrapping_add(i64::from(pos[0] ^ pos[2]))).rem_euclid(100) as f32 / 100.0);
+    let kind = if barrel { "barrel" } else { "chest" };
+    if previous == 0 && viewers > 0 {
+        let p = pitch(host);
+        let _ = level.play_sound(host, &format!("minecraft:block.{kind}.open"), at, mod_api::SoundSource::Blocks, 0.5, p);
+    } else if previous > 0 && viewers == 0 {
+        let p = pitch(host);
+        let _ = level.play_sound(host, &format!("minecraft:block.{kind}.close"), at, mod_api::SoundSource::Blocks, 0.5, p);
+    }
+    if !barrel {
+        if let Some(be) = host.block_entity(level, pos) {
+            let mut patch = Compound::new();
+            patch.insert(LID.into(), Tag::Byte(i8::from(viewers > 0)));
+            let _ = be.merge_data(host, patch);
+        }
         return;
     }
     let open = if viewers > 0 { "true" } else { "false" };
@@ -213,6 +288,25 @@ pub fn viewers(host: &mut dyn ServerHost, dimension: &str, pos: [i32; 3], viewer
 }
 
 static BARREL_KEY: OnceLock<mod_api::BlockKey> = OnceLock::new();
+static CHEST_KEY: OnceLock<mod_api::BlockKey> = OnceLock::new();
+/// Saved: whether the chest's lid is open (someone looks), sent to clients.
+const LID: &str = "lid_open";
+
+/// How far the lid is up after `ticks` since it began opening or closing: 0.1 a tick
+/// (`ChestLidController`), eased as `ChestRenderer` does (`1 − (1 − o)³`), as the lid's angle.
+pub fn lid_angle(open: bool, ticks: f32) -> f32 {
+    let step = (ticks * 0.1).clamp(0.0, 1.0);
+    let o = if open { step } else { 1.0 - step };
+    let eased = 1.0 - (1.0 - o).powi(3);
+    -(eased * std::f32::consts::FRAC_PI_2)
+}
+
+thread_local! {
+    /// The chest model, baked once (`minecraft:chest#main`).
+    static CHEST_MODEL: std::cell::RefCell<Option<Option<mod_api::ModelPart>>> = const { std::cell::RefCell::new(None) };
+    /// Each chest's lid: open or not, and the game time it last changed.
+    static LIDS: std::cell::RefCell<HashMap<[i32; 3], (bool, i64)>> = std::cell::RefCell::new(HashMap::new());
+}
 
 /// Who has a personal storage item open: the window and the hand holding it.
 static OPEN: Mutex<Option<HashMap<u128, (i32, Hand)>>> = Mutex::new(None);
@@ -435,6 +529,8 @@ pub fn register(r: &mut dyn Registrar) {
         let block = r.block_key(id);
         if id == BARREL {
             let _ = BARREL_KEY.set(block);
+        } else {
+            let _ = CHEST_KEY.set(block);
         }
         let all: Vec<usize> = (0..SLOTS).collect();
         r.block_container(
@@ -506,6 +602,17 @@ mod tests {
         fn stacks_with(&self, other: &Self) -> bool {
             self.0 == other.0
         }
+    }
+
+    #[test]
+    fn the_lid_swings_open_over_ten_ticks() {
+        assert_eq!(lid_angle(true, 0.0), 0.0);
+        assert!((lid_angle(true, 10.0) + std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+        assert!((lid_angle(true, 50.0) + std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+        // Halfway is eased: 1 - 0.5^3 of the way up.
+        assert!((lid_angle(true, 5.0) + 0.875 * std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+        assert!((lid_angle(false, 0.0) + std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+        assert_eq!(lid_angle(false, 10.0), 0.0);
     }
 
     #[test]
