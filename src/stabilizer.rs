@@ -6,6 +6,10 @@
 //!
 //! On the screen each square toggles a chunk; the centre one turns on the nearest ring with a
 //! chunk off (left click) or turns off the farthest ring with a chunk on (right click).
+//!
+//! Energy upgrades (its only supported kind, `#mekanism:dimensional_stabilizer`) go in the slot
+//! on the screen's left edge and only raise the buffer (`StabilizerEnergyContainer`). The visuals
+//! tab (right edge) shows this client the loaded chunks as white walls the height of the world.
 
 use crate::energy;
 use mod_api::{
@@ -21,10 +25,15 @@ pub const RADIUS: i32 = 2;
 pub const DIAMETER: usize = 5;
 pub const CENTRE: usize = 12;
 const ENERGY_SLOT: usize = 0;
-/// Menu data: the 25 chunks (x * 5 + z), energy (4), chunk x and z (two halves each).
-const DATA: usize = 25 + 4 + 4;
+const UPGRADE_SLOT: usize = 1;
+/// Menu data: the 25 chunks (x * 5 + z), energy (4), chunk x and z (two halves each), capacity (4),
+/// the block's x (two halves), y and z (two halves).
+const DATA: usize = 25 + 4 + 4 + 4 + 5;
 const GRID: [f32; 2] = [63.0, 19.0];
 const POWER_BAR: [f32; 4] = [164.0, 15.0, 6.0, 54.0];
+const UPGRADE_AT: [f32; 2] = [4.0, 26.0];
+/// The visuals tab (`GuiVisualsTab`), right of the panel.
+const VISUALS_TAB: [f32; 4] = [176.0, 6.0, 26.0, 26.0];
 
 static CONTROLLER: OnceLock<TicketController> = OnceLock::new();
 
@@ -103,9 +112,89 @@ impl Chunks {
     }
 }
 
-/// The buffer: four ticks of what it uses (`StabilizerEnergyContainer` without energy upgrades).
-pub fn capacity(chunks: &Chunks) -> i64 {
-    USAGE * chunks.count() * energy::STORAGE_MULTIPLIER
+/// The buffer (`StabilizerEnergyContainer.calculateMaxEnergy`): four ticks of what it uses, or
+/// with `energy_upgrades` four ticks of all 25 chunks times 10^(fraction − 1), so only a full set
+/// of upgrades reaches that.
+pub fn capacity(chunks: &Chunks, energy_upgrades: u32) -> i64 {
+    if energy_upgrades == 0 {
+        return USAGE * chunks.count() * energy::STORAGE_MULTIPLIER;
+    }
+    let fraction = f64::from(energy_upgrades.min(energy::MAX_UPGRADES)) / f64::from(energy::MAX_UPGRADES);
+    let most = (energy::STORAGE_MULTIPLIER * USAGE * (DIAMETER * DIAMETER) as i64) as f64;
+    (most * energy::MAX_UPGRADE_MULTIPLIER.powf(fraction - 1.0)) as i64
+}
+
+/// The energy upgrades in the upgrade slot.
+fn energy_upgrades(host: &dyn Host, items: &[Option<mod_api::ItemStack>]) -> u32 {
+    match items.get(UPGRADE_SLOT).and_then(Option::as_ref) {
+        Some(s) if crate::machines::upgrade_type(host, s).as_deref() == Some("mekanism:energy") => s.count(),
+        _ => 0,
+    }
+}
+
+thread_local! {
+    /// Stabilizers this client shows the visuals of (`clientRendering`), with their chunks as
+    /// last seen on the screen.
+    static VISUALS: std::cell::RefCell<std::collections::HashMap<[i32; 3], Chunks>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// The outline of the loaded chunks of a stabilizer in chunk (`cx`, `cz`), as wall segments in
+/// block x/z: each edge of a loaded chunk whose neighbour across it isn't loaded
+/// (`RenderDimensionalStabilizer.calculateRenderPieces` merges them; the outline is the same).
+pub fn outline(chunks: &Chunks, cx: i32, cz: i32) -> Vec<([i32; 2], [i32; 2])> {
+    let on = |x: i32, z: i32| (0..DIAMETER as i32).contains(&x) && (0..DIAMETER as i32).contains(&z) && chunks.0[(x * 5 + z) as usize];
+    let mut walls = Vec::new();
+    for x in 0..DIAMETER as i32 {
+        for z in 0..DIAMETER as i32 {
+            if !on(x, z) {
+                continue;
+            }
+            let bx = (cx + x - RADIUS) * 16;
+            let bz = (cz + z - RADIUS) * 16;
+            if !on(x - 1, z) {
+                walls.push(([bx, bz], [bx, bz + 16]));
+            }
+            if !on(x + 1, z) {
+                walls.push(([bx + 16, bz], [bx + 16, bz + 16]));
+            }
+            if !on(x, z - 1) {
+                walls.push(([bx, bz], [bx + 16, bz]));
+            }
+            if !on(x, z + 1) {
+                walls.push(([bx, bz + 16], [bx + 16, bz + 16]));
+            }
+        }
+    }
+    walls
+}
+
+/// `submit_custom_geometry`: the walls of every stabilizer this client shows, white and
+/// see-through (Mekanism: 0.82 white north and south, 0.78 east and west), both faces.
+pub fn draw_visuals(host: &dyn mod_api::ClientHost, event: &mut mod_api::SubmitCustomGeometryEvent<'_>) {
+    let shown: Vec<([i32; 3], Chunks)> = VISUALS.with(|v| v.borrow().iter().map(|(p, c)| (*p, *c)).collect());
+    if shown.is_empty() {
+        return;
+    }
+    let Some(level) = host.level(host.dimension()) else { return };
+    let id = host.block_key(ID);
+    let (min_y, height) = level.height(host).unwrap_or((-64, 384));
+    let (y0, y1) = (f64::from(min_y), f64::from(min_y + height));
+    let mut quads = Vec::new();
+    for (pos, chunks) in shown {
+        if id.is_some() && level.block(host, pos).is_some_and(|b| Some(b) != id) {
+            VISUALS.with(|v| v.borrow_mut().remove(&pos));
+            continue;
+        }
+        for ([ax, az], [bx, bz]) in outline(&chunks, pos[0] >> 4, pos[2] >> 4) {
+            let colour = if ax == bx { 0x50_C6_C6_C6 } else { 0x50_D1_D1_D1 };
+            let (ax, az, bx, bz) = (f64::from(ax), f64::from(az), f64::from(bx), f64::from(bz));
+            let front = [[ax, y1, az], [ax, y0, az], [bx, y0, bz], [bx, y1, bz]];
+            let back = [[bx, y1, bz], [bx, y0, bz], [ax, y0, az], [ax, y1, az]];
+            quads.push(mod_api::WorldQuad::new(front, colour, mod_api::WorldDepth::Tested));
+            quads.push(mod_api::WorldQuad::new(back, colour, mod_api::WorldDepth::Tested));
+        }
+    }
+    let _ = event.draw.quads(&quads);
 }
 
 fn forced(nbt: &Compound, pos: [i32; 3]) -> Vec<[i32; 2]> {
@@ -228,10 +317,10 @@ impl mod_api::BlockEntityPart for Stabilizer {
         let pos = event.pos;
         let before = (*event.entity).clone();
         let mut fields = before.clone();
-        fields.items.resize(fields.items.len().max(1), None);
+        fields.items.resize(fields.items.len().max(2), None);
         fields.data.resize(fields.data.len().max(DATA), 0);
         let chunks = Chunks::read(&fields.nbt);
-        let cap = capacity(&chunks);
+        let cap = capacity(&chunks, energy_upgrades(&*host, &fields.items));
         let mut stored = crate::power::energy_of(&fields.nbt).clamp(0, cap);
         crate::machines::charge_from_slot(&*host, &mut fields.items, ENERGY_SLOT, &mut stored, cap);
         let per_tick = USAGE * chunks.count();
@@ -257,6 +346,10 @@ impl mod_api::BlockEntityPart for Stabilizer {
         data.extend(crate::mb_screen::split64(stored as u64));
         data.extend(halves(pos[0] >> 4));
         data.extend(halves(pos[2] >> 4));
+        data.extend(crate::mb_screen::split64(cap as u64));
+        data.extend(halves(pos[0]));
+        data.push(pos[1]);
+        data.extend(halves(pos[2]));
         fields.data[..DATA].copy_from_slice(&data);
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
@@ -283,7 +376,7 @@ impl mod_api::BlockEntityPart for Stabilizer {
         Some(mod_api::Screen {
             width: 176.0,
             height: 166.0,
-            slots: crate::machine::screen_slots(vec![Some([143.0, 35.0])]),
+            slots: crate::machine::screen_slots(vec![Some([143.0, 35.0]), Some(UPGRADE_AT)]),
             inventory_x: 8.0,
             inventory_y: 84.0,
             own_background: true,
@@ -292,6 +385,17 @@ impl mod_api::BlockEntityPart for Stabilizer {
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        if crate::mb_screen::inside(event.at, VISUALS_TAB) {
+            let pos = pos_of(event.data)?;
+            let chunks = chunks_of(event.data);
+            VISUALS.with(|v| {
+                let mut v = v.borrow_mut();
+                if v.remove(&pos).is_none() {
+                    v.insert(pos, chunks);
+                }
+            });
+            return None;
+        }
         let i = square_at(event.at)?;
         Some(if i == CENTRE { if event.right { 31 } else { 30 } } else { i as i32 })
     }
@@ -302,9 +406,13 @@ impl mod_api::BlockEntityPart for Stabilizer {
             return;
         }
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+        if crate::mb_screen::inside(event.at, VISUALS_TAB) {
+            let on = pos_of(d).is_some_and(|p| VISUALS.with(|v| v.borrow().contains_key(&p)));
+            event.lines.push(tr("gui.mekanism.visuals", &[&tr(if on { "boolean.mekanism.on" } else { "boolean.mekanism.off" }, &[])]));
+            return;
+        }
         if crate::mb_screen::inside(event.at, POWER_BAR) {
-            let c = chunks_of(d);
-            event.lines.push(format!("{} / {}", crate::mb_screen::joules(crate::mb_screen::join64(&d[25..29])), crate::mb_screen::joules(capacity(&c) as u64)));
+            event.lines.push(format!("{} / {}", crate::mb_screen::joules(crate::mb_screen::join64(&d[25..29])), crate::mb_screen::joules(crate::mb_screen::join64(&d[33..37]))));
             return;
         }
         let Some(i) = square_at(event.at) else { return };
@@ -331,10 +439,23 @@ impl mod_api::BlockEntityPart for Stabilizer {
             return;
         }
         let [ox, oy] = event.origin;
-        crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &[Some([143.0, 35.0])], |_| crate::gui::SlotKind::Power, [8.0, 84.0]);
+        let slots = [Some([143.0, 35.0]), Some(UPGRADE_AT)];
+        crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &slots, |i| if i == 0 { crate::gui::SlotKind::Power } else { crate::gui::SlotKind::Normal }, [8.0, 84.0]);
         let draw = &mut *event.draw;
         let c = chunks_of(d);
-        crate::gui::power_bar(draw, [ox + POWER_BAR[0], oy + POWER_BAR[1], POWER_BAR[2], POWER_BAR[3]], (crate::mb_screen::join64(&d[25..29]) as f64 / capacity(&c).max(1) as f64) as f32);
+        // Visuals follow the chunks while the screen is open.
+        if let Some(p) = pos_of(d) {
+            VISUALS.with(|v| {
+                if let Some(shown) = v.borrow_mut().get_mut(&p) {
+                    *shown = c;
+                }
+            });
+        }
+        let tab = [ox + VISUALS_TAB[0], oy + VISUALS_TAB[1], VISUALS_TAB[2], VISUALS_TAB[3]];
+        crate::mb_screen::panel(draw, tab);
+        draw.sprite("mekanism:button/visuals", [0.0, 0.0, 18.0, 18.0], [tab[0] + 4.0, tab[1] + 4.0, 18.0, 18.0], None);
+        let cap = crate::mb_screen::join64(&d[33..37]).max(1);
+        crate::gui::power_bar(draw, [ox + POWER_BAR[0], oy + POWER_BAR[1], POWER_BAR[2], POWER_BAR[3]], (crate::mb_screen::join64(&d[25..29]) as f64 / cap as f64) as f32);
         for (i, on) in c.0.iter().enumerate() {
             let r = square(i);
             let r = [ox + r[0], oy + r[1], r[2], r[3]];
@@ -345,6 +466,11 @@ impl mod_api::BlockEntityPart for Stabilizer {
         let title = crate::mb_screen::tr(host, "container.mekanism.dimensional_stabilizer", &[]);
         draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
     }
+}
+
+/// The block's position, from menu data.
+fn pos_of(d: &[i32]) -> Option<[i32; 3]> {
+    (d.len() >= DATA).then(|| [join(&d[37..39]), d[39], join(&d[40..42])])
 }
 
 fn chunks_of(d: &[i32]) -> Chunks {
@@ -364,23 +490,61 @@ fn square_at(at: [f32; 2]) -> Option<usize> {
     (0..25).find(|i| crate::mb_screen::inside(at, square(*i)))
 }
 
+/// Only energy upgrades go in the upgrade slot.
+struct StabilizerSlots;
+
+#[mod_api::horizon_part]
+impl mod_api::MenuPart for StabilizerSlots {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
+        if event.container == mod_api::MenuContainer::Main && event.slot == UPGRADE_SLOT {
+            event.may_place &= crate::machines::upgrade_type(host, event.stack).as_deref() == Some("mekanism:energy");
+        }
+    }
+}
+
 pub fn register(r: &mut dyn Registrar) {
     let _ = CONTROLLER.set(r.register_ticket_controller("dimensional_stabilizer", true));
     let block = r.block_key(ID);
     r.block_container(
         &block,
-        ModContainer { slots: 1, faces: std::array::from_fn(|_| vec![ENERGY_SLOT]), inputs: vec![ENERGY_SLOT], menu: Some(ID.to_owned()), ..Default::default() },
+        ModContainer { slots: 2, faces: std::array::from_fn(|_| vec![ENERGY_SLOT]), inputs: vec![ENERGY_SLOT], menu: Some(ID.to_owned()), ..Default::default() },
     );
-    let most = energy::clamp_i32(capacity(&Chunks([true; 25])));
+    let most = energy::clamp_i32(capacity(&Chunks([true; 25]), energy::MAX_UPGRADES));
     r.block_energy(&block, ModEnergyBuffer { capacity: most, max_insert: most, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });
     let be = r.block_entity_type(ID).blocks(&[ID]).build();
     r.block_entity_part(&be, Stabilizer).expect("mekanism dimensional stabilizer type");
     r.block_part(block, crate::machines::OpenMenu);
+    r.menu_part(ID, StabilizerSlots);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn energy_upgrades_raise_the_buffer_to_all_chunks_at_eight() {
+        let one = Chunks::default();
+        assert_eq!(capacity(&one, 8), 1_500);
+        assert_eq!(capacity(&one, 4), (1_500.0 * 10f64.powf(-0.5)) as i64);
+        assert_eq!(capacity(&one, 12), 1_500);
+    }
+
+    #[test]
+    fn the_visuals_outline_the_loaded_chunks() {
+        // Only the centre: its four edges, chunk (0, 0) at block 0..16.
+        let walls = outline(&Chunks::default(), 0, 0);
+        assert_eq!(walls.len(), 4);
+        assert!(walls.contains(&([0, 0], [0, 16])) && walls.contains(&([16, 0], [16, 16])));
+        // The 3 by 3 ring: twelve outer edges, none between loaded chunks.
+        let mut ring = Chunks::default();
+        ring.centre_click(false);
+        let walls = outline(&ring, 0, 0);
+        assert_eq!(walls.len(), 12);
+        assert!(!walls.contains(&([0, 0], [0, 16])));
+        assert!(walls.contains(&([-16, -16], [-16, 0])));
+        let d: Vec<i32> = { let mut d = vec![0; 37]; d.extend(halves(-70)); d.push(-12); d.extend(halves(1_000_000)); d };
+        assert_eq!(pos_of(&d), Some([-70, -12, 1_000_000]));
+    }
 
     #[test]
     fn a_removed_stabilizer_names_its_own_tickets_only() {
@@ -397,7 +561,7 @@ mod tests {
     #[test]
     fn the_stabilizer_loads_its_chunk_and_the_rings_picked() {
         let mut c = Chunks::default();
-        assert_eq!((c.count(), capacity(&c)), (1, 60));
+        assert_eq!((c.count(), capacity(&c, 0)), (1, 60));
         // The centre can't be turned off.
         c.toggle(CENTRE);
         assert_eq!(c.count(), 1);
@@ -406,7 +570,7 @@ mod tests {
         assert_eq!(c.count(), 9);
         c.centre_click(false);
         assert_eq!(c.count(), 25);
-        assert_eq!(capacity(&c), 1_500);
+        assert_eq!(capacity(&c, 0), 1_500);
         c.centre_click(true);
         assert_eq!(c.count(), 9);
         // A single chunk north-west of the stabilizer at block (-1, 64, 40): chunk (-1, 2).

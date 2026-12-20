@@ -345,6 +345,10 @@ impl Hooks for Mekanism {
         bins::left_click(host, event)
     }
 
+    fn submit_custom_geometry(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::SubmitCustomGeometryEvent<'_>) {
+        stabilizer::draw_visuals(host, event);
+    }
+
     fn client_tick_post(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::ClientTickPostEvent) {
         configurator::client_tick(host, event);
         gear::client_tick(host);

@@ -31,3 +31,11 @@ waiting too; [PORT_STATUS.md](../PORT_STATUS.md) marks every row that only needs
 4. Put the charged tool in a dispenser facing a sheep, power it: the sheep is sheared and the tool stays in the dispenser. With nothing in front, the dispenser clicks (fail) and keeps it.
 5. Swap the shearing unit for a vein mining unit. Mine one block of a coal vein: blue-white sparks run between the ores mined.
 6. Swap for a farming unit set to radius 3; right-click grass with air above: the 3×3 becomes path with sparks from the centre to each block.
+
+## Dimensional stabilizer upgrades and visuals (~4 min)
+
+1. Place a dimensional stabilizer next to a creative energy cube and open it: a new slot on the left edge and a tab on the right edge.
+2. Try a speed upgrade in the left slot: refused. Put in 4 energy upgrades: the power bar's tooltip capacity becomes 474 J (1,500 × 10^−0.5); 8 upgrades: 1,500 J.
+3. Hover the right tab: "Visuals: off". Click it: white see-through walls rise round the stabilizer's chunk from bedrock to the sky. Tooltip says "Visuals: on".
+4. Click the centre square (left) to load the 3×3: the walls move out to the 3×3's outline, none between loaded chunks.
+5. Close the screen: the walls stay. Break the stabilizer: they go.
