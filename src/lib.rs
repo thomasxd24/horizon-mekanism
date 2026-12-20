@@ -300,6 +300,11 @@ impl Hooks for Mekanism {
         Flow::Continue
     }
 
+    fn player_shear_entity(&self, host: &mut dyn ServerHost, event: &mut mod_api::PlayerShearEntityEvent<'_>) -> Flow {
+        mekatool::shearing_entity(host, event);
+        if event.cancelled { Flow::Cancel } else { Flow::Continue }
+    }
+
     fn explosion_start(&self, _: &mut dyn ServerHost, event: &mut mod_api::ExplosionStartEvent<'_>) -> Flow {
         if obsidian_tnt::explosion(event.explosion.source, event.explosion.center) {
             return Flow::Cancel;

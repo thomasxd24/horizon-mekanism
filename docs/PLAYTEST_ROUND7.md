@@ -22,3 +22,12 @@ waiting too; [PORT_STATUS.md](../PORT_STATUS.md) marks every row that only needs
 2. Use it on a grass block with air above: it becomes a dirt path with the shovel sound; in survival the paxel loses 1 durability.
 3. Light a campfire and use the paxel on it: it goes out.
 4. Use it on stone: nothing happens.
+
+## Meka-Tool shearing and bolts (~5 min)
+
+1. Survival. A Meka-Tool with a shearing unit and a little energy (charge it to, say, 10 J): right-click a sheep: it is sheared and the tool loses 1 J (HUD line or tooltip).
+2. Drain the tool to 0 J and right-click another sheep: nothing happens.
+3. Charged again, right-click vines: they are trimmed for 1 J.
+4. Put the charged tool in a dispenser facing a sheep, power it: the sheep is sheared and the tool stays in the dispenser. With nothing in front, the dispenser clicks (fail) and keeps it.
+5. Swap the shearing unit for a vein mining unit. Mine one block of a coal vein: blue-white sparks run between the ores mined.
+6. Swap for a farming unit set to radius 3; right-click grass with air above: the 3×3 becomes path with sparks from the centre to each block.

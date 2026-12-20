@@ -37,6 +37,9 @@ pub const SILK_USAGE: i64 = 10;
 pub const SLOW_CHANCE: f64 = 0.5;
 pub const TELEPORT_USAGE: f64 = 1.0;
 pub const FARM_USAGE: i64 = 1;
+/// `mekaToolEnergyUsageShearEntity`, `mekaToolEnergyUsageShearTrim`.
+pub const SHEAR_ENTITY_USAGE: i64 = 1;
+pub const SHEAR_TRIM_USAGE: i64 = 1;
 pub const TELEPORT_REACH: f64 = 100.0;
 pub const VEIN_COUNT: usize = 128;
 const ORE_TAG: &str = "mekanism:atomic_disassembler_ore";
@@ -134,6 +137,38 @@ pub fn vein(initial: &[[i32; 3]], kinds: usize, extended: u32, mut same: impl Fn
         dist += 1;
     }
     found
+}
+
+/// The bolts Mekanism draws over a vein (`PacketLightningRender`, `TOOL_AOE`): from each block
+/// found past the first layer back to a touching block one step nearer the start.
+pub fn bolts(found: &[([i32; 3], u32)]) -> Vec<([i32; 3], [i32; 3])> {
+    let touching = |a: [i32; 3], b: [i32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() <= 1);
+    found
+        .iter()
+        .filter(|(_, d)| *d > 0)
+        .filter_map(|&(p, d)| found.iter().find(|&&(q, e)| e + 1 == d && touching(p, q)).map(|&(q, _)| (q, p)))
+        .collect()
+}
+
+/// At most this many bolts are drawn for one use.
+const MAX_BOLTS: usize = 128;
+
+/// Draws bolts between block centres (or the given points) as electric sparks along each
+/// (Mekanism: its own lightning renderer).
+pub fn draw_bolts(host: &mut dyn ServerHost, links: &[([f64; 3], [f64; 3])]) {
+    let dim = host.dimension().to_owned();
+    for (a, b) in links.iter().take(MAX_BOLTS) {
+        let mid: [f64; 3] = std::array::from_fn(|i| (a[i] + b[i]) / 2.0);
+        let spread: [f64; 3] = std::array::from_fn(|i| (b[i] - a[i]).abs() / 4.0);
+        let _ = host.commands().run_command(&format!(
+            "execute in {dim} run particle minecraft:electric_spark {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} 0 4 force",
+            mid[0], mid[1], mid[2], spread[0], spread[1], spread[2]
+        ));
+    }
+}
+
+fn centre(p: [i32; 3]) -> [f64; 3] {
+    p.map(|v| f64::from(v) + 0.5)
 }
 
 /// The face of block `pos` a ray from `eye` along `dir` enters by (`getTargetSide`).
@@ -313,6 +348,10 @@ fn area(host: &mut dyn ServerHost, player: PlayerRef, pos: [i32; 3], c: &Contain
         }
         None => blocks.iter().map(|p| (*p, 0)).collect(),
     };
+    if vein_unit.is_some() {
+        let links: Vec<_> = bolts(&found).into_iter().map(|(a, b)| (centre(a), centre(b))).collect();
+        draw_bolts(host, &links);
+    }
     BREAKING.store(true, Ordering::Relaxed);
     for (i, (p, dist)) in found.into_iter().enumerate() {
         if p == pos {
@@ -434,6 +473,7 @@ fn farm(host: &mut dyn ServerHost, event: &mod_api::UseOnEvent<'_>, c: &Containe
         }
         held -= cost;
         let _ = level.play_sound(host, &first.sound, at(event.pos), mod_api::SoundSource::Blocks, 1.0, 1.0);
+        let mut links = Vec::new();
         for p in farm_area(event.pos, event.face, (diameter - 1) / 2, i == 0) {
             if p == event.pos {
                 continue;
@@ -449,8 +489,10 @@ fn farm(host: &mut dyn ServerHost, event: &mod_api::UseOnEvent<'_>, c: &Containe
             }
             if level.set_block(host, p, next.state, flags) == Ok(true) {
                 held -= cost;
+                links.push((at(event.pos), at(p)));
             }
         }
+        draw_bolts(host, &links);
         if !creative {
             write_hand(host, player, event.hand, crate::energy_items::with_stored(event.stack, held));
         }
@@ -568,7 +610,29 @@ impl mod_api::ItemPart for MekaTool {
 
     fn use_on(&self, host: HostSide<'_>, event: &mut mod_api::UseOnEvent<'_>) -> Option<InteractionResult> {
         let HostSide::Server(host) = host else { return None };
-        farm(host, event, &Container::of(event.stack))
+        let c = Container::of(event.stack);
+        farm(host, event, &c).or_else(|| trim(host, event, &c))
+    }
+
+    /// `ModuleDispenseBehavior` with the shearing unit (`onDispense`): shears the first mob in
+    /// front for 1 J; with nothing to shear the tool stays in the dispenser.
+    fn dispense_item(&self, host: &mut dyn ServerHost, event: &mut mod_api::DispenseItemEvent<'_>) -> Option<mod_api::Dispensed> {
+        let c = Container::of(event.stack);
+        c.enabled("mekanism:shearing_unit")?;
+        let level = host.level(event.dimension)?;
+        let d = event.facing.normal();
+        let front = [event.pos[0] + d[0], event.pos[1] + d[1], event.pos[2] + d[2]];
+        let min = front.map(f64::from);
+        let max = min.map(|v| v + 1.0);
+        let held = energy(event.stack);
+        if let Some(cost) = shear_cost(false, held, SHEAR_ENTITY_USAGE) {
+            for e in level.entities_in(&*host, min, max).unwrap_or_default() {
+                if host.mob(e).is_some_and(|m| m.shear(host)) {
+                    return Some((Some(crate::energy_items::with_stored(event.stack, held - cost)), 1000));
+                }
+            }
+        }
+        Some((Some(event.stack.clone()), 1001))
     }
 
     fn can_perform_action(&self, _: &dyn mod_api::Host, event: &mut mod_api::CanPerformActionEvent<'_>) {
@@ -601,6 +665,63 @@ pub fn register(r: &mut dyn mod_api::Registrar) {
     let key = r.item_key(Kind::Tool.item_id());
     r.item_part(key, MekaTool);
     let _ = FARM_KEYS.set(FARM_TOOLS.iter().map(|id| r.item_key(id)).collect());
+    let _ = SHEARS_KEY.set(r.item_key("minecraft:shears"));
+}
+
+static SHEARS_KEY: std::sync::OnceLock<mod_api::ItemKey> = std::sync::OnceLock::new();
+
+/// What a shearing use costs: nothing in creative, else `usage` when the tool holds it.
+pub fn shear_cost(creative: bool, held: i64, usage: i64) -> Option<i64> {
+    if creative {
+        Some(0)
+    } else if held >= usage {
+        Some(usage)
+    } else {
+        None
+    }
+}
+
+/// `ModuleShearingUnit.onItemUse`: trims what shears trim (vines and the like) for 1 J.
+fn trim(host: &mut dyn ServerHost, event: &mod_api::UseOnEvent<'_>, c: &Container) -> Option<InteractionResult> {
+    c.enabled("mekanism:shearing_unit")?;
+    let player = host.player(event.player)?;
+    let level = player.level(&*host)?;
+    let shears = ItemStack::of(*SHEARS_KEY.get()?);
+    let cut = level.block_transform(&*host, player, event.hand, &shears, event.pos, event.hit)?;
+    let held = energy(event.stack);
+    let creative = player.is_creative(&*host).unwrap_or(false);
+    let cost = shear_cost(creative, held, SHEAR_TRIM_USAGE)?;
+    let flags = mod_api::BlockUpdateFlags::NEIGHBORS | mod_api::BlockUpdateFlags::CLIENTS;
+    if level.set_block(host, event.pos, cut.state, flags) != Ok(true) {
+        return None;
+    }
+    if !cut.sound.is_empty() {
+        let _ = level.play_sound(host, &cut.sound, centre(event.pos), mod_api::SoundSource::Blocks, 1.0, 1.0);
+    }
+    if cost > 0 {
+        write_hand(host, player, event.hand, crate::energy_items::with_stored(event.stack, held - cost));
+    }
+    Some(InteractionResult::Success)
+}
+
+/// `player_shear_entity` (`ModuleShearingUnit.onInteract`): shearing a mob with the tool costs
+/// 1 J, and without it the mob isn't sheared.
+pub fn shearing_entity(host: &mut dyn ServerHost, event: &mut mod_api::PlayerShearEntityEvent<'_>) {
+    let Some(player) = host.player(event.player) else { return };
+    let Some(living) = host.living(player.entity()) else { return };
+    let hand = if event.off_hand { Hand::Off } else { Hand::Main };
+    let Some(stack) = living.hand_item(&*host, hand).filter(is_tool) else { return };
+    if Container::of(&stack).enabled("mekanism:shearing_unit").is_none() {
+        return;
+    }
+    let held = energy(&stack);
+    match shear_cost(player.is_creative(&*host).unwrap_or(false), held, SHEAR_ENTITY_USAGE) {
+        None => event.cancelled = true,
+        Some(0) => {}
+        Some(cost) => {
+            let _ = living.set_hand_item(host, hand, Some(crate::energy_items::with_stored(&stack, held - cost)));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -632,6 +753,21 @@ mod tests {
         let silk = tool(&[("mekanism:silk_touch_unit", 1)]);
         assert_eq!(destroy_speed(&silk, 9, 1.5), 0.0, "silk touch needs 10 J first");
         assert_eq!(destroy_speed(&silk, 11, 1.5), 4.0);
+    }
+
+    #[test]
+    fn bolts_join_each_block_to_one_a_step_nearer() {
+        let found = vec![([0, 0, 0], 0), ([1, 0, 0], 1), ([0, 1, 0], 1), ([2, 1, 0], 2), ([5, 5, 5], 2)];
+        let b = bolts(&found);
+        assert_eq!(b, vec![([0, 0, 0], [1, 0, 0]), ([0, 0, 0], [0, 1, 0]), ([1, 0, 0], [2, 1, 0])]);
+        assert!(bolts(&found[..1]).is_empty());
+    }
+
+    #[test]
+    fn shearing_costs_a_joule_outside_creative() {
+        assert_eq!(shear_cost(false, 5, SHEAR_ENTITY_USAGE), Some(1));
+        assert_eq!(shear_cost(false, 0, SHEAR_ENTITY_USAGE), None);
+        assert_eq!(shear_cost(true, 0, SHEAR_TRIM_USAGE), Some(0));
     }
 
     #[test]
