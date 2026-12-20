@@ -35,7 +35,7 @@ pub enum Mode {
 }
 
 impl Mode {
-    const ALL: [Mode; 4] = [Mode::Normal, Mode::Slow, Mode::Fast, Mode::Off];
+    pub const ALL: [Mode; 4] = [Mode::Normal, Mode::Slow, Mode::Fast, Mode::Off];
 
     pub fn name(self) -> &'static str {
         match self {

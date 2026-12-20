@@ -90,6 +90,7 @@ mod oredictionificator;
 mod chem_items;
 mod frequencies;
 mod hud;
+mod radial;
 
 use mod_api::{BreakBlockEvent, ServerTickEvent, ServerTickPhase, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
 
@@ -116,6 +117,7 @@ impl Hooks for Mekanism {
         keep::register(r);
         pump::register(r);
         configurator::register(r);
+        radial::register(r);
         dynamic_tank::register(r);
         induction::register(r);
         evaporation::register(r);
@@ -352,10 +354,18 @@ impl Hooks for Mekanism {
 
     fn screen_render_post(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenRenderPostEvent<'_>) {
         seismic::render(host, event);
+        radial::render(host, event);
     }
 
     fn screen_mouse_button_pressed_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
+        if radial::clicked(host, event) == Flow::Cancel {
+            return Flow::Cancel;
+        }
         seismic::clicked(host, event)
+    }
+
+    fn screen_key_released_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenKeyReleasedPreEvent<'_>) -> Flow {
+        radial::key_released(host, event)
     }
 
     fn screen_mouse_scrolled_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> Flow {

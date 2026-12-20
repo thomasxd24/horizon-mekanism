@@ -65,7 +65,7 @@ pub fn adjust(mode: &str, shift: i32) -> &'static str {
 }
 
 /// The mode's name as Mekanism shows it, in its colour (`ConfiguratorMode.getTextComponent`).
-fn mode_text(mode: &str) -> String {
+pub(crate) fn mode_json(mode: &str) -> String {
     let (key, rgb) = match mode {
         "empty" => ("configurator.mekanism.empty".to_owned(), "#C9071F"),
         "rotate" => ("configurator.mekanism.rotate".to_owned(), "#FFDD4F"),
@@ -95,20 +95,26 @@ fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, back: bool) -> Opti
     patch.insert(COMPONENT.into(), Tag::String(next.into()));
     stack.set_components(patch).ok()?;
     living.set_hand_item(host, hand, Some(stack)).ok()?;
-    let text = mode_text(next);
+    let text = mode_json(next);
     actionbar(host, player, &format!("{{\"translate\":\"configurator.mekanism.configure_state\",\"color\":\"gray\",\"with\":[{text}]}}"));
     Some(())
 }
 
 /// Client side: each press of the mode key asks the server to step the mode, backwards with
 /// sneak held.
+/// Held, it opens the radial menu for items that have one (`radial.rs`).
 pub fn client_tick(host: &mut dyn mod_api::ClientHost, _: &mut ClientTickPostEvent) {
+    let mut clicks = 0;
     while host.consume_click(MOD, KEY) {
+        clicks += 1;
+    }
+    let down = host.is_down(MOD, KEY);
+    crate::radial::key_tick(host, down, clicks, |host| {
         let back = host.mapping("key.sneak").ok().flatten().is_some_and(|m| m.down);
         if let Some(token) = MODE_CHANGE.get() {
             let _ = token.send(host, &ModeChange { back });
         }
-    }
+    });
 }
 
 /// The block's facing, and whether it turns all six ways.

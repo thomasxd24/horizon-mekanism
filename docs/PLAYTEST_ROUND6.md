@@ -73,3 +73,9 @@ marks every row that only needs playing with "needs play-test".
 1. Hold a configurator: bottom-left, small grey "Mode: ..." text. Switch mode (mode key): the line follows. Hold an atomic disassembler in the off hand too: its mode and efficiency show as a second group.
 2. Wear a jetpack with hydrogen: "Jetpack Mode: Regular" and "Jetpack Fuel: N (P%)". Free runners: mode and energy.
 3. Wear charged MekaSuit pieces (survival): a green bar above the armour row fills with their total energy; it drains as you fly or take damage.
+
+## Radial menu (~4 min)
+
+1. Configurator in the main hand: tap N, the mode steps (action bar), as before but on release. Hold N: a ring of 8 modes opens around the screen centre, the current one green. Move the mouse over "Rotate" and let go of N: the action bar says the new mode and the ring closes. Hold again and click a wedge instead: same.
+2. Atomic disassembler: a ring of Normal / Slow / Fast / Off. Flamethrower: Combat / Heat / Inferno.
+3. Meka-Tool with an excavation escalation unit (2 installed) and a vein mining unit: hold N, a ring with Excavation Speed and Vein Mining; click Excavation Speed, a ring of Off..Fast (4 values) opens; pick Fast, then break stone: noticeably faster. Escape closes without changes.

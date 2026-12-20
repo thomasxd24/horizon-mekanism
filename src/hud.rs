@@ -54,6 +54,15 @@ fn component(stack: &ItemStack, id: &str) -> Option<String> {
     }
 }
 
+/// A configurator mode's name (`ConfiguratorMode.getTextComponent`).
+pub fn configurator_label(host: &dyn ClientHost, mode: &str) -> String {
+    let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+    match mode.strip_prefix("configurate_") {
+        Some(t) => tr("configurator.mekanism.configurate", &[&tr(&format!("transmission.mekanism.{t}"), &[])]),
+        None => tr(&format!("configurator.mekanism.{mode}"), &[]),
+    }
+}
+
 /// What one item says (`IItemHUDProvider.addHUDStrings`).
 fn lines(host: &dyn ClientHost, stack: &ItemStack, slot: Option<EquipmentSlot>) -> Vec<String> {
     let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
@@ -62,11 +71,7 @@ fn lines(host: &dyn ClientHost, stack: &ItemStack, slot: Option<EquipmentSlot>) 
     let mut out = Vec::new();
     match id.as_str() {
         "mekanism:configurator" => {
-            let mode = crate::configurator::mode(stack);
-            let name = match mode.strip_prefix("configurate_") {
-                Some(t) => tr("configurator.mekanism.configurate", &[&tr(&format!("transmission.mekanism.{t}"), &[])]),
-                None => tr(&format!("configurator.mekanism.{mode}"), &[]),
-            };
+            let name = configurator_label(host, &crate::configurator::mode(stack));
             out.push(tr("tooltip.mekanism.mode", &[&name]));
         }
         crate::disassembler::ID => {

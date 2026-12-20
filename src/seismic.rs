@@ -206,6 +206,11 @@ fn origin(screen: &mod_api::ScreenView<'_>) -> [f32; 2] {
     [r[0] + ((r[2] - PANEL[0]) / 2.0).floor(), r[1] + ((r[3] - PANEL[1]) / 2.0).floor()]
 }
 
+/// Drops the reader's column, so another screen of the mod's own isn't drawn over by it.
+pub fn forget() {
+    *SHOWN.lock().unwrap() = None;
+}
+
 fn ours(host: &dyn ClientHost) -> bool {
     host.mod_screen() == Some(MOD_ID) && SHOWN.lock().unwrap().is_some()
 }
