@@ -289,6 +289,11 @@ pub fn data_count(def: &ChemDef) -> usize {
     data::TANKS + data::PER_TANK * (def.layout.chems.len() + def.layout.fluids.len())
 }
 
+/// With the side configuration's slots after the tanks.
+pub fn data_total(def: &ChemDef) -> usize {
+    data_count(def) + crate::sides::MENU_SLOTS
+}
+
 /// A fluid's colour on the screen: water and lava as vanilla draws them, Mekanism's fluids
 /// in their chemical's tint.
 fn fluid_tint(fluid: &str) -> u32 {
@@ -299,7 +304,7 @@ fn fluid_tint(fluid: &str) -> u32 {
     }
 }
 
-struct ChemMachine(&'static ChemDef);
+struct ChemMachine(&'static ChemDef, std::sync::Arc<crate::sides::BlockSides>);
 
 #[mod_api::horizon_part]
 impl mod_api::BlockPart for ChemMachine {}
@@ -322,19 +327,35 @@ impl mod_api::BlockEntityPart for ChemMachine {
     }
 
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
-        tick(self.0, host, event);
+        tick(self.0, &self.1, host, event);
+    }
+
+    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        let mut fields = (*event.entity).clone();
+        if crate::sides::press(&mut fields.nbt, &self.1, event.context.id) {
+            *event.entity = fields;
+        }
     }
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
         Some(screen_for(self.0))
     }
 
-    fn screen_draw(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
+    fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        crate::side_screen::screen_click(host, event, data_count(self.0), 176.0)
+    }
+
+    fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        crate::side_screen::screen_tooltip(host, event, data_count(self.0), 176.0);
+    }
+
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
         draw(self.0, event);
+        crate::side_screen::screen_draw(host, event, data_count(self.0), 176.0);
     }
 }
 
-fn tick(def: &'static ChemDef, server: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
     let l = &def.layout;
     let before = (*event.entity).clone();
     let mut fields = before.clone();
@@ -342,8 +363,8 @@ fn tick(def: &'static ChemDef, server: &mut dyn ServerHost, event: &mut BlockEnt
         fields.items.resize(l.slots, None);
     }
     let count = data_count(def);
-    if fields.data.len() < count {
-        fields.data.resize(count, 0);
+    if fields.data.len() < data_total(def) {
+        fields.data.resize(data_total(def), 0);
     }
     let mut state = State::read(&fields.nbt);
     let mut inv = Inv {
@@ -451,10 +472,14 @@ fn tick(def: &'static ChemDef, server: &mut dyn ServerHost, event: &mut BlockEnt
         if let Some(i) = l.fluid_out
             && !(def.id == "mekanism:rotary_condensentrator" && rotary == Rotary::Decondensentrate)
         {
+            let out_sides = sides.fluid.as_ref().map(|c| crate::sides::fluid_eject_sides(&fields.nbt, facing, c, i)).unwrap_or_else(|| Direction::ALL.to_vec());
             let mut tank = inv.fluids[i].clone();
             let max = tank.capacity;
-            transfer::emit_fluid(server, level, pos, &Direction::ALL, &mut tank, max);
+            transfer::emit_fluid(server, level, pos, &out_sides, &mut tank, max);
             inv.fluids[i] = tank;
+        }
+        if let Some(items) = &sides.items {
+            crate::sides::eject_items(server, level, pos, &fields.nbt, items, &mut inv.items);
         }
         let active_text = if active { "true" } else { "false" };
         if level.block_property(&*server, pos, "active").is_some_and(|v| v != active_text) {
@@ -481,6 +506,7 @@ fn tick(def: &'static ChemDef, server: &mut dyn ServerHost, event: &mut BlockEnt
         values.extend([permille(u64::from(t.amount), u64::from(t.capacity)), t0, t1]);
     }
     fields.data[..count].copy_from_slice(&values);
+    fields.data[count..data_total(def)].copy_from_slice(&crate::sides::menu_data(&fields.nbt, sides));
     if fields == before {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;
     } else {
@@ -511,8 +537,13 @@ pub fn register(r: &mut dyn Registrar) {
     for def in &CHEM_MACHINES {
         let l = &def.layout;
         let block = r.block_key(def.id);
-        let mut inputs: Vec<usize> = l.item_in.into_iter().collect();
-        inputs.extend(l.energy);
+        // Item side configuration (Mekanism's `MACHINE` preset) for the machines with an energy
+        // slot: their item input and output, and the energy slot.
+        let item_sides = l.energy.map(|energy| crate::sides::ItemSlots { inputs: l.item_in.into_iter().collect(), outputs: l.item_out.into_iter().collect(), energy, extra: None });
+        let (inputs, outputs) = match &item_sides {
+            Some(s) => crate::sides::container_slots(s),
+            None => (l.item_in.into_iter().collect(), l.item_out.into_iter().collect()),
+        };
         let all: Vec<usize> = (0..l.slots).collect();
         r.block_container(
             &block,
@@ -520,7 +551,7 @@ pub fn register(r: &mut dyn Registrar) {
                 slots: l.slots,
                 faces: std::array::from_fn(|_| all.clone()),
                 inputs,
-                outputs: l.item_out.into_iter().collect(),
+                outputs,
                 menu: Some(def.id.to_owned()),
                 ..Default::default()
             },
@@ -543,10 +574,21 @@ pub fn register(r: &mut dyn Registrar) {
         }
         let name = def.id.split(':').nth(1).unwrap_or(def.id);
         let kind = r.block_entity_type(name).blocks(&[def.id]).build();
-        r.block_entity_part(&kind, ChemMachine(def)).expect("mekanism chemical machine type");
-        if def.power == Power::Electric {
-            crate::sides::provide_energy(r, block, &kind);
+        let items = match item_sides {
+            Some(s) => Some(crate::sides::provide(r, block, &kind, s, machines::charges)),
+            None => {
+                if def.power == Power::Electric {
+                    crate::sides::provide_energy(r, block, &kind);
+                }
+                None
+            }
+        };
+        let fluid = crate::sides::fluid_config(def.id).map(std::sync::Arc::new);
+        if let Some(f) = &fluid {
+            crate::sides::provide_fluids(r, block, &kind, f.clone());
         }
+        let block_sides = crate::sides::BlockSides { items, fluid, chem: crate::sides::chem_config_of(def.id), energy: def.power == Power::Electric };
+        r.block_entity_part(&kind, ChemMachine(def, std::sync::Arc::new(block_sides))).expect("mekanism chemical machine type");
         let ins: Vec<usize> = l.chem_in.to_vec();
         let chem_sides = crate::sides::chem_config(def.id).expect("chemical machine side configuration");
         transfer::provide_sided(
@@ -674,7 +716,7 @@ mod tests {
             let path = root.join(format!("data/{ns}/horizon/menu/{name}.json"));
             let json: Value = mod_api::serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("{} missing", path.display()))).unwrap();
             assert_eq!(json["slots"].as_u64(), Some(def.layout.slots as u64), "{}: slots", def.id);
-            assert!(json["data_slots"].as_u64().unwrap_or(0) >= data_count(def) as u64, "{}: data slots", def.id);
+            assert!(json["data_slots"].as_u64().unwrap_or(0) >= data_total(def) as u64, "{}: data slots", def.id);
             let results: Vec<usize> = json["results"].as_array().map(|a| a.iter().map(|v| v.as_u64().unwrap() as usize).collect()).unwrap_or_default();
             assert_eq!(results, def.layout.item_out.into_iter().collect::<Vec<_>>(), "{}: results", def.id);
             assert_eq!(slot_positions(def).iter().filter(|s| s.is_some()).count(), def.layout.slots, "{}: every slot drawn", def.id);

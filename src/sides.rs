@@ -14,8 +14,8 @@
 //! `mekanism:chemical` capability (`crate::transfer`), which narrows itself by [`ChemSides`].
 
 use mod_api::{
-    BlockEntityTypeKey, BlockKey, BlockSide, Compound, Direction, EnergyHandler, Host, InteractionResult, ItemResource, ItemStack, LevelRef, Registrar, ResourceHandler,
-    ServerHost, Tag, Transaction, ENERGY, ITEMS,
+    BlockEntityTypeKey, BlockKey, BlockSide, Compound, Direction, EnergyHandler, FluidResource, Host, HostTransaction, InteractionResult, ItemResource, ItemStack, LevelRef, Registrar,
+    ResourceHandler, ServerHost, Tag, Transaction, ENERGY, FLUIDS, ITEMS,
 };
 use std::cell::Cell;
 use std::sync::{Arc, Mutex};
@@ -67,6 +67,13 @@ impl DataType {
         (1..=Self::ALL.len()).map(|k| Self::ALL[(start + k) % Self::ALL.len()]).find(|t| supports(*t)).unwrap_or(self)
     }
 
+    /// The type before, wrapping (`IIncrementalEnum.getPrevious`).
+    pub fn previous(self, supports: impl Fn(DataType) -> bool) -> Self {
+        let n = Self::ALL.len();
+        let start = self.index();
+        (1..=n).map(|k| Self::ALL[(start + n - k) % n]).find(|t| supports(*t)).unwrap_or(self)
+    }
+
     /// The name in Mekanism's language keys (`side_data.mekanism.<name>`).
     pub fn name(self) -> &'static str {
         match self {
@@ -81,6 +88,11 @@ impl DataType {
             DataType::Energy => "energy",
             DataType::Extra => "extra",
         }
+    }
+
+    /// Mekanism's colour for it as `#RRGGBB`.
+    pub(crate) fn rgb(self) -> &'static str {
+        self.color().0
     }
 
     /// Mekanism's colour for it (`DataType.getColor`): its RGB and its `color.mekanism` name.
@@ -157,20 +169,42 @@ pub fn relative(facing: Direction, side: Direction) -> Relative {
     }
 }
 
-/// A transmission type the configurator sets (`TransmissionType`).
+/// A transmission type the configurator sets (`TransmissionType`), in the configurator's
+/// order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transmission {
     Item,
-    Energy,
+    Fluid,
     Chemical,
+    Energy,
+    Heat,
 }
 
 impl Transmission {
+    pub const ALL: [Transmission; 5] = [Transmission::Item, Transmission::Fluid, Transmission::Chemical, Transmission::Energy, Transmission::Heat];
+
     fn key(self) -> &'static str {
         match self {
             Transmission::Item => "item",
-            Transmission::Energy => "energy",
+            Transmission::Fluid => "fluid",
             Transmission::Chemical => "chemical",
+            Transmission::Energy => "energy",
+            Transmission::Heat => "heat",
+        }
+    }
+
+    fn index(self) -> usize {
+        self as usize
+    }
+
+    /// Its name in Mekanism's language keys (`transmission.mekanism.<name>`).
+    pub fn lang(self) -> &'static str {
+        match self {
+            Transmission::Item => "items",
+            Transmission::Fluid => "fluids",
+            Transmission::Chemical => "chemicals",
+            Transmission::Energy => "energy",
+            Transmission::Heat => "heat",
         }
     }
 }
@@ -185,13 +219,15 @@ pub struct ChemInfo {
     pub drain: bool,
 }
 
-/// A block's chemical configuration: its default types (`AttachedSideConfig`) and what each
-/// type reaches (`setupInputConfig`, `setupOutputConfig`, `setupIOConfig` and the
-/// `ChemicalSlotInfo`s some machines add).
+/// A block's chemical (or fluid) configuration: its default types (`AttachedSideConfig`),
+/// what each type reaches (`setupInputConfig`, `setupOutputConfig`, `setupIOConfig` and the
+/// `ChemicalSlotInfo`s some machines add), and whether it ejects by default
+/// (`LightConfigInfo.isEjecting`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChemSides {
     pub defaults: [DataType; 6],
     pub infos: Vec<ChemInfo>,
+    pub eject: bool,
 }
 
 fn info(data: DataType, tanks: &[usize], fill: bool, drain: bool) -> ChemInfo {
@@ -217,18 +253,24 @@ impl ChemSides {
         self.infos.iter().find(|i| i.data == t)
     }
 
-    /// `setupInputConfig`: input fills `tank`.
-    fn input(defaults: [DataType; 6], tank: usize) -> Self {
-        ChemSides { defaults, infos: vec![info(DataType::Input, &[tank], true, false)] }
+    /// Whether a face type of this configuration outputs, so it can eject
+    /// (`ConfigInfo.canEject`).
+    pub fn can_eject(&self) -> bool {
+        self.infos.iter().any(|i| outputs(i.data))
     }
 
-    /// `setupOutputConfig`: output drains `tank`.
+    /// `setupInputConfig`: input fills `tank` (`INPUT_ONLY`, no ejecting).
+    fn input(defaults: [DataType; 6], tank: usize) -> Self {
+        ChemSides { defaults, infos: vec![info(DataType::Input, &[tank], true, false)], eject: false }
+    }
+
+    /// `setupOutputConfig`: output drains `tank` (`RIGHT_OUTPUT`, ejecting).
     fn output(defaults: [DataType; 6], tank: usize) -> Self {
-        ChemSides { defaults, infos: vec![info(DataType::Output, &[tank], false, true)] }
+        ChemSides { defaults, infos: vec![info(DataType::Output, &[tank], false, true)], eject: true }
     }
 
     /// `setupIOConfig(type, input, output, alwaysAllowInput, alwaysAllowOutput)`.
-    fn io(defaults: [DataType; 6], input: usize, output: usize, always_in: bool, always_out: bool) -> Self {
+    fn io(defaults: [DataType; 6], input: usize, output: usize, always_in: bool, always_out: bool, eject: bool) -> Self {
         let both: Vec<usize> = if input == output { vec![input] } else { vec![input, output] };
         ChemSides {
             defaults,
@@ -237,6 +279,7 @@ impl ChemSides {
                 info(DataType::Output, &[output], always_in, true),
                 info(DataType::InputOutput, &both, true, true),
             ],
+            eject,
         }
     }
 
@@ -254,8 +297,14 @@ impl ChemSides {
                 info(DataType::Output, &[out], false, true),
                 info(DataType::InputOutput, &[left, right, out], true, true),
             ],
+            eject: true,
         }
     }
+}
+
+/// Whether faces of type `t` output, so ejecting goes through them (`DataType.canOutput`).
+pub fn outputs(t: DataType) -> bool {
+    matches!(t, DataType::Output | DataType::Output1 | DataType::Output2 | DataType::InputOutput)
 }
 
 /// The chemical configuration of the block (or, for a factory, of the machine) with id `id`, by
@@ -269,27 +318,43 @@ pub fn chem_config(id: &str) -> Option<ChemSides> {
     let mut right_only = [DataType::None; 6];
     right_only[Relative::Right as usize] = DataType::Output;
     Some(match name {
-        // `ADVANCED_MACHINE`: the compressor and infuser let their tank be drained.
-        "osmium_compressor" | "metallurgic_infuser" => ChemSides::io(all_input(right), 0, 0, false, false),
+        // `ADVANCED_MACHINE`: the compressor and infuser let their tank be drained
+        // (`OUT_NO_EJECT`).
+        "osmium_compressor" | "metallurgic_infuser" => ChemSides::io(all_input(right), 0, 0, false, false, false),
         // `ADVANCED_MACHINE_INPUT_ONLY` and the input-only machines.
         "purification_chamber" | "chemical_injection_chamber" | "antiprotonic_nucleosynthesizer" | "chemical_crystallizer" | "painting_machine" => {
             ChemSides::input(all_input(None), 0)
         }
         // `CHEMICAL_OUT_MACHINE`: the right face only, the output.
         "chemical_oxidizer" | "pigment_extractor" => ChemSides::output(right_only, 0),
-        "chemical_dissolution_chamber" | "chemical_washer" => ChemSides::io(all_input(right), 0, 1, false, false),
-        "pressurized_reaction_chamber" => ChemSides::io(all_input(right), 0, 1, false, true),
-        "isotopic_centrifuge" | "solar_neutron_activator" => ChemSides::io(front_no_top, 0, 1, false, true),
+        // `OUT_EJECT`.
+        "chemical_dissolution_chamber" | "chemical_washer" => ChemSides::io(all_input(right), 0, 1, false, false, true),
+        "pressurized_reaction_chamber" => ChemSides::io(all_input(right), 0, 1, false, true, true),
+        "isotopic_centrifuge" | "solar_neutron_activator" => ChemSides::io(front_no_top, 0, 1, false, true, true),
         "chemical_infuser" | "pigment_mixer" => ChemSides::two_inputs(0, 1, 2),
         "electrolytic_separator" => {
             let mut defaults = [DataType::None; 6];
             defaults[Relative::Left as usize] = DataType::Output1;
             defaults[Relative::Right as usize] = DataType::Output2;
-            ChemSides { defaults, infos: vec![info(DataType::Output1, &[0], false, true), info(DataType::Output2, &[1], false, true)] }
+            ChemSides { defaults, infos: vec![info(DataType::Output1, &[0], false, true), info(DataType::Output2, &[1], false, true)], eject: true }
         }
         // `OUT_EJECT_LEFT`, one tank both ways (`setupIOConfig(gasTank, true)`).
-        "rotary_condensentrator" => ChemSides::io(all_input(Some(Relative::Left)), 0, 0, true, true),
-        n if n.ends_with("_chemical_tank") => ChemSides::io(all_input(Some(Relative::Front)), 0, 0, false, false),
+        "rotary_condensentrator" => ChemSides::io(all_input(Some(Relative::Left)), 0, 0, true, true, true),
+        // `FRONT_OUT_EJECT`.
+        n if n.ends_with("_chemical_tank") => ChemSides::io(all_input(Some(Relative::Front)), 0, 0, false, false, true),
+        _ => return None,
+    })
+}
+
+/// The fluid configuration of the block with id `id`, by its fluid tanks in this port's order
+/// (`AttachedSideConfig`'s `FLUID` entry and the tile's `setup*Config(TransmissionType.FLUID)`).
+pub fn fluid_config(id: &str) -> Option<ChemSides> {
+    let name = id.strip_prefix("mekanism:").unwrap_or(id);
+    Some(match name {
+        // `INPUT_ONLY`: the washer's water, the separator's and the reaction chamber's input.
+        "chemical_washer" | "electrolytic_separator" | "pressurized_reaction_chamber" => ChemSides::input(all_input(None), 0),
+        // `OUT_EJECT`, one tank both ways (`setupIOConfig(fluidTank, true)`).
+        "rotary_condensentrator" => ChemSides::io(all_input(Some(Relative::Right)), 0, 0, true, true, true),
         _ => return None,
     })
 }
@@ -484,8 +549,9 @@ pub fn container_slots(layout: &ItemSlots) -> (Vec<usize>, Vec<usize>) {
 /// Answers `ITEMS` and `ENERGY` for block entity type `kind` by its side configuration.
 /// Without a side, a caller reaches the inputs and the extra slot to put in and the outputs to
 /// take out, as before side configuration.
-pub fn provide(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEntityTypeKey, layout: ItemSlots, charges: EnergySlotRule) {
+pub fn provide(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEntityTypeKey, layout: ItemSlots, charges: EnergySlotRule) -> Arc<ItemSlots> {
     let layout = Arc::new(layout);
+    let kept = layout.clone();
     CONFIGURABLE.lock().unwrap().push((block, layout.clone()));
     let items = layout.clone();
     r.block_entity_capability_before_game(&ITEMS, kind, move |_, _, _, offer| {
@@ -511,6 +577,261 @@ pub fn provide(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEntityTypeKey
         });
     });
     provide_energy(r, block, kind);
+    kept
+}
+
+/// Answers `FLUIDS` for block entity type `kind` by its fluid configuration: a face reaches
+/// the tanks its type does, filling and draining them as the type allows; a face set to none
+/// reaches nothing. Without a side, the game's handler answers.
+pub fn provide_fluids(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEntityTypeKey, sides: Arc<ChemSides>) {
+    FLUID_CONFIGURABLE.lock().unwrap().push((block, sides.clone()));
+    r.block_entity_capability_before_game(&FLUIDS, kind, move |_, _, side, offer| {
+        if side.is_none() || INNER.with(Cell::get) {
+            return;
+        }
+        let sides = sides.clone();
+        offer.offer(move |_, at| Box::new(SidedFluids { at, sides: sides.clone() }) as Box<dyn ResourceHandler<FluidResource>>);
+    });
+}
+
+/// One face's view of a machine's fluid tanks.
+struct SidedFluids {
+    at: BlockSide,
+    sides: Arc<ChemSides>,
+}
+
+impl SidedFluids {
+    /// The tanks this face reaches, whether it fills and drains them, and the game's handler.
+    fn open(&self, host: &mut dyn ServerHost) -> Option<(ChemInfo, mod_api::Capability<dyn ResourceHandler<FluidResource>>)> {
+        let side = self.at.side?;
+        let t = type_at(host, self.at, side, Transmission::Fluid, self.sides.defaults);
+        let reach = self.sides.reach(t)?.clone();
+        INNER.with(|c| c.set(true));
+        let found = self.at.level.capability(host, &FLUIDS, self.at.pos, None);
+        INNER.with(|c| c.set(false));
+        Some((reach, found?))
+    }
+}
+
+impl ResourceHandler<FluidResource> for SidedFluids {
+    fn size(&self, host: &mut dyn ServerHost) -> usize {
+        self.open(host).map_or(0, |(r, _)| r.tanks.len())
+    }
+    fn resource(&self, host: &mut dyn ServerHost, index: usize) -> Option<FluidResource> {
+        let (r, h) = self.open(host)?;
+        h.resource(host, *r.tanks.get(index)?)
+    }
+    fn amount(&self, host: &mut dyn ServerHost, index: usize) -> u32 {
+        let Some((r, h)) = self.open(host) else { return 0 };
+        r.tanks.get(index).map_or(0, |&t| h.amount(host, t))
+    }
+    fn capacity(&self, host: &mut dyn ServerHost, index: usize, resource: &FluidResource) -> u32 {
+        let Some((r, h)) = self.open(host) else { return 0 };
+        r.tanks.get(index).map_or(0, |&t| h.capacity(host, t, resource))
+    }
+    fn is_valid(&self, host: &mut dyn ServerHost, index: usize, resource: &FluidResource) -> bool {
+        let Some((r, h)) = self.open(host) else { return false };
+        r.fill && r.tanks.get(index).is_some_and(|&t| h.is_valid(host, t, resource))
+    }
+    fn insert(&self, host: &mut dyn ServerHost, tx: &Transaction, index: usize, resource: &FluidResource, amount: u32) -> u32 {
+        let Some((r, h)) = self.open(host) else { return 0 };
+        match r.tanks.get(index) {
+            Some(&t) if r.fill => h.insert(host, tx, t, resource, amount),
+            _ => 0,
+        }
+    }
+    fn extract(&self, host: &mut dyn ServerHost, tx: &Transaction, index: usize, resource: &FluidResource, amount: u32) -> u32 {
+        let Some((r, h)) = self.open(host) else { return 0 };
+        match r.tanks.get(index) {
+            Some(&t) if r.drain => h.extract(host, tx, t, resource, amount),
+            _ => 0,
+        }
+    }
+}
+
+/// Pushes what the output slots hold into the inventories beside the faces whose item type
+/// outputs, when item ejecting is on (`TileComponentEjector.outputItems`, every half second):
+/// each slot's stack goes to the first face that takes it, then the next.
+pub fn eject_items(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], data: &Compound, layout: &ItemSlots, items: &mut [Option<ItemStack>]) {
+    if !ejecting(data, Transmission::Item, false) {
+        return;
+    }
+    if level.game_time(&*host).unwrap_or(0) % 10 != 0 {
+        return;
+    }
+    let facing = facing(&*host, level, pos);
+    let types = read(data, Transmission::Item, layout.defaults());
+    for side in Direction::ALL {
+        let t = types[relative(facing, side) as usize];
+        if !outputs(t) {
+            continue;
+        }
+        let (slots, _, can_out) = layout.reach(t);
+        if !can_out {
+            continue;
+        }
+        let target = crate::transfer::offset(pos, side);
+        let Some(cap) = level.capability(host, &ITEMS, target, Some(side.opposite())) else { continue };
+        for slot in slots.into_iter().filter(|s| layout.outputs.contains(s)) {
+            let Some(stack) = items.get(slot).cloned().flatten() else { continue };
+            let resource = ItemResource::of(&stack);
+            let n = stack.count();
+            let took: Result<u32, ()> = host.transaction(|h, tx| Ok(cap.insert_any(h, tx, &resource, n)));
+            let took = took.unwrap_or(0).min(n);
+            if took > 0 {
+                crate::machine::take(&mut items[slot], took);
+            }
+        }
+    }
+}
+
+/// Everything a block's side configuration covers, for its screen and its menu buttons.
+#[derive(Clone, Debug, Default)]
+pub struct BlockSides {
+    pub items: Option<Arc<ItemSlots>>,
+    pub fluid: Option<Arc<ChemSides>>,
+    pub chem: Option<Arc<ChemSides>>,
+    pub energy: bool,
+}
+
+/// Which data types a configuration takes.
+type Supports<'a> = dyn Fn(DataType) -> bool + 'a;
+
+/// One transmission's configuration on a block: its defaults, the types it takes, whether it
+/// ejects by default and whether it can eject at all.
+struct TypeConfig<'a> {
+    defaults: [DataType; 6],
+    supports: Box<Supports<'a>>,
+    eject: bool,
+    can_eject: bool,
+}
+
+impl BlockSides {
+    /// The configuration of `t`, if the block has one.
+    fn config(&self, t: Transmission) -> Option<TypeConfig<'_>> {
+        let chem = |c: &'_ Arc<ChemSides>| {
+            let s = c.clone();
+            TypeConfig { defaults: c.defaults, supports: Box::new(move |d| s.supports(d)), eject: c.eject, can_eject: c.can_eject() }
+        };
+        match t {
+            // Item ejecting is off in every Mekanism preset.
+            Transmission::Item => self.items.as_ref().map(|l| TypeConfig { defaults: l.defaults(), supports: Box::new(|d| l.supports(d)), eject: false, can_eject: true }),
+            Transmission::Fluid => self.fluid.as_ref().map(chem),
+            Transmission::Chemical => self.chem.as_ref().map(chem),
+            // `INPUT_ONLY`: nothing to eject.
+            Transmission::Energy => self.energy.then(|| TypeConfig { defaults: [DataType::Input; 6], supports: Box::new(energy_supports), eject: false, can_eject: false }),
+            Transmission::Heat => None,
+        }
+    }
+}
+
+/// The menu data slots the side configuration window reads: the supported, ejecting and
+/// can-eject transmissions as bits, then two slots per transmission of three faces each
+/// (four bits a face, the data type's index).
+pub const MENU_SLOTS: usize = 11;
+
+pub fn menu_data(data: &Compound, sides: &BlockSides) -> [i32; MENU_SLOTS] {
+    let mut out = [0; MENU_SLOTS];
+    for t in Transmission::ALL {
+        let Some(TypeConfig { defaults, eject, can_eject, .. }) = sides.config(t) else { continue };
+        let bit = t.index();
+        out[0] |= 1 << bit;
+        if can_eject && ejecting(data, t, eject) {
+            out[0] |= 1 << (5 + bit);
+        }
+        if can_eject {
+            out[0] |= 1 << (10 + bit);
+        }
+        let faces = read(data, t, defaults);
+        for (i, f) in faces.iter().enumerate() {
+            out[1 + 2 * bit + i / 3] |= (f.index() as i32) << (4 * (i % 3));
+        }
+    }
+    out
+}
+
+/// What the window shows of `d` (the slots [`menu_data`] wrote) for `t`: whether the block has
+/// it, the six faces' types, ejecting and whether it can eject.
+pub fn shown(d: &[i32], t: Transmission) -> Option<([DataType; 6], bool, bool)> {
+    let head = *d.first()?;
+    let bit = t.index();
+    if head & (1 << bit) == 0 {
+        return None;
+    }
+    let mut faces = [DataType::None; 6];
+    for (i, f) in faces.iter_mut().enumerate() {
+        let v = d.get(1 + 2 * bit + i / 3).copied().unwrap_or(0) >> (4 * (i % 3));
+        *f = DataType::from_byte((v & 0xF) as u8).unwrap_or(DataType::None);
+    }
+    Some((faces, head & (1 << (5 + bit)) != 0, head & (1 << (10 + bit)) != 0))
+}
+
+/// Menu button ids of the side configuration window: `BUTTONS + 100 × transmission + 10 × face
+/// + click` for a face (click 0 steps on, 1 back, 2 sets none), `+ 90` toggles ejecting, `+ 91`
+/// sets every face of the transmission to none and `+ 92` every face of every transmission.
+pub mod button {
+    pub const BUTTONS: i32 = 10_000;
+    pub const EJECT: i32 = 90;
+    pub const CLEAR: i32 = 91;
+    pub const CLEAR_ALL: i32 = 92;
+    /// A press only the client's window uses (opening it, picking a transmission).
+    pub const NOTHING: i32 = 9_999;
+}
+
+/// Applies side configuration button `id` to the block entity data `data` (Mekanism's
+/// `PacketSideData`, `PacketEjectConfiguration` and `PacketBatchConfiguration`). Returns
+/// whether it was one.
+pub fn press(data: &mut Compound, sides: &BlockSides, id: i32) -> bool {
+    if id == button::NOTHING {
+        return true;
+    }
+    if !(button::BUTTONS..button::BUTTONS + 500).contains(&id) {
+        return false;
+    }
+    let rest = id - button::BUTTONS;
+    let Some(&t) = Transmission::ALL.get((rest / 100) as usize) else { return false };
+    let action = rest % 100;
+    let apply = |data: &mut Compound, t: Transmission, f: &FaceEdit<'_>| {
+        let Some(c) = sides.config(t) else { return };
+        let mut faces = read(data, t, c.defaults);
+        f(&mut faces, &*c.supports);
+        merge(data, write(data, t, faces));
+    };
+    match action {
+        button::EJECT => {
+            if let Some(TypeConfig { eject, can_eject: true, .. }) = sides.config(t) {
+                let now = ejecting(data, t, eject);
+                merge(data, write_eject(data, t, !now));
+            }
+        }
+        button::CLEAR => apply(data, t, &|faces, _| *faces = [DataType::None; 6]),
+        button::CLEAR_ALL => {
+            for t in Transmission::ALL {
+                apply(data, t, &|faces, _| *faces = [DataType::None; 6]);
+            }
+        }
+        a if a < 60 => {
+            let (face, click) = ((a / 10) as usize, a % 10);
+            apply(data, t, &|faces, supports| {
+                faces[face] = match click {
+                    0 => faces[face].next(supports),
+                    1 => faces[face].previous(supports),
+                    _ => DataType::None,
+                };
+            });
+        }
+        _ => {}
+    }
+    true
+}
+
+/// A change to a transmission's six faces, given the types it takes.
+type FaceEdit<'a> = dyn Fn(&mut [DataType; 6], &Supports<'_>) + 'a;
+
+fn merge(data: &mut Compound, patch: Compound) {
+    for (k, v) in patch.iter() {
+        data.insert(k.clone(), v.clone());
+    }
 }
 
 /// Answers `ENERGY` for block entity type `kind` by its energy configuration: a face set to
@@ -572,19 +893,51 @@ pub fn chem_config_of(id: &str) -> Option<Arc<ChemSides>> {
     c
 }
 
-/// The faces that eject tank `tank` (`TileComponentEjector.eject`): those whose type outputs
-/// (output, output 1, output 2, input-output) and reaches the tank, by the configuration kept
-/// in `data` of a block facing `facing`.
+/// The faces that eject chemical tank `tank` (`TileComponentEjector.eject`): none while
+/// ejecting is off, else those whose type outputs (output, output 1, output 2, input-output)
+/// and reaches the tank, by the configuration kept in `data` of a block facing `facing`.
 pub fn eject_sides(data: &Compound, facing: Direction, sides: &ChemSides, tank: usize) -> Vec<Direction> {
-    let types = read(data, Transmission::Chemical, sides.defaults);
+    eject_sides_of(data, facing, Transmission::Chemical, sides, tank)
+}
+
+/// [`eject_sides`] for fluid tank `tank` and the fluid configuration.
+pub fn fluid_eject_sides(data: &Compound, facing: Direction, sides: &ChemSides, tank: usize) -> Vec<Direction> {
+    eject_sides_of(data, facing, Transmission::Fluid, sides, tank)
+}
+
+fn eject_sides_of(data: &Compound, facing: Direction, transmission: Transmission, sides: &ChemSides, tank: usize) -> Vec<Direction> {
+    if !ejecting(data, transmission, sides.eject) {
+        return Vec::new();
+    }
+    let types = read(data, transmission, sides.defaults);
     Direction::ALL
         .into_iter()
         .filter(|d| {
             let t = types[relative(facing, *d) as usize];
-            matches!(t, DataType::Output | DataType::Output1 | DataType::Output2 | DataType::InputOutput)
-                && sides.reach(t).is_some_and(|i| i.tanks.contains(&tank))
+            outputs(t) && sides.reach(t).is_some_and(|i| i.tanks.contains(&tank))
         })
         .collect()
+}
+
+/// Whether `transmission` ejects, by the toggle kept in `data`, else `default` (the preset's).
+pub fn ejecting(data: &Compound, transmission: Transmission, default: bool) -> bool {
+    let Some(Tag::Compound(config)) = data.get(&KEY.into()) else { return default };
+    match config.get(&format!("{}_eject", transmission.key()).as_str().into()) {
+        Some(Tag::Byte(b)) => *b != 0,
+        _ => default,
+    }
+}
+
+/// The patch that sets `transmission`'s eject toggle, keeping the rest of the configuration.
+pub fn write_eject(data: &Compound, transmission: Transmission, on: bool) -> Compound {
+    let mut config = match data.get(&KEY.into()) {
+        Some(Tag::Compound(c)) => c.clone(),
+        _ => Compound::new(),
+    };
+    config.insert(format!("{}_eject", transmission.key()).as_str().into(), Tag::Byte(i8::from(on)));
+    let mut patch = Compound::new();
+    patch.insert(KEY.into(), Tag::Compound(config));
+    patch
 }
 
 /// Records `block`'s chemical configuration for the configurator.
@@ -631,12 +984,15 @@ static CONFIGURABLE: Mutex<Vec<(BlockKey, Arc<ItemSlots>)>> = Mutex::new(Vec::ne
 static ENERGY_CONFIGURABLE: Mutex<Vec<BlockKey>> = Mutex::new(Vec::new());
 /// The blocks with a chemical configuration.
 static CHEM_CONFIGURABLE: Mutex<Vec<(BlockKey, Arc<ChemSides>)>> = Mutex::new(Vec::new());
+/// The blocks with a fluid configuration.
+static FLUID_CONFIGURABLE: Mutex<Vec<(BlockKey, Arc<ChemSides>)>> = Mutex::new(Vec::new());
 
 /// Whether `block` has a side configuration (or redstone control) a configuration card can copy.
 pub fn configurable(block: BlockKey) -> bool {
     CONFIGURABLE.lock().unwrap().iter().any(|(k, _)| *k == block)
         || ENERGY_CONFIGURABLE.lock().unwrap().contains(&block)
         || CHEM_CONFIGURABLE.lock().unwrap().iter().any(|(k, _)| *k == block)
+        || FLUID_CONFIGURABLE.lock().unwrap().iter().any(|(k, _)| *k == block)
         || crate::laser::is_amplifier(block)
 }
 
@@ -647,8 +1003,10 @@ pub fn configurable(block: BlockKey) -> bool {
 pub fn click(host: &mut dyn ServerHost, pos: [i32; 3], face: [i32; 3], player: u128, mode: &str) -> Option<InteractionResult> {
     let transmission = match mode {
         "configurate_items" => Transmission::Item,
+        "configurate_fluids" => Transmission::Fluid,
         "configurate_energy" => Transmission::Energy,
         "configurate_chemicals" => Transmission::Chemical,
+        // Only the quantum entangloporter has a heat configuration in Mekanism.
         _ => return None,
     };
     let player = host.player(player)?;
@@ -667,6 +1025,11 @@ pub fn click(host: &mut dyn ServerHost, pos: [i32; 3], face: [i32; 3], player: u
             let sides = CHEM_CONFIGURABLE.lock().unwrap().iter().find(|(k, _)| *k == block).map(|(_, c)| c.clone())?;
             (sides.defaults, Box::new(move |t| sides.supports(t)))
         }
+        Transmission::Fluid => {
+            let sides = FLUID_CONFIGURABLE.lock().unwrap().iter().find(|(k, _)| *k == block).map(|(_, c)| c.clone())?;
+            (sides.defaults, Box::new(move |t| sides.supports(t)))
+        }
+        Transmission::Heat => return None,
     };
     let side = Direction::ALL.into_iter().find(|d| d.normal() == face)?;
     let entity = host.block_entity(level, pos)?;
@@ -686,18 +1049,10 @@ pub fn click(host: &mut dyn ServerHost, pos: [i32; 3], face: [i32; 3], player: u
     let name = player.name(&*host).unwrap_or_default();
     let _ = host.commands().run_command(&format!(
         "title {name} actionbar {{\"translate\":\"{key}\",\"color\":\"gray\",\"with\":[{{\"translate\":\"transmission.mekanism.{}\"}},{{\"translate\":\"side_data.mekanism.{}\",\"color\":\"{rgb}\"}},{{\"translate\":\"color.mekanism.{color}\",\"color\":\"{rgb}\"}}]}}",
-        transmission_lang(transmission),
+        transmission.lang(),
         t.name(),
     ));
     Some(InteractionResult::Success)
-}
-
-fn transmission_lang(t: Transmission) -> &'static str {
-    match t {
-        Transmission::Item => "items",
-        Transmission::Energy => "energy",
-        Transmission::Chemical => "chemicals",
-    }
 }
 
 #[cfg(test)]
@@ -781,6 +1136,33 @@ mod tests {
         assert_eq!(centrifuge.defaults[Relative::Top as usize], DataType::None);
         assert!(centrifuge.reach(DataType::Output).unwrap().drain);
         assert!(!centrifuge.supports(DataType::Input1));
+    }
+
+    #[test]
+    fn fluid_sides_follow_mekanisms_presets() {
+        // `INPUT_ONLY` on the washer: every face fills, nothing ejects.
+        let washer = fluid_config("mekanism:chemical_washer").unwrap();
+        assert_eq!(washer.defaults, [DataType::Input; 6]);
+        assert!(!washer.can_eject() && !washer.eject);
+        // `OUT_EJECT` on the rotary condensentrator: the right face ejects its one tank.
+        let rotary = fluid_config("mekanism:rotary_condensentrator").unwrap();
+        assert!(rotary.eject);
+        assert_eq!(fluid_eject_sides(&Compound::new(), Direction::North, &rotary, 0), vec![Direction::West]);
+        assert!(fluid_config("mekanism:chemical_oxidizer").is_none());
+    }
+
+    #[test]
+    fn the_eject_toggle_stops_and_restarts_ejecting() {
+        let oxidizer = chem_config("mekanism:chemical_oxidizer").unwrap();
+        let off = write_eject(&Compound::new(), Transmission::Chemical, false);
+        assert!(eject_sides(&off, Direction::North, &oxidizer, 0).is_empty());
+        let on = write_eject(&off, Transmission::Chemical, true);
+        assert_eq!(eject_sides(&on, Direction::North, &oxidizer, 0), vec![Direction::West]);
+        // Advanced machines don't eject by default (`OUT_NO_EJECT`); the toggle keeps faces.
+        assert!(!chem_config("mekanism:osmium_compressor").unwrap().eject);
+        let faces = write(&on, Transmission::Chemical, [DataType::Output; 6]);
+        assert!(ejecting(&faces, Transmission::Chemical, false));
+        assert_eq!(DataType::Input.previous(|t| matches!(t, DataType::None | DataType::Input)), DataType::None);
     }
 
     #[test]

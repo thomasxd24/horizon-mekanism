@@ -12,9 +12,14 @@ use mod_api::{
     MenuSlotRulesEvent, ModContainer, ModEnergyBuffer, Registrar, Screen, ScreenDrawEvent, ScreenEvent, ServerHost, Tag,
     UseWithoutItemEvent,
 };
+use crate::sides::{BlockSides, MENU_SLOTS};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
+
+/// Where the side configuration's menu data starts, and the menu's data slot count.
+const SIDE_DATA: usize = data::COUNT;
+pub(crate) const DATA_SLOTS: usize = SIDE_DATA + MENU_SLOTS;
 
 type Recipe = MachineRecipe<mod_api::Ingredient, ItemStack>;
 
@@ -148,8 +153,10 @@ pub fn register(r: &mut dyn Registrar) {
             },
         );
         let kind = r.block_entity_type(def.id).blocks(&[id.as_str()]).build();
-        r.block_entity_part(&kind, Machine(def)).expect("mekanism machine type");
-        crate::sides::provide(r, block, &kind, sides, charges);
+        let items = crate::sides::provide(r, block, &kind, sides, charges);
+        let chem = if def.chemical_capacity > 0 { crate::sides::chem_config_of(def.id) } else { None };
+        let block_sides = Arc::new(BlockSides { items: Some(items), chem, fluid: None, energy: true });
+        r.block_entity_part(&kind, Machine(def, block_sides)).expect("mekanism machine type");
         if def.chemical_capacity > 0 {
             // Tubes fill the chemical tank directly, with what one of the machine's recipes uses.
             // The compressor and infuser let their tank be drained (`allowExtractingChemical`).
@@ -317,7 +324,7 @@ fn roll() -> f64 {
     (x >> 11) as f64 / (1u64 << 53) as f64
 }
 
-struct Machine(&'static MachineDef);
+struct Machine(&'static MachineDef, Arc<BlockSides>);
 
 #[mod_api::horizon_part]
 impl mod_api::BlockPart for Machine {}
@@ -344,8 +351,8 @@ impl mod_api::BlockEntityPart for Machine {
         if fields.items.len() < slots.count {
             fields.items.resize(slots.count, None);
         }
-        if fields.data.len() < data::COUNT {
-            fields.data.resize(data::COUNT, 0);
+        if fields.data.len() < DATA_SLOTS {
+            fields.data.resize(DATA_SLOTS, 0);
         }
         let mut state = State::read(&fields.nbt, def.chemical_capacity);
         let upgrades = upgrades_in(&fields.items, slots.upgrades, host);
@@ -394,10 +401,13 @@ impl mod_api::BlockEntityPart for Machine {
 
         // Mekanism's `active` block state lights the machine's front while it runs.
         let active_text = if active { "true" } else { "false" };
-        if let Some(level) = host.level(host.dimension())
-            && level.block_property(host, event.pos, "active").is_some_and(|v| v != active_text)
-        {
-            server.set_block_property(event.pos, "active", active_text);
+        if let Some(level) = host.level(host.dimension()) {
+            if level.block_property(host, event.pos, "active").is_some_and(|v| v != active_text) {
+                server.set_block_property(event.pos, "active", active_text);
+            }
+            if let Some(items) = &self.1.items {
+                crate::sides::eject_items(server, level, event.pos, &fields.nbt, items, &mut fields.items);
+            }
         }
         state.write(&mut fields.nbt);
         let [e0, e1] = machine::split_data(state.energy);
@@ -416,9 +426,17 @@ impl mod_api::BlockEntityPart for Machine {
             t1,
         ];
         fields.data[..data::COUNT].copy_from_slice(&values);
+        fields.data[SIDE_DATA..DATA_SLOTS].copy_from_slice(&crate::sides::menu_data(&fields.nbt, &self.1));
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {
+            *event.entity = fields;
+        }
+    }
+
+    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        let mut fields = (*event.entity).clone();
+        if crate::sides::press(&mut fields.nbt, &self.1, event.context.id) {
             *event.entity = fields;
         }
     }
@@ -427,8 +445,17 @@ impl mod_api::BlockEntityPart for Machine {
         Some(screen_for(self.0.layout))
     }
 
-    fn screen_draw(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
+    fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        crate::side_screen::screen_click(host, event, SIDE_DATA, 176.0)
+    }
+
+    fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        crate::side_screen::screen_tooltip(host, event, SIDE_DATA, 176.0);
+    }
+
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
         draw(self.0, event);
+        crate::side_screen::screen_draw(host, event, SIDE_DATA, 176.0);
     }
 }
 
@@ -687,7 +714,7 @@ mod tests {
             let json: Value = mod_api::serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
             let slots = def.layout.slots();
             assert_eq!(json["slots"].as_u64(), Some(slots.count as u64), "{}: slots", def.id);
-            assert!(json["data_slots"].as_u64().unwrap_or(0) >= data::COUNT as u64, "{}: data slots", def.id);
+            assert!(json["data_slots"].as_u64().unwrap_or(0) >= DATA_SLOTS as u64, "{}: data slots", def.id);
             let results: Vec<usize> = json["results"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as usize).collect();
             assert_eq!(results, slots.outputs, "{}: results", def.id);
             assert_eq!(screen_for(def.layout).slots.len(), slots.count, "{}: screen slots", def.id);

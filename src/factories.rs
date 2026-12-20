@@ -114,6 +114,10 @@ pub mod data {
     pub const fn count(processes: usize) -> usize {
         PROGRESS + processes
     }
+    /// With the side configuration's slots after the processes.
+    pub const fn total(processes: usize) -> usize {
+        count(processes) + crate::sides::MENU_SLOTS
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -158,7 +162,7 @@ impl State {
     }
 }
 
-struct Factory(&'static FactoryDef);
+struct Factory(&'static FactoryDef, std::sync::Arc<crate::sides::BlockSides>);
 
 #[mod_api::horizon_part]
 impl mod_api::BlockPart for Factory {}
@@ -188,8 +192,8 @@ impl mod_api::BlockEntityPart for Factory {
             fields.items.resize(l.count, None);
         }
         let count = data::count(l.processes);
-        if fields.data.len() < count {
-            fields.data.resize(count, 0);
+        if fields.data.len() < data::total(l.processes) {
+            fields.data.resize(data::total(l.processes), 0);
         }
         let mut state = State::read(&fields.nbt, def);
         let upgrades = machines::upgrades_in(&fields.items, l.upgrades, host);
@@ -236,10 +240,13 @@ impl mod_api::BlockEntityPart for Factory {
         drop(guard);
 
         let active_text = if active { "true" } else { "false" };
-        if let Some(level) = host.level(host.dimension())
-            && level.block_property(host, event.pos, "active").is_some_and(|v| v != active_text)
-        {
-            server.set_block_property(event.pos, "active", active_text);
+        if let Some(level) = host.level(host.dimension()) {
+            if level.block_property(host, event.pos, "active").is_some_and(|v| v != active_text) {
+                server.set_block_property(event.pos, "active", active_text);
+            }
+            if let Some(items) = &self.1.items {
+                crate::sides::eject_items(server, level, event.pos, &fields.nbt, items, &mut fields.items);
+            }
         }
         state.write(&mut fields.nbt);
         let [e0, e1] = machine::split_data(state.energy);
@@ -260,9 +267,17 @@ impl mod_api::BlockEntityPart for Factory {
         for (p, progress) in state.progress.iter().enumerate() {
             fields.data[data::PROGRESS + p] = (*progress).min(0xFFFF) as i32;
         }
+        fields.data[count..data::total(l.processes)].copy_from_slice(&crate::sides::menu_data(&fields.nbt, &self.1));
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {
+            *event.entity = fields;
+        }
+    }
+
+    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        let mut fields = (*event.entity).clone();
+        if crate::sides::press(&mut fields.nbt, &self.1, event.context.id) {
             *event.entity = fields;
         }
     }
@@ -271,8 +286,20 @@ impl mod_api::BlockEntityPart for Factory {
         Some(screen_for(self.0))
     }
 
-    fn screen_draw(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
+    fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        let n = self.0.layout.processes;
+        crate::side_screen::screen_click(host, event, data::count(n), width(n))
+    }
+
+    fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        let n = self.0.layout.processes;
+        crate::side_screen::screen_tooltip(host, event, data::count(n), width(n));
+    }
+
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
         draw(self.0, event);
+        let n = self.0.layout.processes;
+        crate::side_screen::screen_draw(host, event, data::count(n), width(n));
     }
 }
 
@@ -400,8 +427,10 @@ pub fn register(r: &mut dyn Registrar) {
             ModEnergyBuffer { capacity: cap, max_insert: cap, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() },
         );
         let kind = r.block_entity_type(&def.id).blocks(&[id.as_str()]).build();
-        r.block_entity_part(&kind, Factory(def)).expect("mekanism factory type");
-        crate::sides::provide(r, block, &kind, sides, machines::charges);
+        let items = crate::sides::provide(r, block, &kind, sides, machines::charges);
+        let chem = if def.tank_capacity() > 0 { crate::sides::chem_config_of(def.machine.id) } else { None };
+        let block_sides = std::sync::Arc::new(crate::sides::BlockSides { items: Some(items), chem, fluid: None, energy: true });
+        r.block_entity_part(&kind, Factory(def, block_sides)).expect("mekanism factory type");
         if def.tank_capacity() > 0 {
             let machine = def.machine;
             let chem_sides = crate::sides::chem_config(machine.id).expect("factory side configuration");
@@ -473,7 +502,7 @@ mod tests {
             let path = root.join(format!("{}.json", def.id));
             let json: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
             assert_eq!(json["slots"].as_u64(), Some(def.layout.count as u64), "{}", def.id);
-            assert_eq!(json["data_slots"].as_u64(), Some(data::count(def.layout.processes) as u64), "{}", def.id);
+            assert_eq!(json["data_slots"].as_u64(), Some(data::total(def.layout.processes) as u64), "{}", def.id);
             let results: Vec<usize> = json["results"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as usize).collect();
             assert_eq!(results, def.layout.outputs(), "{}", def.id);
         }
