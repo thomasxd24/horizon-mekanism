@@ -6,7 +6,7 @@
 //! is looking. What a screen shows goes in menu data slots, 16 bits each (API gap 4): amounts
 //! split over two slots, and a fluid's or chemical's id spelled out two characters a slot.
 
-use mod_api::{ClientHost, DrawContext};
+use mod_api::{ClientHost, DrawContext, ServerHost};
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
@@ -180,6 +180,124 @@ pub fn inner_screen(draw: &mut dyn DrawContext, r: [f32; 4], lines: &[String], s
     let step = 9.0 * scale + 1.0;
     for (i, line) in lines.iter().enumerate() {
         draw.text_scaled(line, [r[0] + 3.0, r[1] + 3.0 + step * i as f32], 0xFF_3C_FE_9A, false, scale);
+    }
+}
+
+/// What happened to a fluid container in a slot this tick.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Moved {
+    /// Nothing: no container, nothing to move, or no room in the output slot.
+    Nothing,
+    /// The container gave this much of this fluid and went to the output slot.
+    Took(String, u64),
+    /// The container took this much and went to the output slot.
+    Gave(u64),
+    /// It couldn't be used (not a fluid container, or done) and went to the output slot.
+    Out,
+}
+
+/// Runs `f` on one item of `stack` held outside the world, with its fluid handler: what `f`
+/// answers and the item after.
+fn with_item<T>(
+    host: &mut dyn ServerHost,
+    stack: &mod_api::ItemStack,
+    f: impl FnOnce(&mut dyn ServerHost, &mod_api::Transaction, &mod_api::Capability<dyn mod_api::ResourceHandler<mod_api::FluidResource>>) -> T,
+) -> Option<(T, Option<mod_api::ItemStack>)> {
+    use crate::machine::Stack;
+    use mod_api::HostTransaction;
+    let one = stack.with_count(1);
+    let out: Result<(T, Option<mod_api::ItemStack>), ()> = host.transaction(|h, tx| {
+        let place = h.scratch_stack(tx, one).ok().flatten().ok_or(())?;
+        let cap = place.capability(h, &mod_api::ITEM_FLUIDS).ok_or(())?;
+        let answer = f(h, tx, &cap);
+        Ok((answer, h.scratch_take(tx, &place)))
+    });
+    out.ok()
+}
+
+fn fits(host: &dyn mod_api::Host, out: Option<&mod_api::ItemStack>, stack: &mod_api::ItemStack) -> bool {
+    use crate::machine::Stack;
+    match out {
+        None => true,
+        Some(o) => o.stacks_with(stack) && o.count() + stack.count() <= host.max_stack_size(o.item()).unwrap_or(64),
+    }
+}
+
+/// Moves one item of slot `input` to slot `output` as `after`, if it fits.
+fn advance(host: &dyn mod_api::Host, items: &mut [Option<mod_api::ItemStack>], input: usize, output: usize, after: mod_api::ItemStack) -> bool {
+    use crate::machine::Stack;
+    if !fits(host, items[output].as_ref(), &after) {
+        return false;
+    }
+    if let Some(s) = items[input].take() {
+        items[input] = (s.count() > 1).then(|| s.with_count(s.count() - 1));
+    }
+    items[output] = Some(match items[output].take() {
+        Some(o) => o.with_count(o.count() + after.count()),
+        None => after,
+    });
+    true
+}
+
+/// Empties one fluid container in `input` into a tank (`fillTankFromSlot`): `room` says how
+/// much of a fluid the tank takes. The emptied container goes to `output`; one holding nothing,
+/// or not a fluid container at all, goes there as it is.
+pub fn empty_item(host: &mut dyn ServerHost, items: &mut [Option<mod_api::ItemStack>], input: usize, output: usize, room: impl Fn(&dyn mod_api::Host, &str) -> u64) -> Moved {
+    use crate::machine::Stack;
+    let Some(stack) = items[input].clone() else { return Moved::Nothing };
+    let run = with_item(host, &stack, |h, tx, cap| {
+        let mut held = false;
+        for i in 0..cap.size(h) {
+            if cap.amount(h, i) == 0 {
+                continue;
+            }
+            held = true;
+            let Some(resource) = cap.resource(h, i) else { continue };
+            let Some(key) = resource.fluid().key() else { continue };
+            let id = key.id(&*h);
+            let want = room(&*h, &id).min(u64::from(u32::MAX)) as u32;
+            if want == 0 {
+                continue;
+            }
+            let took = cap.extract(h, tx, i, &resource, want);
+            if took > 0 {
+                return (held, Some((id, u64::from(took))));
+            }
+        }
+        (held, None)
+    });
+    match run {
+        Some(((_, Some((id, took))), Some(after))) => {
+            if advance(&*host, items, input, output, after) { Moved::Took(id, took) } else { Moved::Nothing }
+        }
+        Some(((true, _), _)) => Moved::Nothing,
+        _ => {
+            let one = stack.with_count(1);
+            if advance(&*host, items, input, output, one) { Moved::Out } else { Moved::Nothing }
+        }
+    }
+}
+
+/// Fills one fluid container in `input` with up to `amount` of `fluid` (`drainTankIntoSlot`).
+/// The filled container goes to `output`; one that takes none of it, or isn't a fluid
+/// container, goes there as it is.
+pub fn fill_item(host: &mut dyn ServerHost, items: &mut [Option<mod_api::ItemStack>], input: usize, output: usize, fluid: &str, amount: u64) -> Moved {
+    use crate::machine::Stack;
+    let Some(stack) = items[input].clone() else { return Moved::Nothing };
+    if amount == 0 {
+        return Moved::Nothing;
+    }
+    let Some(key) = host.fluid_key(fluid) else { return Moved::Nothing };
+    let resource = mod_api::FluidResource::of(&mod_api::FluidStack::new(key, 1));
+    let run = with_item(host, &stack, |h, tx, cap| cap.insert_any(h, tx, &resource, amount.min(u64::from(u32::MAX)) as u32));
+    match run {
+        Some((went, Some(after))) if went > 0 => {
+            if advance(&*host, items, input, output, after) { Moved::Gave(u64::from(went)) } else { Moved::Nothing }
+        }
+        _ => {
+            let one = stack.with_count(1);
+            if advance(&*host, items, input, output, one) { Moved::Out } else { Moved::Nothing }
+        }
     }
 }
 

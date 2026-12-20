@@ -16,8 +16,10 @@
 //!
 //! Valves take recipe inputs into a tank of 64,000 mB per inner block (4 × height) and give
 //! out of a 10,000 mB output tank. Everything is kept in the block entity of the tower's lowest
-//! corner. A plain click on any of its blocks says its temperature and tanks, where Mekanism's
-//! controller opens a screen with item slots.
+//! corner. A click on the controller opens its screen (`GuiThermalEvaporationController`): input
+//! and output gauges, height, temperature and production, the heat bar, and four slots that
+//! empty fluid containers into the input tank and fill them from the output tank. A click on
+//! another of its blocks says its temperature and tanks.
 
 use crate::chem_recipe::{FluidOut, SizedFluid};
 use crate::heat::{self, HeatHandler, HEAT};
@@ -156,6 +158,11 @@ pub fn pace(multiplier: f64) -> (u32, u32) {
     } else {
         (1, multiplier.max(0.0) as u32)
     }
+}
+
+/// `lastGain`: the mB a tick an active tower shows, Mekanism's rounding.
+pub fn gain(multiplier: f64) -> f64 {
+    if multiplier > 0.0 && multiplier < 1.0 { 1.0 / (1.0 / multiplier).ceil() } else { multiplier.max(0.0) }
 }
 
 /// An evaporating recipe.
@@ -438,11 +445,20 @@ impl mod_api::BlockPart for TowerBlock {
         if player.entity().is_shift_key_down(&*host) == Some(true) {
             return None;
         }
+        let level = player.level(&*host)?;
+        if KEYS.get().is_some_and(|k| level.block(&*host, event.click.pos) == Some(k.controller)) {
+            return Some(InteractionResult::TryWithEmptyHand);
+        }
         say(host, player, event.click.pos)
     }
 
     fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut mod_api::UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
         let player = host.player(event.click.player)?;
+        let level = player.level(&*host)?;
+        // The controller of a formed tower opens its screen (its menu).
+        if KEYS.get().is_some_and(|k| level.block(&*host, event.click.pos) == Some(k.controller)) {
+            return if tower_at(&*host, level, event.click.pos).is_some() { None } else { Some(InteractionResult::Pass) };
+        }
         say(host, player, event.click.pos)
     }
 }
@@ -486,8 +502,37 @@ impl mod_api::BlockEntityPart for TowerBlock {
 
     /// The controller runs the tower (`EvaporationMultiblockData.tick`).
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         let Some(level) = host.level(host.dimension()) else { return };
         let Some((tower, corner, mut s)) = open(host, level, event.pos) else { return };
+        let original = s.clone();
+        // `EvaporationMultiblockData.tick`: the output slot pair first, then the input pair.
+        let before_fields = (*event.entity).clone();
+        let mut fields = before_fields.clone();
+        if fields.items.len() < SLOTS {
+            fields.items.resize(SLOTS, None);
+        }
+        if fields.data.len() < DATA {
+            fields.data.resize(DATA, 0);
+        }
+        if fields.items.iter().any(Option::is_some) {
+            if let Some(out) = s.output.clone()
+                && let crate::mb_screen::Moved::Gave(n) = crate::mb_screen::fill_item(host, &mut fields.items, 2, 3, &out, s.output_amount)
+            {
+                s.output_amount -= n.min(s.output_amount);
+                if s.output_amount == 0 {
+                    s.output = None;
+                }
+            }
+            let (held, amount, cap) = (s.input.clone(), s.input_amount, tower.input_capacity());
+            let room = |h: &dyn Host, id: &str| {
+                if held.as_deref().is_some_and(|f| f != id) || recipe_for(h, id).is_none() { 0 } else { cap.saturating_sub(amount) }
+            };
+            if let crate::mb_screen::Moved::Took(id, n) = crate::mb_screen::empty_item(host, &mut fields.items, 0, 1, room) {
+                s.input = Some(id);
+                s.input_amount += n;
+            }
+        }
         let Some(keys) = KEYS.get() else { return };
         let air = ambient(&*host, level, &tower);
         let solars = tower
@@ -498,12 +543,129 @@ impl mod_api::BlockEntityPart for TowerBlock {
         let before = s.clone();
         let t = environment(s.temperature.unwrap_or(air), air, solars);
         s.temperature = Some(t);
+        let m = multiplier(t, tower.height());
+        let mut active = false;
         if let Some(recipe) = s.input.as_deref().and_then(|f| recipe_for(&*host, f)) {
-            s.process(&recipe, multiplier(t, tower.height()));
+            let room = OUTPUT_CAPACITY.saturating_sub(s.output_amount);
+            let same = s.output.as_deref().is_none_or(|o| o == recipe.output.id);
+            active = m > 0.0 && same && s.input_amount >= u64::from(recipe.input.amount) && room >= u64::from(recipe.output.amount);
+            s.process(&recipe, m);
         }
-        if s != before {
+        let _ = before;
+        if s != original {
             save(host, corner, &s);
         }
+        // The screen's data.
+        let temp = crate::machine::split_data((t * 100.0).round() as i64);
+        let production = crate::machine::split_data((if active { gain(m) } else { 0.0 } * 100.0).round() as i64);
+        let tank = |kind: bool, id: &Option<String>, amount: u64, capacity: u64| crate::mb_screen::Tank {
+            kind: i32::from(kind && id.is_some()),
+            amount,
+            capacity,
+            tint: id.as_deref().map_or(0, crate::chem_machines::fluid_tint),
+            id: id.clone().unwrap_or_default(),
+        };
+        let mut values = vec![temp[0], temp[1], tower.height(), production[0], production[1]];
+        values.extend(tank(true, &s.input, s.input_amount, tower.input_capacity()).write());
+        values.extend(tank(true, &s.output, s.output_amount, OUTPUT_CAPACITY).write());
+        fields.data[..DATA].copy_from_slice(&values);
+        if fields != before_fields {
+            *event.entity = fields;
+            *event.reply = mod_api::BlockEntityTickReply::Changed;
+        }
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
+        Some(mod_api::Screen {
+            width: 196.0,
+            height: 166.0,
+            slots: crate::machine::screen_slots(SLOT_AT.iter().map(|p| Some(*p)).collect()),
+            inventory_y: 84.0,
+            inventory_x: 18.0,
+            own_background: true,
+            ..Default::default()
+        })
+    }
+
+    fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        let Some(v) = Shown::read(event.data) else { return };
+        for (r, t) in [(IN_GAUGE, &v.input), (OUT_GAUGE, &v.output)] {
+            if crate::mb_screen::inside(event.at, r) {
+                event.lines.push(if t.kind == 0 {
+                    crate::mb_screen::tr(host, "gui.mekanism.empty", &[])
+                } else {
+                    format!("{}: {} mB", t.name(host), crate::mb_screen::format(t.amount))
+                });
+            }
+        }
+        if crate::mb_screen::inside(event.at, HEAT_BAR) {
+            event.lines.push(format!("{:.2} K", v.temperature));
+        }
+    }
+
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
+        let Some(v) = Shown::read(event.data) else { return };
+        let [ox, oy] = event.origin;
+        let slots: Vec<Option<[f32; 2]>> = SLOT_AT.iter().map(|p| Some(*p)).collect();
+        crate::gui::background(&mut *event.draw, event.origin, [196.0, 166.0], &slots, |i| if i % 2 == 0 { crate::gui::SlotKind::Input } else { crate::gui::SlotKind::Output }, [18.0, 84.0]);
+        let draw = &mut *event.draw;
+        let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+        let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+        crate::gui::gauge(draw, at(IN_GAUGE), v.input.fill(), v.input.tint);
+        crate::gui::gauge(draw, at(OUT_GAUGE), v.output.fill(), v.output.tint);
+        let lines = vec![
+            tr("multiblock.mekanism.formed", &[]),
+            tr("evaporation.mekanism.height", &[&v.height.to_string()]),
+            tr("temperature.mekanism.long", &[&format!("{:.2} K", v.temperature)]),
+            tr("evaporation.mekanism.fluid_production", &[&format!("{}", (v.production * 100.0).round() / 100.0)]),
+        ];
+        crate::mb_screen::inner_screen(draw, at([48.0, 19.0, 100.0, 40.0]), &lines, 0.7);
+        // `GuiHorizontalRateBar`: the temperature against 3,000 K.
+        let bar = at(HEAT_BAR);
+        draw.fill(bar, 0xFF_37_37_37);
+        let w = ((v.temperature / MAX_MULTIPLIER_TEMP).clamp(0.0, 1.0) * f64::from(bar[2] - 2.0)) as f32;
+        draw.fill([bar[0] + 1.0, bar[1] + 1.0, w, bar[3] - 2.0], 0xFF_FF_6A_00);
+        for x in [32.0, 156.0] {
+            draw.sprite("mekanism:arrow/down", [0.0, 0.0, 8.0, 10.0], at([x, 39.0, 8.0, 10.0]), None);
+        }
+        let title = tr("evaporation.mekanism.evaporation_plant", &[]);
+        draw.text_scaled(&title, [ox + 26.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
+    }
+}
+
+/// The controller's slots: fill input, its output, drain output, its output
+/// (`EvaporationMultiblockData`, 28,20 28,51 152,20 152,51).
+const SLOT_AT: [[f32; 2]; 4] = [[28.0, 20.0], [28.0, 51.0], [152.0, 20.0], [152.0, 51.0]];
+const SLOTS: usize = 4;
+/// Menu data: temperature (hundredths of a kelvin, two slots), height, production (hundredths
+/// of a mB a tick, two slots), the input tank and the output tank.
+pub const DATA: usize = 5 + 2 * crate::mb_screen::TANK;
+const IN_GAUGE: [f32; 4] = [6.0, 13.0, 18.0, 60.0];
+const OUT_GAUGE: [f32; 4] = [172.0, 13.0, 18.0, 60.0];
+const HEAT_BAR: [f32; 4] = [58.0, 62.0, 80.0, 8.0];
+
+/// What the controller's screen shows, read back from menu data.
+pub struct Shown {
+    pub temperature: f64,
+    pub height: i32,
+    pub production: f64,
+    pub input: crate::mb_screen::Tank,
+    pub output: crate::mb_screen::Tank,
+}
+
+impl Shown {
+    pub fn read(d: &[i32]) -> Option<Self> {
+        if d.len() < DATA {
+            return None;
+        }
+        let t = crate::mb_screen::TANK;
+        Some(Shown {
+            temperature: crate::machine::join_data(d[0], d[1]) as f64 / 100.0,
+            height: d[2],
+            production: crate::machine::join_data(d[3], d[4]) as f64 / 100.0,
+            input: crate::mb_screen::Tank::read(&d[5..5 + t])?,
+            output: crate::mb_screen::Tank::read(&d[5 + t..5 + 2 * t])?,
+        })
     }
 }
 
@@ -514,6 +676,10 @@ pub fn register(r: &mut dyn Registrar) {
     let air = [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")];
     let solar = r.block_key("mekanismgenerators:advanced_solar_generator");
     let _ = KEYS.set(Keys { block, valve, controller, air, solar });
+    r.block_container(
+        &controller,
+        mod_api::ModContainer { slots: SLOTS, inputs: vec![0, 2], outputs: vec![1, 3], menu: Some("mekanism:thermal_evaporation_controller".to_owned()), ..Default::default() },
+    );
     for name in ["thermal_evaporation_block", "thermal_evaporation_valve", "thermal_evaporation_controller"] {
         let id = format!("mekanism:{name}");
         let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
@@ -609,6 +775,22 @@ pub(crate) mod tests {
         assert!((t - (400.0 - 0.02 * 100f64.sqrt())).abs() < 1e-9);
         let t = environment(300.0, 300.0, 4);
         assert!((t - (300.8 - 0.02 * 0.8f64.sqrt())).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_screen_shows_mekanisms_production_and_tanks() {
+        // Below one operation a tick, one every ceil(1/m) ticks.
+        assert!((gain(0.3) - 0.25).abs() < 1e-9);
+        assert!((gain(2.5) - 2.5).abs() < 1e-9);
+        assert_eq!(gain(-1.0), 0.0);
+        let tank = crate::mb_screen::Tank { kind: 1, amount: 64_000, capacity: 1_152_000, tint: 0xFF_3F_76_E4, id: "minecraft:water".into() };
+        let mut d = vec![30_015, 0, 18, 250, 0];
+        d.extend(tank.write());
+        d.extend(crate::mb_screen::Tank::default().write());
+        let v = Shown::read(&d).unwrap();
+        assert!((v.temperature - 300.15).abs() < 1e-9);
+        assert_eq!((v.height, v.input, v.output.kind), (18, tank, 0));
+        assert!((v.production - 2.5).abs() < 1e-9);
     }
 
     #[test]
