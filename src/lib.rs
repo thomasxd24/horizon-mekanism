@@ -58,6 +58,8 @@ mod keep;
 mod sides;
 mod chargepad;
 mod waste_barrel;
+mod alarm;
+mod light;
 mod side_screen;
 mod sps;
 mod mekasuit;
@@ -123,6 +125,8 @@ impl Hooks for Mekanism {
         dropper::register(r);
         chargepad::register(r);
         waste_barrel::register(r);
+        alarm::register(r);
+        light::register(r);
     }
 
     fn player_tick_pre(&self, host: HostSide<'_>, event: &mut mod_api::PlayerTickPreEvent) {

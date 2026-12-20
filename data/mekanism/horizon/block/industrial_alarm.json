@@ -3,6 +3,7 @@
     "facing": "north"
   },
   "properties": {
+    "dynamic_light": true,
     "explosion_resistance": 2.4,
     "hardness": 2.0,
     "map_color": 28,

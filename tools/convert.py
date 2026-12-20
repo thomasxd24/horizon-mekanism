@@ -575,6 +575,10 @@ class Converter:
                             defaults[p] = "north"
                     if defaults:
                         decl["default_state"] = defaults
+                    # Blocks with an `active` state light up while active (`AttributeStateActive`);
+                    # the native code says how bright (`src/light.rs`).
+                    if "active" in state_props:
+                        decl.setdefault("properties", {})["dynamic_light"] = True
                 # Shapes from the block's models, for blocks that aren't full cubes.
                 if not template.endswith(("_slab", "_stairs", "_fence", "_fence_gate", "chorus_plant", "glass")):
                     shape = self.shape_table(variants, decl.get("state_properties", {}))
@@ -1411,6 +1415,7 @@ class Converter:
         dump(gen / "blocks.json", {"classes": dict(sorted(self.block_class.items()))})
         horizontal = sorted(b for b, d in self.blocks.items() if len(d.get("state_properties", {}).get("facing", {}).get("values", [])) == 4)
         all_facing = sorted(b for b, d in self.blocks.items() if len(d.get("state_properties", {}).get("facing", {}).get("values", [])) == 6)
+        active = sorted(b for b, d in self.blocks.items() if "active" in d.get("state_properties", {}))
         keeps = self.blocks_keeping_contents()
         rt = sorted(self.recipe_types)
         ct = sorted(self.component_types | set(self.stats.get("extra_components", [])))
@@ -1435,6 +1440,11 @@ class Converter:
             "/// Blocks that face any of six ways.",
             f"pub const ALL_FACING: [&str; {len(all_facing)}] = [",
             *[f"    \"{t}\"," for t in all_facing],
+            "];",
+            "",
+            "/// Blocks with an `active` state, declared `dynamic_light` (`src/light.rs` lights them).",
+            f"pub const ACTIVE_BLOCKS: [&str; {len(active)}] = [",
+            *[f"    \"{t}\"," for t in active],
             "];",
             "",
             "/// Blocks whose drop keeps what the block held (their loot tables copy `mekanism:energy`,",

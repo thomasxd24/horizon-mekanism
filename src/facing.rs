@@ -1,5 +1,6 @@
-//! Which way a Mekanism block faces when placed: toward the player, as `AttributeStateFacing`
-//! sets it (four ways for machines, six for energy cubes and glow panels).
+//! Which way a Mekanism block faces when placed, as `AttributeStateFacing` sets it: toward the
+//! player (four ways for machines, six for energy cubes, `PLAYER_LOCATION`), or the clicked face
+//! for lasers, QIO blocks, the sorter, the alarm and glow panels (`SELECTED_FACE`).
 
 use crate::generated::{ALL_FACING, HORIZONTAL_FACING};
 use mod_api::{BlockState, Direction, LevelHost, PlacementSource, Registrar, StateForPlacementEvent};
@@ -21,11 +22,13 @@ pub fn opposite(direction: &'static str) -> &'static str {
     }
 }
 
-/// The six-way facing toward a player (`Direction.orderedByNearest(...)[0].getOpposite()`).
+/// The six-way facing toward a player (`AttributeStateFacing.getStateForPlacement`: up or down
+/// past a rounded pitch of 65, else four ways).
 pub fn six_way(yaw: f32, pitch: f32) -> &'static str {
-    if pitch > 45.0 {
+    let height = pitch.round();
+    if height >= 65.0 {
         "up"
-    } else if pitch < -45.0 {
+    } else if height <= -65.0 {
         "down"
     } else {
         opposite(horizontal_from_yaw(yaw))
@@ -83,6 +86,30 @@ impl mod_api::BlockPart for FaceAll {
     }
 }
 
+/// Blocks that face the face they were placed against (`FacePlacementType.SELECTED_FACE`).
+pub fn faces_selected(id: &str) -> bool {
+    matches!(
+        id,
+        "mekanism:laser"
+            | "mekanism:laser_amplifier"
+            | "mekanism:laser_tractor_beam"
+            | "mekanism:logistical_sorter"
+            | "mekanism:qio_dashboard"
+            | "mekanism:qio_importer"
+            | "mekanism:qio_exporter"
+            | "mekanism:qio_redstone_adapter"
+            | "mekanism:industrial_alarm"
+    ) || id.ends_with("_glow_panel")
+}
+
+struct FaceSelected;
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for FaceSelected {
+    fn state_for_placement(&self, level: &dyn LevelHost, event: &mut StateForPlacementEvent<'_>) -> Option<Option<BlockState>> {
+        level.state_with_property(event.state, "facing", name(event.context.face)).map(Some)
+    }
+}
+
 pub fn register(r: &mut dyn Registrar) {
     for id in HORIZONTAL_FACING {
         let key = r.block_key(id);
@@ -90,7 +117,11 @@ pub fn register(r: &mut dyn Registrar) {
     }
     for id in ALL_FACING {
         let key = r.block_key(id);
-        r.block_part(key, FaceAll);
+        if faces_selected(id) {
+            r.block_part(key, FaceSelected);
+        } else {
+            r.block_part(key, FaceAll);
+        }
     }
 }
 
@@ -113,6 +144,20 @@ mod tests {
         assert_eq!(opposite(horizontal_from_yaw(180.0)), "south");
         assert_eq!(six_way(0.0, 80.0), "up");
         assert_eq!(six_way(0.0, -80.0), "down");
+        // Mekanism turns up or down only past a rounded pitch of 65.
+        assert_eq!(six_way(0.0, 64.4), "north");
+        assert_eq!(six_way(0.0, 64.6), "up");
+        assert_eq!(six_way(0.0, -64.6), "down");
+    }
+
+    #[test]
+    fn lasers_qio_blocks_and_glow_panels_face_the_clicked_face() {
+        for id in ["mekanism:laser", "mekanism:qio_exporter", "mekanism:industrial_alarm", "mekanismadditions:red_glow_panel"] {
+            assert!(faces_selected(id), "{id}");
+            assert!(ALL_FACING.contains(&id), "{id}");
+        }
+        assert!(!faces_selected("mekanism:basic_energy_cube"));
+        assert!(!faces_selected("mekanism:quantum_entangloporter"));
     }
 
     #[test]
