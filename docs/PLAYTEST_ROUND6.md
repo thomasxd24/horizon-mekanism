@@ -33,3 +33,11 @@ marks every row that only needs playing with "needs play-test".
 3. A hopper above the cube with an empty tablet: it lands in the right slot; a hopper under the front face pulls the left slot's emptied tablet, never a half-full one.
 4. In the side tab, pick items: the front is Output (blue/red as Mekanism), the rest Input; there is no eject button for items. Pick energy: front Output, eject on.
 5. Configurator in item mode, sneak-right-click a face: it steps Input, Output, Input/Output, None.
+
+## Chemical tank screen (~5 min)
+
+1. Place a basic chemical tank and fill it with hydrogen (electrolytic separator, or a creative chemical tank next to it). Right-click it: a bar along the top in hydrogen's colour, "Chemical: Hydrogen" and "x/64,000" on the green screen, two slots on the left and a small dump button bottom right.
+2. Put an empty jetpack in the top slot: it fills and the tank drops. Put a full scuba tank (oxygen) in the bottom slot of an empty tank: the tank fills with oxygen.
+3. Click the dump button: orange (dumping excess); a full tank drops to 85% and stops. Click again: red (dumping); the tank empties at 160 mB a tick and gives nothing out of its front. Again: grey (idle).
+4. Side tab: chemical front Output (eject on), items front Output, no item eject button.
+5. A hopper above with an empty jetpack: it goes to the top slot and comes out of the front only when full.

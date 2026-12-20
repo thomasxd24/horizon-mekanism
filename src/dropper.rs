@@ -110,6 +110,7 @@ impl mod_api::ItemPart for GaugeDropper {
 pub fn register(r: &mut dyn mod_api::Registrar) {
     let key = r.item_key("mekanism:gauge_dropper");
     r.item_part(key, GaugeDropper);
+    crate::chem_items::add(key, None, CAPACITY);
 }
 
 #[cfg(test)]

@@ -441,7 +441,7 @@ pub fn register(r: &mut dyn Registrar) {
                     ..Default::default()
                 },
             );
-            let layout = crate::sides::ItemSlots { inputs: vec![cube_slot::CHARGE], outputs: vec![cube_slot::DISCHARGE], energy: crate::sides::NO_ENERGY, extra: None, cube: true };
+            let layout = crate::sides::ItemSlots { inputs: vec![cube_slot::CHARGE], outputs: vec![cube_slot::DISCHARGE], energy: crate::sides::NO_ENERGY, extra: None, pair: true };
             let items = crate::sides::provide(r, block, &be, layout, |_, _| false);
             let _ = CUBE_SIDES.set(std::sync::Arc::new(crate::sides::BlockSides { items: Some(items), ..Default::default() }));
             r.block_part(block, crate::machines::OpenMenu);

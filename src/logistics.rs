@@ -99,17 +99,8 @@ impl mod_api::BlockEntityPart for Holder {
                 tanks::write_chemicals(&mut nbt, &[tank]);
             }
             Kind::ChemicalTank { capacity, rate, creative } => {
-                let mut tank = tanks::read_chemicals(&nbt, &[capacity]).remove(0);
-                let facing = crate::sides::facing(&*host, level, pos);
-                let config = crate::sides::chem_config_of("basic_chemical_tank"); // every tier has the same preset
-                let out_sides = config.map(|c| crate::sides::eject_sides(&nbt, facing, &c, 0)).unwrap_or_default();
-                let held = tank.clone();
-                transfer::emit_chemical(host, level, pos, &out_sides, &mut tank, rate);
-                if creative {
-                    tank = held;
-                }
-                crate::comparator::report(host, level, pos, crate::comparator::from_contents(u128::from(tank.amount), u128::from(tank.capacity)));
-                tanks::write_chemicals(&mut nbt, &[tank]);
+                chemical_tank_tick(host, level, event, capacity, rate, creative);
+                return;
             }
             Kind::Pipe { capacity, rate } => {
                 let mut tank = tanks::read_fluids(&nbt, &[capacity]).remove(0);
@@ -133,6 +124,233 @@ impl mod_api::BlockEntityPart for Holder {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {
             event.entity.nbt = nbt;
+        }
+    }
+
+    /// The chemical tank's dump button (`GuiGasMode`, 50) and side configuration.
+    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        let mut fields = (*event.entity).clone();
+        if event.context.id == 50 {
+            let next = dump_mode(&fields.nbt).next();
+            fields.nbt.insert("dumping".into(), mod_api::Tag::String(next.name().into()));
+        } else {
+            let Some(sides) = TANK_SIDES.get() else { return };
+            if !crate::sides::press(&mut fields.nbt, sides, event.context.id) {
+                return;
+            }
+        }
+        *event.entity = fields;
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
+        matches!(self.0, Kind::ChemicalTank { .. }).then(|| mod_api::Screen {
+            width: 176.0,
+            height: 166.0,
+            slots: crate::machine::screen_slots(TANK_SLOTS.to_vec()),
+            inventory_x: 8.0,
+            inventory_y: 84.0,
+            own_background: true,
+            ..Default::default()
+        })
+    }
+
+    fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        if let Some(b) = crate::side_screen::screen_click(host, event, TANK_SIDE_DATA, 176.0) {
+            return Some(b);
+        }
+        crate::mb_screen::inside(event.at, DUMP_BUTTON).then_some(50)
+    }
+
+    fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        crate::side_screen::screen_tooltip(host, event, TANK_SIDE_DATA, 176.0);
+        if event.data.len() >= TANK_DATA && crate::mb_screen::inside(event.at, DUMP_BUTTON) {
+            let mode = DumpMode::ALL[event.data[TANK_MODE].clamp(0, 2) as usize];
+            event.lines.push(crate::mb_screen::tr(host, &format!("chemical_mode.mekanism.{}", mode.name()), &[]));
+        }
+    }
+
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
+        let d = event.data;
+        if d.len() < TANK_DATA {
+            return;
+        }
+        let [ox, oy] = event.origin;
+        let kinds = [crate::gui::SlotKind::Output, crate::gui::SlotKind::Input];
+        crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &TANK_SLOTS, |i| kinds[i], [8.0, 84.0]);
+        let Some(tank) = crate::mb_screen::Tank::read(&d[..crate::mb_screen::TANK]) else { return };
+        let creative = d[TANK_CREATIVE] != 0;
+        let draw = &mut *event.draw;
+        let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+        let title = tr(&format!("block.{}", event.block.replacen(':', ".", 1)), &[]);
+        draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.8);
+        // `GuiChemicalBar` at 42, 16, 116 × 10, filling to the right.
+        let bar = [ox + 42.0, oy + 16.0, 116.0, 10.0];
+        draw.fill(bar, 0xFF_37_37_37);
+        let w = ((bar[2] - 2.0) * tank.fill()).round();
+        if w > 0.0 {
+            draw.fill([bar[0] + 1.0, bar[1] + 1.0, w, bar[3] - 2.0], 0xFF00_0000 | (tank.tint & 0x00FF_FFFF));
+        }
+        let none = tr("gui.mekanism.none", &[]);
+        let name = if tank.kind == 0 { none } else { tank.name(host) };
+        let infinite = tr("gui.mekanism.infinite", &[]);
+        let amount = if creative && tank.kind != 0 {
+            infinite.clone()
+        } else {
+            let cap = if creative { infinite } else { crate::mb_screen::format(tank.capacity) };
+            tr("generic.mekanism.fraction", &[&crate::mb_screen::format(tank.amount), &cap])
+        };
+        let lines = [tr("gui.mekanism.chemical", &[&name]), amount];
+        crate::mb_screen::inner_screen(draw, [ox + 42.0, oy + 37.0, 118.0, 28.0], &lines, 0.8);
+        // `GuiGasMode`: the dump button's colour says the mode (grey idle, orange excess, red all).
+        let mode = DumpMode::ALL[d[TANK_MODE].clamp(0, 2) as usize];
+        let b = DUMP_BUTTON;
+        let color = [0xFF_60_60_60, 0xFF_E0_80_20, 0xFF_C0_20_20][mode as usize];
+        crate::mb_screen::button(draw, [ox + b[0], oy + b[1], b[2], b[3]], "", true, 0xFF_40_40_40);
+        draw.fill([ox + b[0] + 3.0, oy + b[1] + 3.0, b[2] - 6.0, b[3] - 6.0], color);
+        draw.text("+", [ox + 30.0, oy + 20.0], 0xFF_00_80_00, false);
+        draw.text("-", [ox + 30.0, oy + 52.0], 0xFF_A0_00_00, false);
+        crate::side_screen::screen_draw(host, event, TANK_SIDE_DATA, 176.0);
+    }
+}
+
+/// `TileEntityChemicalTank.GasMode`, saved as `dumping`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DumpMode {
+    Idle,
+    DumpingExcess,
+    Dumping,
+}
+
+impl DumpMode {
+    pub const ALL: [DumpMode; 3] = [DumpMode::Idle, DumpMode::DumpingExcess, DumpMode::Dumping];
+    pub fn name(self) -> &'static str {
+        ["idle", "dumping_excess", "dumping"][self as usize]
+    }
+    pub fn next(self) -> Self {
+        Self::ALL[(self as usize + 1) % 3]
+    }
+}
+
+fn dump_mode(nbt: &Compound) -> DumpMode {
+    match nbt.get(&"dumping".into()) {
+        Some(mod_api::Tag::String(s)) => DumpMode::ALL.into_iter().find(|m| m.name() == s.to_string_lossy()).unwrap_or(DumpMode::Idle),
+        _ => DumpMode::Idle,
+    }
+}
+
+/// `dumpExcessKeepRatio`'s default.
+pub const KEEP_RATIO: f64 = 0.85;
+
+/// How much a tank holding `amount` of `capacity` voids this tick (`ChemicalUtils.dump` with
+/// `capacity / 400` and the tier's rate).
+pub fn dumped(mode: DumpMode, amount: u64, capacity: u64, rate: u64) -> u64 {
+    match mode {
+        DumpMode::Idle => 0,
+        DumpMode::Dumping => (capacity / 400).min(amount),
+        DumpMode::DumpingExcess => {
+            let keep = (capacity as f64 * KEEP_RATIO) as u64;
+            amount.saturating_sub(keep).min(rate)
+        }
+    }
+}
+
+/// The chemical tank's slots (`TileEntityChemicalTank.getInitialInventory`): the drain slot
+/// fills an item from the tank, the fill slot empties one into it.
+pub mod tank_slot {
+    pub const DRAIN: usize = 0;
+    pub const FILL: usize = 1;
+    pub const COUNT: usize = 2;
+}
+const TANK_SLOTS: [Option<[f32; 2]>; 2] = [Some([16.0, 16.0]), Some([16.0, 48.0])];
+const DUMP_BUTTON: [f32; 4] = [159.0, 72.0, 10.0, 10.0];
+/// Menu data: the tank gauge, creative, dump mode, then the side configuration.
+const TANK_CREATIVE: usize = crate::mb_screen::TANK;
+const TANK_MODE: usize = TANK_CREATIVE + 1;
+const TANK_SIDE_DATA: usize = TANK_MODE + 1;
+const TANK_DATA: usize = TANK_SIDE_DATA + crate::sides::MENU_SLOTS;
+static TANK_SIDES: OnceLock<std::sync::Arc<crate::sides::BlockSides>> = OnceLock::new();
+
+/// One tick of a chemical tank (`TileEntityChemicalTank.onUpdateServer`): fill the drain slot's
+/// item, empty the fill slot's, void what the dump mode says, push out of output faces (not
+/// while dumping everything).
+fn chemical_tank_tick(host: &mut dyn ServerHost, level: LevelRef, event: &mut BlockEntityTickEvent<'_>, capacity: u64, rate: u64, creative: bool) {
+    let pos = event.pos;
+    let before = (*event.entity).clone();
+    let mut fields = before.clone();
+    fields.items.resize(fields.items.len().max(tank_slot::COUNT), None);
+    fields.data.resize(fields.data.len().max(TANK_DATA), 0);
+    let mut tank = tanks::read_chemicals(&fields.nbt, &[capacity]).remove(0);
+    let held = tank.clone();
+    if let Some(stack) = fields.items[tank_slot::DRAIN].clone()
+        && let Some(chemical) = tank.chemical.clone().filter(|_| tank.amount > 0)
+    {
+        let (went, filled) = crate::chem_items::fill(&stack, &chemical, tank.amount.min(rate));
+        if went > 0 {
+            fields.items[tank_slot::DRAIN] = Some(filled);
+            tank.extract(went, false);
+        }
+    }
+    if let Some(stack) = fields.items[tank_slot::FILL].clone() {
+        let want = tank.chemical.clone().filter(|_| tank.amount > 0);
+        let room = (tank.capacity - tank.amount).min(rate);
+        if room > 0
+            && let Some((id, took, emptied)) = crate::chem_items::drain(&stack, want.as_deref(), room)
+        {
+            fields.items[tank_slot::FILL] = Some(emptied);
+            tank.insert(&id, took, false);
+        }
+    }
+    let mode = dump_mode(&fields.nbt);
+    if !creative {
+        let gone = dumped(mode, tank.amount, tank.capacity, rate);
+        if gone > 0 {
+            tank.extract(gone, false);
+        }
+    }
+    if creative || mode != DumpMode::Dumping {
+        let facing = crate::sides::facing(&*host, level, pos);
+        let config = crate::sides::chem_config_of("basic_chemical_tank"); // every tier has the same preset
+        let out_sides = config.map(|c| crate::sides::eject_sides(&fields.nbt, facing, &c, 0)).unwrap_or_default();
+        transfer::emit_chemical(host, level, pos, &out_sides, &mut tank, rate);
+    }
+    if creative {
+        tank = held;
+    }
+    crate::comparator::report(host, level, pos, crate::comparator::from_contents(u128::from(tank.amount), u128::from(tank.capacity)));
+    if crate::mb_screen::viewed(host.dimension(), pos) {
+        let id = tank.chemical.clone().filter(|_| tank.amount > 0).unwrap_or_default();
+        let gauge = crate::mb_screen::Tank {
+            kind: if id.is_empty() { 0 } else { 2 },
+            amount: tank.amount,
+            capacity: tank.capacity,
+            tint: if id.is_empty() { 0 } else { crate::chemical::tint(&id) },
+            id,
+        };
+        let mut d = gauge.write();
+        d.push(i32::from(creative));
+        d.push(mode as i32);
+        if let Some(s) = TANK_SIDES.get() {
+            d.extend(crate::sides::menu_data(&fields.nbt, s));
+        }
+        d.resize(TANK_DATA, 0);
+        fields.data[..TANK_DATA].copy_from_slice(&d);
+    }
+    tanks::write_chemicals(&mut fields.nbt, &[tank]);
+    if fields == before {
+        *event.reply = mod_api::BlockEntityTickReply::Unchanged;
+    } else {
+        *event.entity = fields;
+    }
+}
+
+/// Only chemical items go in a chemical tank's slots by hand.
+struct TankSlots;
+
+#[mod_api::horizon_part]
+impl mod_api::MenuPart for TankSlots {
+    fn menu_slot_rules(&self, _: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
+        if event.container == mod_api::MenuContainer::Main && event.slot < tank_slot::COUNT {
+            event.may_place &= crate::chem_items::holds(event.stack).is_some();
         }
     }
 }
@@ -320,6 +538,23 @@ pub fn register(r: &mut dyn Registrar) {
             Kind::ChemicalTank { capacity, .. } => {
                 let sides = crate::sides::chem_config(&id).expect("chemical tank side configuration");
                 transfer::provide_sided(r, block, &be, ChemicalPorts { capacities: vec![capacity], inputs: vec![0], outputs: vec![0], accepts: Box::new(any_chemical) }, sides);
+                r.block_container(
+                    &block,
+                    mod_api::ModContainer {
+                        slots: tank_slot::COUNT,
+                        faces: std::array::from_fn(|_| vec![tank_slot::DRAIN, tank_slot::FILL]),
+                        inputs: vec![tank_slot::DRAIN, tank_slot::FILL],
+                        outputs: vec![tank_slot::DRAIN, tank_slot::FILL],
+                        menu: Some(id.clone()),
+                        ..Default::default()
+                    },
+                );
+                // `setupIOConfig(ITEM, drainSlot, fillSlot, true)`, `FRONT_OUT_NO_EJECT`.
+                let layout = crate::sides::ItemSlots { inputs: vec![tank_slot::DRAIN], outputs: vec![tank_slot::FILL], energy: crate::sides::NO_ENERGY, extra: None, pair: true };
+                let items = crate::sides::provide(r, block, &be, layout, |_, _| false);
+                let _ = TANK_SIDES.set(std::sync::Arc::new(crate::sides::BlockSides { items: Some(items), chem: crate::sides::chem_config_of(&id), ..Default::default() }));
+                r.block_part(block, crate::machines::OpenMenu);
+                r.menu_part(&id, TankSlots);
             }
             Kind::Pipe { capacity, .. } | Kind::FluidTank { capacity, .. } => {
                 let mut fluids = ModFluidTanks::default();
@@ -363,5 +598,23 @@ mod tests {
         for (t, ..) in FLUID_TANKS {
             assert!(root.join(format!("{t}_fluid_tank.json")).exists());
         }
+    }
+
+    #[test]
+    fn dump_modes_void_as_mekanism() {
+        // Dumping voids capacity / 400 a tick.
+        assert_eq!(dumped(DumpMode::Dumping, 64_000, 64_000, 1_000), 160);
+        assert_eq!(dumped(DumpMode::Dumping, 100, 64_000, 1_000), 100);
+        // Dumping excess keeps 85%, voiding at most the tier's rate.
+        assert_eq!(dumped(DumpMode::DumpingExcess, 64_000, 64_000, 1_000), 1_000);
+        assert_eq!(dumped(DumpMode::DumpingExcess, 54_500, 64_000, 1_000), 100);
+        assert_eq!(dumped(DumpMode::DumpingExcess, 50_000, 64_000, 1_000), 0);
+        assert_eq!(dumped(DumpMode::Idle, 64_000, 64_000, 1_000), 0);
+        assert_eq!(DumpMode::Dumping.next(), DumpMode::Idle);
+        let mut nbt = Compound::new();
+        assert_eq!(dump_mode(&nbt), DumpMode::Idle);
+        nbt.insert("dumping".into(), mod_api::Tag::String("dumping_excess".into()));
+        assert_eq!(dump_mode(&nbt), DumpMode::DumpingExcess);
+        const { assert!(TANK_DATA < 120) };
     }
 }

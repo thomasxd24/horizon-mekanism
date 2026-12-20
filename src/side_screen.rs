@@ -249,7 +249,7 @@ mod tests {
 
     fn machine() -> BlockSides {
         BlockSides {
-            items: Some(Arc::new(ItemSlots { inputs: vec![0], outputs: vec![2], energy: 3, extra: Some(1), cube: false })),
+            items: Some(Arc::new(ItemSlots { inputs: vec![0], outputs: vec![2], energy: 3, extra: Some(1), pair: false })),
             chem: crate::sides::chem_config("mekanism:purification_chamber").map(Arc::new),
             fluid: None::<Arc<ChemSides>>,
             energy: true,
@@ -263,7 +263,7 @@ mod tests {
         let d = menu_data(&Compound::new(), &sides);
         assert!(d.iter().all(|v| (0..0x8000).contains(v)), "fits a signed short");
         let (items, eject, can) = shown(&d, Transmission::Item).unwrap();
-        assert_eq!(items, ItemSlots { inputs: vec![0], outputs: vec![2], energy: 3, extra: Some(1), cube: false }.defaults());
+        assert_eq!(items, ItemSlots { inputs: vec![0], outputs: vec![2], energy: 3, extra: Some(1), pair: false }.defaults());
         assert!(!eject && can, "items can eject and don't by default");
         let (_, _, can) = shown(&d, Transmission::Chemical).unwrap();
         assert!(!can, "an input-only chemical configuration can't eject");

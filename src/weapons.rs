@@ -412,6 +412,7 @@ pub fn register(r: &mut dyn Registrar) {
     let flamethrower = r.item_key(FLAMETHROWER);
     r.item_part(flamethrower, Flamethrower);
     r.item_part(flamethrower, crate::gear::hydrogen_tank(FLAMETHROWER_CAPACITY));
+    crate::chem_items::add(flamethrower, Some("mekanism:hydrogen"), FLAMETHROWER_CAPACITY);
 }
 
 #[cfg(test)]

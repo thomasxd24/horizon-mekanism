@@ -676,6 +676,9 @@ pub fn register(r: &mut dyn Registrar) {
     r.item_part(keys.jetpack, Tank { chemical: HYDROGEN, capacity: TANK_CAPACITY });
     r.item_part(keys.jetpack_armored, Tank { chemical: HYDROGEN, capacity: TANK_CAPACITY });
     r.item_part(keys.scuba_tank, Tank { chemical: OXYGEN, capacity: TANK_CAPACITY });
+    crate::chem_items::add(keys.jetpack, Some(HYDROGEN), TANK_CAPACITY);
+    crate::chem_items::add(keys.jetpack_armored, Some(HYDROGEN), TANK_CAPACITY);
+    crate::chem_items::add(keys.scuba_tank, Some(OXYGEN), TANK_CAPACITY);
     let bodyarmor = r.item_key("mekanism:mekasuit_bodyarmor");
     r.item_part(bodyarmor, Tank { chemical: HYDROGEN, capacity: TANK_CAPACITY });
     let _ = KEYS.set(keys);
