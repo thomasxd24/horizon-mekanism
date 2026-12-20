@@ -77,6 +77,7 @@ mod stabilizer;
 mod liquifier;
 mod security;
 mod sorter;
+mod walkie;
 mod portable_qio;
 mod readers;
 mod weapons;
@@ -153,6 +154,7 @@ impl Hooks for Mekanism {
         weapons::register(r);
         readers::register(r);
         portable_qio::register(r);
+        walkie::register(r);
         text_input::register(r, &[(security::ID, security::add_trusted), (entangloporter::ID, entangloporter::set_frequency)]);
         alarm::register(r);
         light::register(r);

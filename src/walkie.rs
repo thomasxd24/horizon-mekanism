@@ -1,0 +1,109 @@
+//! The walkie-talkie (Additions, `ItemWalkieTalkie`): sneak-use turns it on or off, the mode key
+//! (sneak for back) steps its channel 1 to 8 while it is on, and its model shows the channel.
+//! Mekanism carries voice over its own voice server, which is off unless a server turns it on
+//! (`voice.enabled`, default false); Horizon has none, so the tooltip always says it is disabled,
+//! as Mekanism's does by default.
+
+use mod_api::{Compound, Hand, HostSide, InteractionResult, ItemStack, PlayerRef, Registrar, ServerHost, Tag, Text};
+
+pub const ID: &str = "mekanismadditions:walkie_talkie";
+pub const COMPONENT: &str = "mekanismadditions:walkie_data";
+/// `MAX_CHANNEL`: channels run 1 to 8.
+const MAX_CHANNEL: i32 = 9;
+
+struct Data;
+impl mod_api::Component for Data {
+    type Value = (i32, bool);
+    fn id(&self) -> &str {
+        COMPONENT
+    }
+    fn decode(&self, value: &Tag) -> Option<(i32, bool)> {
+        let Tag::Compound(c) = value else { return None };
+        let channel = match c.get(&"channel".into()) {
+            Some(Tag::Int(v)) => *v,
+            _ => 1,
+        };
+        let running = matches!(c.get(&"running".into()), Some(Tag::Byte(1)));
+        Some((channel.clamp(1, MAX_CHANNEL - 1), running))
+    }
+    fn encode(&self, (channel, running): (i32, bool)) -> Tag {
+        let mut c = Compound::new();
+        c.insert("channel".into(), Tag::Int(channel));
+        c.insert("running".into(), Tag::Byte(i8::from(running)));
+        Tag::Compound(c)
+    }
+}
+
+fn data(stack: &ItemStack) -> (i32, bool) {
+    stack.get(&Data).unwrap_or((1, false))
+}
+
+/// The channel after a step of `shift` (`Math.floorMod(channel + shift - 1, MAX_CHANNEL - 1) + 1`).
+pub fn next_channel(channel: i32, shift: i32) -> i32 {
+    (channel + shift - 1).rem_euclid(MAX_CHANNEL - 1) + 1
+}
+
+/// The mode key with the walkie-talkie in the main hand: the next channel while it's on. True
+/// when it was there.
+pub fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, back: bool) -> bool {
+    let Some(living) = host.living(player.entity()) else { return false };
+    let Some(mut stack) = living.hand_item(&*host, Hand::Main) else { return false };
+    if stack.item().id(&*host) != ID {
+        return false;
+    }
+    let (channel, running) = data(&stack);
+    if !running {
+        return true;
+    }
+    let next = next_channel(channel, if back { -1 } else { 1 });
+    if stack.set(&Data, (next, true)).is_ok() {
+        let _ = living.set_hand_item(host, Hand::Main, Some(stack));
+        crate::configurator::actionbar(host, player, &format!("{{\"translate\":\"walkie.mekanismadditions.channel.change\",\"with\":[\"{next}\"]}}"));
+    }
+    true
+}
+
+struct Walkie;
+
+#[mod_api::horizon_part]
+impl mod_api::ItemPart for Walkie {
+    fn use_item(&self, host: HostSide<'_>, event: &mut mod_api::UseItemEvent<'_>) -> Option<InteractionResult> {
+        let HostSide::Server(host) = host else { return None };
+        let player = host.player(event.player)?;
+        if player.entity().is_crouching(&*host) != Some(true) {
+            return None;
+        }
+        let (channel, running) = data(event.stack);
+        let mut stack = event.stack.clone();
+        stack.set(&Data, (channel, !running)).ok()?;
+        let living = host.living(player.entity())?;
+        let _ = living.set_hand_item(host, event.hand, Some(stack));
+        Some(InteractionResult::Success)
+    }
+
+    fn tooltip(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::TooltipEvent<'_>) {
+        let (channel, running) = data(event.stack);
+        let (key, color) = if running { ("boolean.mekanism.on_caps", 0xFF_55_FF_55) } else { ("boolean.mekanism.off_caps", 0xFF_FF_55_55) };
+        event.lines.push((Text::translate(key, vec![]), color));
+        event.lines.push((Text::translate("walkie.mekanismadditions.channel", vec![Text::literal(channel.to_string())]), 0xFF_00_AA_AA));
+        event.lines.push((Text::translate("walkie.mekanismadditions.disabled", vec![]), 0xFF_AA_00_00));
+    }
+}
+
+pub fn register(r: &mut dyn Registrar) {
+    let key = r.item_key(ID);
+    r.item_part(key, Walkie);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn channels_wrap_one_to_eight() {
+        assert_eq!(next_channel(1, 1), 2);
+        assert_eq!(next_channel(8, 1), 1);
+        assert_eq!(next_channel(1, -1), 8);
+        assert_eq!(next_channel(4, -1), 3);
+    }
+}

@@ -80,3 +80,9 @@ account) who is not an operator.
 4. Click cobblestone: a stack goes into your inventory, the count drops. Right-click: half a stack.
 5. Click a stack in your own inventory (bottom part): it disappears into the frequency and shows in the list.
 6. With over 45 types, the arrows turn pages.
+
+## Walkie-talkie (~2 min)
+
+1. Hover a walkie-talkie: tooltip "OFF", "Channel: 1", "Voice server disabled."
+2. Sneak-right-click it: tooltip says "ON"; the model shows channel 1.
+3. Press N: "Channel changed to: 2" and the model changes. Sneak+N goes back. At 8, N wraps to 1.
