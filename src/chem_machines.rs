@@ -304,6 +304,103 @@ pub(crate) fn fluid_tint(fluid: &str) -> u32 {
     }
 }
 
+/// What a chemical item slot does (`ChemicalInventorySlot`): `Fill` empties an item into its
+/// tank, `Drain` fills an item from it, `Rotary` either, by the condensentrator's direction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChemSlot {
+    Fill,
+    Drain,
+    Rotary,
+}
+
+/// The machine's chemical item slots, after the layout's own: (menu slot, tank, kind), one per
+/// tank as Mekanism's tiles add them (its reaction chamber has none, its washer only the slurry
+/// output's).
+pub fn chem_slots(def: &ChemDef) -> Vec<(usize, usize, ChemSlot)> {
+    let l = &def.layout;
+    let tanks: Vec<usize> = match def.id {
+        "mekanism:pressurized_reaction_chamber" => Vec::new(),
+        "mekanism:chemical_washer" => vec![1],
+        _ => (0..l.chems.len()).collect(),
+    };
+    tanks
+        .into_iter()
+        .enumerate()
+        .map(|(n, k)| {
+            let kind = match (l.chem_in.contains(&k), l.chem_out.contains(&k)) {
+                (true, true) => ChemSlot::Rotary,
+                (true, false) => ChemSlot::Fill,
+                _ => ChemSlot::Drain,
+            };
+            (l.slots + n, k, kind)
+        })
+        .collect()
+}
+
+/// Every menu slot: the layout's and the chemical item slots.
+pub fn total_slots(def: &ChemDef) -> usize {
+    def.layout.slots + chem_slots(def).len()
+}
+
+/// Where each chemical tank's gauge and then each fluid tank's sits: inputs from the left, outputs
+/// from the right.
+fn gauge_xs(def: &ChemDef) -> Vec<f32> {
+    let l = &def.layout;
+    let mut left_x = 28.0;
+    let mut right_x = 132.0;
+    let mut out = Vec::new();
+    for k in 0..l.chems.len() {
+        if l.chem_in.contains(&k) {
+            out.push(left_x);
+            left_x += 14.0;
+        } else {
+            out.push(right_x);
+            right_x -= 14.0;
+        }
+    }
+    for _ in l.fluids {
+        out.push(left_x);
+        left_x += 14.0;
+    }
+    out
+}
+
+/// Moves chemicals between the chemical item slots' items and their tanks (`ChemicalInventorySlot`
+/// `fillTank` / `drainTank`): an item is emptied into an input tank only of a chemical the
+/// machine uses there.
+fn chem_slot_tick(def: &ChemDef, inv: &mut Inv<ItemStack>, rotary: Rotary) {
+    let l = &def.layout;
+    for (slot, k, kind) in chem_slots(def) {
+        let Some(stack) = inv.items.get(slot).cloned().flatten() else { continue };
+        let fills = match kind {
+            ChemSlot::Fill => true,
+            ChemSlot::Drain => false,
+            ChemSlot::Rotary => rotary == Rotary::Condensentrate,
+        };
+        let tank = &mut inv.chems[k];
+        if fills {
+            let Some((id, _)) = crate::chem_items::contents(&stack) else { continue };
+            let input = l.chem_in.iter().position(|&i| i == k).unwrap_or(0);
+            if tank.amount > 0 && tank.chemical.as_deref() != Some(id.as_str()) || !accepts(def, input, &id) {
+                continue;
+            }
+            let room = tank.capacity.saturating_sub(tank.amount);
+            if room > 0
+                && let Some((id, took, emptied)) = crate::chem_items::drain(&stack, Some(&id), room)
+            {
+                tank.insert(&id, took, false);
+                inv.items[slot] = Some(emptied);
+            }
+        } else if let Some(chemical) = tank.chemical.clone().filter(|_| tank.amount > 0) {
+            let (went, filled) = crate::chem_items::fill(&stack, &chemical, tank.amount);
+            if went > 0 {
+                tank.extract(went, false);
+                inv.items[slot] = Some(filled);
+            }
+        }
+    }
+}
+
 struct ChemMachine(&'static ChemDef, std::sync::Arc<crate::sides::BlockSides>);
 
 #[mod_api::horizon_part]
@@ -359,8 +456,8 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
     let l = &def.layout;
     let before = (*event.entity).clone();
     let mut fields = before.clone();
-    if fields.items.len() < l.slots {
-        fields.items.resize(l.slots, None);
+    if fields.items.len() < total_slots(def) {
+        fields.items.resize(total_slots(def), None);
     }
     let count = data_count(def);
     if fields.data.len() < data_total(def) {
@@ -385,6 +482,7 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
         Some(level) if level.has_neighbor_signal(host, pos) => Rotary::Decondensentrate,
         _ => Rotary::Condensentrate,
     };
+    chem_slot_tick(def, &mut inv, rotary);
 
     let mut active = false;
     let mut ticks_required = 0;
@@ -544,11 +642,11 @@ pub fn register(r: &mut dyn Registrar) {
             Some(s) => crate::sides::container_slots(s),
             None => (l.item_in.into_iter().collect(), l.item_out.into_iter().collect()),
         };
-        let all: Vec<usize> = (0..l.slots).collect();
+        let all: Vec<usize> = (0..total_slots(def)).collect();
         r.block_container(
             &block,
             ModContainer {
-                slots: l.slots,
+                slots: total_slots(def),
                 faces: std::array::from_fn(|_| all.clone()),
                 inputs,
                 outputs,
@@ -609,10 +707,20 @@ pub fn register(r: &mut dyn Registrar) {
 }
 
 /// Slot positions: input left of centre, output right, energy under the input, upgrades on the
-/// left edge.
+/// left edge, each chemical item slot under its tank's gauge (moved aside where two would meet).
 fn slot_positions(def: &ChemDef) -> Vec<Option<[f32; 2]>> {
     let l = &def.layout;
-    let mut out = vec![None; l.slots];
+    let mut out = vec![None; total_slots(def)];
+    let xs = gauge_xs(def);
+    let mut taken: Vec<f32> = Vec::new();
+    for (slot, k, _) in chem_slots(def) {
+        let mut x = xs[k] - 3.0;
+        while taken.iter().any(|t| (t - x).abs() < 18.0) {
+            x += if l.chem_in.contains(&k) { 1.0 } else { -1.0 };
+        }
+        taken.push(x);
+        out[slot] = Some([x, CHEM_SLOT_Y]);
+    }
     if let Some(i) = l.item_in {
         out[i] = Some([56.0, 26.0]);
     }
@@ -628,8 +736,13 @@ fn slot_positions(def: &ChemDef) -> Vec<Option<[f32; 2]>> {
     out
 }
 
+/// The chemical item slots' row, under the gauges; the inventory moves down to make room.
+const CHEM_SLOT_Y: f32 = 74.0;
+const HEIGHT: f32 = 184.0;
+const INVENTORY_Y: f32 = 102.0;
+
 fn screen_for(def: &ChemDef) -> Screen {
-    Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slot_positions(def)), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() }
+    Screen { width: 176.0, height: HEIGHT, slots: crate::machine::screen_slots(slot_positions(def)), inventory_y: INVENTORY_Y, inventory_x: 8.0, own_background: true, ..Default::default() }
 }
 
 /// Mekanism's panel and slots, gauges for chemical and fluid inputs on the left and outputs on
@@ -641,8 +754,15 @@ fn draw(def: &ChemDef, event: &mut ScreenDrawEvent<'_>) {
     }
     let [ox, oy] = event.origin;
     let l = &def.layout;
-    crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &slot_positions(def), |i| {
-        if Some(i) == l.item_in {
+    let chem = chem_slots(def);
+    crate::gui::background(&mut *event.draw, event.origin, [176.0, HEIGHT], &slot_positions(def), |i| {
+        if let Some((_, _, kind)) = chem.iter().find(|(s, _, _)| *s == i) {
+            match kind {
+                ChemSlot::Fill => crate::gui::SlotKind::Input,
+                ChemSlot::Drain => crate::gui::SlotKind::Output,
+                ChemSlot::Rotary => crate::gui::SlotKind::Normal,
+            }
+        } else if Some(i) == l.item_in {
             crate::gui::SlotKind::Input
         } else if Some(i) == l.item_out {
             crate::gui::SlotKind::Output
@@ -651,25 +771,15 @@ fn draw(def: &ChemDef, event: &mut ScreenDrawEvent<'_>) {
         } else {
             crate::gui::SlotKind::Normal
         }
-    }, [8.0, 84.0]);
+    }, [8.0, INVENTORY_Y]);
     let draw = &mut *event.draw;
     let bar = |draw: &mut dyn mod_api::DrawContext, x: f32, fill: i32, tint: u32| {
         crate::gui::gauge(draw, [ox + x, oy + 14.0, 12.0, 56.0], fill.clamp(0, 1000) as f32 / 1000.0, tint);
     };
     let tank_at = |k: usize| data::TANKS + data::PER_TANK * k;
     let read = |at: usize| (d[at], machine::join_data(d[at + 1], d[at + 2]) as u32);
-    let mut left_x = 28.0;
-    let mut right_x = 132.0;
-    for (k, _) in l.chems.iter().enumerate() {
+    for (k, x) in gauge_xs(def).into_iter().enumerate() {
         let (fill, tint) = read(tank_at(k));
-        let is_input = l.chem_in.contains(&k);
-        let x = if is_input { let x = left_x; left_x += 14.0; x } else { let x = right_x; right_x -= 14.0; x };
-        bar(&mut *draw, x, fill, tint);
-    }
-    for (k, _) in l.fluids.iter().enumerate() {
-        let (fill, tint) = read(tank_at(l.chems.len() + k));
-        let x = left_x;
-        left_x += 14.0;
         bar(&mut *draw, x, fill, tint);
     }
     let progress = d[data::PROGRESS].max(0) as f32;
@@ -698,6 +808,10 @@ impl mod_api::MenuPart for ChemSlots {
         if self.0.layout.item_out == Some(event.slot) {
             event.may_place = false;
         }
+        // Chemical item slots take only items that hold a chemical.
+        if event.slot >= self.0.layout.slots {
+            event.may_place &= crate::chem_items::holds(event.stack).is_some();
+        }
     }
 }
 
@@ -715,11 +829,19 @@ mod tests {
             assert!(root.join(format!("data/{ns}/horizon/block/{name}.json")).exists(), "{}: no block", def.id);
             let path = root.join(format!("data/{ns}/horizon/menu/{name}.json"));
             let json: Value = mod_api::serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("{} missing", path.display()))).unwrap();
-            assert_eq!(json["slots"].as_u64(), Some(def.layout.slots as u64), "{}: slots", def.id);
+            assert_eq!(json["slots"].as_u64(), Some(total_slots(def) as u64), "{}: slots", def.id);
             assert!(json["data_slots"].as_u64().unwrap_or(0) >= data_total(def) as u64, "{}: data slots", def.id);
             let results: Vec<usize> = json["results"].as_array().map(|a| a.iter().map(|v| v.as_u64().unwrap() as usize).collect()).unwrap_or_default();
             assert_eq!(results, def.layout.item_out.into_iter().collect::<Vec<_>>(), "{}: results", def.id);
-            assert_eq!(slot_positions(def).iter().filter(|s| s.is_some()).count(), def.layout.slots, "{}: every slot drawn", def.id);
+            let at = slot_positions(def);
+            assert_eq!(at.iter().filter(|s| s.is_some()).count(), total_slots(def), "{}: every slot drawn", def.id);
+            // No two slots overlap.
+            let at: Vec<[f32; 2]> = at.into_iter().flatten().collect();
+            for (i, a) in at.iter().enumerate() {
+                for b in &at[i + 1..] {
+                    assert!((a[0] - b[0]).abs() >= 18.0 || (a[1] - b[1]).abs() >= 18.0, "{}: {a:?} and {b:?} overlap", def.id);
+                }
+            }
             // Each machine's recipe types are registered.
             for t in def.recipe_types {
                 assert!(crate::generated::RECIPE_TYPES.contains(t), "{t}");
@@ -744,5 +866,20 @@ mod tests {
             assert_eq!(used.len(), n, "{}: slots overlap", def.id);
             assert_eq!(*used.last().unwrap() + 1, l.slots, "{}", def.id);
         }
+    }
+
+    #[test]
+    fn chemical_item_slots_follow_mekanisms_tiles() {
+        let def = |id: &str| CHEM_MACHINES.iter().find(|d| d.id == id).unwrap();
+        let kinds = |id: &str| chem_slots(def(id)).into_iter().map(|(_, k, kind)| (k, kind)).collect::<Vec<_>>();
+        assert_eq!(kinds("mekanism:chemical_oxidizer"), [(0, ChemSlot::Drain)]);
+        assert_eq!(kinds("mekanism:chemical_infuser"), [(0, ChemSlot::Fill), (1, ChemSlot::Fill), (2, ChemSlot::Drain)]);
+        assert_eq!(kinds("mekanism:electrolytic_separator"), [(0, ChemSlot::Drain), (1, ChemSlot::Drain)]);
+        assert_eq!(kinds("mekanism:rotary_condensentrator"), [(0, ChemSlot::Rotary)]);
+        assert_eq!(kinds("mekanism:chemical_washer"), [(1, ChemSlot::Drain)]);
+        assert!(kinds("mekanism:pressurized_reaction_chamber").is_empty());
+        // They come after the layout's own slots.
+        let oxidizer = def("mekanism:chemical_oxidizer");
+        assert_eq!(chem_slots(oxidizer)[0].0, oxidizer.layout.slots);
     }
 }

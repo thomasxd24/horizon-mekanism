@@ -542,7 +542,10 @@ pub fn register(r: &mut dyn Registrar) {
         holders.push((id, Kind::Pipe { capacity, rate }));
     }
     for (tier, capacity, rate) in CHEMICAL_TANKS {
-        holders.push((format!("mekanism:{tier}_chemical_tank"), Kind::ChemicalTank { capacity, rate, creative: tier == "creative" }));
+        let id = format!("mekanism:{tier}_chemical_tank");
+        // The tank as an item fills and empties in chemical slots (`ItemBlockChemicalTank`).
+        crate::chem_items::add_tank(r.item_key(&id), capacity, tier == "creative");
+        holders.push((id, Kind::ChemicalTank { capacity, rate, creative: tier == "creative" }));
     }
     for (tier, capacity, rate) in FLUID_TANKS {
         holders.push((format!("mekanism:{tier}_fluid_tank"), Kind::FluidTank { capacity, rate, creative: tier == "creative" }));
