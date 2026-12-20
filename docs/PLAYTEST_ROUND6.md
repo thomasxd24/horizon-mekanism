@@ -67,3 +67,9 @@ marks every row that only needs playing with "needs play-test".
 
 1. With the SPS running (polonium in, energy through coiled ports), break a glass block and push a pig inside, then close it.
 2. Within a few seconds the pig is hurt, struck by lightning and turns into a zombified piglin; you (within 15 blocks) get the hidden pig experiment advancement. A cow inside just takes damage.
+
+## HUD (~3 min)
+
+1. Hold a configurator: bottom-left, small grey "Mode: ..." text. Switch mode (mode key): the line follows. Hold an atomic disassembler in the off hand too: its mode and efficiency show as a second group.
+2. Wear a jetpack with hydrogen: "Jetpack Mode: Regular" and "Jetpack Fuel: N (P%)". Free runners: mode and energy.
+3. Wear charged MekaSuit pieces (survival): a green bar above the armour row fills with their total energy; it drains as you fly or take damage.

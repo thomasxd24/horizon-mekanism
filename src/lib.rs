@@ -89,6 +89,7 @@ mod world_data;
 mod oredictionificator;
 mod chem_items;
 mod frequencies;
+mod hud;
 
 use mod_api::{BreakBlockEvent, ServerTickEvent, ServerTickPhase, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
 
@@ -339,6 +340,14 @@ impl Hooks for Mekanism {
         configurator::client_tick(host, event);
         gear::client_tick(host);
         text_input::client_tick(host);
+    }
+
+    fn register_gui_layers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterGuiLayersEvent<'_>) {
+        event.layers.extend(hud::layers());
+    }
+
+    fn gui_layer_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::GuiLayerDrawEvent<'_>) {
+        hud::draw(host, event.layer, &mut *event.draw);
     }
 
     fn screen_render_post(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenRenderPostEvent<'_>) {

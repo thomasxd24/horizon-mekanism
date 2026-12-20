@@ -1,0 +1,198 @@
+//! Mekanism's HUD layers (`MekanismHUD`, `MekaSuitEnergyLevel`).
+//!
+//! - `mekanism:energy_level`, above the player's health layer (Horizon draws the armour bar in
+//!   it; NeoForge has a separate `armor_level`): one bar of the energy all worn MekaSuit
+//!   pieces hold, 79 pixels for full, where the next row of the left column goes.
+//! - `mekanism:hud`, above subtitles: in the bottom left, a group of lines for each held or
+//!   worn item with something to say (off hand, main hand, head, chest, legs, feet): the
+//!   configurator's mode, the atomic disassembler's mode and efficiency, the electric bow's fire
+//!   mode, the flamethrower's fuel or mode, the jetpack's mode and fuel, the scuba tank's mode
+//!   and oxygen, the free runners' mode and energy, and a MekaSuit bodyarmor's jetpack unit.
+//!
+//! Adapted: the energy bar goes at the usual height of the armour row's neighbour (Horizon gives
+//! no `leftHeight`), so with absorption hearts it can overlap them; the HUD has no scale or
+//! reverse options (Mekanism's defaults: scale 0.6, left aligned); the MekaSuit helmet's
+//! compass and module overlay (`HUDRenderer`) is not drawn.
+
+use mod_api::{ClientHost, DrawContext, EquipmentSlot, GuiLayer, GuiLayerPlacement, ItemStack};
+
+pub const ENERGY_LAYER: &str = "mekanism:energy_level";
+pub const HUD_LAYER: &str = "mekanism:hud";
+/// `client.hudScale`'s default.
+const SCALE: f32 = 0.6;
+const ORDER: [Option<EquipmentSlot>; 6] = [None, None, Some(EquipmentSlot::Head), Some(EquipmentSlot::Chest), Some(EquipmentSlot::Legs), Some(EquipmentSlot::Feet)];
+
+pub fn layers() -> Vec<GuiLayer> {
+    vec![
+        GuiLayer { id: ENERGY_LAYER.into(), placement: GuiLayerPlacement::Above("minecraft:player_health".into()) },
+        GuiLayer { id: HUD_LAYER.into(), placement: GuiLayerPlacement::Above("minecraft:subtitle_overlay".into()) },
+    ]
+}
+
+/// The bar's filled length (`MekaSuitEnergyLevel`: `round(stored / capacity × 79)`).
+pub fn bar_length(stored: u64, capacity: u64) -> i32 {
+    if capacity == 0 { 0 } else { ((stored as f64 / capacity as f64).min(1.0) * 79.0).round() as i32 }
+}
+
+/// Where the first line goes, in scaled pixels: `height / scale − (groups × 2 + lines × 9)`.
+pub fn first_line(height: f32, groups: &[usize]) -> f32 {
+    let lines: usize = groups.iter().sum();
+    (height / SCALE + 1e-3).floor() - (groups.len() * 2 + lines * 9) as f32
+}
+
+/// The jetpack's fuel as a whole percentage (`%.0f`).
+pub fn percent(stored: u64, capacity: u64) -> String {
+    if capacity == 0 { "0".into() } else { format!("{:.0}", 100.0 * stored as f64 / capacity as f64) }
+}
+
+fn component(stack: &ItemStack, id: &str) -> Option<String> {
+    let nbt = stack.components()?.as_nbt();
+    match nbt.get(&id.into()) {
+        Some(mod_api::Tag::String(s)) => Some(s.to_string_lossy()),
+        Some(mod_api::Tag::Byte(b)) => Some(if *b != 0 { "true".into() } else { "false".into() }),
+        _ => None,
+    }
+}
+
+/// What one item says (`IItemHUDProvider.addHUDStrings`).
+fn lines(host: &dyn ClientHost, stack: &ItemStack, slot: Option<EquipmentSlot>) -> Vec<String> {
+    let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+    let id = stack.item().id(host);
+    let chem = || crate::chem_items::contents(stack).map_or(0, |(_, n)| n);
+    let mut out = Vec::new();
+    match id.as_str() {
+        "mekanism:configurator" => {
+            let mode = crate::configurator::mode(stack);
+            let name = match mode.strip_prefix("configurate_") {
+                Some(t) => tr("configurator.mekanism.configurate", &[&tr(&format!("transmission.mekanism.{t}"), &[])]),
+                None => tr(&format!("configurator.mekanism.{mode}"), &[]),
+            };
+            out.push(tr("tooltip.mekanism.mode", &[&name]));
+        }
+        crate::disassembler::ID => {
+            let mode = crate::disassembler::mode(stack);
+            out.push(tr("tooltip.mekanism.mode", &[&tr(&format!("radial.mekanism.excavation_speed.{}", mode.name()), &[])]));
+            out.push(tr("disassembler.mekanism.efficiency", &[&format!("{}", mode.efficiency())]));
+        }
+        crate::weapons::BOW => {
+            let on = component(stack, crate::weapons::BOW_MODE).as_deref() == Some("true");
+            out.push(tr("tooltip.mekanism.fire_mode", &[&tr(if on { "boolean.mekanism.on" } else { "boolean.mekanism.off" }, &[])]));
+        }
+        crate::weapons::FLAMETHROWER => {
+            let n = chem();
+            if n > 0 {
+                out.push(tr("tooltip.mekanism.stored.flamethrower", &[&n.to_string()]));
+            } else {
+                out.push(tr("tooltip.mekanism.no_chemical", &[]));
+            }
+            let mode = component(stack, crate::weapons::FLAMETHROWER_MODE).unwrap_or_else(|| "combat".into());
+            out.push(tr("tooltip.mekanism.mode", &[&tr(&format!("flamethrower.mekanism.{mode}"), &[])]));
+        }
+        "mekanism:jetpack" | "mekanism:jetpack_armored" if slot == Some(EquipmentSlot::Chest) => {
+            let mode = component(stack, crate::gear::JETPACK_MODE).unwrap_or_else(|| "normal".into());
+            out.push(tr("tooltip.mekanism.mode.jetpack", &[&tr(&format!("jetpack.mekanism.{mode}"), &[])]));
+            let cap = crate::chem_items::holds(stack).map_or(1, |h| h.capacity);
+            out.push(tr("tooltip.mekanism.stored.jetpack", &[&chem().to_string(), &percent(chem(), cap)]));
+        }
+        "mekanism:scuba_tank" if slot == Some(EquipmentSlot::Chest) => {
+            let on = component(stack, crate::gear::SCUBA_TANK_MODE).as_deref() == Some("true");
+            out.push(tr("tooltip.mekanism.mode.scuba_tank", &[&tr(if on { "boolean.mekanism.on" } else { "boolean.mekanism.off" }, &[])]));
+            out.push(tr("generic.mekanism.stored", &[&tr("chemical.mekanism.oxygen", &[]), &chem().to_string()]));
+        }
+        "mekanism:free_runners" | "mekanism:free_runners_armored" if slot == Some(EquipmentSlot::Feet) => {
+            let mode = component(stack, crate::gear::FREE_RUNNER_MODE).unwrap_or_else(|| "normal".into());
+            out.push(tr("tooltip.mekanism.mode.free_runners", &[&tr(&format!("free_runner.mekanism.{mode}"), &[])]));
+            let e = crate::energy_items::stored(stack).unwrap_or(0).max(0) as u64;
+            out.push(tr("tooltip.mekanism.stored.free_runners", &[&crate::mb_screen::joules(e)]));
+        }
+        _ if slot == Some(EquipmentSlot::Chest) && crate::modules::kind_of(stack) == Some(crate::modules::Kind::Chest) => {
+            if let Some(m) = crate::modules::Container::of(stack).enabled("mekanism:jetpack_unit") {
+                let mode = ["normal", "hover", "vector", "disabled"][m.choice("jetpack_mode").min(3)];
+                out.push(tr("tooltip.mekanism.mode.jetpack", &[&tr(&format!("jetpack.mekanism.{mode}"), &[])]));
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn held(host: &dyn ClientHost) -> Option<Vec<(Option<EquipmentSlot>, ItemStack)>> {
+    let player = host.local_player()?;
+    let living = host.living(player.entity())?;
+    let mut out = Vec::new();
+    for (i, slot) in ORDER.iter().enumerate() {
+        let stack = match slot {
+            Some(s) => living.equipment(host, *s),
+            None => living.hand_item(host, if i == 0 { mod_api::Hand::Off } else { mod_api::Hand::Main }),
+        };
+        if let Some(stack) = stack {
+            out.push((*slot, stack));
+        }
+    }
+    Some(out)
+}
+
+/// Draws one of Mekanism's layers.
+pub fn draw(host: &dyn ClientHost, layer: &str, draw: &mut dyn DrawContext) {
+    match layer {
+        ENERGY_LAYER => energy_level(host, draw),
+        HUD_LAYER => hud(host, draw),
+        _ => {}
+    }
+}
+
+fn energy_level(host: &dyn ClientHost, draw: &mut dyn DrawContext) {
+    let Some(items) = held(host) else { return };
+    let (mut stored, mut capacity) = (0u64, 0u64);
+    for (slot, stack) in &items {
+        if slot.is_some_and(|s| s != EquipmentSlot::Head || crate::modules::kind_of(stack) == Some(crate::modules::Kind::Helmet))
+            && let Some(cap) = crate::modules::capacity_of(stack)
+            && crate::modules::kind_of(stack) != Some(crate::modules::Kind::Tool)
+        {
+            capacity = capacity.saturating_add(cap.max(0) as u64);
+            stored = stored.saturating_add(crate::energy_items::stored(stack).unwrap_or(0).max(0) as u64);
+        }
+    }
+    if capacity == 0 {
+        return;
+    }
+    let [w, h] = draw.size();
+    let (x, y) = ((w / 2.0).floor() - 91.0, h - 57.0);
+    draw.fill([x, y, 81.0, 6.0], 0xFF_00_00_00);
+    draw.fill([x + 1.0, y + 1.0, 79.0, 4.0], 0xFF_3B_3B_3B);
+    draw.fill([x + 1.0, y + 1.0, bar_length(stored, capacity) as f32, 4.0], 0xFF_3C_FE_9A);
+}
+
+fn hud(host: &dyn ClientHost, draw: &mut dyn DrawContext) {
+    let Some(items) = held(host) else { return };
+    let groups: Vec<Vec<String>> = items.iter().map(|(slot, stack)| lines(host, stack, *slot)).filter(|g| !g.is_empty()).collect();
+    if groups.is_empty() {
+        return;
+    }
+    let sizes: Vec<usize> = groups.iter().map(Vec::len).collect();
+    let mut y = first_line(draw.size()[1], &sizes);
+    for group in &groups {
+        for line in group {
+            draw.text_scaled(line, [2.0 * SCALE, y * SCALE], 0xFF_C8_C8_C8, true, SCALE);
+            y += 9.0;
+        }
+        y += 2.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_hud_sits_in_the_bottom_left_and_the_bar_fills_to_79() {
+        assert_eq!(bar_length(0, 100), 0);
+        assert_eq!(bar_length(50, 100), 40);
+        assert_eq!(bar_length(100, 100), 79);
+        assert_eq!(bar_length(5, 0), 0);
+        // Two groups of 2 and 1 lines on a 240 high GUI: 400 − (4 + 27).
+        assert_eq!(first_line(240.0, &[2, 1]), 369.0);
+        assert_eq!(percent(12_000, 24_000), "50");
+        assert_eq!(layers().len(), 2);
+    }
+}
