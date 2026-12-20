@@ -77,6 +77,7 @@ mod stabilizer;
 mod liquifier;
 mod security;
 mod sorter;
+mod readers;
 mod weapons;
 mod assemblicator;
 mod seismic;
@@ -149,6 +150,7 @@ impl Hooks for Mekanism {
         seismic::register(r);
         assemblicator::register(r);
         weapons::register(r);
+        readers::register(r);
         text_input::register(r, &[(security::ID, security::add_trusted), (entangloporter::ID, entangloporter::set_frequency)]);
         alarm::register(r);
         light::register(r);

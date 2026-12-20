@@ -62,3 +62,12 @@ account) who is not an operator.
 5. Hold right-click facing a zombie: flame particles, the zombie takes damage and burns. The hydrogen bar drops.
 6. N to Heat: aim at cobblestone, it turns to stone; at a dropped stack of raw iron, it becomes iron ingots.
 7. N to Inferno: aim at grass: fire appears on it.
+
+## Dictionary and network reader (~4 min)
+
+1. Right-click an oak log with a dictionary: "Block Tag(s) found:" then lines like " - minecraft:logs".
+2. Right-click a cow: "Entity Type Tag(s) found:" (or "No key.").
+3. Look at water and right-click the air: fluid tags (" - minecraft:water").
+4. Hold an iron ingot in the off hand, sneak-right-click: its item tags (" - c:ingots/iron" and others).
+5. Lay 5 basic universal cables between an energy cube and a machine. Right-click a cable with a network reader: Transmitters: 5, Acceptors: 2, Buffer in J.
+6. Right-click the machine: "Connected sides: [..]" under Energy.

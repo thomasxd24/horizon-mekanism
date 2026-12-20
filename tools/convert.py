@@ -1454,6 +1454,22 @@ class Converter:
             "];",
             "",
         ]
+        # Every tag the dictionary can name, by registry: vanilla's and the ones this mod ships.
+        vanilla_tags = load(Path(__file__).parent / "vanilla_ids.json")["tags"]
+        for registry in ("block", "fluid", "entity_type", "item"):
+            names = {f"minecraft:{t}" for t in vanilla_tags.get(registry, [])}
+            for f in (self.out / "data").glob(f"*/tags/{registry}/**/*.json"):
+                ns = f.relative_to(self.out / "data").parts[0]
+                rel = f.relative_to(self.out / "data" / ns / "tags" / registry).with_suffix("").as_posix()
+                names.add(f"{ns}:{rel}")
+            names = sorted(names)
+            lines += [
+                f"/// The {registry} tags the dictionary checks (vanilla's and this mod's).",
+                f"pub const {registry.upper()}_TAGS: [&str; {len(names)}] = [",
+                *[f"    \"{t}\"," for t in names],
+                "];",
+                "",
+            ]
         # The launcher packs only Rust sources from src/, so data the crate reads is embedded here.
         chem_json = (gen / "chemicals.json").read_text(encoding="utf-8")
         assert '"#####' not in chem_json
