@@ -61,6 +61,7 @@ mod waste_barrel;
 mod alarm;
 mod light;
 mod comparator;
+mod mb_screen;
 mod side_screen;
 mod sps;
 mod mekasuit;
@@ -160,6 +161,10 @@ impl Hooks for Mekanism {
 
     fn living_fall(&self, context: &dyn mod_api::LoopContext, event: &mut mod_api::LivingFallEvent<'_>) -> Flow {
         gear::living_fall(context, event)
+    }
+
+    fn mod_container_viewers(&self, _: &mut dyn ServerHost, event: &mut mod_api::ModContainerViewersEvent<'_>) {
+        mb_screen::viewers(event.dimension, event.pos, event.viewers);
     }
 
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {

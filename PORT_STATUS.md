@@ -75,7 +75,7 @@ These blocks and items load (model, recipe, loot) but do nothing yet. Found by c
 | Dictionary, network reader | ⛔ | Items only (Mekanism: tags of a block or item; a transmitter network's state). |
 | Portable QIO dashboard | ⛔ | Item only. |
 | Walkie-talkie (Additions) | ⛔ | Item only (Mekanism hooks voice chat mods). |
-| Dynamic tank (`dynamic_tank.rs`) | 🟡 | Forms at any size from 3 to 18, 16,000 mB per block, one fluid or chemical; valves take and give both, buckets fill and empty it. Played. No screen, item slots or fluid render; contents kept in the lowest corner. |
+| Dynamic tank (`dynamic_tank.rs`) | 🟡 | Forms at any size from 3 to 18, 16,000 mB per block, one fluid or chemical; valves take and give both, buckets fill and empty it. Played. Screen (new, not played): merged gauge, contents and capacity, input and output slots that fill or empty fluid containers, container edit mode tab (both, fill, empty). The slots and mode belong to the casing or valve clicked, not the whole tank. No fluid render; contents kept in the lowest corner. |
 | Induction matrix (`induction.rs`) | 🟡 | Forms at any size with cells and providers, stores and moves what they give, ports switch input and output with the configurator and push out. Played. No screen or charge slots; energy kept in the lowest corner. |
 | Thermal evaporation plant (`evaporation.rs`) | 🟡 | Forms 4×4, 3 to 18 high; heated by heaters and advanced solar generators, makes brine and lithium at Mekanism's rate; valves fill and drain it. Played. No screen or item slots. |
 | Supercritical phase shifter (`sps.rs`) | 🟡 | Forms on Mekanism's 7×7×7 grid with coils behind ports; turns polonium into antimatter at 1 MJ per mB; ports switch between input and output. Played. No screen, no damage inside. |

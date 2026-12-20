@@ -16,10 +16,14 @@
 //!
 //! Valves answer `FLUIDS` and this mod's `mekanism:chemical` on every face. A click with a
 //! bucket or other fluid container on any casing or valve fills or empties it
-//! (`TileEntityDynamicTank.onActivate`); any other plain click says what it holds, where
-//! Mekanism opens its screen.
+//! (`TileEntityDynamicTank.onActivate`); any other click on a formed tank opens its screen
+//! (`GuiDynamicTank`): the merged gauge, what it holds and its capacity, and an input and output
+//! slot that fill or empty fluid containers as the container edit mode tab says (both, fill,
+//! empty; `HybridInventorySlot.handleTank`). The slots and the mode belong to the block clicked
+//! (Mekanism: to the tank).
 
 use crate::chemical::ChemicalStack;
+use crate::machine::Stack;
 use crate::transfer::{ChemicalHandler, CHEMICAL};
 use mod_api::{
     fluid_util, BlockEntityEvent, BlockKey, BlockSide, Compound, FluidResource, FluidStack, Host, InteractionResult, LevelRef, LevelSide,
@@ -224,6 +228,131 @@ impl ChemicalHandler for Chemicals {
     }
 }
 
+/// The container edit modes (`ContainerEditMode`): both, fill (the item), empty (the item).
+pub const MODES: [&str; 3] = ["both", "fill", "empty"];
+const MODE_KEY: &str = "edit_mode";
+/// Menu data: the tank, then the edit mode.
+pub const DATA: usize = crate::mb_screen::TANK + 1;
+/// The edit mode tab, right of the panel (`GuiContainerEditModeTab`).
+const MODE_TAB: [f32; 4] = [176.0, 138.0, 26.0, 18.0];
+const INPUT: usize = 0;
+const OUTPUT: usize = 1;
+
+fn mode_of(nbt: &Compound) -> usize {
+    match nbt.get(&MODE_KEY.into()) {
+        Some(Tag::Byte(v)) => (*v as usize).min(2),
+        _ => 0,
+    }
+}
+
+/// Which way a container goes this tick: `Some(true)` the item into the tank, `Some(false)` the
+/// tank into the item, as the mode says; in both, whichever the item can (`BOTH`'s first try is
+/// filling the item, then emptying it).
+pub fn direction(mode: usize, item_holds_fluid: bool) -> bool {
+    match mode {
+        1 => false,
+        2 => true,
+        _ => item_holds_fluid,
+    }
+}
+
+/// Fills or empties one container from the input slot against the tank, as `mode` says, and
+/// moves it to the output once it can't go further. Returns whether anything changed.
+fn handle_container(host: &mut dyn ServerHost, items: &mut [Option<mod_api::ItemStack>], c: &mut Contents, capacity: u64, mode: usize) -> bool {
+    use mod_api::HostTransaction;
+    let max = |s: &mod_api::ItemStack| host.max_stack_size(s.item()).unwrap_or(64);
+    let out_max = items[OUTPUT].as_ref().map_or(64, &max);
+    let Some(input) = items[INPUT].clone() else { return false };
+    let one = input.with_count(1);
+    let held = c.clone();
+    // Run the item's own fluid handler on a copy of one item, outside the world.
+    let outcome: Result<(Contents, Option<mod_api::ItemStack>, bool), ()> = host.transaction(|h, tx| {
+        let place = h.scratch_stack(tx, one.clone()).ok().flatten().ok_or(())?;
+        let cap = place.capability(h, &mod_api::ITEM_FLUIDS).ok_or(())?;
+        let mut tank = held.clone();
+        let holds = (0..cap.size(h)).any(|i| cap.amount(h, i) > 0);
+        let mut moved = false;
+        if direction(mode, holds) {
+            for i in 0..cap.size(h) {
+                if cap.amount(h, i) == 0 {
+                    continue;
+                }
+                let Some(resource) = cap.resource(h, i) else { continue };
+                let Some(key) = resource.fluid().key() else { continue };
+                let id = key.id(&*h);
+                let room = tank.clone().fill(&id, false, u64::from(u32::MAX), capacity);
+                let took = cap.extract(h, tx, i, &resource, room.min(u64::from(u32::MAX)) as u32);
+                if took > 0 {
+                    tank.fill(&id, false, u64::from(took), capacity);
+                    moved = true;
+                }
+            }
+        } else if let Some(id) = tank.fluid.clone().filter(|_| tank.amount > 0) {
+            let key = h.fluid_key(&id).ok_or(())?;
+            let resource = FluidResource::of(&FluidStack::new(key, 1));
+            let went = cap.insert_any(h, tx, &resource, tank.amount.min(u64::from(u32::MAX)) as u32);
+            if went > 0 {
+                tank.drain(Some(&id), false, u64::from(went));
+                moved = true;
+            }
+        }
+        let after = h.scratch_take(tx, &place);
+        Ok((tank, after, !moved))
+    });
+    let Ok((tank, after, done)) = outcome else {
+        // Not a fluid container: Mekanism moves it out of the way.
+        return move_out(items, &input, out_max);
+    };
+    if done {
+        // Nothing moved: in both, Mekanism moves the container out of the way
+        // (`tryFillOrMove`); in fill or empty it waits.
+        return mode == 0 && move_out(items, &input, out_max);
+    }
+    {
+        let Some(result) = after else { return false };
+        // The changed item goes to the output (`InOutSlotResourceItemAccess`): only if it fits.
+        if !fits(items[OUTPUT].as_ref(), &result, out_max) {
+            return false;
+        }
+        *c = tank;
+        take_one(items);
+        put(items, result);
+        true
+    }
+}
+
+fn fits(out: Option<&mod_api::ItemStack>, stack: &mod_api::ItemStack, max: u32) -> bool {
+    match out {
+        None => true,
+        Some(o) => o.stacks_with(stack) && o.count() + stack.count() <= max,
+    }
+}
+
+fn take_one(items: &mut [Option<mod_api::ItemStack>]) {
+    if let Some(s) = items[INPUT].take() {
+        let left = s.count() - 1;
+        items[INPUT] = (left > 0).then(|| s.with_count(left));
+    }
+}
+
+fn put(items: &mut [Option<mod_api::ItemStack>], stack: mod_api::ItemStack) {
+    items[OUTPUT] = Some(match items[OUTPUT].take() {
+        Some(o) => o.with_count(o.count() + stack.count()),
+        None => stack,
+    });
+}
+
+/// Moves one input item that can't be used any further to the output, if it fits.
+fn move_out(items: &mut [Option<mod_api::ItemStack>], input: &mod_api::ItemStack, max: u32) -> bool {
+    let one = input.with_count(1);
+    if !fits(items[OUTPUT].as_ref(), &one, max) {
+        return false;
+    }
+    take_one(items);
+    put(items, one);
+    true
+}
+
 /// The casing, valves and glass: their block entity, and the click.
 struct TankBlock;
 
@@ -245,11 +374,19 @@ impl mod_api::BlockPart for TankBlock {
         say(host, player, level, tank)
     }
 
+    /// A formed tank's casing or valve opens its screen; glass, or an unformed tank, does nothing.
     fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut mod_api::UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
         let player = host.player(event.click.player)?;
         let level = player.level(&*host)?;
-        let tank = tank_at(&*host, level, event.click.pos)?;
-        say(host, player, level, tank)
+        let formed = tank_at(&*host, level, event.click.pos).is_some();
+        let glass = KEYS.get().is_some_and(|k| level.block(&*host, event.click.pos) == Some(k.glass));
+        if formed && !glass {
+            return None;
+        }
+        if formed && let Some(tank) = tank_at(&*host, level, event.click.pos) {
+            return say(host, player, level, tank);
+        }
+        Some(InteractionResult::Pass)
     }
 }
 
@@ -276,7 +413,141 @@ impl mod_api::BlockEntityPart for TankBlock {
     fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
         Some(Compound::new())
     }
+
+    fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
+    /// Only a block with something in its slots or its screen open does anything.
+    fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut mod_api::BlockEntityTickEvent<'_>) {
+        *event.reply = mod_api::BlockEntityTickReply::Unchanged;
+        let pos = event.pos;
+        let has_items = event.entity.items.iter().any(Option::is_some);
+        if !has_items && !crate::mb_screen::viewed(host.dimension(), pos) {
+            return;
+        }
+        let Some(level) = host.level(host.dimension()) else { return };
+        let Some(tank) = tank_at(&*host, level, pos) else { return };
+        let before = (*event.entity).clone();
+        let mut fields = before.clone();
+        if fields.items.len() < 2 {
+            fields.items.resize(2, None);
+        }
+        if fields.data.len() < DATA {
+            fields.data.resize(DATA, 0);
+        }
+        // The corner keeps the contents; this block may be the corner.
+        let corner = pos == tank.min;
+        let data = if corner { fields.nbt.clone() } else { host.block_entity(level, tank.min).and_then(|e| e.data(&*host)).unwrap_or_default() };
+        let mut c = Contents::read(&data);
+        let cap = capacity(&tank);
+        let mode = mode_of(&fields.nbt);
+        if has_items && handle_container(host, &mut fields.items, &mut c, cap, mode) {
+            if corner {
+                // Every key of the contents' compound is written, so replacing it is the merge.
+                fields.nbt.extend(c.write());
+            } else if let Some(e) = host.block_entity(level, tank.min) {
+                let _ = e.merge_data(host, c.write());
+            }
+        }
+        let shown = crate::mb_screen::Tank {
+            kind: if c.fluid.is_some() { 1 } else if c.chemical.is_some() { 2 } else { 0 },
+            amount: c.amount,
+            capacity: cap,
+            tint: c.fluid.as_deref().map(crate::chem_machines::fluid_tint).or(c.chemical.as_deref().map(crate::chemical::tint)).unwrap_or(0),
+            id: c.fluid.clone().or(c.chemical.clone()).unwrap_or_default(),
+        };
+        let mut values = shown.write();
+        values.push(mode as i32);
+        fields.data[..DATA].copy_from_slice(&values);
+        if fields != before {
+            *event.entity = fields;
+            *event.reply = mod_api::BlockEntityTickReply::Changed;
+        }
+    }
+
+    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        // 0: next mode, 1: previous (`GuiInteraction.NEXT_MODE`, `PREVIOUS_MODE`).
+        let step = match event.context.id {
+            0 => 1,
+            1 => 2,
+            _ => return,
+        };
+        let mut fields = (*event.entity).clone();
+        let next = (mode_of(&fields.nbt) + step) % MODES.len();
+        fields.nbt.insert(MODE_KEY.into(), Tag::Byte(next as i8));
+        *event.entity = fields;
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
+        Some(mod_api::Screen {
+            width: 176.0,
+            height: 166.0,
+            slots: crate::machine::screen_slots(vec![Some([146.0, 21.0]), Some([146.0, 51.0])]),
+            inventory_y: 84.0,
+            inventory_x: 8.0,
+            own_background: true,
+            ..Default::default()
+        })
+    }
+
+    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        crate::mb_screen::inside(event.at, MODE_TAB).then_some(if event.right { 1 } else { 0 })
+    }
+
+    fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        let d = event.data;
+        if d.len() < DATA {
+            return;
+        }
+        if crate::mb_screen::inside(event.at, MODE_TAB) {
+            event.lines.push(crate::mb_screen::tr(host, &format!("fluid_container.mekanism.{}", MODES[(d[DATA - 1] as usize).min(2)]), &[]));
+        } else if crate::mb_screen::inside(event.at, GAUGE)
+            && let Some(t) = crate::mb_screen::Tank::read(d)
+        {
+            let line = if t.kind == 0 {
+                crate::mb_screen::tr(host, "gui.mekanism.empty", &[])
+            } else {
+                format!("{}: {} mB", t.name(host), crate::mb_screen::format(t.amount))
+            };
+            event.lines.push(line);
+        }
+    }
+
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
+        let d = event.data;
+        let Some(t) = crate::mb_screen::Tank::read(d).filter(|_| d.len() >= DATA) else { return };
+        let [ox, oy] = event.origin;
+        let slots = [Some([146.0, 21.0]), Some([146.0, 51.0])];
+        crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &slots, |i| if i == 0 { crate::gui::SlotKind::Input } else { crate::gui::SlotKind::Output }, [8.0, 84.0]);
+        let draw = &mut *event.draw;
+        let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+        crate::gui::gauge(draw, at(GAUGE), t.fill(), t.tint);
+        let mut lines = Vec::new();
+        if t.kind == 0 {
+            lines.push(crate::mb_screen::tr(host, "gui.mekanism.empty", &[]));
+        } else {
+            lines.push(format!("{}:", t.name(host)));
+            lines.push(crate::mb_screen::tr(host, "generic.mekanism.mb", &[&crate::mb_screen::format(t.amount)]));
+        }
+        lines.push(crate::mb_screen::tr(host, "capacity.mekanism.generic", &[""]));
+        lines.push(crate::mb_screen::tr(host, "generic.mekanism.mb", &[&crate::mb_screen::format(t.capacity)]));
+        crate::mb_screen::inner_screen(draw, at([49.0, 21.0, 84.0, 46.0]), &lines, 0.7);
+        draw.sprite("mekanism:arrow/down", [0.0, 0.0, 8.0, 10.0], at([150.0, 39.0, 8.0, 10.0]), None);
+        // The container edit mode tab.
+        let tab = at(MODE_TAB);
+        crate::mb_screen::panel(draw, tab);
+        let mode = MODES[(d[DATA - 1] as usize).min(2)];
+        if !draw.sprite(&format!("mekanism:container_edit_mode/{mode}"), [0.0, 0.0, 18.0, 18.0], [tab[0] + 4.0, tab[1], 18.0, 18.0], None) {
+            draw.text_scaled(&mode[..1].to_uppercase(), [tab[0] + 10.0, tab[1] + 5.0], 0xFF_40_40_40, false, 0.9);
+        }
+        let title = crate::mb_screen::tr(host, "gui.mekanism.dynamic_tank", &[]);
+        draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 1.0);
+    }
 }
+
+/// The merged gauge (`GuiMergedTankGauge`, medium).
+const GAUGE: [f32; 4] = [7.0, 16.0, 34.0, 56.0];
 
 pub fn register(r: &mut dyn Registrar) {
     let casing = r.block_key("mekanism:dynamic_tank");
@@ -286,6 +557,16 @@ pub fn register(r: &mut dyn Registrar) {
     let _ = KEYS.set(Keys { casing, valve, glass, air });
     for (name, block) in [("dynamic_tank", casing), ("dynamic_valve", valve)] {
         let id = format!("mekanism:{name}");
+        r.block_container(
+            &block,
+            mod_api::ModContainer {
+                slots: 2,
+                inputs: vec![INPUT],
+                outputs: vec![OUTPUT],
+                menu: Some("mekanism:dynamic_tank".to_owned()),
+                ..Default::default()
+            },
+        );
         let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, TankBlock).expect("mekanism dynamic tank type");
         let is_valve = block == valve;
@@ -300,6 +581,17 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_edit_mode_picks_which_way_a_container_goes() {
+        // Both: a full container empties into the tank, an empty one fills from it.
+        assert!(direction(0, true));
+        assert!(!direction(0, false));
+        // Fill fills the item; empty empties it, whatever it holds.
+        assert!(!direction(1, true));
+        assert!(direction(2, false));
+        assert_eq!(MODES.len(), 3);
+    }
 
     #[test]
     fn a_tank_holds_sixteen_buckets_per_block() {

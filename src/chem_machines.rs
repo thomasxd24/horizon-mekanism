@@ -296,7 +296,7 @@ pub fn data_total(def: &ChemDef) -> usize {
 
 /// A fluid's colour on the screen: water and lava as vanilla draws them, Mekanism's fluids
 /// in their chemical's tint.
-fn fluid_tint(fluid: &str) -> u32 {
+pub(crate) fn fluid_tint(fluid: &str) -> u32 {
     match fluid {
         "minecraft:water" => 0xFF_3F_76_E4,
         "minecraft:lava" => 0xFF_FF_80_00,
