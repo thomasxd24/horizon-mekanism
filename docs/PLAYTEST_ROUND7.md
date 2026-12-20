@@ -15,3 +15,10 @@ waiting too; [PORT_STATUS.md](../PORT_STATUS.md) marks every row that only needs
 4. With one vent, "Vents: 1 (Limiting)" is red-marked text; add vents until the dispersers are marked instead.
 5. With 2 blades and 1 coil, nothing is marked under Production; add 3 more blades: "Coils: 1 (Limiting)".
 6. Click the tab again: back to the main page.
+
+## Paxels (~2 min)
+
+1. Survival or creative, hold any paxel (e.g. a steel paxel). Use it on an oak log: it strips (the axe goes first).
+2. Use it on a grass block with air above: it becomes a dirt path with the shovel sound; in survival the paxel loses 1 durability.
+3. Light a campfire and use the paxel on it: it goes out.
+4. Use it on stone: nothing happens.

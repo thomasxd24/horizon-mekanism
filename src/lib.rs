@@ -91,6 +91,7 @@ mod chem_items;
 mod frequencies;
 mod hud;
 mod radial;
+mod paxel;
 
 use mod_api::{BreakBlockEvent, ServerTickEvent, ServerTickPhase, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
 
@@ -141,6 +142,7 @@ impl Hooks for Mekanism {
         qio::register(r);
         modules::register(r);
         mekatool::register(r);
+        paxel::register(r);
         mekasuit::register(r);
         station::register(r);
         config_card::register(r);
