@@ -123,9 +123,14 @@ impl Hooks for Mekanism {
             radiation::player_tick(server, event.player);
             gear::player_tick_post(HostSide::Server(server), event.player);
             mekasuit::player_tick_post(HostSide::Server(server), event.player);
-        } else {
-            gear::player_tick_post(host, event.player);
+        } else if let HostSide::Client(client) = host {
+            gear::player_tick_post(HostSide::Client(&mut *client), event.player);
+            mekasuit::player_tick_post(HostSide::Client(client), event.player);
         }
+    }
+
+    fn living_jump_velocity(&self, context: &dyn mod_api::LoopContext, event: &mut mod_api::LivingJumpVelocityEvent<'_>) {
+        mekasuit::jump_velocity(context, event);
     }
 
     fn living_incoming_damage(&self, _: &mut dyn mod_api::LevelRandomHost, event: &mut mod_api::LivingIncomingDamageEvent<'_>) -> Flow {

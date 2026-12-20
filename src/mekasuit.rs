@@ -28,9 +28,10 @@
 //! injection and the HUD (dosimeter, geiger) are not ported (PORT.md).
 
 use crate::modules::{self, Container, Kind};
-use mod_api::{EquipmentSlot, HostSide, ItemStack, PlayerRef, ServerHost};
-use std::collections::BTreeMap;
-use std::sync::Mutex;
+use mod_api::{EquipmentSlot, HostSide, ItemStack, PayloadCodec, PayloadId, PlayerRef, ServerHost, ToServer};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 /// `ItemMekaSuitArmor.getAbsorption`.
 pub fn absorption(kind: Kind) -> f32 {
@@ -61,6 +62,69 @@ pub const GEOTHERMAL_RATE: f64 = 10.0;
 pub const HEAT_REDUCTION: f32 = 0.8;
 /// Hydrogen's `fuelEnergyDensity` (2 J/mB), twice over per unit of breath.
 pub const BREATH_USAGE: i64 = 4;
+/// `mekaSuitEnergyUsageSprintBoost` and `mekaSuitBaseJumpEnergyUsage`, each times 10 times the
+/// boost.
+pub const SPRINT_USAGE: f64 = 100.0;
+pub const JUMP_USAGE: f64 = 1_000.0;
+
+/// The locomotive boosting unit's push forward this tick and its joules
+/// (`ModuleLocomotiveBoostingUnit.tick`): a fifth in the air, a fifth again in water.
+pub fn sprint_boost(boost: f64, on_ground: bool, in_water: bool) -> (f64, i64) {
+    if boost <= 0.0 {
+        return (0.0, 0);
+    }
+    let mut push = boost;
+    if !on_ground {
+        push /= 5.0;
+    }
+    if in_water {
+        push /= 5.0;
+    }
+    (push, (SPRINT_USAGE * 10.0 * boost) as i64)
+}
+
+/// `Entity.moveRelative(speed, (0, 0, 1))`: forward along the yaw.
+pub fn forward(yaw: f32, speed: f64) -> [f64; 3] {
+    let r = f64::from(yaw).to_radians();
+    [-r.sin() * speed, 0.0, r.cos() * speed]
+}
+
+/// The hydraulic propulsion unit's jump (`onLivingJump`): the extra upward speed with the boost
+/// key held (its square root while sprint boosting), and its joules.
+pub fn jump_boost(boost: f64, sprint_boosting: bool) -> (f64, i64) {
+    if boost <= 0.0 {
+        return (0.0, 0);
+    }
+    let usage = (JUMP_USAGE * 10.0 * boost).ceil() as i64;
+    (if sprint_boosting { boost.sqrt() } else { boost }, usage)
+}
+
+/// `KeySync.BOOST`: the client holds the boost key, or let go.
+#[derive(PayloadCodec)]
+pub struct Boost {
+    down: bool,
+}
+
+/// The client jumped with the hydraulic boost: the server pays for it.
+#[derive(PayloadCodec)]
+pub struct Jumped {
+    sprint: bool,
+}
+
+const BOOST_KEY: &str = "key_boost";
+static BOOST: OnceLock<ToServer<Boost>> = OnceLock::new();
+static JUMPED: OnceLock<ToServer<Jumped>> = OnceLock::new();
+/// Server: the players holding the boost key.
+static BOOSTING: Mutex<BTreeSet<u128>> = Mutex::new(BTreeSet::new());
+/// Client: the boost key's last state sent, whether it is down, the local player's entity id,
+/// the jump boost its boots can pay for now (as f32 bits, 0 for none), whether it is sprint
+/// boosting, and a boosted jump not yet reported.
+static SENT_BOOST: Mutex<Option<bool>> = Mutex::new(None);
+static LOCAL_BOOST: AtomicBool = AtomicBool::new(false);
+static LOCAL_ID: AtomicU32 = AtomicU32::new(u32::MAX);
+static LOCAL_JUMP: AtomicU32 = AtomicU32::new(0);
+static LOCAL_SPRINTING: AtomicBool = AtomicBool::new(false);
+static LOCAL_JUMPED: AtomicBool = AtomicBool::new(false);
 
 const SLOTS: [(EquipmentSlot, Kind); 4] = [(EquipmentSlot::Head, Kind::Helmet), (EquipmentSlot::Chest, Kind::Chest), (EquipmentSlot::Legs, Kind::Legs), (EquipmentSlot::Feet, Kind::Feet)];
 
@@ -398,6 +462,14 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
         let gain = geothermal(m.amount, entity.is_in_lava(&*host).unwrap_or(false), entity.is_on_fire(&*host).unwrap_or(false));
         energies[2] = (energies[2] + gain).min(caps[2]);
     }
+    // Pants: locomotive boosting, paid while sprinting (the client pushes itself).
+    if let Some(m) = containers[2].enabled("mekanism:locomotive_boosting_unit")
+        && entity.is_sprinting(&*host).unwrap_or(false)
+        && !living.is_gliding(&*host).unwrap_or(false)
+    {
+        let (_, usage) = sprint_boost(modules::SPRINT_BOOST[m.choice("sprint_boost")], true, false);
+        use_energy(&mut energies[2], usage);
+    }
     // Bodyarmor: gravitational modulation and charge distribution.
     if stacks[1].is_some() {
         let flight = containers[1].enabled("mekanism:gravitational_modulating_unit").is_some() && energies[1] >= GRAVITY_USAGE;
@@ -576,14 +648,123 @@ pub fn shielding(stack: &ItemStack) -> f64 {
 }
 
 pub fn player_tick_post(host: HostSide<'_>, player: PlayerRef) {
-    if let HostSide::Server(host) = host {
-        server_tick(host, player);
+    match host {
+        HostSide::Server(host) => {
+            server_tick(host, player);
+        }
+        HostSide::Client(host) => {
+            client_tick(host, player);
+        }
     }
+}
+
+/// Client: the boost key, the sprint boost's push, and what a jump may add.
+fn client_tick(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> Option<()> {
+    if host.local_player()? != player {
+        return None;
+    }
+    let entity = player.entity();
+    LOCAL_ID.store(entity.id(), Ordering::Relaxed);
+    let down = host.is_down("mekanism", BOOST_KEY);
+    LOCAL_BOOST.store(down, Ordering::Relaxed);
+    {
+        let mut sent = SENT_BOOST.lock().unwrap();
+        if *sent != Some(down) {
+            if let Some(token) = BOOST.get() {
+                let _ = token.send(host, &Boost { down });
+            }
+            *sent = Some(down);
+        }
+    }
+    if LOCAL_JUMPED.swap(false, Ordering::Relaxed)
+        && let Some(token) = JUMPED.get()
+    {
+        let _ = token.send(host, &Jumped { sprint: LOCAL_SPRINTING.load(Ordering::Relaxed) });
+    }
+    let living = host.living(entity)?;
+    let legs = living.equipment(&*host, EquipmentSlot::Legs).filter(|s| modules::kind_of(s) == Some(Kind::Legs));
+    let mut boosting = false;
+    if let Some(legs) = legs
+        && let Some(m) = Container::of(&legs).enabled("mekanism:locomotive_boosting_unit")
+        && entity.is_sprinting(&*host).unwrap_or(false)
+        && !host.local_is_fall_flying()
+    {
+        let in_water = entity.is_in_water(&*host).unwrap_or(false);
+        let (push, usage) = sprint_boost(modules::SPRINT_BOOST[m.choice("sprint_boost")], host.local_is_on_ground(), in_water);
+        if push > 0.0 && energy(&legs) >= usage {
+            boosting = true;
+            let yaw = host.local_rotation().unwrap_or([0.0, 0.0])[0];
+            let v = entity.velocity(&*host)?;
+            let f = forward(yaw, push);
+            host.set_local_player_velocity([v[0] + f[0], v[1], v[2] + f[2]]);
+        }
+    }
+    LOCAL_SPRINTING.store(boosting, Ordering::Relaxed);
+    let boots = living.equipment(&*host, EquipmentSlot::Feet).filter(|s| modules::kind_of(s) == Some(Kind::Feet));
+    let jump = boots
+        .and_then(|b| {
+            let m = Container::of(&b).enabled("mekanism:hydraulic_propulsion_unit")?.clone();
+            let (up, usage) = jump_boost(modules::JUMP_BOOST[m.choice("jump_boost")], boosting);
+            (up > 0.0 && energy(&b) >= usage).then_some(up as f32)
+        })
+        .unwrap_or(0.0);
+    LOCAL_JUMP.store(jump.to_bits(), Ordering::Relaxed);
+    Some(())
+}
+
+/// `onLivingJump` on the client: the local player's jump with the boost key held goes higher.
+pub fn jump_velocity(context: &dyn mod_api::LoopContext, event: &mut mod_api::LivingJumpVelocityEvent<'_>) {
+    if !matches!(context.side(), mod_api::LoopSide::Client) || event.entity != LOCAL_ID.load(Ordering::Relaxed) || !LOCAL_BOOST.load(Ordering::Relaxed) {
+        return;
+    }
+    let up = f32::from_bits(LOCAL_JUMP.load(Ordering::Relaxed));
+    if up > 0.0 {
+        event.velocity[1] += f64::from(up);
+        LOCAL_JUMPED.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Server: the boosted jump's joules from the boots.
+fn pay_jump(host: &mut dyn ServerHost, player: PlayerRef, sprint: bool) -> Option<()> {
+    if !BOOSTING.lock().unwrap().contains(&player.uuid()) || player.is_creative(&*host).unwrap_or(false) {
+        return None;
+    }
+    let living = host.living(player.entity())?;
+    let boots = living.equipment(&*host, EquipmentSlot::Feet).filter(|s| modules::kind_of(s) == Some(Kind::Feet))?;
+    let m = Container::of(&boots).enabled("mekanism:hydraulic_propulsion_unit")?.clone();
+    let (_, usage) = jump_boost(modules::JUMP_BOOST[m.choice("jump_boost")], sprint);
+    let held = energy(&boots);
+    let _ = living.set_equipment(host, EquipmentSlot::Feet, Some(crate::energy_items::with_stored(&boots, held - usage.min(held))));
+    Some(())
 }
 
 pub fn register(r: &mut dyn mod_api::Registrar) {
     let key = r.item_key(Kind::Chest.item_id());
     r.item_part(key, Bodyarmor);
+    r.register_key_mapping(
+        mod_api::KeyRegistration::new(BOOST_KEY, "key.keyboard.left.control")
+            .label(&format!("key.mekanism.{BOOST_KEY}"))
+            .category("key.category.mekanism.main")
+            .context(mod_api::KeyConflictContext::InGame),
+    );
+    let token = r.payload_handlers().registrar("1").play_to_server_typed::<Boost>(PayloadId("mekanism:boost".into()), |value, cx| {
+        let player = cx.player().map_err(|e| format!("{e:?}"))?;
+        let mut set = BOOSTING.lock().unwrap();
+        if value.down {
+            set.insert(player.uuid());
+        } else {
+            set.remove(&player.uuid());
+        }
+        Ok(())
+    });
+    let _ = BOOST.set(token);
+    let token = r.payload_handlers().registrar("1").play_to_server_typed::<Jumped>(PayloadId("mekanism:boosted_jump".into()), |value, cx| {
+        let player = cx.player().map_err(|e| format!("{e:?}"))?;
+        let host = cx.server_host().map_err(|e| format!("{e:?}"))?;
+        pay_jump(host, player, value.sprint);
+        Ok(())
+    });
+    let _ = JUMPED.set(token);
 }
 
 #[cfg(test)]
@@ -662,6 +843,20 @@ mod tests {
     fn shielding_needs_the_unit() {
         // Without the registry the kinds aren't known, so only the hazmat table is checked here.
         assert_eq!(crate::radiation::shielding("mekanism:hazmat_gown"), 0.4);
+    }
+
+    #[test]
+    fn boosts_follow_mekanisms_numbers() {
+        assert_eq!(sprint_boost(0.1, true, false), (0.1, 100));
+        let (air_water, _) = sprint_boost(0.5, false, true);
+        assert!((air_water - 0.02).abs() < 1e-9);
+        assert_eq!(sprint_boost(0.0, true, false), (0.0, 0));
+        assert_eq!(jump_boost(1.0, false), (1.0, 10_000));
+        assert_eq!(jump_boost(4.0, true).0, 2.0);
+        let f = forward(0.0, 1.0);
+        assert!((f[2] - 1.0).abs() < 1e-9 && f[0].abs() < 1e-9, "yaw 0 faces south (+z)");
+        let f = forward(90.0, 1.0);
+        assert!((f[0] + 1.0).abs() < 1e-9, "yaw 90 faces west (-x)");
     }
 
     #[test]
