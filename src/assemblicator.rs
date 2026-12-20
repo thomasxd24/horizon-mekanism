@@ -502,7 +502,7 @@ impl mod_api::ItemPart for FormulaItem {
 
 pub fn register(r: &mut dyn Registrar) {
     let block = r.block_key(ID);
-    let layout = ItemSlots { inputs: INPUTS.collect(), outputs: OUTPUTS.collect(), energy: ENERGY_SLOT, extra: Some(FORMULA) };
+    let layout = ItemSlots { inputs: INPUTS.collect(), outputs: OUTPUTS.collect(), energy: ENERGY_SLOT, extra: Some(FORMULA), cube: false };
     let (inputs, outputs) = sides::container_slots(&layout);
     let all: Vec<usize> = (0..SLOTS).collect();
     r.block_container(&block, ModContainer { slots: SLOTS, faces: std::array::from_fn(|_| all.clone()), inputs, outputs, menu: Some(ID.to_owned()), ..Default::default() });

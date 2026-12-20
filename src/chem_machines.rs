@@ -539,7 +539,7 @@ pub fn register(r: &mut dyn Registrar) {
         let block = r.block_key(def.id);
         // Item side configuration (Mekanism's `MACHINE` preset) for the machines with an energy
         // slot: their item input and output, and the energy slot.
-        let item_sides = l.energy.map(|energy| crate::sides::ItemSlots { inputs: l.item_in.into_iter().collect(), outputs: l.item_out.into_iter().collect(), energy, extra: None });
+        let item_sides = l.energy.map(|energy| crate::sides::ItemSlots { inputs: l.item_in.into_iter().collect(), outputs: l.item_out.into_iter().collect(), energy, extra: None, cube: false });
         let (inputs, outputs) = match &item_sides {
             Some(s) => crate::sides::container_slots(s),
             None => (l.item_in.into_iter().collect(), l.item_out.into_iter().collect()),

@@ -25,3 +25,11 @@ marks every row that only needs playing with "needs play-test".
 2. Keep clicking through the colours: the glass follows; past pink it goes back to none and the glass disappears.
 3. Paint the line blue, feed it from a sorter with a blue filter (round 5 steps): the moving items travel inside small blue boxes.
 4. Break and replace a neighbour: the glass arm toward it disappears and comes back.
+
+## Energy cube screen (~4 min)
+
+1. Place a basic energy cube with some energy (a charged one from creative, or fed by a generator) and right-click it: a screen with a wide green gauge, "x / 5 kJ", "Max Output", a slot left and right, and the side tab on the right edge.
+2. Put an empty energy tablet in the right slot: it charges and the gauge drops. Put a charged tablet in the left slot: its charge goes into the cube. Redstone dust in the left slot is used up as energy.
+3. A hopper above the cube with an empty tablet: it lands in the right slot; a hopper under the front face pulls the left slot's emptied tablet, never a half-full one.
+4. In the side tab, pick items: the front is Output (blue/red as Mekanism), the rest Input; there is no eject button for items. Pick energy: front Output, eject on.
+5. Configurator in item mode, sneak-right-click a face: it steps Input, Output, Input/Output, None.

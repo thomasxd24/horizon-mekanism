@@ -145,17 +145,15 @@ impl mod_api::BlockEntityPart for Holder {
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
         let Some(level) = level_of(host) else { return };
         let pos = event.pos;
+        if let HolderKind::Cube { output, creative } = self.kind {
+            cube_tick(host, level, event, self.capacity, output, creative);
+            return;
+        }
         let before = energy_of(&event.entity.nbt);
         let mut stored = before;
         let (sides, rate): (Vec<Direction>, i64) = match self.kind {
             HolderKind::Cable { rate } => (Direction::ALL.to_vec(), rate),
-            HolderKind::Cube { output, creative } => {
-                if creative {
-                    stored = self.capacity;
-                }
-                let facing = level.block_property(host, pos, "facing").and_then(|f| direction(&f)).unwrap_or(Direction::North);
-                (crate::sides::cube_out_sides(&event.entity.nbt, facing), output)
-            }
+            HolderKind::Cube { .. } => return,
             HolderKind::Solar { max } => {
                 stored += solar_production(host, level, pos, max);
                 (generator_sides(host, level, pos), self.capacity)
@@ -167,17 +165,154 @@ impl mod_api::BlockEntityPart for Holder {
         };
         stored = stored.min(self.capacity);
         let moved = push(host, level, pos, &sides, stored, rate);
-        if !matches!(self.kind, HolderKind::Cube { creative: true, .. }) {
-            stored -= moved;
-        }
-        if matches!(self.kind, HolderKind::Cube { .. }) {
-            // `TileEntityEnergyCube.getRedstoneLevel`.
-            crate::comparator::report(host, level, pos, crate::comparator::from_contents(stored.max(0) as u128, self.capacity.max(0) as u128));
-        }
+        stored -= moved;
         if stored == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {
             set_energy(&mut event.entity.nbt, stored);
+        }
+    }
+
+    /// The energy cube's screen: its side configuration.
+    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        let Some(sides) = CUBE_SIDES.get() else { return };
+        let mut fields = (*event.entity).clone();
+        if crate::sides::press(&mut fields.nbt, sides, event.context.id) {
+            *event.entity = fields;
+        }
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
+        matches!(self.kind, HolderKind::Cube { .. }).then(|| mod_api::Screen {
+            width: 176.0,
+            height: 166.0,
+            slots: crate::machine::screen_slots(CUBE_SLOTS.to_vec()),
+            inventory_x: 8.0,
+            inventory_y: 84.0,
+            own_background: true,
+            ..Default::default()
+        })
+    }
+
+    fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        crate::side_screen::screen_click(host, event, CUBE_SIDE_DATA, 176.0)
+    }
+
+    fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        crate::side_screen::screen_tooltip(host, event, CUBE_SIDE_DATA, 176.0);
+        let d = event.data;
+        if d.len() < CUBE_DATA {
+            return;
+        }
+        if crate::mb_screen::inside(event.at, CUBE_GAUGE) {
+            let (energy, cap) = (crate::mb_screen::join64(&d[0..4]), crate::mb_screen::join64(&d[4..8]));
+            event.lines.push(format!("{} / {}", crate::mb_screen::joules(energy), crate::mb_screen::joules(cap)));
+        }
+    }
+
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
+        let d = event.data;
+        if d.len() < CUBE_DATA {
+            return;
+        }
+        let [ox, oy] = event.origin;
+        let kinds = [crate::gui::SlotKind::Power, crate::gui::SlotKind::Power];
+        crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &CUBE_SLOTS, |i| kinds[i], [8.0, 84.0]);
+        let draw = &mut *event.draw;
+        let (energy, cap) = (crate::mb_screen::join64(&d[0..4]), crate::mb_screen::join64(&d[4..8]));
+        let fill = if cap == 0 { 0.0 } else { (energy as f64 / cap as f64) as f32 };
+        let g = CUBE_GAUGE;
+        crate::gui::gauge(draw, [ox + g[0], oy + g[1], g[2], g[3]], fill, 0xFF_3C_FE_9A);
+        let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+        let title = tr(&format!("block.{}", event.block.replacen(':', ".", 1)), &[]);
+        draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.8);
+        // `GuiEnergyCube`'s minus (gives the cube energy) and plus (charged) slot overlays.
+        draw.text("-", [ox + 22.0, oy + 26.0], 0xFF_A0_00_00, false);
+        draw.text("+", [ox + 148.0, oy + 26.0], 0xFF_00_80_00, false);
+        let max = tr("gui.mekanism.max_output", &[&crate::mb_screen::joules(crate::mb_screen::join64(&d[8..12]))]);
+        draw.text_scaled(&format!("{} / {}", crate::mb_screen::joules(energy), crate::mb_screen::joules(cap)), [ox + 55.0, oy + 70.0], 0xFF_40_40_40, false, 0.6);
+        draw.text_scaled(&max, [ox + 55.0, oy + 76.0], 0xFF_40_40_40, false, 0.6);
+        crate::side_screen::screen_draw(host, event, CUBE_SIDE_DATA, 176.0);
+    }
+}
+
+/// The energy cube's slots (`TileEntityEnergyCube.getInitialInventory`): the discharge slot
+/// gives the cube an item's energy, the charge slot charges an item from the cube.
+pub mod cube_slot {
+    pub const DISCHARGE: usize = 0;
+    pub const CHARGE: usize = 1;
+    pub const COUNT: usize = 2;
+}
+const CUBE_SLOTS: [Option<[f32; 2]>; 2] = [Some([17.0, 35.0]), Some([143.0, 35.0])];
+/// `GuiEnergyGauge` of `GaugeType.WIDE` at 55, 18.
+const CUBE_GAUGE: [f32; 4] = [55.0, 18.0, 66.0, 50.0];
+/// Menu data: energy (4), capacity (4), output rate (4), then the side configuration.
+const CUBE_SIDE_DATA: usize = 12;
+const CUBE_DATA: usize = CUBE_SIDE_DATA + crate::sides::MENU_SLOTS;
+static CUBE_SIDES: OnceLock<std::sync::Arc<crate::sides::BlockSides>> = OnceLock::new();
+
+/// One tick of an energy cube (`TileEntityEnergyCube.onUpdateServer`): charge the item in the
+/// charge slot, take the discharge slot's item's energy, give energy out of its output faces.
+fn cube_tick(host: &mut dyn ServerHost, level: LevelRef, event: &mut BlockEntityTickEvent<'_>, capacity: i64, output: i64, creative: bool) {
+    let pos = event.pos;
+    let before = (*event.entity).clone();
+    let mut fields = before.clone();
+    fields.items.resize(fields.items.len().max(cube_slot::COUNT), None);
+    fields.data.resize(fields.data.len().max(CUBE_DATA), 0);
+    let mut stored = if creative { capacity } else { energy_of(&fields.nbt).min(capacity) };
+    if let Some(stack) = fields.items[cube_slot::CHARGE].clone() {
+        let (went, charged) = crate::energy_items::charge(&*host, &stack, stored.min(output));
+        if went > 0 {
+            fields.items[cube_slot::CHARGE] = Some(charged);
+            if !creative {
+                stored -= went;
+            }
+        }
+    }
+    if !creative {
+        crate::machines::charge_from_slot(&*host, &mut fields.items, cube_slot::DISCHARGE, &mut stored, capacity);
+    }
+    let facing = level.block_property(&*host, pos, "facing").and_then(|f| direction(&f)).unwrap_or(Direction::North);
+    let sides = crate::sides::cube_out_sides(&fields.nbt, facing);
+    let moved = push(host, level, pos, &sides, stored, output);
+    if !creative {
+        stored -= moved;
+    }
+    // `TileEntityEnergyCube.getRedstoneLevel`.
+    crate::comparator::report(host, level, pos, crate::comparator::from_contents(stored.max(0) as u128, capacity.max(0) as u128));
+    set_energy(&mut fields.nbt, stored);
+    if crate::mb_screen::viewed(host.dimension(), pos) {
+        let mut d = Vec::with_capacity(CUBE_DATA);
+        d.extend(crate::mb_screen::split64(stored.max(0) as u64));
+        d.extend(crate::mb_screen::split64(capacity.max(0) as u64));
+        d.extend(crate::mb_screen::split64(output.max(0) as u64));
+        if let Some(s) = CUBE_SIDES.get() {
+            d.extend(crate::sides::menu_data(&fields.nbt, s));
+        }
+        d.resize(CUBE_DATA, 0);
+        fields.data[..CUBE_DATA].copy_from_slice(&d);
+    }
+    if fields == before {
+        *event.reply = mod_api::BlockEntityTickReply::Unchanged;
+    } else {
+        *event.entity = fields;
+    }
+}
+
+/// What goes in an energy cube's slots by hand: energy items, or anything the discharge slot
+/// turns into energy (redstone).
+struct CubeSlots;
+
+#[mod_api::horizon_part]
+impl mod_api::MenuPart for CubeSlots {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
+        if event.container != mod_api::MenuContainer::Main {
+            return;
+        }
+        match event.slot {
+            cube_slot::CHARGE => event.may_place &= crate::energy_items::capacity(host, event.stack).is_some(),
+            cube_slot::DISCHARGE => event.may_place &= crate::machines::charges(host, event.stack),
+            _ => {}
         }
     }
 }
@@ -295,6 +430,22 @@ pub fn register(r: &mut dyn Registrar) {
         let be = r.block_entity_type(&type_id).blocks(&[id.as_str()]).build();
         if matches!(kind, HolderKind::Cube { .. }) {
             crate::sides::provide_cube_energy(r, block, &be);
+            r.block_container(
+                &block,
+                mod_api::ModContainer {
+                    slots: cube_slot::COUNT,
+                    faces: std::array::from_fn(|_| vec![cube_slot::DISCHARGE, cube_slot::CHARGE]),
+                    inputs: vec![cube_slot::DISCHARGE, cube_slot::CHARGE],
+                    outputs: vec![cube_slot::DISCHARGE, cube_slot::CHARGE],
+                    menu: Some(id.clone()),
+                    ..Default::default()
+                },
+            );
+            let layout = crate::sides::ItemSlots { inputs: vec![cube_slot::CHARGE], outputs: vec![cube_slot::DISCHARGE], energy: crate::sides::NO_ENERGY, extra: None, cube: true };
+            let items = crate::sides::provide(r, block, &be, layout, |_, _| false);
+            let _ = CUBE_SIDES.set(std::sync::Arc::new(crate::sides::BlockSides { items: Some(items), ..Default::default() }));
+            r.block_part(block, crate::machines::OpenMenu);
+            r.menu_part(&id, CubeSlots);
         }
         r.block_entity_part(&be, Holder { kind, capacity }).expect("mekanism energy type");
     }

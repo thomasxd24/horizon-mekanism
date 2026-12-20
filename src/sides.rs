@@ -374,6 +374,11 @@ pub struct ItemSlots {
     /// The energy slot, or [`NO_ENERGY`] for a block without one.
     pub energy: usize,
     pub extra: Option<usize>,
+    /// The energy cube's slots (`setupIOConfig(ITEM, charge, discharge, true)`): inputs are
+    /// the charge slot, outputs the discharge slot, each face reaches its slot both ways, the
+    /// front gives out (`FRONT_OUT_NO_EJECT`), no energy face; a charge slot's item leaves only
+    /// when full, a discharge slot's only when empty.
+    pub cube: bool,
 }
 
 /// `ItemSlots::energy` of a block with no energy slot (the oredictionificator,
@@ -385,6 +390,10 @@ impl ItemSlots {
     /// slot `OUT_NO_EJECT` (input everywhere, output right).
     pub fn defaults(&self) -> [DataType; 6] {
         let mut sides = [DataType::Input; 6];
+        if self.cube {
+            sides[Relative::Front as usize] = DataType::Output;
+            return sides;
+        }
         sides[Relative::Right as usize] = DataType::Output;
         if self.energy != NO_ENERGY {
             sides[Relative::Back as usize] = DataType::Energy;
@@ -408,8 +417,8 @@ impl ItemSlots {
     /// (`InventorySlotInfo`).
     pub fn reach(&self, t: DataType) -> (Vec<usize>, bool, bool) {
         match t {
-            DataType::Input => (self.inputs.clone(), true, false),
-            DataType::Output => (self.outputs.clone(), false, true),
+            DataType::Input => (self.inputs.clone(), true, self.cube),
+            DataType::Output => (self.outputs.clone(), self.cube, true),
             DataType::InputOutput => (self.inputs.iter().chain(&self.outputs).copied().collect(), true, true),
             DataType::Energy if self.energy != NO_ENERGY => (vec![self.energy], true, true),
             DataType::Extra => (self.extra.into_iter().collect(), true, true),
@@ -420,7 +429,7 @@ impl ItemSlots {
     /// Whether anything may be put into `slot` from outside: inputs, the extra slot and the
     /// energy slot, never an output (`OutputInventorySlot`).
     fn takes_in(&self, slot: usize) -> bool {
-        self.inputs.contains(&slot) || self.extra == Some(slot) || self.energy == slot
+        self.inputs.contains(&slot) || self.extra == Some(slot) || self.energy == slot || (self.cube && self.outputs.contains(&slot))
     }
 }
 
@@ -550,8 +559,24 @@ impl ResourceHandler<ItemResource> for Sided {
         if slot == self.layout.energy && resource.to_stack(1).is_some_and(|s| (self.charges)(&*host, &s)) {
             return 0;
         }
+        if self.layout.cube && resource.to_stack(1).is_some_and(|s| !cube_item_leaves(&*host, &s, self.layout.inputs.contains(&slot))) {
+            return 0;
+        }
         game_items(host, self.at).map_or(0, |h| h.extract(host, tx, slot, resource, amount))
     }
+}
+
+/// Whether an energy cube lets an item out of its charge slot (`charging`: only once full) or
+/// its discharge slot (only once empty); an item holding no energy always leaves
+/// (`EnergyInventorySlot.drain` / `fillOrConvert` extract predicates).
+pub fn cube_item_leaves(host: &dyn Host, stack: &ItemStack, charging: bool) -> bool {
+    let Some(cap) = crate::energy_items::capacity(host, stack) else { return true };
+    cube_leaves(crate::energy_items::stored(stack).unwrap_or(0), cap, charging)
+}
+
+/// [`cube_item_leaves`] by the joules held.
+pub fn cube_leaves(stored: i64, capacity: i64, charging: bool) -> bool {
+    if charging { stored >= capacity } else { stored <= 0 }
 }
 
 /// Every slot the game's container must open for the narrowed views: all but the upgrades in,
@@ -758,10 +783,14 @@ impl BlockSides {
             TypeConfig { defaults: c.defaults, supports: Box::new(move |d| s.supports(d)), eject: c.eject, can_eject: c.can_eject() }
         };
         match t {
-            // Item ejecting is off in every Mekanism preset.
-            Transmission::Item => self.items.as_ref().map(|l| TypeConfig { defaults: l.defaults(), supports: Box::new(|d| l.supports(d)), eject: false, can_eject: true }),
+            // Item ejecting is off in every Mekanism preset; the energy cube can't eject items.
+            Transmission::Item => self.items.as_ref().map(|l| TypeConfig { defaults: l.defaults(), supports: Box::new(|d| l.supports(d)), eject: false, can_eject: !l.cube }),
             Transmission::Fluid => self.fluid.as_ref().map(chem),
             Transmission::Chemical => self.chem.as_ref().map(chem),
+            // The energy cube's `FRONT_OUT_EJECT`.
+            Transmission::Energy if self.items.as_ref().is_some_and(|l| l.cube) => {
+                Some(TypeConfig { defaults: cube_defaults(), supports: Box::new(cube_supports), eject: true, can_eject: true })
+            }
             // `INPUT_ONLY`: nothing to eject.
             Transmission::Energy => self.energy.then(|| TypeConfig { defaults: [DataType::Input; 6], supports: Box::new(energy_supports), eject: false, can_eject: false }),
             Transmission::Heat => None,
@@ -1184,7 +1213,31 @@ mod tests {
     }
 
     fn machine(extra: bool) -> ItemSlots {
-        ItemSlots { inputs: vec![0], outputs: vec![2], energy: 3, extra: extra.then_some(1) }
+        ItemSlots { inputs: vec![0], outputs: vec![2], energy: 3, extra: extra.then_some(1), cube: false }
+    }
+
+    #[test]
+    fn an_energy_cube_takes_items_everywhere_and_gives_them_at_the_front() {
+        use DataType::{Energy, Input, InputOutput, Output};
+        let cube = ItemSlots { inputs: vec![1], outputs: vec![0], energy: NO_ENERGY, extra: None, cube: true };
+        assert_eq!(cube.defaults(), [Output, Input, Input, Input, Input, Input]);
+        assert!(!cube.supports(Energy) && cube.supports(InputOutput));
+        // `alwaysAllow`: each face reaches its slot both ways.
+        assert_eq!(cube.reach(Input), (vec![1], true, true));
+        assert_eq!(cube.reach(Output), (vec![0], true, true));
+        assert!(cube.takes_in(0) && cube.takes_in(1));
+        // A charged item leaves the charge slot only when full, the discharge slot only when empty.
+        assert!(!cube_leaves(10, 100, true) && cube_leaves(100, 100, true));
+        assert!(!cube_leaves(10, 100, false) && cube_leaves(0, 100, false));
+        let sides = BlockSides { items: Some(Arc::new(cube)), ..Default::default() };
+        let d = menu_data(&Compound::new(), &sides);
+        let (energy, eject, can) = shown(&d, Transmission::Energy).unwrap();
+        assert_eq!(energy, cube_defaults());
+        assert!(eject && can);
+        assert!(!shown(&d, Transmission::Item).unwrap().2);
+        let plain = ItemSlots { inputs: vec![0], outputs: vec![1], energy: NO_ENERGY, extra: None, cube: false };
+        assert_eq!(plain.defaults(), [Input, Input, Output, Input, Input, Input]);
+        assert_eq!(container_slots(&plain).0, vec![0]);
     }
 
     #[test]
