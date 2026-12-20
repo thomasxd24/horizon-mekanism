@@ -20,7 +20,10 @@
 //! Ports switch between input and output on a sneaking configurator click: on input they take
 //! deuterium, tritium, D-T fuel (1,000 mB each) and water; on output they give and push steam
 //! and energy. While it burns it hurts anything inside it for 50,000 a tick. A click on any
-//! part says what the reactor holds; a creative player's click on a
+//! part opens the reactor's screen (one page for Mekanism's four: tanks, energy, temperatures,
+//! injection rate with step buttons, hohlraum); a logic adapter opens its own (redstone mode:
+//! disabled, ready for ignition, heat capacity met, insufficient fuel; active cooling) and gives
+//! a full signal out of the reactor while its mode holds. A creative player's click on a
 //! focus matrix sets the plasma hot enough to burn, as in Mekanism. The reactor keeps its state
 //! in the controller, which runs it.
 //!
@@ -523,7 +526,10 @@ impl mod_api::BlockPart for ReactorBlock {
         {
             return Some(done);
         }
-        click(host, player, event.click.pos)
+        let level = player.level(&*host)?;
+        reactor_at(&*host, level, event.click.pos)?;
+        // Any other item opens the screen, as an empty hand does.
+        Some(InteractionResult::TryWithEmptyHand)
     }
 
     fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut mod_api::UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
@@ -543,40 +549,8 @@ fn click(host: &mut dyn ServerHost, player: mod_api::PlayerRef, pos: [i32; 3]) -
         save(host, be, &s);
         return Some(InteractionResult::Success);
     }
-    say(host, player, pos)
-}
-
-fn kelvin(t: f64) -> String {
-    if t >= 1e6 { format!("{:.2}E{} K", t / 10f64.powi(t.log10().floor() as i32), t.log10().floor() as i32) } else { format!("{t:.1} K") }
-}
-
-/// Says the reactor's state, where Mekanism's screen shows it.
-fn say(host: &mut dyn ServerHost, player: mod_api::PlayerRef, pos: [i32; 3]) -> Option<InteractionResult> {
-    let level = player.level(&*host)?;
-    let (reactor, _, s) = open(host, level, pos)?;
-    let air = ambient(&*host, level, &reactor);
-    let mb = |chem: &str, have: u64, cap: u64| {
-        let name = if chem == WATER { "{\"translate\":\"block.minecraft.water\"}".to_owned() } else { format!("{{\"translate\":\"chemical.{}\"}}", chem.replacen(':', ".", 1)) };
-        format!("{{\"translate\":\"generic.mekanism.stored.mb\",\"with\":[{name},\"{have} / {cap}\"]}}")
-    };
-    let json = format!(
-        "[{{\"translate\":\"reactor.mekanismgenerators.fusion_reactor\",\"color\":\"gray\"}},\" (\",{{\"translate\":\"{}\"}},\"): \",{{\"translate\":\"reactor.mekanismgenerators.heat.plasma\",\"with\":[\"{}\"]}},\", \",{{\"translate\":\"reactor.mekanismgenerators.heat.case\",\"with\":[\"{}\"]}},\", \",{{\"translate\":\"reactor.mekanismgenerators.fuel.injection_rate\",\"with\":[\"{}\"]}},\", \",{},\", \",{},\", \",{},\", \",{},\", \",{},\", \",{{\"translate\":\"gui.mekanism.energy\",\"with\":[\"{} / {} J\"]}},\", \",{{\"translate\":\"reactor.mekanismgenerators.stats.passive_generation\",\"with\":[\"{} J\"]}},\", \",{{\"translate\":\"item.mekanismgenerators.hohlraum\"}},\": {}\"]",
-        if s.burning { "boolean.mekanism.active" } else { "boolean.mekanism.off" },
-        kelvin(s.plasma.unwrap_or(air)),
-        kelvin(s.case.unwrap_or(air)),
-        s.rate,
-        mb(DEUTERIUM, s.deuterium, FUEL_CAPACITY),
-        mb(TRITIUM, s.tritium, FUEL_CAPACITY),
-        mb(FUEL, s.fuel, FUEL_CAPACITY),
-        mb(WATER, s.water, s.water_capacity()),
-        mb(STEAM, s.steam, s.steam_capacity()),
-        s.energy,
-        ENERGY_CAPACITY,
-        s.passive,
-        s.hohlraum.map_or("-".to_owned(), |h| format!("{h} / {HOHLRAUM_CAPACITY} mB")),
-    );
-    crate::configurator::actionbar(host, player, &json);
-    Some(InteractionResult::Success)
+    // A formed reactor's blocks open its screen (their menu); an unformed one does nothing.
+    if reactor_at(&*host, level, pos).is_some() { None } else { Some(InteractionResult::Pass) }
 }
 
 #[mod_api::horizon_part]
@@ -586,7 +560,8 @@ impl mod_api::BlockEntityPart for ReactorBlock {
     }
 
     fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
-        event.ticks = event.block == "mekanismgenerators:fusion_reactor_controller";
+        // Every part fills its screen's data while someone looks; the controller runs the reactor.
+        event.ticks = true;
     }
 
     /// The controller runs the reactor through its own tick data.
@@ -594,13 +569,24 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         let Some(level) = host.level(host.dimension()) else { return };
         let pos = event.pos;
+        let Some(keys) = KEYS.get() else { return };
+        let block = level.block(&*host, pos);
+        if block == Some(keys.adapter) {
+            adapter_tick(host, level, pos, event);
+            return;
+        }
+        if crate::mb_screen::viewed(host.dimension(), pos) {
+            show(host, level, pos, event);
+        }
+        if block != Some(keys.controller) {
+            return;
+        }
         let Some(reactor) = reactor_at(&*host, level, pos) else {
             if level.block_property(&*host, pos, "active").as_deref() == Some("true") {
                 host.set_block_property(pos, "active", "false");
             }
             return;
         };
-        let Some(keys) = KEYS.get() else { return };
         let mut s = State::read(&event.entity.nbt);
         let before = s.clone();
         let air = ambient(&*host, level, &reactor);
@@ -642,6 +628,393 @@ impl mod_api::BlockEntityPart for ReactorBlock {
                 event.entity.nbt.insert(k.clone(), v.clone());
             }
             *event.reply = mod_api::BlockEntityTickReply::Changed;
+        }
+    }
+
+    /// The reactor screen: 0 and 1 step the injection rate down and up by 2. The adapter's: 0
+    /// toggles active cooling, 10 to 13 pick its redstone mode.
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        let Some(level) = host.level(host.dimension()) else { return };
+        let Some(keys) = KEYS.get() else { return };
+        let pos = event.context.pos;
+        let id = event.context.id;
+        if level.block(&*host, pos) == Some(keys.adapter) {
+            let mut fields = (*event.entity).clone();
+            let mut a = Adapter::read(&fields.nbt);
+            match id {
+                0 => a.active_cooled = !a.active_cooled,
+                10..=13 => a.logic = (id - 10) as usize,
+                _ => return,
+            }
+            a.write(&mut fields.nbt);
+            *event.entity = fields;
+            return;
+        }
+        let Some(reactor) = reactor_at(&*host, level, pos) else { return };
+        let own = pos == controller(&reactor);
+        let mut fields = (*event.entity).clone();
+        let mut s = if own {
+            State::read(&fields.nbt)
+        } else {
+            State::read(&host.block_entity(level, controller(&reactor)).and_then(|e| e.data(&*host)).unwrap_or_default())
+        };
+        match id {
+            0 => s.set_rate(s.rate.saturating_sub(2)),
+            1 => s.set_rate(s.rate + 2),
+            _ => return,
+        }
+        if own {
+            for (k, v) in s.write().iter() {
+                fields.nbt.insert(k.clone(), v.clone());
+            }
+            *event.entity = fields;
+        } else if let Some(be) = host.block_entity(level, controller(&reactor)) {
+            save(host, be, &s);
+        }
+    }
+
+    fn screen(&self, _: &dyn Host, event: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
+        let adapter = event.block == ADAPTER;
+        Some(mod_api::Screen {
+            width: WIDTH,
+            height: if adapter { 232.0 } else { 166.0 },
+            slots: Vec::new(),
+            inventory_y: if adapter { 149.0 } else { 84.0 },
+            inventory_x: 17.0,
+            own_background: true,
+            ..Default::default()
+        })
+    }
+
+    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        if event.block == ADAPTER {
+            if crate::mb_screen::inside(event.at, COOLING) {
+                return Some(0);
+            }
+            return (0..4).find(|i| crate::mb_screen::inside(event.at, mode_button(*i))).map(|i| 10 + i as i32);
+        }
+        RATE_BUTTONS.iter().position(|r| crate::mb_screen::inside(event.at, *r)).map(|i| i as i32)
+    }
+
+    fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+        if event.block == ADAPTER {
+            if crate::mb_screen::inside(event.at, COOLING) {
+                event.lines.push(tr("reactor.mekanismgenerators.logic.toggle_cooling", &[]));
+            }
+            for (i, mode) in LOGIC.iter().enumerate() {
+                if crate::mb_screen::inside(event.at, mode_button(i)) {
+                    event.lines.push(host.translate(&format!("description.mekanismgenerators.reactor.logic.{mode}")).unwrap_or_default());
+                }
+            }
+            return;
+        }
+        let Some(v) = Shown::read(event.data) else { return };
+        let labels = ["chemical.mekanismgenerators.deuterium", "chemical.mekanismgenerators.tritium", "chemical.mekanismgenerators.fusion_fuel", "block.minecraft.water", "chemical.mekanism.steam"];
+        for (i, r) in GAUGES.iter().enumerate() {
+            if crate::mb_screen::inside(event.at, *r) {
+                let t = &v.tanks[i];
+                event.lines.push(tr(labels[i], &[]));
+                event.lines.push(format!("{} / {} mB", crate::mb_screen::format(t.amount), crate::mb_screen::format(t.capacity)));
+            }
+        }
+        if crate::mb_screen::inside(event.at, POWER_BAR) {
+            event.lines.push(format!("{} / {}", crate::mb_screen::joules(v.energy), crate::mb_screen::joules(ENERGY_CAPACITY)));
+        }
+        // The stats page (`GuiFusionReactorStats`) as the readout's tooltip.
+        if crate::mb_screen::inside(event.at, SCREEN) {
+            for (key, active) in [("reactor.mekanismgenerators.stats.passive", false), ("reactor.mekanismgenerators.stats.active", true)] {
+                event.lines.push(tr(key, &[]));
+                event.lines.push(tr("reactor.mekanismgenerators.stats.ignition", &[&kelvin(ignition_temperature(active))]));
+                event.lines.push(tr("reactor.mekanismgenerators.stats.max_plasma", &[&kelvin(max_plasma(v.rate, v.last_burned, active))]));
+            }
+        }
+    }
+
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
+        if event.block == ADAPTER {
+            draw_adapter(host, event);
+            return;
+        }
+        let Some(v) = Shown::read(event.data) else { return };
+        let [ox, oy] = event.origin;
+        crate::gui::background(&mut *event.draw, event.origin, [WIDTH, 166.0], &[], |_| crate::gui::SlotKind::Normal, [17.0, 84.0]);
+        let draw = &mut *event.draw;
+        let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+        let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+        for (r, t) in GAUGES.iter().zip(&v.tanks) {
+            crate::gui::gauge(draw, at(*r), t.fill(), t.tint);
+        }
+        crate::gui::power_bar(draw, at(POWER_BAR), (v.energy as f64 / ENERGY_CAPACITY as f64) as f32);
+        let status = tr(if v.burning { "boolean.mekanism.active" } else { "chemical_mode.mekanism.idle" }, &[]);
+        let lines = vec![
+            tr("status.mekanism.format", &[&status]),
+            tr("reactor.mekanismgenerators.heat.plasma", &[&kelvin(v.plasma)]),
+            tr("reactor.mekanismgenerators.heat.case", &[&kelvin(v.case)]),
+            tr("reactor.mekanismgenerators.fuel.injection_rate", &[&v.rate.to_string()]),
+            tr("reactor.mekanismgenerators.stats.passive_generation", &[&crate::mb_screen::joules(v.passive)]),
+            format!("{}: {}", tr("item.mekanismgenerators.hohlraum", &[]), v.hohlraum.map_or("-".to_owned(), |h| format!("{h} mB"))),
+        ];
+        crate::mb_screen::inner_screen(draw, at(SCREEN), &lines, 0.55);
+        for (r, label) in RATE_BUTTONS.iter().zip(["-2", "+2"]) {
+            button(draw, at(*r), label, true, 0xFF_40_40_40);
+        }
+        let title = tr("reactor.mekanismgenerators.fusion_reactor", &[]);
+        draw.text_scaled(&title, [ox + 66.0, oy + 4.0], 0xFF_40_40_40, false, 0.8);
+    }
+}
+
+const ADAPTER: &str = "mekanismgenerators:fusion_reactor_logic_adapter";
+/// The reactor screen, 196 wide: deuterium, tritium and D-T fuel on the left, water and steam
+/// on the right, the energy bar, the readout and the injection rate steps.
+const WIDTH: f32 = 196.0;
+const GAUGES: [[f32; 4]; 5] = [[6.0, 13.0, 18.0, 60.0], [25.0, 13.0, 18.0, 60.0], [44.0, 13.0, 18.0, 60.0], [150.0, 13.0, 18.0, 60.0], [169.0, 13.0, 18.0, 60.0]];
+const POWER_BAR: [f32; 4] = [189.0, 13.0, 6.0, 60.0];
+const SCREEN: [f32; 4] = [66.0, 13.0, 80.0, 46.0];
+const RATE_BUTTONS: [[f32; 4]; 2] = [[66.0, 61.0, 38.0, 12.0], [108.0, 61.0, 38.0, 12.0]];
+/// Menu data: burning, injection rate, plasma and case temperature, energy, passive
+/// generation, last burned (four slots each), the hohlraum's fuel (-1 for none), five tanks.
+pub const DATA: usize = 23 + 5 * crate::mb_screen::TANK;
+
+fn kelvin(t: f64) -> String {
+    if t >= 1e6 { format!("{:.2}E{} K", t / 10f64.powi(t.log10().floor() as i32), t.log10().floor() as i32) } else { format!("{t:.1} K") }
+}
+
+fn button(draw: &mut dyn mod_api::DrawContext, r: [f32; 4], label: &str, enabled: bool, color: u32) {
+    draw.fill(r, 0xFF_37_37_37);
+    draw.fill([r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], if enabled { 0xFF_C6_C6_C6 } else { 0xFF_8B_8B_8B });
+    let scale = 0.8;
+    let w = label.chars().count() as f32 * 6.0 * scale;
+    draw.text_scaled(label, [r[0] + (r[2] - w) / 2.0, r[1] + (r[3] - 7.0) / 2.0], color, false, scale);
+}
+
+pub struct Shown {
+    pub burning: bool,
+    pub rate: u32,
+    pub plasma: f64,
+    pub case: f64,
+    pub energy: u64,
+    pub passive: u64,
+    pub last_burned: u64,
+    pub hohlraum: Option<u64>,
+    pub tanks: Vec<crate::mb_screen::Tank>,
+}
+
+impl Shown {
+    pub fn read(d: &[i32]) -> Option<Self> {
+        if d.len() < DATA {
+            return None;
+        }
+        let w = |i: usize| crate::mb_screen::join64(&d[i..i + 4]);
+        let t = crate::mb_screen::TANK;
+        let tanks = (0..5).map(|k| crate::mb_screen::Tank::read(&d[23 + k * t..23 + (k + 1) * t])).collect::<Option<Vec<_>>>()?;
+        Some(Shown {
+            burning: d[0] != 0,
+            rate: d[1].max(0) as u32,
+            plasma: w(2) as f64,
+            case: w(6) as f64,
+            energy: w(10),
+            passive: w(14),
+            last_burned: w(18),
+            hohlraum: (d[22] >= 0).then_some(d[22] as u64),
+            tanks,
+        })
+    }
+}
+
+/// The reactor screen's data for `s` with the air at `air`.
+pub fn values(s: &State, air: f64) -> Vec<i32> {
+    let mut v = vec![i32::from(s.burning), s.rate as i32];
+    for x in [s.plasma.unwrap_or(air).max(0.0) as u64, s.case.unwrap_or(air).max(0.0) as u64, s.energy, s.passive, s.last_burned] {
+        v.extend(crate::mb_screen::split64(x));
+    }
+    v.push(s.hohlraum.map_or(-1, |h| h.min(0x7FFF) as i32));
+    let tank = |kind: i32, id: &str, amount: u64, capacity: u64| crate::mb_screen::Tank {
+        kind: if amount > 0 { kind } else { 0 },
+        amount,
+        capacity,
+        tint: if kind == 1 { crate::chem_machines::fluid_tint(id) } else { crate::chemical::tint(id) },
+        id: id.to_owned(),
+    };
+    for t in [
+        tank(2, DEUTERIUM, s.deuterium, FUEL_CAPACITY),
+        tank(2, TRITIUM, s.tritium, FUEL_CAPACITY),
+        tank(2, FUEL, s.fuel, FUEL_CAPACITY),
+        tank(1, WATER, s.water, s.water_capacity()),
+        tank(2, STEAM, s.steam, s.steam_capacity()),
+    ] {
+        v.extend(t.write());
+    }
+    v
+}
+
+fn show(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], event: &mut BlockEntityTickEvent<'_>) {
+    let Some(reactor) = reactor_at(&*host, level, pos) else { return };
+    let s = if pos == controller(&reactor) {
+        State::read(&event.entity.nbt)
+    } else {
+        State::read(&host.block_entity(level, controller(&reactor)).and_then(|e| e.data(&*host)).unwrap_or_default())
+    };
+    let v = values(&s, ambient(&*host, level, &reactor));
+    put_data(event, &v);
+}
+
+fn put_data(event: &mut BlockEntityTickEvent<'_>, v: &[i32]) {
+    if event.entity.data.len() < v.len() {
+        event.entity.data.resize(v.len(), 0);
+    }
+    if event.entity.data[..v.len()] != *v {
+        event.entity.data[..v.len()].copy_from_slice(v);
+        *event.reply = mod_api::BlockEntityTickReply::Changed;
+    }
+}
+
+// ------------------------------------------------------------------ logic adapter
+
+/// `FusionReactorLogic`, in Mekanism's order.
+pub const LOGIC: [&str; 4] = ["disabled", "ready", "capacity", "depleted"];
+const COOLING: [f32; 4] = [26.0, 19.0, 11.0, 11.0];
+
+fn mode_button(i: usize) -> [f32; 4] {
+    [27.0, 32.0 + 22.0 * i as f32, 128.0, 20.0]
+}
+
+/// A logic adapter's settings (`TileEntityFusionReactorLogicAdapter`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Adapter {
+    pub logic: usize,
+    pub active_cooled: bool,
+}
+
+impl Adapter {
+    pub fn read(nbt: &Compound) -> Self {
+        let logic = match nbt.get(&"logic".into()) {
+            Some(Tag::String(m)) => LOGIC.iter().position(|l| *l == m.to_string_lossy()).unwrap_or(0),
+            _ => 0,
+        };
+        Adapter { logic, active_cooled: matches!(nbt.get(&"active_cooled".into()), Some(Tag::Byte(1))) }
+    }
+
+    pub fn write(&self, nbt: &mut Compound) {
+        nbt.insert("logic".into(), Tag::String(LOGIC[self.logic.min(3)].into()));
+        nbt.insert("active_cooled".into(), Tag::Byte(i8::from(self.active_cooled)));
+    }
+
+    /// `checkMode`: whether it gives a signal for a reactor in state `s`.
+    pub fn outputting(&self, s: &State, air: f64) -> bool {
+        let plasma = s.plasma.unwrap_or(air);
+        match LOGIC[self.logic.min(3)] {
+            "ready" => plasma >= ignition_temperature(self.active_cooled),
+            "capacity" => plasma >= max_plasma_temperature(s, self.active_cooled),
+            "depleted" => {
+                let portion = u64::from(s.rate / 2);
+                s.fuel == 0 && (portion == 0 || s.deuterium < portion || s.tritium < portion)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// `getIgnitionTemperature`: water cooled when `active`.
+pub fn ignition_temperature(active: bool) -> f64 {
+    let k = if active { WATER_HEATING_RATIO } else { 0.0 };
+    let c = PLASMA_CASE_CONDUCTIVITY + k + CASING_CONDUCTIVITY;
+    BURN_TEMP * ENERGY_PER_FUEL * c / (ENERGY_PER_FUEL * c - PLASMA_CASE_CONDUCTIVITY * (k + CASING_CONDUCTIVITY))
+}
+
+/// `getMaxPlasmaTemperature`.
+pub fn max_plasma_temperature(s: &State, active: bool) -> f64 {
+    max_plasma(s.rate, s.last_burned, active)
+}
+
+fn max_plasma(rate: u32, last_burned: u64, active: bool) -> f64 {
+    let k = if active { WATER_HEATING_RATIO } else { 0.0 };
+    let rate = u64::from(rate).max(last_burned) as f64;
+    rate * ENERGY_PER_FUEL / PLASMA_CASE_CONDUCTIVITY * (PLASMA_CASE_CONDUCTIVITY + k + CASING_CONDUCTIVITY) / (k + CASING_CONDUCTIVITY)
+}
+
+/// Which adapters give a signal, and out of which side, by dimension.
+type Signals = std::collections::HashMap<String, std::collections::HashMap<[i32; 3], Direction>>;
+static SIGNALS: std::sync::Mutex<Option<Signals>> = std::sync::Mutex::new(None);
+
+fn signal_side(dimension: &str, pos: [i32; 3]) -> Option<Direction> {
+    SIGNALS.lock().unwrap().as_ref()?.get(dimension)?.get(&pos).copied()
+}
+
+fn adapter_tick(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], event: &mut BlockEntityTickEvent<'_>) {
+    let a = Adapter::read(&event.entity.nbt);
+    let found = reactor_at(&*host, level, pos).and_then(|r| {
+        let s = State::read(&host.block_entity(level, controller(&r))?.data(&*host).unwrap_or_default());
+        Some((r, s))
+    });
+    let out = found.as_ref().and_then(|(r, s)| a.outputting(s, ambient(&*host, level, r)).then(|| r.side(pos)).flatten());
+    let dimension = host.dimension().to_owned();
+    let changed = {
+        let mut guard = SIGNALS.lock().unwrap();
+        let map = guard.get_or_insert_with(Default::default).entry(dimension.clone()).or_default();
+        let before = map.get(&pos).copied();
+        match out {
+            Some(side) => map.insert(pos, side),
+            None => map.remove(&pos),
+        };
+        before != out
+    };
+    if changed && let Some(state) = level.block_state(&*host, pos) {
+        let _ = level.update_neighbors(host, pos, state, mod_api::NeighbourUpdate::Neighbours);
+        if let Some(side) = out.or(found.as_ref().and_then(|(r, _)| r.side(pos))) {
+            let n = side.normal();
+            let _ = level.update_neighbors(host, [pos[0] + n[0], pos[1] + n[1], pos[2] + n[2]], state, mod_api::NeighbourUpdate::Neighbours);
+        }
+    }
+    if crate::mb_screen::viewed(&dimension, pos) {
+        put_data(event, &[a.logic as i32, i32::from(a.active_cooled), i32::from(out.is_some())]);
+    }
+}
+
+fn draw_adapter(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
+    let d = event.data;
+    if d.len() < 3 {
+        return;
+    }
+    let [ox, oy] = event.origin;
+    crate::gui::background(&mut *event.draw, event.origin, [WIDTH, 232.0], &[], |_| crate::gui::SlotKind::Normal, [17.0, 149.0]);
+    let draw = &mut *event.draw;
+    let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+    let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+    let logic = (d[0].max(0) as usize).min(3);
+    let cooled = d[1] != 0;
+    draw.text_scaled(&tr("block.mekanismgenerators.fusion_reactor_logic_adapter", &[]), [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
+    let c = at(COOLING);
+    draw.fill(c, 0xFF_37_37_37);
+    draw.fill([c[0] + 1.0, c[1] + 1.0, c[2] - 2.0, c[3] - 2.0], if cooled { 0xFF_3C_FE_9A } else { 0xFF_8B_8B_8B });
+    let on = tr(if cooled { "boolean.mekanism.on" } else { "boolean.mekanism.off" }, &[]);
+    draw.text_scaled(&tr("reactor.mekanismgenerators.logic.active_cooling", &[&on]), [ox + 40.0, oy + 21.0], 0xFF_40_40_40, false, 0.75);
+    for (i, mode) in LOGIC.iter().enumerate() {
+        let r = at(mode_button(i));
+        draw.fill(r, 0xFF_37_37_37);
+        draw.fill([r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], if i == logic { 0xFF_5A_A0_5A } else { 0xFF_C6_C6_C6 });
+        draw.text_scaled(&tr(&format!("reactor.mekanismgenerators.logic.{mode}"), &[]), [r[0] + 6.0, r[1] + 6.0], 0xFF_20_20_20, false, 0.8);
+    }
+    let mode = tr(&format!("reactor.mekanismgenerators.logic.{}", LOGIC[logic]), &[]);
+    draw.text_scaled(&tr("reactor.mekanismgenerators.logic.redstone_output_mode", &[&mode]), [ox + 8.0, oy + 123.0], 0xFF_40_40_40, false, 0.75);
+    let status = tr(if d[2] != 0 { "reactor.mekanismgenerators.logic.outputting" } else { "chemical_mode.mekanism.idle" }, &[]);
+    draw.text_scaled(&tr("status.mekanism.format", &[&status]), [ox + 8.0, oy + 136.0], 0xFF_40_40_40, false, 0.75);
+}
+
+/// The adapter's redstone: a full signal out of the reactor while its mode holds
+/// (`getRedstoneLevel`: only toward a block outside the reactor).
+struct AdapterSignal;
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for AdapterSignal {
+    fn is_signal_source(&self, _: &dyn mod_api::LevelHost, event: &mut mod_api::IsSignalSourceEvent) {
+        event.source = true;
+    }
+
+    fn block_signal(&self, _: &dyn mod_api::LevelHost, event: &mut mod_api::BlockSignalEvent) {
+        let p = event.pos;
+        if signal_side(&event.dimension.key().to_string(), [p.x, p.y, p.z]) == Some(event.face.opposite()) {
+            event.signal = 15;
         }
     }
 }
@@ -778,9 +1151,14 @@ pub fn register(r: &mut dyn Registrar) {
         hohlraum: r.item_key("mekanismgenerators:hohlraum"),
     };
     r.item_part(keys.hohlraum, Hohlraum);
+    r.block_part(keys.adapter, AdapterSignal);
     let _ = KEYS.set(keys);
     for name in ["fusion_reactor_controller", "fusion_reactor_frame", "fusion_reactor_port", "fusion_reactor_logic_adapter", "laser_focus_matrix"] {
         let id = format!("mekanismgenerators:{name}");
+        let block = r.block_key(&id);
+        let menu = if name == "fusion_reactor_logic_adapter" { "mekanismgenerators:fusion_reactor_logic_adapter" } else { "mekanismgenerators:fusion_reactor" };
+        // Horizon menus have at least one slot; the screens leave it out, so nothing reaches it.
+        r.block_container(&block, mod_api::ModContainer { slots: 1, menu: Some(menu.to_owned()), ..Default::default() });
         let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, ReactorBlock).expect("mekanism fusion type");
         if name == "fusion_reactor_port" {
@@ -795,6 +1173,40 @@ pub fn register(r: &mut dyn Registrar) {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn logic_adapters_follow_mekanisms_modes() {
+        // Air cooled it ignites a hair over 100 MK; water cooling raises it a hair more.
+        let air = ignition_temperature(false);
+        assert!(air > BURN_TEMP && air < ignition_temperature(true));
+        let mut s = State { plasma: Some(air + 0.3), ..State::default() };
+        let mut a = Adapter { logic: 1, active_cooled: false };
+        assert!(a.outputting(&s, 300.0));
+        a.active_cooled = true;
+        assert!(!a.outputting(&s, 300.0));
+        // Capacity: 2 mB/t air cooled peaks at 2 * 1e7 / 0.2 * 0.3 / 0.1 = 300 MK.
+        a = Adapter { logic: 2, active_cooled: false };
+        assert!((max_plasma_temperature(&s, false) - 3.0e8).abs() < 1.0);
+        s.plasma = Some(3.0e8);
+        assert!(a.outputting(&s, 300.0));
+        // Depleted: no fuel and less than half the injection rate of either.
+        a.logic = 3;
+        s.deuterium = 5;
+        s.tritium = 0;
+        assert!(a.outputting(&s, 300.0));
+        s.tritium = 1;
+        assert!(!a.outputting(&s, 300.0));
+        assert!(!Adapter::default().outputting(&s, 300.0));
+        let mut nbt = Compound::new();
+        Adapter { logic: 3, active_cooled: true }.write(&mut nbt);
+        assert_eq!(Adapter::read(&nbt), Adapter { logic: 3, active_cooled: true });
+        // The screen's data reads back.
+        s.hohlraum = Some(10);
+        s.energy = 5_000_000_000;
+        let v = Shown::read(&values(&s, 300.0)).unwrap();
+        assert_eq!((v.rate, v.energy, v.hohlraum, v.tanks[0].amount), (2, 5_000_000_000, Some(10), 5));
+        assert_eq!(v.plasma, 3.0e8);
+    }
 
     /// A reactor from the origin: every grid spot frame, the cross a port, the controller on top.
     fn world() -> HashMap<[i32; 3], Part> {
