@@ -172,6 +172,8 @@ pub struct State {
     pub steam: u64,
     pub temperature: Option<f64>,
     pub boil_rate: u64,
+    /// `lastMaxBoil`: what the heat could boil this tick.
+    pub max_boil: u64,
     /// Superheated sodium in, sodium out.
     pub hot: u64,
     pub cooled: u64,
@@ -189,6 +191,7 @@ impl State {
             steam: long("steam"),
             temperature: heat::double(c, "temperature").filter(|t| *t > 0.0),
             boil_rate: long("boil_rate"),
+            max_boil: long("max_boil"),
             hot: long("hot"),
             cooled: long("cooled"),
         }
@@ -197,7 +200,7 @@ impl State {
     /// Every key: the patch is merged into the corner's data.
     pub fn write(&self) -> Compound {
         let mut c = Compound::new();
-        for (k, v) in [("water", self.water), ("steam", self.steam), ("boil_rate", self.boil_rate), ("hot", self.hot), ("cooled", self.cooled)] {
+        for (k, v) in [("water", self.water), ("steam", self.steam), ("boil_rate", self.boil_rate), ("max_boil", self.max_boil), ("hot", self.hot), ("cooled", self.cooled)] {
             c.insert(k.into(), Tag::Long(v.min(i64::MAX as u64) as i64));
         }
         heat::put_double(&mut c, "temperature", self.temperature.unwrap_or(0.0));
@@ -225,9 +228,11 @@ impl State {
             }
         }
         self.boil_rate = 0;
+        self.max_boil = 0;
         if t >= BOIL_TEMP && self.water > 0 {
             let available = ((t - BOIL_TEMP) * capacity * WATER_CONDUCTIVITY).min(SUPERHEATING * f64::from(boiler.elements));
             let most = (STEAM_EFFICIENCY * available / WATER_ENTHALPY).floor() as u64;
+            self.max_boil = most;
             let boiled = most.min(boiler.steam_capacity().saturating_sub(self.steam)).min(self.water);
             if boiled > 0 {
                 self.water -= boiled;
@@ -424,32 +429,18 @@ impl mod_api::BlockPart for BoilerBlock {
         if player.entity().is_shift_key_down(&*host) == Some(true) {
             return None;
         }
-        say(host, player, event.click.pos)
+        let level = player.level(&*host)?;
+        boiler_at(&*host, level, event.click.pos)?;
+        // Any item opens the screen, as an empty hand does.
+        Some(InteractionResult::TryWithEmptyHand)
     }
 
+    /// A formed boiler's casing or valve opens its screen (`GuiThermoelectricBoiler`).
     fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut mod_api::UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
         let player = host.player(event.click.player)?;
-        say(host, player, event.click.pos)
+        let level = player.level(&*host)?;
+        if boiler_at(&*host, level, event.click.pos).is_some() { None } else { Some(InteractionResult::Pass) }
     }
-}
-
-/// Says the boiler's temperature, tanks and boil rate, where Mekanism's screen shows them.
-fn say(host: &mut dyn ServerHost, player: mod_api::PlayerRef, pos: [i32; 3]) -> Option<InteractionResult> {
-    let level = player.level(&*host)?;
-    let (boiler, _, s) = open(host, level, pos)?;
-    let t = s.temperature.unwrap_or_else(|| ambient(&*host, level, &boiler));
-    let json = format!(
-        "[{{\"translate\":\"boiler.mekanism.thermoelectric_boiler\",\"color\":\"gray\"}},\": \",{{\"translate\":\"temperature.mekanism.short\",\"with\":[\"{:.1} K\"]}},\", \",{{\"translate\":\"generic.mekanism.stored.mb\",\"with\":[{{\"translate\":\"block.minecraft.water\"}},\"{} / {}\"]}},\", \",{{\"translate\":\"generic.mekanism.stored.mb\",\"with\":[{{\"translate\":\"chemical.mekanism.steam\"}},\"{} / {}\"]}},\", \",{{\"translate\":\"boiler.mekanism.boil_rate\",\"with\":[\"{}\"]}},\", \",{{\"translate\":\"boiler.mekanism.capacity\",\"with\":[\"{}\"]}}]",
-        t,
-        s.water,
-        boiler.water_capacity(),
-        s.steam,
-        boiler.steam_capacity(),
-        s.boil_rate,
-        boiler.boil_capacity()
-    );
-    crate::configurator::actionbar(host, player, &json);
-    Some(InteractionResult::Success)
 }
 
 #[mod_api::horizon_part]
@@ -469,6 +460,9 @@ impl mod_api::BlockEntityPart for BoilerBlock {
         let Some(level) = host.level(host.dimension()) else { return };
         let pos = event.pos;
         let Some(keys) = KEYS.get() else { return };
+        if crate::mb_screen::viewed(host.dimension(), pos) {
+            show(host, level, pos, event);
+        }
         let is_valve = level.block(&*host, pos) == Some(keys.valve);
         let valve_mode = if is_valve { mode(&*host, level, pos) } else { String::new() };
         if is_valve && valve_mode == "input" {
@@ -520,6 +514,127 @@ impl mod_api::BlockEntityPart for BoilerBlock {
             }
         }
     }
+
+    fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
+        Some(mod_api::Screen { width: WIDTH, height: 166.0, slots: Vec::new(), inventory_y: 84.0, inventory_x: 29.0, own_background: true, ..Default::default() })
+    }
+
+    fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        let Some(v) = Shown::read(event.data) else { return };
+        let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+        let f = crate::mb_screen::format;
+        for (i, (r, label)) in GAUGES.iter().zip(["fission.mekanism.heated_coolant_tank", "boiler.mekanism.water_tank", "boiler.mekanism.steam_tank", "boiler.mekanism.coolant_tank"]).enumerate() {
+            if crate::mb_screen::inside(event.at, *r) {
+                let t = &v.tanks[i];
+                event.lines.push(tr(label, &[]));
+                event.lines.push(if t.kind == 0 { tr("gui.mekanism.empty", &[]) } else { format!("{}: {} mB", t.name(host), f(t.amount)) });
+            }
+        }
+        if crate::mb_screen::inside(event.at, BOIL_BAR) {
+            event.lines.push(tr("boiler.mekanism.boil_rate", &[&f(v.boil_rate)]));
+        }
+        if crate::mb_screen::inside(event.at, MAX_BAR) {
+            event.lines.push(tr("boiler.mekanism.max_boil", &[&f(v.max_boil)]));
+        }
+    }
+
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
+        let Some(v) = Shown::read(event.data) else { return };
+        let [ox, oy] = event.origin;
+        crate::gui::background(&mut *event.draw, event.origin, [WIDTH, 166.0], &[], |_| crate::gui::SlotKind::Normal, [29.0, 84.0]);
+        let draw = &mut *event.draw;
+        let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+        let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+        let f = crate::mb_screen::format;
+        for (r, t) in GAUGES.iter().zip(&v.tanks) {
+            crate::gui::gauge(draw, at(*r), t.fill(), t.tint);
+        }
+        let bar = |draw: &mut dyn mod_api::DrawContext, r: [f32; 4], level: f64| {
+            let r = at(r);
+            draw.fill(r, 0xFF_37_37_37);
+            let h = (level.clamp(0.0, 1.0) * f64::from(r[3] - 2.0)) as f32;
+            draw.fill([r[0] + 1.0, r[1] + r[3] - 1.0 - h, r[2] - 2.0, h], 0xFF_FF_6A_00);
+        };
+        bar(draw, BOIL_BAR, if v.max_boil == 0 { 0.0 } else { v.boil_rate as f64 / v.max_boil as f64 });
+        bar(draw, MAX_BAR, if v.capacity == 0 { 0.0 } else { v.max_boil as f64 / v.capacity as f64 });
+        let lines = vec![
+            tr("temperature.mekanism.long", &[&format!("{:.2} K", v.temperature)]),
+            tr("boiler.mekanism.boil_rate", &[&f(v.boil_rate)]),
+            tr("boiler.mekanism.max_boil", &[&f(v.max_boil)]),
+        ];
+        crate::mb_screen::inner_screen(draw, at([54.0, 23.0, 110.0, 40.0]), &lines, 0.7);
+        let title = tr("boiler.mekanism.thermoelectric_boiler", &[]);
+        draw.text_scaled(&title, [ox + 50.0, oy + 4.0], 0xFF_40_40_40, false, 0.9);
+    }
+}
+
+/// The screen (`GuiThermoelectricBoiler`), 218 wide: superheated sodium and water gauges on the
+/// left, steam and sodium on the right, a boil rate bar and a max boil bar.
+const WIDTH: f32 = 218.0;
+const GAUGES: [[f32; 4]; 4] = [[6.0, 13.0, 18.0, 60.0], [26.0, 13.0, 18.0, 60.0], [174.0, 13.0, 18.0, 60.0], [194.0, 13.0, 18.0, 60.0]];
+const BOIL_BAR: [f32; 4] = [44.0, 13.0, 8.0, 60.0];
+const MAX_BAR: [f32; 4] = [166.0, 13.0, 8.0, 60.0];
+/// Menu data: temperature (hundredths of a kelvin), boil rate, max boil, boil capacity (two
+/// slots each), then the four tanks.
+pub const DATA: usize = 8 + 4 * crate::mb_screen::TANK;
+
+pub struct Shown {
+    pub temperature: f64,
+    pub boil_rate: u64,
+    pub max_boil: u64,
+    pub capacity: u64,
+    pub tanks: Vec<crate::mb_screen::Tank>,
+}
+
+impl Shown {
+    pub fn read(d: &[i32]) -> Option<Self> {
+        if d.len() < DATA {
+            return None;
+        }
+        let j = |i: usize| crate::machine::join_data(d[i], d[i + 1]) as u64;
+        let t = crate::mb_screen::TANK;
+        let tanks = (0..4).map(|k| crate::mb_screen::Tank::read(&d[8 + k * t..8 + (k + 1) * t])).collect::<Option<Vec<_>>>()?;
+        Some(Shown { temperature: j(0) as f64 / 100.0, boil_rate: j(2), max_boil: j(4), capacity: j(6), tanks })
+    }
+}
+
+/// Puts what the screen shows in the menu data of the block at `pos`.
+fn show(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], event: &mut BlockEntityTickEvent<'_>) {
+    let Some(boiler) = boiler_at(&*host, level, pos) else { return };
+    let s = if pos == boiler.cuboid.min {
+        State::read(&event.entity.nbt)
+    } else {
+        State::read(&host.block_entity(level, boiler.cuboid.min).and_then(|e| e.data(&*host)).unwrap_or_default())
+    };
+    let t = s.temperature.unwrap_or_else(|| ambient(&*host, level, &boiler));
+    let chem = |id: &str, amount: u64, capacity: u64| crate::mb_screen::Tank {
+        kind: if amount > 0 { 2 } else { 0 },
+        amount,
+        capacity,
+        tint: crate::chemical::tint(id),
+        id: id.to_owned(),
+    };
+    let water = crate::mb_screen::Tank {
+        kind: i32::from(s.water > 0),
+        amount: s.water,
+        capacity: boiler.water_capacity(),
+        tint: crate::chem_machines::fluid_tint("minecraft:water"),
+        id: "minecraft:water".to_owned(),
+    };
+    let mut values = Vec::with_capacity(DATA);
+    for v in [(t * 100.0).round().max(0.0) as u64, s.boil_rate, s.max_boil, boiler.boil_capacity()] {
+        values.extend(crate::machine::split_data(v.min(i64::MAX as u64) as i64));
+    }
+    for tank in [chem(HOT_SODIUM, s.hot, boiler.hot_capacity()), water, chem(STEAM, s.steam, boiler.steam_capacity()), chem(SODIUM, s.cooled, boiler.cooled_capacity())] {
+        values.extend(tank.write());
+    }
+    if event.entity.data.len() < DATA {
+        event.entity.data.resize(DATA, 0);
+    }
+    if event.entity.data[..DATA] != values[..] {
+        event.entity.data[..DATA].copy_from_slice(&values);
+        *event.reply = mod_api::BlockEntityTickReply::Changed;
+    }
 }
 
 /// A sneaking configurator click in a configurating mode on a boiler valve: steps it to the
@@ -553,8 +668,10 @@ pub fn register(r: &mut dyn Registrar) {
     let element = r.block_key("mekanism:superheating_element");
     let air = [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")];
     let _ = KEYS.set(Keys { casing, valve, glass, disperser, element, air });
-    for name in ["boiler_casing", "boiler_valve"] {
+    for (name, block) in [("boiler_casing", casing), ("boiler_valve", valve)] {
         let id = format!("mekanism:{name}");
+        // Horizon menus have at least one slot; the screen leaves it out, so nothing reaches it.
+        r.block_container(&block, mod_api::ModContainer { slots: 1, menu: Some("mekanism:thermoelectric_boiler".to_owned()), ..Default::default() });
         let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, BoilerBlock).expect("mekanism boiler type");
         r.block_entity_capability(&HEAT, &kind, crate::transfer::always(|at| Box::new(BoilerHeat { at }) as Box<dyn HeatHandler>));
@@ -569,6 +686,23 @@ pub fn register(r: &mut dyn Registrar) {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn the_screen_reads_back_rates_and_four_tanks() {
+        let mut d = Vec::new();
+        for v in [37_315i64, 1_200, 4_000, 6_400_000] {
+            d.extend(crate::machine::split_data(v));
+        }
+        let steam = crate::mb_screen::Tank { kind: 2, amount: 90_000, capacity: 3_200_000, tint: 0xFF_C8_C8_C8, id: STEAM.into() };
+        for t in [crate::mb_screen::Tank::default(), crate::mb_screen::Tank::default(), steam.clone(), crate::mb_screen::Tank::default()] {
+            d.extend(t.write());
+        }
+        assert_eq!(d.len(), DATA);
+        let v = Shown::read(&d).unwrap();
+        assert!((v.temperature - 373.15).abs() < 1e-9);
+        assert_eq!((v.boil_rate, v.max_boil, v.capacity), (1_200, 4_000, 6_400_000));
+        assert_eq!(v.tanks[2], steam);
+    }
 
     /// A 5 by `h` by 5 boiler from the origin: dispersers at `layer`, elements at `elements`.
     fn boiler(h: i32, layer: i32, elements: &[[i32; 3]]) -> Option<Boiler> {
