@@ -201,7 +201,7 @@ pub fn draw_visuals(host: &dyn mod_api::ClientHost, event: &mut mod_api::SubmitC
 /// (with an anchor upgrade, `teleporter.rs`).
 fn is_loader(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> bool {
     let block = level.block(host, pos);
-    block.is_some() && (block == host.block_key(ID) || block == host.block_key(crate::teleporter::ID))
+    block.is_some() && (block == host.block_key(ID) || block == host.block_key(crate::teleporter::ID) || block == host.block_key(crate::miner::ID))
 }
 
 pub(crate) fn forced(nbt: &Compound, pos: [i32; 3]) -> Vec<[i32; 2]> {

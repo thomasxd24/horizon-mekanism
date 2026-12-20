@@ -102,3 +102,11 @@ waiting too; [PORT_STATUS.md](../PORT_STATUS.md) marks every row that only needs
 1. Lay 10 basic universal cables from an energy cube to a machine. Use the network reader on a cable: Transmitters 10, Acceptors 2, Needed, Buffer, Throughput (e.g. "…J/t" while the machine runs, 0 J/t when it's full), Capacity 80 kJ (10 × 8 kJ).
 2. Same on a line of mechanical pipes from a pump into a tank: capacity 2,000 mB per basic pipe; throughput in mB/t.
 3. Use the dictionary on a log: tags such as `minecraft:logs`, `minecraft:logs_that_burn`, `c:...` (any mod's now). Sneak-use with an ingot in the off hand: its item tags, including `c:ingots`.
+
+## Digital miner: eject, replace, pull, anchor (~6 min)
+
+1. Place a miner facing north with a chest two blocks behind it (south) at the height of its top half. Filter: stone. Turn Auto-eject on (button under its slots): mined stone shows up in the chest about twice a second.
+2. Put cobblestone in the new slot top right (under the energy slot): every mined stone is replaced by cobblestone taken from its slots; with none left, blocks are just mined.
+3. Put a stone generator upgrade in an upgrade slot: replacement cobblestone needs no stock.
+4. Remove the upgrade, put a chest with cobblestone on top of the miner, turn Auto-pull on: replacements come from that chest.
+5. Anchor upgrade in, fly 200 blocks away: it keeps mining (to-mine count still drops when you come back).

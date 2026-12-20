@@ -8,17 +8,23 @@
 //! here); it waits when they don't fit. Inverse mode mines everything the filters don't name.
 //! Start, stop, reset, silk touch, inverse, radius and Y range are set on its screen.
 //!
-//! Adapted: Mekanism's filters are set in a separate screen (item, tag, mod id, with replacement
-//! blocks); here seven filter slots take an item each and match the block of the same id. The
-//! search runs in the tick, 2,048 blocks a tick, where Mekanism uses a thread. No auto-eject, auto
-//! pull, replacement, chunk loading, XP containment or stone generator upgrade; a changed setting
-//! resets the search.
+//! Auto-eject pushes a stack from its slots every half second into the inventory (or
+//! transporter) behind its top, two blocks back; a mined block is replaced by the replacement
+//! slot's block, taken from its slots, made by a stone generator upgrade (stone, cobblestone) or,
+//! with auto-pull, from the inventory on top; an anchor upgrade keeps its own chunk and the one
+//! it mines in loaded.
+//!
+//! Adapted: Mekanism's filters are set in a separate screen (item, tag, mod id, each with its own
+//! replacement block); here seven filter slots take an item each and match the block of the same
+//! id, and one replacement slot serves them all (never required: with nothing to place the block
+//! is just mined). The search runs in the tick, 2,048 blocks a tick, where Mekanism uses a
+//! thread. No XP containment; a changed setting resets the search.
 
 use crate::energy::{self, Upgrades};
-use crate::machine;
+use crate::machine::{self, Stack};
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, Compound, Host, HostBlockStates, ItemStack, LevelRef, LevelSide, MenuButtonEvent, ModContainer,
-    ModEnergyBuffer, Registrar, Screen, ScreenClickEvent, ScreenDrawEvent, ScreenEvent, ServerHost, Tag,
+    HostTransaction, ModEnergyBuffer, Registrar, Screen, ScreenClickEvent, ScreenDrawEvent, ScreenEvent, ServerHost, Tag,
 };
 
 pub const ID: &str = "mekanism:digital_miner";
@@ -38,7 +44,9 @@ pub mod slot {
     pub const ENERGY: usize = 27;
     pub const UPGRADES: [usize; 2] = [28, 29];
     pub const FILTERS: std::ops::Range<usize> = 30..37;
-    pub const COUNT: usize = 37;
+    /// The block put back where one was mined (`MinerFilter.replaceTarget`).
+    pub const REPLACE: usize = 37;
+    pub const COUNT: usize = 38;
 }
 
 /// Menu data: energy (2), capacity (2), per tick (2), to mine (2), then one each.
@@ -54,7 +62,9 @@ mod data {
     pub const MAX_Y: usize = 12;
     pub const SILK: usize = 13;
     pub const INVERSE: usize = 14;
-    pub const COUNT: usize = 15;
+    pub const EJECT: usize = 15;
+    pub const PULL: usize = 16;
+    pub const COUNT: usize = 17;
 }
 
 /// Menu buttons.
@@ -70,6 +80,8 @@ mod button {
     pub const MIN_UP: i32 = 8;
     pub const MAX_DOWN: i32 = 9;
     pub const MAX_UP: i32 = 10;
+    pub const EJECT: i32 = 11;
+    pub const PULL: i32 = 12;
 }
 
 /// `ThreadMinerSearch.State`.
@@ -97,6 +109,10 @@ pub struct State {
     pub mine_cursor: i32,
     pub to_mine: i32,
     pub delay: i32,
+    /// `doEject`, `doPull` (both off by default), and the half second between ejections.
+    pub eject: bool,
+    pub pull: bool,
+    pub eject_delay: i32,
 }
 
 impl Default for State {
@@ -114,6 +130,9 @@ impl Default for State {
             mine_cursor: -1,
             to_mine: 0,
             delay: 0,
+            eject: false,
+            pull: false,
+            eject_delay: 0,
         }
     }
 }
@@ -151,6 +170,9 @@ impl State {
             mine_cursor: int(nbt, "mine_cursor").unwrap_or(-1),
             to_mine: int(nbt, "to_mine").unwrap_or(0),
             delay: int(nbt, "delay").unwrap_or(0),
+            eject: int(nbt, "eject").unwrap_or(0) != 0,
+            pull: int(nbt, "pull").unwrap_or(0) != 0,
+            eject_delay: int(nbt, "eject_delay").unwrap_or(0),
         }
     }
 
@@ -164,11 +186,12 @@ impl State {
             ("mine_cursor", self.mine_cursor),
             ("to_mine", self.to_mine),
             ("delay", self.delay),
+            ("eject_delay", self.eject_delay),
             ("search", self.search as i32),
         ] {
             nbt.insert(k.into(), Tag::Int(v));
         }
-        for (k, v) in [("silk_touch", self.silk), ("inverse", self.inverse), ("running", self.running)] {
+        for (k, v) in [("silk_touch", self.silk), ("inverse", self.inverse), ("running", self.running), ("eject", self.eject), ("pull", self.pull)] {
             nbt.insert(k.into(), Tag::Byte(v as i8));
         }
     }
@@ -235,6 +258,8 @@ impl State {
             button::SILK => {
                 self.silk = !self.silk;
             }
+            button::EJECT => self.eject = !self.eject,
+            button::PULL => self.pull = !self.pull,
             button::INVERSE => {
                 self.inverse = !self.inverse;
                 self.reconfigured();
@@ -403,7 +428,7 @@ fn search_step(host: &dyn Host, level: LevelRef, miner: [i32; 3], s: &mut State,
 }
 
 /// Mines the next wanted block from the top down (`tryMineBlock`). True when one was mined.
-fn mine_step(host: &mut dyn ServerHost, level: LevelRef, miner: [i32; 3], s: &mut State, items: &mut [Option<ItemStack>], wanted_ids: &[String]) -> bool {
+fn mine_step(host: &mut dyn ServerHost, level: LevelRef, miner: [i32; 3], s: &mut State, items: &mut [Option<ItemStack>], wanted_ids: &[String], stone_generator: bool) -> bool {
     let stop = (s.mine_cursor - SEARCH_PER_TICK).max(-1);
     while s.mine_cursor > stop {
         let i = s.mine_cursor;
@@ -435,6 +460,7 @@ fn mine_step(host: &mut dyn ServerHost, level: LevelRef, miner: [i32; 3], s: &mu
         for stack in leftover {
             let _ = level.pop_resource(host, [miner[0], miner[1] + 2, miner[2]], stack);
         }
+        replace(host, level, miner, pos, items, stone_generator, s.pull);
         s.mine_cursor -= 1;
         s.to_mine = (s.to_mine - 1).max(0);
         return true;
@@ -443,6 +469,93 @@ fn mine_step(host: &mut dyn ServerHost, level: LevelRef, miner: [i32; 3], s: &mu
         s.to_mine = 0;
     }
     false
+}
+
+/// Whether a stone generator upgrade makes `target` for free (`getReplace`).
+pub fn generated(target: &str, stone_generator: bool) -> bool {
+    stone_generator && matches!(target, "minecraft:stone" | "minecraft:cobblestone")
+}
+
+/// `setReplace`: puts the replacement slot's block where one was mined, taking it from the main
+/// slots first, then the stone generator upgrade, then (auto-pull) the inventory on top.
+fn replace(host: &mut dyn ServerHost, level: LevelRef, miner: [i32; 3], pos: [i32; 3], items: &mut [Option<ItemStack>], stone_generator: bool, pull: bool) {
+    let Some(target) = items.get(slot::REPLACE).cloned().flatten() else { return };
+    let Some(state) = host.item_block(target.item()).and_then(|b| host.block_state_default(b)) else { return };
+    let id = target.item().id(&*host);
+    let mut found = false;
+    for i in slot::MAIN {
+        if let Some(st) = items[i].as_ref().filter(|st| st.item() == target.item()) {
+            let n = st.count();
+            items[i] = (n > 1).then(|| st.with_count(n - 1));
+            found = true;
+            break;
+        }
+    }
+    if !found {
+        found = generated(&id, stone_generator);
+    }
+    if !found && pull {
+        found = pull_one(host, level, [miner[0], miner[1] + 2, miner[2]], &target);
+    }
+    if found {
+        let _ = level.set_block(host, pos, state, mod_api::BlockUpdateFlags::NEIGHBORS | mod_api::BlockUpdateFlags::CLIENTS);
+    }
+}
+
+/// Takes one `target` from the inventory at `at`, from below.
+fn pull_one(host: &mut dyn ServerHost, level: LevelRef, at: [i32; 3], target: &ItemStack) -> bool {
+    let Some(cap) = level.capability(host, &mod_api::ITEMS, at, Some(mod_api::Direction::Down)) else { return false };
+    let want = mod_api::ItemResource::of(target);
+    for i in 0..cap.size(host) {
+        if cap.resource(host, i).as_ref() != Some(&want) || cap.amount(host, i) == 0 {
+            continue;
+        }
+        let w = want.clone();
+        let got: Result<u32, ()> = host.transaction(|h, tx| Ok(cap.extract(h, tx, i, &w, 1)));
+        if got == Ok(1) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Where auto-eject sends to: behind the miner's top, two blocks back, entered from the side
+/// facing the miner.
+pub fn eject_target(miner: [i32; 3], facing: mod_api::Direction) -> [i32; 3] {
+    let back = facing.opposite().normal();
+    [miner[0] + 2 * back[0], miner[1] + 1, miner[2] + 2 * back[2]]
+}
+
+/// Auto-eject: the first main slot stack that something takes, as much as it takes.
+fn eject(host: &mut dyn ServerHost, level: LevelRef, miner: [i32; 3], items: &mut [Option<ItemStack>]) {
+    let Some(facing) = level.block_property(&*host, miner, "facing").as_deref().and_then(crate::transfer::direction) else { return };
+    let target = eject_target(miner, facing);
+    for i in slot::MAIN {
+        let Some(stack) = items[i].clone() else { continue };
+        let resource = mod_api::ItemResource::of(&stack);
+        let amount = stack.count();
+        let sent = if crate::transporters::is_transporter(&*host, level, target) {
+            crate::transporters::insert(host, level, target, facing, &resource, amount, None)
+        } else {
+            let Some(cap) = level.capability(host, &mod_api::ITEMS, target, Some(facing)) else { return };
+            let went: Result<u32, ()> = host.transaction(|h, tx| Ok(cap.insert_any(h, tx, &resource, amount)));
+            went.unwrap_or(0)
+        };
+        if sent > 0 {
+            items[i] = (sent < amount).then(|| stack.with_count(amount - sent));
+            return;
+        }
+    }
+}
+
+/// The chunks an anchored miner keeps loaded: its own, and the one it mines in.
+pub fn anchored_chunks(miner: [i32; 3], mining: Option<[i32; 3]>) -> Vec<[i32; 2]> {
+    let own = [miner[0] >> 4, miner[2] >> 4];
+    let mut out = vec![own];
+    if let Some(at) = mining.map(|p| [p[0] >> 4, p[2] >> 4]).filter(|c| *c != own) {
+        out.push(at);
+    }
+    out
 }
 
 struct Miner;
@@ -454,8 +567,8 @@ static PICKAXE: std::sync::OnceLock<mod_api::ItemKey> = std::sync::OnceLock::new
 impl mod_api::BlockPart for Miner {}
 
 const SCREEN_W: f32 = 176.0;
-const SCREEN_H: f32 = 262.0;
-const INVENTORY_Y: f32 = 180.0;
+const SCREEN_H: f32 = 276.0;
+const INVENTORY_Y: f32 = 194.0;
 
 fn screen_slots() -> Vec<Option<[f32; 2]>> {
     let mut out = Vec::with_capacity(slot::COUNT);
@@ -470,6 +583,7 @@ fn screen_slots() -> Vec<Option<[f32; 2]>> {
     for x in 0..7 {
         out.push(Some([8.0 + 18.0 * x as f32, 92.0]));
     }
+    out.push(Some([152.0, 38.0]));
     out
 }
 
@@ -484,6 +598,8 @@ fn buttons() -> Vec<(i32, [f32; 4])> {
         out.push((down, [64.0, y, 9.0, 9.0]));
         out.push((up, [74.0, y, 9.0, 9.0]));
     }
+    out.push((button::EJECT, [8.0, 168.0, 79.0, 12.0]));
+    out.push((button::PULL, [89.0, 168.0, 79.0, 12.0]));
     out
 }
 
@@ -523,6 +639,8 @@ impl mod_api::BlockEntityPart for Miner {
         s.energy = s.energy.clamp(0, cap);
         crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut s.energy, cap);
         let wanted_ids = filters(&*host, &fields.items);
+        let kinds: Vec<String> = slot::UPGRADES.iter().filter_map(|&i| fields.items[i].as_ref().and_then(|st| crate::machines::upgrade_type(&*host, st))).collect();
+        let stone_generator = kinds.iter().any(|k| k == "mekanism:stone_generator");
         let mut active = false;
         if s.search == Search::Searching {
             search_step(&*host, level, pos, &mut s, &wanted_ids);
@@ -532,10 +650,19 @@ impl mod_api::BlockEntityPart for Miner {
             if s.delay > 0 {
                 s.delay -= 1;
             }
-            if s.delay == 0 && mine_step(host, level, pos, &mut s, &mut fields.items, &wanted_ids) {
+            if s.delay == 0 && mine_step(host, level, pos, &mut s, &mut fields.items, &wanted_ids, stone_generator) {
                 s.delay = ticks as i32;
             }
         }
+        if s.eject && s.eject_delay == 0 {
+            eject(host, level, pos, &mut fields.items);
+            s.eject_delay = 10;
+        } else if s.eject_delay > 0 {
+            s.eject_delay -= 1;
+        }
+        let mining = (s.running && s.search == Search::Finished && s.mine_cursor >= 0).then(|| s.position(pos, s.mine_cursor));
+        let want = if kinds.iter().any(|k| k == "mekanism:anchor") { anchored_chunks(pos, mining) } else { Vec::new() };
+        crate::stabilizer::keep_forced(host, level, pos, &mut fields.nbt, &want);
         let active_text = if active { "true" } else { "false" };
         if level.block_property(&*host, pos, "active").is_some_and(|v| v != active_text) {
             host.set_block_property(pos, "active", active_text);
@@ -553,12 +680,18 @@ impl mod_api::BlockEntityPart for Miner {
         d[data::MAX_Y] = s.max_y;
         d[data::SILK] = s.silk as i32;
         d[data::INVERSE] = s.inverse as i32;
+        d[data::EJECT] = s.eject as i32;
+        d[data::PULL] = s.pull as i32;
         fields.data[..data::COUNT].copy_from_slice(&d);
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {
             *event.entity = fields;
         }
+    }
+
+    fn pre_remove_side_effects(&self, _: &mut dyn mod_api::LevelRandomHost, event: &mut mod_api::PreRemoveSideEffectsEvent<'_>) {
+        crate::stabilizer::pre_remove(&event.entity.nbt, [event.pos.x, event.pos.y, event.pos.z]);
     }
 
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut MenuButtonEvent<'_>) {
@@ -604,7 +737,7 @@ impl mod_api::BlockEntityPart for Miner {
             &slots,
             |i| match i {
                 slot::ENERGY => crate::gui::SlotKind::Power,
-                i if slot::FILTERS.contains(&i) => crate::gui::SlotKind::Extra,
+                i if slot::FILTERS.contains(&i) || i == slot::REPLACE => crate::gui::SlotKind::Extra,
                 _ => crate::gui::SlotKind::Normal,
             },
             [8.0, INVENTORY_Y],
@@ -613,7 +746,7 @@ impl mod_api::BlockEntityPart for Miner {
         let tr = |key: &str, arg: &str| host.translate(key).map_or_else(|| arg.to_owned(), |t| t.replace("%1$s", arg).replace("%s", arg));
         let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]) as f32;
         let cap = machine::join_data(d[data::CAPACITY], d[data::CAPACITY + 1]).max(1) as f32;
-        crate::gui::power_bar(draw, [ox + 157.0, oy + 39.0, 6.0, 47.0], energy / cap);
+        crate::gui::power_bar(draw, [ox + 157.0, oy + 58.0, 6.0, 28.0], energy / cap);
         // The inner screen (`GuiInnerScreen`).
         draw.fill([ox + 7.0, oy + 19.0, 77.0, 69.0], 0xFF_1A_2A_1A);
         let green = 0xFF_3C_FE_9A;
@@ -645,6 +778,8 @@ impl mod_api::BlockEntityPart for Miner {
                 button::RESET => tr("miner.mekanism.reset", "Reset"),
                 button::SILK => tr("miner.mekanism.silk_enabled", &on(d[data::SILK] != 0)),
                 button::INVERSE => format!("{}: {}", tr("miner.mekanism.inverse", "Inverse"), on(d[data::INVERSE] != 0)),
+                button::EJECT => format!("{}: {}", tr("auto.mekanism.eject", "Auto-eject"), on(d[data::EJECT] != 0)),
+                button::PULL => format!("{}: {}", tr("auto.mekanism.pull", "Auto-pull"), on(d[data::PULL] != 0)),
                 button::RADIUS_DOWN | button::MIN_DOWN | button::MAX_DOWN => "-".to_owned(),
                 _ => "+".to_owned(),
             };
@@ -764,7 +899,7 @@ mod tests {
 
     #[test]
     fn saved_state_round_trips() {
-        let s = State { energy: 5_000_000_000, radius: 3, min_y: -10, max_y: 20, silk: true, inverse: true, running: true, search: Search::Finished, cursor: 7, mine_cursor: 6, to_mine: 9, delay: 4 };
+        let s = State { energy: 5_000_000_000, radius: 3, min_y: -10, max_y: 20, silk: true, inverse: true, running: true, search: Search::Finished, cursor: 7, mine_cursor: 6, to_mine: 9, delay: 4, eject: true, pull: true, eject_delay: 3 };
         let mut nbt = Compound::new();
         s.write(&mut nbt);
         assert_eq!(State::read(&nbt), s);
@@ -782,5 +917,22 @@ mod tests {
         for at in screen_slots().into_iter().flatten() {
             assert_eq!(button_at([at[0] + 8.0, at[1] + 8.0]), None, "{at:?}");
         }
+    }
+
+    #[test]
+    fn eject_replace_and_anchor_rules() {
+        use mod_api::Direction;
+        // Facing north, the back is south: two blocks south, one up.
+        assert_eq!(eject_target([0, 64, 0], Direction::North), [0, 65, 2]);
+        assert_eq!(eject_target([10, 64, 10], Direction::East), [8, 65, 10]);
+        assert!(generated("minecraft:cobblestone", true) && generated("minecraft:stone", true));
+        assert!(!generated("minecraft:dirt", true) && !generated("minecraft:stone", false));
+        assert_eq!(anchored_chunks([5, 64, 5], None), vec![[0, 0]]);
+        assert_eq!(anchored_chunks([5, 64, 5], Some([3, 10, 7])), vec![[0, 0]]);
+        assert_eq!(anchored_chunks([5, 64, 5], Some([-3, 10, 20])), vec![[0, 0], [-1, 1]]);
+        let mut s = State::default();
+        s.press(button::EJECT, (-64, 319));
+        s.press(button::PULL, (-64, 319));
+        assert!(s.eject && s.pull && s.search == Search::Idle);
     }
 }
