@@ -48,33 +48,13 @@ Some of it has been played: see the `played:` proofs in [PORT.md](PORT.md). "Wor
 | Teleporter (`teleporter.rs`) | 🟡 | With a frame of teleporter frames (any side, upright or flat), sends what walks into it to the nearest loaded teleporter on its frequency, here first, then in other dimensions, at Mekanism's cost (100 J + 2 J a block, 1,000 J more across dimensions, times riders); arrivals face out and aren't sent back until they step out; sounds and the `teleport` advancement. The frequency is the item in its frequency slot (same item and name links teleporters) instead of Mekanism's named public or private frequencies. The portable teleporter (1,000 J) takes a teleporter's frequency when used on it, then goes to the nearest one on it when used, at 100 J + 1 J a block. No portal drawn, no chunk loading. Not played. |
 | QIO (`qio.rs`) | 🟡 | Drives (Mekanism's four sizes) hold items wherever they go; drive arrays put 12 on a frequency; the dashboard lists the frequency's items 45 a page, most first, to take out, with a deposit slot; importers pull and exporters push a stack every half second through the block behind them, by item filters; the redstone adapter signals while its target count is stored. The frequency is the item in each block's frequency slot (as the teleporter). No crafting window, search, upgrades, tag or mod filters, or portable dashboard. Not played. |
 | Robit | ⛔ | Item only (needs a mod entity type Horizon can't declare yet, API gap 5). |
+| Personal chest and personal barrel (`personal.rs`) | 🟡 | New, not played: 54 slots, owned by whoever placed it; public, private or trusted from the screen's security tab (owner only); private and trusted open for the owner alone (nobody is trusted without the security desk) and shut automation out; the barrel shows `open` while viewed; a broken one with items keeps them, its owner and mode. No item use in the air (Mekanism opens the item's inventory), no chest lid animation or open sounds, an empty one drops without its owner, and others can still break a private one. |
 | Industrial alarm (`alarm.rs`) | ✅ | Active while powered (checked every 3 ticks), lit at 15, faces the clicked face, and each client plays Mekanism's alarm at it while active, starting the clip again as soon as it ends. Not played. |
 | Active light (`light.rs`) | ✅ | Every block with an `active` state glows at Mekanism's level while active: machines, factories, wind generator and superheating element 8; resistive and fuelwood heaters and the heat, bio and gas-burning generators 13; the alarm 15; blocks Mekanism only marks active stay dark. Not played. (Chemical machines whose converted blockstate has no `active` property can't glow.) |
 | Placement facing (`facing.rs`) | ✅ | Four ways toward the player for machines, six for energy cubes (up or down past a pitch of 65, as Mekanism rounds it), and the clicked face for lasers, laser amplifier, tractor beam, sorter, QIO dashboard, importer, exporter and redstone adapter, the alarm and glow panels (`SELECTED_FACE`; before this round they faced the player). |
 | Chargepad (`chargepad.rs`) | 🟡 | Charges one item a tick in each standing player's inventory, up to 1,024, from a 4,096 buffer; pressure plate clicks. Not played. Takes energy on every face (Mekanism: back and bottom); no lit `active` state or particles (the converted block has no `active` property); Robits aren't ported. |
 | Radioactive waste barrel (`waste_barrel.rs`) | 🟡 | 512,000 mB of one radioactive chemical on top and bottom, overflow into the barrel above, 1 mB decay a second, sneaking configurator click turns pushing down on or off (only what a barrel below has room for). Keeps its contents when broken. Comparator output. Not played. No fill shown on the model. |
 | Comparator output (`comparator.rs`) | ✅ | Mekanism's levels on energy cubes (energy), chemical and fluid tanks, bins (count against tier storage), the waste barrel, the nine machines and the factories (inventory without upgrades, each slot against its stack limit). Through a per-tick report because `analog_output` can't read block entity data (API gap 6). Not played. Other `COMPARATOR` blocks (chemical machines, generators, multiblock ports, laser amplifier, teleporter, sorter) still give vanilla's item level or none. |
-
-## Not started
-
-These blocks and items load (model, recipe, loot) but do nothing yet. Found by checking every block and item id against `src/` on 2026-12-20; the rows above didn't list them.
-
-| Block or item | Status | Notes |
-| --- | --- | --- |
-| Personal chest and personal barrel | ⛔ | No inventory or owner lock. |
-| Nutritional liquifier, canteen | ⛔ | No food to nutritional paste; the canteen doesn't drink. |
-| Fluidic plenisher | ⛔ | Doesn't place fluids. |
-| Dimensional stabilizer | ⛔ | Loads no chunks. |
-| Laser tractor beam | ⛔ | Not a laser receptor; collects no drops. |
-| Logistical sorter | ⛔ | No filters, doesn't sort. |
-| Quantum entangloporter | ⛔ | No frequency inventory, tanks, energy or heat. |
-| Seismic vibrator, seismic reader | ⛔ | The vibrator fills its bounding blocks only; the reader shows nothing. |
-| Formulaic assemblicator, crafting formula | ⛔ | No auto-crafting. |
-| Security desk | ⛔ | Fills its bounding block only; no ownership or security modes anywhere. |
-| Electric bow, flamethrower | ⛔ | Items only. |
-| Dictionary, network reader | ⛔ | Items only (Mekanism: tags of a block or item; a transmitter network's state). |
-| Portable QIO dashboard | ⛔ | Item only. |
-| Walkie-talkie (Additions) | ⛔ | Item only (Mekanism hooks voice chat mods). |
 | Dynamic tank (`dynamic_tank.rs`) | 🟡 | Forms at any size from 3 to 18, 16,000 mB per block, one fluid or chemical; valves take and give both, buckets fill and empty it. Played. Screen (new, not played; any click with a non-fluid item opens it too): merged gauge, contents and capacity, input and output slots that fill or empty fluid containers, container edit mode tab (both, fill, empty). The slots and mode belong to the casing or valve clicked, not the whole tank. No fluid render; contents kept in the lowest corner. |
 | Induction matrix (`induction.rs`) | 🟡 | Forms at any size with cells and providers, stores and moves what they give, ports switch input and output with the configurator and push out. Played. Screen (new, not played): energy gauge, energy, capacity, last tick's input and output, a stats page (rates, dimensions, cells, providers, transfer) and an energy tab, and the two charge slots (input gives the matrix energy, output charges an item, within its transfer). Slots belong to the block clicked. Energy kept in the lowest corner. |
 | Thermal evaporation plant (`evaporation.rs`) | 🟡 | Forms 4×4, 3 to 18 high; heated by heaters and advanced solar generators, makes brine and lithium at Mekanism's rate; valves fill and drain it. Played. Controller screen (new, not played): input and output gauges, formed, height, temperature, production, heat bar, and four slots that empty fluid containers into the input tank and fill them from the output. No heat tab (dissipation) or recipe warnings. |
@@ -96,6 +76,26 @@ These blocks and items load (model, recipe, loot) but do nothing yet. Found by c
 | Modules and modification station (`modules.rs`, `station.rs`) | ✅ | All 33 module types with Mekanism's stacks, slots, exclusives and settings, saved on the item; energy units double capacity. The station installs a module stack in 10 ticks at 10 J/t; its screen lists the modules and switches, steps, sets the mode-key flag of, and takes out the selected one. Not played. The screen is a text list with buttons (no icons, sliders or colour picker); modules on Java-world stacks aren't read. |
 | Meka-Tool (`mekatool.rs`) | 🟡 | Breaks anything but `incorrect_for_meka_tool` at the excavation unit's speed and energy; blasting, vein mining (ores and extended), silk touch, fortune, attack amplification, farming (till, flatten, strip in a square), shearing abilities and teleportation work with Mekanism's costs; the mode key (N) steps its modules. Not played. No radial menu or lightning; shearing mobs is free; no dispenser use. |
 | MekaSuit (`mekasuit.rs`) | 🟡 | Netherite armour; charged pieces take Mekanism's share of hits (15/40/30/15%) at 1 J a point for the damage types it supports; inhalation purification (magic, effects), electrolytic breathing, vision (night vision), solar and geothermal charging, jetpack unit (as the jetpack, with multipliers), elytra unit, gravitational modulation (flight), charge distribution, magnetic attraction, radiation shielding, laser dissipation, locomotive boosting (sprinting), hydraulic jump boost (boost key, left Ctrl) and step assist, servo, repulsor and soul surfer attributes, frost walker and soul speed. Head, chest, legs and feet mode keys. Not played. No body model or HUD; the gravitational boost and nutritional injection do nothing yet; the suit's share comes off before armour rather than after. |
+
+## Not started
+
+These blocks and items load (model, recipe, loot) but do nothing yet. Found by checking every block and item id against `src/` on 2026-12-20; the rows above didn't list them.
+
+| Block or item | Status | Notes |
+| --- | --- | --- |
+| Nutritional liquifier, canteen | ⛔ | No food to nutritional paste; the canteen doesn't drink. |
+| Fluidic plenisher | ⛔ | Doesn't place fluids. |
+| Dimensional stabilizer | ⛔ | Loads no chunks. |
+| Laser tractor beam | ⛔ | Not a laser receptor; collects no drops. |
+| Logistical sorter | ⛔ | No filters, doesn't sort. |
+| Quantum entangloporter | ⛔ | No frequency inventory, tanks, energy or heat. |
+| Seismic vibrator, seismic reader | ⛔ | The vibrator fills its bounding blocks only; the reader shows nothing. |
+| Formulaic assemblicator, crafting formula | ⛔ | No auto-crafting. |
+| Security desk | ⛔ | Fills its bounding block only; no ownership or security modes anywhere. |
+| Electric bow, flamethrower | ⛔ | Items only. |
+| Dictionary, network reader | ⛔ | Items only (Mekanism: tags of a block or item; a transmitter network's state). |
+| Portable QIO dashboard | ⛔ | Item only. |
+| Walkie-talkie (Additions) | ⛔ | Item only (Mekanism hooks voice chat mods). |
 
 ## Checks
 

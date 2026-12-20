@@ -71,6 +71,7 @@ mod station;
 mod config_card;
 mod cardboard;
 mod dropper;
+mod personal;
 
 use mod_api::{BreakBlockEvent, ServerTickEvent, ServerTickPhase, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
 
@@ -127,6 +128,7 @@ impl Hooks for Mekanism {
         dropper::register(r);
         chargepad::register(r);
         waste_barrel::register(r);
+        personal::register(r);
         alarm::register(r);
         light::register(r);
         comparator::register(r);
@@ -163,8 +165,9 @@ impl Hooks for Mekanism {
         gear::living_fall(context, event)
     }
 
-    fn mod_container_viewers(&self, _: &mut dyn ServerHost, event: &mut mod_api::ModContainerViewersEvent<'_>) {
+    fn mod_container_viewers(&self, host: &mut dyn ServerHost, event: &mut mod_api::ModContainerViewersEvent<'_>) {
         mb_screen::viewers(event.dimension, event.pos, event.viewers);
+        personal::viewers(host, event.dimension, event.pos, event.viewers);
     }
 
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
