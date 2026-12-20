@@ -12,8 +12,14 @@
 //! none named, the item in its frequency slot links teleporters (the same item with the same
 //! name, the port's first workaround).
 //!
-//! Adapted: frequencies have no colour; teleporters are found while loaded (Mekanism also keeps
-//! them in a saved frequency list), no portal is drawn and no particles shown.
+//! A named frequency has a colour (purple at first), stepped with the colour button on the
+//! screen; a ready teleporter draws its portal across the frame in that colour
+//! (`RenderTeleporter`). An anchor upgrade in its upgrade slot keeps its chunk loaded
+//! (`TileComponentChunkLoader`).
+//!
+//! Adapted: teleporters are found while loaded (Mekanism also keeps them in a saved frequency
+//! list), so a destination in an unloaded chunk without an anchor isn't found; the portal is two
+//! flat faces of Mekanism's texture, tinted opaque (Mekanism: 75% alpha); no particles shown.
 
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, Compound, Host, ItemStack, LevelRef, LevelSide, ModContainer, ModEnergyBuffer, Registrar, Screen, ScreenDrawEvent,
@@ -35,7 +41,72 @@ const DELAY: i32 = 5;
 pub mod slot {
     pub const ENERGY: usize = 0;
     pub const FREQUENCY: usize = 1;
-    pub const COUNT: usize = 2;
+    pub const UPGRADE: usize = 2;
+    pub const COUNT: usize = 3;
+}
+
+/// `EnumColor`: lang name and RGB, in Mekanism's order (purple, 5, is a frequency's first).
+pub const COLORS: [(&str, u32); 18] = [
+    ("black", 0x404040),
+    ("blue", 0x366BD0),
+    ("green", 0x59C15F),
+    ("cyan", 0x00F3D0),
+    ("dark_red", 0xC9071F),
+    ("purple", 0xA460D9),
+    ("orange", 0xFFA160),
+    ("light_gray", 0xCFCFCF),
+    ("gray", 0x7A7A7A),
+    ("light_blue", 0x559EFF),
+    ("lime", 0x75FF89),
+    ("aqua", 0x30FFF9),
+    ("red", 0xFF383C),
+    ("magenta", 0xD55ECB),
+    ("yellow", 0xFFDD4F),
+    ("white", 0xFFFFFF),
+    ("brown", 0xA17649),
+    ("pink", 0xFFBCC4),
+];
+pub const DEFAULT_COLOR: usize = 5;
+
+/// The colour step of the colour button (`getNext`, `getPrevious`).
+pub fn step_color(color: usize, next: bool) -> usize {
+    if next { (color + 1) % COLORS.len() } else { (color + COLORS.len() - 1) % COLORS.len() }
+}
+
+const COLOR_SECTION: &str = "frequency_colors_teleporter";
+
+/// A named frequency's colour.
+pub fn color_of(key: &crate::entangloporter::Key) -> usize {
+    match crate::world_data::section(COLOR_SECTION).and_then(|c| c.get(&key.encode().as_str().into()).cloned()) {
+        Some(Tag::Byte(b)) => (b as usize).min(COLORS.len() - 1),
+        _ => DEFAULT_COLOR,
+    }
+}
+
+fn set_color(key: &crate::entangloporter::Key, color: usize) {
+    let mut c = crate::world_data::section(COLOR_SECTION).unwrap_or_default();
+    c.insert(key.encode().as_str().into(), Tag::Byte(color as i8));
+    crate::world_data::set_section(COLOR_SECTION, c);
+}
+
+/// The box the portal fills, from the teleporter (`RenderTeleporter.setBounds`): two blocks
+/// along the frame's side, one across, 0.46 to 0.54 on the third axis.
+pub fn portal_bounds(dir: [i32; 3], rotated: bool) -> ([f32; 3], [f32; 3]) {
+    let alt = alt_axis(dir, rotated);
+    let positive = dir.iter().sum::<i32>() > 0;
+    let (lo, hi) = if positive { (1.0, 3.0) } else { (-2.0, 0.0) };
+    let mut min = [0.46f32; 3];
+    let mut max = [0.54f32; 3];
+    for i in 0..3 {
+        if dir[i] != 0 {
+            min[i] = lo;
+            max[i] = hi;
+        } else if alt[i] != 0 {
+            min[i] = 0.0;
+            max[i] = 1.0;
+        }
+    }
+    (min, max)
 }
 
 /// `TeleporterStatus`.
@@ -57,14 +128,18 @@ fn add(a: [i32; 3], b: [i32; 3], k: i32) -> [i32; 3] {
 
 /// The frame blocks for a frame on side `dir` (`hasFrame`): pairs either side of the two inner
 /// spots and of the end, and the end itself.
-pub fn frame_blocks(dir: [i32; 3], rotated: bool) -> Vec<[i32; 3]> {
-    let alt = if rotated {
+fn alt_axis(dir: [i32; 3], rotated: bool) -> [i32; 3] {
+    if rotated {
         if dir[2] != 0 { [1, 0, 0] } else { [0, 0, 1] }
     } else if dir[1] != 0 {
         [1, 0, 0]
     } else {
         [0, 1, 0]
-    };
+    }
+}
+
+pub fn frame_blocks(dir: [i32; 3], rotated: bool) -> Vec<[i32; 3]> {
+    let alt = alt_axis(dir, rotated);
     let mut out = Vec::with_capacity(9);
     for k in 0..=3 {
         let c = add([0, 0, 0], dir, k);
@@ -77,7 +152,12 @@ pub fn frame_blocks(dir: [i32; 3], rotated: bool) -> Vec<[i32; 3]> {
 
 /// `getFrameDirection`: the first side with a frame, upright then turned.
 pub fn frame_direction(is_frame: impl Fn([i32; 3]) -> bool) -> Option<[i32; 3]> {
-    DIRECTIONS.into_iter().find(|d| [false, true].into_iter().any(|r| frame_blocks(*d, r).into_iter().all(&is_frame)))
+    frame_of(is_frame).map(|(d, _)| d)
+}
+
+/// The frame's side and whether it is turned.
+pub fn frame_of(is_frame: impl Fn([i32; 3]) -> bool) -> Option<([i32; 3], bool)> {
+    DIRECTIONS.into_iter().find_map(|d| [false, true].into_iter().find(|r| frame_blocks(d, *r).into_iter().all(&is_frame)).map(|r| (d, r)))
 }
 
 /// `getTeleporterTargetPos`: where entities arrive, from the teleporter.
@@ -295,10 +375,15 @@ impl mod_api::BlockPart for Teleporter {
     }
 }
 
-/// Menu data: energy (2), status, position (6), then the frequency panel.
+/// Menu data: energy (2), status, position (6), then the frequency panel, then the colour.
 const D_POS: usize = 3;
 const D_FREQ: usize = D_POS + 6;
-const DATA: usize = D_FREQ + crate::frequencies::DATA;
+const D_COLOR: usize = D_FREQ + crate::frequencies::DATA;
+const DATA: usize = D_COLOR + 1;
+/// The colour button (`ColorButton`), right of the status screen.
+const COLOR_BUTTON: [f32; 4] = [138.0, 116.0, 18.0, 18.0];
+/// Saved portal for clients: frame side (index in `DIRECTIONS`), turned, RGB.
+const PORTAL: &str = "portal";
 const KIND: &str = "teleporter";
 const PANEL: crate::frequencies::Panel = crate::frequencies::Panel { at: [8.0, 14.0] };
 static PUBLIC: Mutex<bool> = Mutex::new(true);
@@ -336,6 +421,27 @@ impl mod_api::BlockEntityPart for Teleporter {
         let freq = linked(&*host, &fields.nbt, fields.items[slot::FREQUENCY].as_ref());
         let status = tick(host, level, event.pos, &mut energy, freq);
         fields.nbt.insert("energy".into(), Tag::Long(energy));
+        // The portal clients draw, while ready.
+        let named = crate::frequencies::of(&fields.nbt);
+        let color = named.as_ref().map_or(DEFAULT_COLOR, color_of);
+        let portal = (status == Status::Ready)
+            .then(|| frame_of(|o| level.block_state(&*host, add(event.pos, o, 1)).is_some_and(|s| s.block().id(&*host) == FRAME)))
+            .flatten()
+            .map(|(d, r)| vec![DIRECTIONS.iter().position(|x| *x == d).unwrap_or(1) as i32, i32::from(r), COLORS[color].1 as i32]);
+        let had = match fields.nbt.get(&PORTAL.into()) {
+            Some(Tag::IntArray(v)) => Some(v.clone()),
+            _ => None,
+        };
+        if had != portal {
+            match &portal {
+                Some(v) => fields.nbt.insert(PORTAL.into(), Tag::IntArray(v.clone())),
+                None => fields.nbt.remove(&PORTAL.into()),
+            };
+        }
+        // An anchor upgrade keeps its chunk loaded.
+        let anchored = fields.items[slot::UPGRADE].as_ref().is_some_and(|s| crate::machines::upgrade_type(&*host, s).as_deref() == Some("mekanism:anchor"));
+        let want = if anchored { vec![[event.pos[0] >> 4, event.pos[2] >> 4]] } else { vec![] };
+        crate::stabilizer::keep_forced(host, level, event.pos, &mut fields.nbt, &want);
         let [e0, e1] = crate::machine::split_data(energy);
         fields.data[..3].copy_from_slice(&[e0, e1, status as i32]);
         if crate::mb_screen::viewed(host.dimension(), event.pos) {
@@ -345,6 +451,7 @@ impl mod_api::BlockEntityPart for Teleporter {
             }
             let owner = crate::frequencies::owner(&fields.nbt);
             fields.data[D_FREQ..DATA].copy_from_slice(&crate::frequencies::menu_data(KIND, &fields.nbt, owner));
+            fields.data[D_COLOR] = if named.is_some() { color as i32 } else { -1 };
         }
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
@@ -353,8 +460,57 @@ impl mod_api::BlockEntityPart for Teleporter {
         }
     }
 
-    /// 199 leaves the named frequency, 200 + i picks listed one i.
+    fn pre_remove_side_effects(&self, _: &mut dyn mod_api::LevelRandomHost, event: &mut mod_api::PreRemoveSideEffectsEvent<'_>) {
+        crate::stabilizer::pre_remove(&event.entity.nbt, [event.pos.x, event.pos.y, event.pos.z]);
+    }
+
+    fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
+        let mut tag = Compound::new();
+        if let Some(p) = event.entity.nbt.get(&PORTAL.into()) {
+            tag.insert(PORTAL.into(), p.clone());
+        }
+        Some(tag)
+    }
+
+    /// The portal across the frame (`RenderTeleporter`), lit fully, both sides.
+    fn block_entity_submit(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
+        let Some(Tag::IntArray(v)) = event.entity.nbt.get(&PORTAL.into()) else { return };
+        let &[d, r, rgb] = v.as_slice() else { return };
+        let Some(dir) = DIRECTIONS.get(d.max(0) as usize).copied() else { return };
+        let (min, max) = portal_bounds(dir, r != 0);
+        let thin = (0..3).find(|i| max[*i] - min[*i] < 0.5).unwrap_or(2);
+        let (u, w) = match thin {
+            0 => (2, 1),
+            1 => (0, 2),
+            _ => (0, 1),
+        };
+        let draw = &mut *event.draw;
+        draw.unlit(true);
+        for plane in [min[thin], max[thin]] {
+            let at = |a: f32, b: f32| {
+                let mut p = [0.0; 3];
+                p[thin] = plane;
+                p[u] = a;
+                p[w] = b;
+                p
+            };
+            let front = [at(min[u], max[w]), at(min[u], min[w]), at(max[u], min[w]), at(max[u], max[w])];
+            let back = [front[3], front[2], front[1], front[0]];
+            for corners in [front, back] {
+                draw.quad("mekanism:block/teleporter_portal", corners, [0.0, 0.0, 16.0, 16.0], rgb as u32 & 0xFF_FF_FF);
+            }
+        }
+        draw.unlit(false);
+    }
+
+    /// 199 leaves the named frequency, 200 + i picks listed one i; 197 and 198 step its colour.
     fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        if matches!(event.context.id, 197 | 198) {
+            if let Some(k) = crate::frequencies::of(&event.entity.nbt) {
+                set_color(&k, step_color(color_of(&k), event.context.id == 197));
+            }
+            return;
+        }
         let mut fields = (*event.entity).clone();
         if crate::frequencies::press(KIND, &mut fields.nbt, event.context.id, event.context.player) {
             *event.entity = fields;
@@ -366,7 +522,20 @@ impl mod_api::BlockEntityPart for Teleporter {
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        if crate::mb_screen::inside(event.at, COLOR_BUTTON) {
+            return (event.data.get(D_COLOR).is_some_and(|c| *c >= 0)).then_some(if event.right { 198 } else { 197 });
+        }
         PANEL.click(ID, &PUBLIC, event.at, event.data.get(D_FREQ..).unwrap_or_default())
+    }
+
+    fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        if crate::mb_screen::inside(event.at, COLOR_BUTTON) {
+            let line = match event.data.get(D_COLOR).copied().filter(|c| *c >= 0) {
+                Some(c) => crate::mb_screen::tr(host, &format!("color.mekanism.{}", COLORS[(c as usize).min(COLORS.len() - 1)].0), &[]),
+                None => crate::mb_screen::tr(host, "gui.mekanism.none", &[]),
+            };
+            event.lines.push(line);
+        }
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
@@ -375,7 +544,7 @@ impl mod_api::BlockEntityPart for Teleporter {
             return;
         }
         let [ox, oy] = event.origin;
-        let kinds = [crate::gui::SlotKind::Power, crate::gui::SlotKind::Extra];
+        let kinds = [crate::gui::SlotKind::Power, crate::gui::SlotKind::Extra, crate::gui::SlotKind::Normal];
         crate::gui::background(&mut *event.draw, event.origin, [176.0, 220.0], &SCREEN_SLOTS, |i| kinds[i], [8.0, 138.0]);
         let pos: [i32; 3] = std::array::from_fn(|i| (d[D_POS + 2 * i] << 16) | (d[D_POS + 2 * i + 1] & 0xFFFF));
         crate::text_input::attach(ID, pos, 16, crate::frequencies::valid_char);
@@ -397,6 +566,12 @@ impl mod_api::BlockEntityPart for Teleporter {
         crate::mb_screen::inner_screen(draw, [ox + 30.0, oy + 86.0, 126.0, 26.0], &lines, 0.8);
         if d[2] != 1 {
             draw.fill([ox + 31.0, oy + 98.0, 2.0, 8.0], 0xFF_FF_55_55);
+        }
+        // The colour button: the frequency's colour, or blank with none named.
+        let b = [ox + COLOR_BUTTON[0], oy + COLOR_BUTTON[1], COLOR_BUTTON[2], COLOR_BUTTON[3]];
+        crate::mb_screen::button(draw, b, "", d[D_COLOR] >= 0, 0xFF_40_40_40);
+        if let Some(&(_, rgb)) = usize::try_from(d[D_COLOR]).ok().and_then(|c| COLORS.get(c)) {
+            draw.fill([b[0] + 3.0, b[1] + 3.0, b[2] - 6.0, b[3] - 6.0], 0xFF00_0000 | rgb);
         }
     }
 }
@@ -508,7 +683,19 @@ impl mod_api::ItemPart for Portable {
     }
 }
 
-const SCREEN_SLOTS: [Option<[f32; 2]>; 2] = [Some([8.0, 116.0]), Some([8.0, 86.0])];
+const SCREEN_SLOTS: [Option<[f32; 2]>; 3] = [Some([8.0, 116.0]), Some([8.0, 86.0]), Some([30.0, 116.0])];
+
+/// Only an anchor upgrade goes in the upgrade slot.
+struct TeleporterSlots;
+
+#[mod_api::horizon_part]
+impl mod_api::MenuPart for TeleporterSlots {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
+        if event.container == mod_api::MenuContainer::Main && event.slot == slot::UPGRADE {
+            event.may_place &= crate::machines::upgrade_type(host, event.stack).as_deref() == Some("mekanism:anchor");
+        }
+    }
+}
 
 /// A frequency typed into a teleporter's screen: made if new, and the teleporter's.
 pub fn set_frequency(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text: &str) {
@@ -534,6 +721,7 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_entity_part(&be, Teleporter).expect("mekanism teleporter type");
     r.block_part(block, Teleporter);
     r.block_part(block, crate::machines::OpenMenu);
+    r.menu_part(ID, TeleporterSlots);
     let portable = r.item_key("mekanism:portable_teleporter");
     r.item_part(portable, Portable);
 }
@@ -541,6 +729,21 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_portal_fills_the_frame_and_colours_cycle() {
+        // Frame above (upright, not turned): x 0..1, y 1..3, thin on z.
+        assert_eq!(portal_bounds([0, 1, 0], false), ([0.0, 1.0, 0.46], [1.0, 3.0, 0.54]));
+        // Turned: thin on x instead.
+        assert_eq!(portal_bounds([0, 1, 0], true), ([0.46, 1.0, 0.0], [0.54, 3.0, 1.0]));
+        // Frame to the west, lying: x -2..0, y 0..1, thin on z.
+        assert_eq!(portal_bounds([-1, 0, 0], false), ([-2.0, 0.0, 0.46], [0.0, 1.0, 0.54]));
+        let up = frame_blocks([0, 1, 0], true);
+        assert_eq!(frame_of(|o| up.contains(&o)), Some(([0, 1, 0], true)));
+        assert_eq!(COLORS[DEFAULT_COLOR].0, "purple");
+        assert_eq!(step_color(17, true), 0);
+        assert_eq!(step_color(0, false), 17);
+    }
 
     #[test]
     fn a_frame_upright_or_turned_is_found_on_any_side() {

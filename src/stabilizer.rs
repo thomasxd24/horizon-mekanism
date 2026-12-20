@@ -197,7 +197,14 @@ pub fn draw_visuals(host: &dyn mod_api::ClientHost, event: &mut mod_api::SubmitC
     let _ = event.draw.quads(&quads);
 }
 
-fn forced(nbt: &Compound, pos: [i32; 3]) -> Vec<[i32; 2]> {
+/// Whether the block at `pos` loads chunks with this controller: a stabilizer or a teleporter
+/// (with an anchor upgrade, `teleporter.rs`).
+fn is_loader(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> bool {
+    let block = level.block(host, pos);
+    block.is_some() && (block == host.block_key(ID) || block == host.block_key(crate::teleporter::ID))
+}
+
+pub(crate) fn forced(nbt: &Compound, pos: [i32; 3]) -> Vec<[i32; 2]> {
     // Only tickets this very block holds: a placed item's saved list names another position.
     match (nbt.get(&"forced_at".into()), nbt.get(&"forced".into())) {
         (Some(Tag::IntArray(at)), Some(Tag::IntArray(v))) if at.as_slice() == pos => v.as_chunks::<2>().0.to_vec(),
@@ -206,7 +213,7 @@ fn forced(nbt: &Compound, pos: [i32; 3]) -> Vec<[i32; 2]> {
 }
 
 /// Forces `want` and lets go of the rest of `had`, as `refreshChunkTickets` does.
-fn refresh(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], had: &[[i32; 2]], want: &[[i32; 2]]) {
+pub(crate) fn refresh(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], had: &[[i32; 2]], want: &[[i32; 2]]) {
     let Some(controller) = CONTROLLER.get().copied() else { return };
     for c in had.iter().filter(|c| !want.contains(c)) {
         if let Some(chunk) = level.chunk_ref(&*host, *c) {
@@ -217,6 +224,24 @@ fn refresh(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], had: &[[i3
         if let Some(chunk) = level.chunk_ref(&*host, *c) {
             chunk.set_mod_forced(host, controller, TicketOwner::Block(pos), true, true);
         }
+    }
+}
+
+/// Forces `want` for the block at `pos` if it isn't already, and notes it in `nbt`.
+pub(crate) fn keep_forced(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], nbt: &mut Compound, want: &[[i32; 2]]) {
+    let had = forced(nbt, pos);
+    if had != want {
+        refresh(host, level, pos, &had, want);
+        nbt.insert("forced_at".into(), Tag::IntArray(pos.to_vec()));
+        nbt.insert("forced_dim".into(), Tag::String(host.dimension().into()));
+        nbt.insert("forced".into(), Tag::IntArray(want.iter().flatten().copied().collect()));
+    }
+}
+
+/// A chunk loader's block entity going away other than by a player: let go next tick.
+pub(crate) fn pre_remove(nbt: &Compound, pos: [i32; 3]) {
+    if let Some((dim, chunks)) = removed(nbt, pos) {
+        REMOVED.lock().unwrap().push((dim, pos, chunks));
     }
 }
 
@@ -247,7 +272,7 @@ pub fn tick(host: &mut dyn ServerHost) {
     for (dim, pos, chunks) in pending {
         let Some(level) = host.level(&dim) else { continue };
         // Placed again at the same spot meanwhile: its own tick keeps what it wants.
-        if level.block(&*host, pos) == host.block_key(ID) {
+        if is_loader(&*host, level, pos) {
             continue;
         }
         refresh(host, level, pos, &chunks, &[]);
@@ -261,19 +286,18 @@ pub fn validate(host: &mut dyn ServerHost, event: &mut mod_api::ValidateTicketsE
         return;
     }
     let Some(level) = host.level(event.dimension) else { return };
-    let id = host.block_key(ID);
     for (pos, _) in event.validation.block_tickets() {
-        if level.block(&*host, pos) != id {
+        if !is_loader(&*host, level, pos) {
             event.validation.remove_block_tickets(pos);
         }
     }
 }
 
-/// A broken stabilizer lets its chunks go.
+/// A broken stabilizer or teleporter lets its chunks go.
 pub fn break_block(host: &mut dyn ServerHost, pos: [i32; 3]) {
     let Some(level) = host.level(host.dimension()) else { return };
     let Some(be) = host.block_entity(level, pos) else { return };
-    if level.block(&*host, pos) != host.block_key(ID) {
+    if !is_loader(&*host, level, pos) {
         return;
     }
     let nbt = be.data(&*host).unwrap_or_default();
@@ -302,10 +326,7 @@ impl mod_api::BlockEntityPart for Stabilizer {
     }
 
     fn pre_remove_side_effects(&self, _: &mut dyn mod_api::LevelRandomHost, event: &mut mod_api::PreRemoveSideEffectsEvent<'_>) {
-        let pos = [event.pos.x, event.pos.y, event.pos.z];
-        if let Some((dim, chunks)) = removed(&event.entity.nbt, pos) {
-            REMOVED.lock().unwrap().push((dim, pos, chunks));
-        }
+        pre_remove(&event.entity.nbt, [event.pos.x, event.pos.y, event.pos.z]);
     }
 
     fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
@@ -329,14 +350,8 @@ impl mod_api::BlockEntityPart for Stabilizer {
             stored -= per_tick;
         }
         crate::power::set_energy(&mut fields.nbt, stored);
-        let had = forced(&fields.nbt, pos);
         let want = if active { chunks.chunk_set(pos) } else { vec![] };
-        if had != want {
-            refresh(host, level, pos, &had, &want);
-            fields.nbt.insert("forced_at".into(), Tag::IntArray(pos.to_vec()));
-            fields.nbt.insert("forced_dim".into(), Tag::String(host.dimension().into()));
-            fields.nbt.insert("forced".into(), Tag::IntArray(want.iter().flatten().copied().collect()));
-        }
+        keep_forced(host, level, pos, &mut fields.nbt, &want);
         let active_text = if active { "true" } else { "false" };
         if level.block_property(&*host, pos, "active").is_some_and(|v| v != active_text) {
             host.set_block_property(pos, "active", active_text);

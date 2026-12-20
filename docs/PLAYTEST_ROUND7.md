@@ -72,3 +72,13 @@ waiting too; [PORT_STATUS.md](../PORT_STATUS.md) marks every row that only needs
 3. Click a stack in it: the whole stack goes to your inventory. Click a stack in your inventory: it goes in, topping up the same item first. Click the chest item itself in your hotbar: nothing.
 4. Close, place the chest: the items are inside where you left them.
 5. Set it private (security tab), break it; a second player using the item in the air gets "no access".
+
+## Teleporter colours, portal, anchor (~6 min)
+
+1. Build two teleporters with frames, power them, name the same public frequency on both.
+2. Both are ready: a purple portal fills each frame (1×2, glowing, visible from both sides).
+3. Click the colour button (right of the status screen, bottom): the swatch and both portals turn black, then blue...; right-click steps back. Hover: the colour's name.
+4. Turn the frame sideways (lying) on one: the portal lies flat in it.
+5. Unpower one (break its power): its portal goes.
+6. Put an anchor upgrade in the slot next to the energy slot (only an anchor fits). Fly 300+ blocks away from the second teleporter, walk into the first: you arrive at the second (its chunk stayed loaded). Take the anchor out and repeat from far away: "no destination".
+7. Break an anchored teleporter: its chunk is let go (no error in the log on the next restart).
