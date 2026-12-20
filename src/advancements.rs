@@ -24,6 +24,33 @@ pub fn fire(host: &mut dyn ServerHost, player: u128, trigger: &str) {
     let _ = player.trigger_criterion(host, &id, Arc::new(Any));
 }
 
+/// `mekanism:damage`'s test (`MekanismDamageTrigger`): the damage type matches, and the
+/// criterion either doesn't ask for a kill or the player died.
+struct Damage {
+    damage: &'static str,
+    killed: bool,
+}
+
+impl CriterionTest for Damage {
+    fn test(&self, criterion: &dyn CriterionContext) -> Result<bool, CriterionTestError> {
+        Ok(damage_matches(&criterion.conditions_json(), self.damage, self.killed))
+    }
+}
+
+/// Whether a `mekanism:damage` criterion's `conditions` pass for `damage`, the player dead or not.
+pub fn damage_matches(conditions: &str, damage: &str, killed: bool) -> bool {
+    let Ok(c) = mod_api::serde_json::from_str::<mod_api::serde_json::Value>(conditions) else { return false };
+    let wants_kill = c["killed"].as_bool().unwrap_or(false);
+    (!wants_kill || killed) && c["damage"].as_str() == Some(damage)
+}
+
+/// Fires `mekanism:damage` for a player hurt by Mekanism's `damage` type; `killed` when it died.
+pub fn fire_damage(host: &mut dyn ServerHost, player: u128, damage: &'static str, killed: bool) {
+    let Some(player) = host.player(player) else { return };
+    let Ok(id) = Identifier::parse("mekanism:damage") else { return };
+    let _ = player.trigger_criterion(host, &id, Arc::new(Damage { damage, killed }));
+}
+
 /// The triggers Mekanism's advancements use, and whether the port fires them yet.
 #[cfg_attr(not(test), allow(dead_code))]
 pub const TRIGGERS: [(&str, bool); 12] = [
@@ -32,7 +59,7 @@ pub const TRIGGERS: [(&str, bool); 12] = [
     ("mekanism:alloy_upgrade", true),
     ("mekanism:use_gauge_dropper", false),
     ("mekanism:configuration_card", false),
-    ("mekanism:damage", false),
+    ("mekanism:damage", true),
     ("mekanism:unbox_cardboard_box", false),
     ("mekanism:change_robit_skin", false),
     ("mekanism:view_vibrations", false),
@@ -45,6 +72,17 @@ pub const TRIGGERS: [(&str, bool); 12] = [
 mod tests {
     use super::*;
     use mod_api::serde_json::Value;
+
+    #[test]
+    fn damage_criteria_need_their_type_and_a_death_when_they_ask_for_one() {
+        let death = r#"{"damage":"mekanism:laser","killed":true}"#;
+        let hurt = r#"{"damage":"mekanism:radiation","killed":false}"#;
+        assert!(!damage_matches(death, "mekanism:laser", false));
+        assert!(damage_matches(death, "mekanism:laser", true));
+        assert!(!damage_matches(death, "mekanism:radiation", true));
+        assert!(damage_matches(hurt, "mekanism:radiation", false));
+        assert!(!damage_matches(hurt, "mekanism:laser", false));
+    }
 
     #[test]
     fn every_trigger_the_advancements_name_is_known() {

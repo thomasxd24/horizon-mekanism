@@ -118,7 +118,13 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
         let health = living.and_then(|l| l.health(&*host));
         if e.hurt(host, "mekanism:laser", damage, None, None) == Some(true) {
             if let (Some(l), Some(before)) = (living, health) {
-                damage = (before - l.health(&*host).unwrap_or(0.0)).clamp(0.0, damage);
+                let after = l.health(&*host).unwrap_or(0.0);
+                damage = (before - after).clamp(0.0, damage);
+                // A player hurt (or killed) by the laser: `mekanism:damage` (laser_death).
+                if let Some(uuid) = e.uuid(host).filter(|u| host.player(*u).is_some()) {
+                    let killed = after <= 0.0 || e.is_alive(&*host) == Some(false);
+                    crate::advancements::fire_damage(host, uuid, "mekanism:laser", killed);
+                }
             }
             remaining = (remaining - (ENERGY_PER_DAMAGE * f64::from(damage)) as i64).max(0);
             if remaining == 0 {
