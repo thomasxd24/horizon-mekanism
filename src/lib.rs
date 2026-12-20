@@ -131,7 +131,7 @@ impl Hooks for Mekanism {
     }
 
     fn component_types(&self, _: &RegistrationContext, event: &mut ComponentTypesEvent<'_>) {
-        for id in generated::COMPONENT_TYPES.iter().chain(&[energy_items::COMPONENT, bins::CONTENTS, fusion::COMPONENT, keep::COMPONENT, gear::JETPACK_MODE, gear::FREE_RUNNER_MODE, gear::SCUBA_TANK_MODE, disassembler::MODE, qio::CONTENTS]) {
+        for id in generated::COMPONENT_TYPES.iter().chain(&[energy_items::COMPONENT, bins::CONTENTS, fusion::COMPONENT, keep::COMPONENT, gear::JETPACK_MODE, gear::FREE_RUNNER_MODE, gear::SCUBA_TANK_MODE, disassembler::MODE, qio::CONTENTS, teleporter::LINK]) {
             if !event.types.iter().any(|t| t == id) {
                 event.types.push(id.to_string());
             }

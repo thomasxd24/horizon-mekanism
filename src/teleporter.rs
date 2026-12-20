@@ -101,9 +101,21 @@ pub fn arrival_yaw(frame: Option<[i32; 3]>) -> Option<f32> {
 /// `calculateEnergyCost` for an entity at `from` going to `to`; `scales` are the coordinate
 /// scales of the two dimensions when they differ.
 pub fn energy_cost(from: [f64; 3], to: [i32; 3], scales: Option<(f64, f64)>, passengers: usize) -> i64 {
+    cost_with(TELEPORTER_COSTS, from, to, scales, passengers)
+}
+
+/// Base, per-block and other-dimension costs.
+pub type Costs = (i64, f64, i64);
+pub const TELEPORTER_COSTS: Costs = (BASE_COST, DISTANCE_COST, DIMENSION_PENALTY);
+/// `GearConfig.portableTeleporterBase`, `portableTeleporterDistance`, `portableTeleporterDimensionPenalty`.
+pub const PORTABLE_COSTS: Costs = (100, 1.0, 1_000);
+/// `GearConfig.portableTeleporterMaxEnergy`.
+pub const PORTABLE_CAPACITY: i64 = 1_000;
+
+pub fn cost_with((base, per_block, penalty): Costs, from: [f64; 3], to: [i32; 3], scales: Option<(f64, f64)>, passengers: usize) -> i64 {
     let to = to.map(f64::from);
     let distance_cost = match scales {
-        None => (DISTANCE_COST * ((from[0] - to[0]).powi(2) + (from[1] - to[1]).powi(2) + (from[2] - to[2]).powi(2)).sqrt()).round() as i64,
+        None => (per_block * ((from[0] - to[0]).powi(2) + (from[1] - to[1]).powi(2) + (from[2] - to[2]).powi(2)).sqrt()).round() as i64,
         Some((current, target)) => {
             let dy = from[1] - to[1];
             let (dx, dz) = if current <= target {
@@ -113,10 +125,10 @@ pub fn energy_cost(from: [f64; 3], to: [i32; 3], scales: Option<(f64, f64)>, pas
                 let s = target / current;
                 (from[0] - to[0] * s, from[2] - to[2] * s)
             };
-            DIMENSION_PENALTY + (DISTANCE_COST * (dx * dx + dy * dy + dz * dz).sqrt()).round() as i64
+            penalty + (per_block * (dx * dx + dy * dy + dz * dz).sqrt()).round() as i64
         }
     };
-    let cost = BASE_COST.saturating_add(distance_cost.min(i64::from(i32::MAX)));
+    let cost = base.saturating_add(distance_cost.min(i64::from(i32::MAX)));
     cost.saturating_mul(1 + passengers as i64).min(i64::from(i32::MAX))
 }
 
@@ -344,6 +356,108 @@ impl mod_api::BlockEntityPart for Teleporter {
     }
 }
 
+/// The frequency a portable teleporter was linked to.
+pub const LINK: &str = "mekanism:frequency_link";
+
+struct Link;
+impl mod_api::Component for Link {
+    type Value = String;
+    fn id(&self) -> &str {
+        LINK
+    }
+    fn decode(&self, value: &Tag) -> Option<String> {
+        match value {
+            Tag::String(s) => Some(s.to_string_lossy().to_string()),
+            _ => None,
+        }
+    }
+    fn encode(&self, value: String) -> Tag {
+        Tag::String(value.as_str().into())
+    }
+}
+
+/// The portable teleporter (`ItemPortableTeleporter`, `PacketPortableTeleporterTeleport`).
+struct Portable;
+
+fn set_held(host: &mut dyn ServerHost, player: mod_api::PlayerRef, hand: mod_api::Hand, stack: ItemStack) {
+    if let Some(living) = host.living(player.entity()) {
+        let _ = living.set_hand_item(host, hand, Some(stack));
+    }
+}
+
+#[mod_api::horizon_part]
+impl mod_api::ItemPart for Portable {
+    /// Used on a teleporter: takes its frequency.
+    fn use_on(&self, host: mod_api::HostSide<'_>, event: &mut mod_api::UseOnEvent<'_>) -> Option<mod_api::InteractionResult> {
+        let mod_api::HostSide::Server(host) = host else { return None };
+        let player = host.player(event.player)?;
+        let level = player.level(&*host)?;
+        if level.block_state(&*host, event.pos)?.block().id(&*host) != ID {
+            return None;
+        }
+        let entity = host.block_entity(level, event.pos)?;
+        let freq = entity.item_slot(&*host, slot::FREQUENCY as u32).ok().flatten().map(|s| frequency(&*host, &s))?;
+        let shown = freq.split('|').next().unwrap_or_default().to_owned();
+        let mut stack = event.stack.clone();
+        stack.set(&Link, freq).ok()?;
+        set_held(host, player, event.hand, stack);
+        let _ = player.tell(host, mod_api::Text::translate("frequency.mekanism.format", vec![mod_api::Text::literal(shown)]));
+        Some(mod_api::InteractionResult::Success)
+    }
+
+    /// Used in the air: goes to the nearest teleporter on its frequency, paid from its energy.
+    fn use_item(&self, host: mod_api::HostSide<'_>, event: &mut mod_api::UseItemEvent<'_>) -> Option<mod_api::InteractionResult> {
+        let mod_api::HostSide::Server(host) = host else { return None };
+        let player = host.player(event.player)?;
+        let freq = event.stack.get(&Link)?;
+        let entity = player.entity();
+        let dim = host.dimension().to_owned();
+        let at = entity.position(&*host)?;
+        let here: Place = (dim.clone(), at.map(|v| v.floor() as i32));
+        let dest = {
+            let all = FREQUENCIES.lock().unwrap();
+            closest(&here, all.get(&freq)?.keys())?
+        };
+        let level = player.level(&*host)?;
+        let dest_level = host.level(&dest.0)?;
+        let scales = (dest.0 != dim).then(|| {
+            let scale = |l: LevelRef| l.dimension_type(&*host).map_or(1.0, |t| t.coordinate_scale);
+            (scale(level), scale(dest_level))
+        });
+        let playing = !matches!(player.game_mode(&*host), Some(mod_api::GameMode::Creative | mod_api::GameMode::Spectator));
+        let cost = if playing { cost_with(PORTABLE_COSTS, at, dest.1, scales, 0) } else { 0 };
+        let held = crate::energy_items::stored(event.stack).unwrap_or(0);
+        if held < cost {
+            return Some(mod_api::InteractionResult::Fail);
+        }
+        let dest_frame = frame_in(&*host, dest_level, dest.1);
+        let to = add(dest.1, target_offset(dest_frame), 1);
+        let target = [f64::from(to[0]) + 0.5, f64::from(to[1]), f64::from(to[2]) + 0.5];
+        let rotation = arrival_yaw(dest_frame).map(|yaw| [yaw, entity.rotation(&*host).map_or(0.0, |r| r[1])]);
+        if entity.is_passenger(&*host).unwrap_or(false) {
+            let _ = entity.stop_riding(host);
+        }
+        let moved = if dest.0 == dim { entity.teleport_to(host, target, rotation) } else { entity.teleport_to_level(host, &dest.0, target, rotation) };
+        if !moved {
+            return Some(mod_api::InteractionResult::Fail);
+        }
+        {
+            let mut arrivals = ARRIVALS.lock().unwrap();
+            let theirs = arrivals.entry(dest.clone()).or_default();
+            theirs.entities.insert(entity.id());
+            theirs.delay = DELAY;
+        }
+        if cost > 0 {
+            set_held(host, player, event.hand, crate::energy_items::with_stored(event.stack, held - cost));
+        }
+        if dest.0 != dim || (0..3).map(|i| (at[i] - target[i]).powi(2)).sum::<f64>() >= 25.0 {
+            let _ = level.play_sound(host, "minecraft:entity.player.teleport", at, mod_api::SoundSource::Players, 1.0, 1.0);
+        }
+        let _ = dest_level.play_sound(host, "minecraft:entity.player.teleport", target, mod_api::SoundSource::Players, 1.0, 1.0);
+        Some(mod_api::InteractionResult::Success)
+    }
+}
+
 const SCREEN_SLOTS: [Option<[f32; 2]>; 2] = [Some([153.0, 7.0]), Some([34.0, 31.0])];
 
 pub fn register(r: &mut dyn Registrar) {
@@ -365,6 +479,8 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_entity_part(&be, Teleporter).expect("mekanism teleporter type");
     r.block_part(block, Teleporter);
     r.block_part(block, crate::machines::OpenMenu);
+    let portable = r.item_key("mekanism:portable_teleporter");
+    r.item_part(portable, Portable);
 }
 
 #[cfg(test)]
@@ -398,6 +514,12 @@ mod tests {
         assert_eq!(energy_cost([800.0, 64.0, 0.0], [100, 64, 0], Some((1.0, 8.0)), 0), 1_100);
         // Back: the nether at x 100 is the overworld's 800.
         assert_eq!(energy_cost([100.0, 64.0, 0.0], [800, 64, 0], Some((8.0, 1.0)), 0), 1_100);
+    }
+
+    #[test]
+    fn the_portable_teleporter_pays_its_own_rates() {
+        assert_eq!(cost_with(PORTABLE_COSTS, [0.0, 64.0, 0.0], [0, 64, 100], None, 0), 200);
+        assert_eq!(cost_with(PORTABLE_COSTS, [800.0, 64.0, 0.0], [100, 64, 0], Some((1.0, 8.0)), 0), 1_100);
     }
 
     #[test]
