@@ -150,9 +150,48 @@ pub const TRANSPORTERS: [(&str, Tier); 6] = [
     ("mekanism:ultimate_logistical_transporter", tier(64, 50)),
     // Basic, at a cost of 1,000 (`RestrictiveTransporter`).
     ("mekanism:restrictive_transporter", Tier { pull: 1, speed: 5, cost: 2_000 }),
-    // Basic; its per-side redstone filter isn't ported.
+    // Basic, each side gated by redstone (`DiversionTransporter`, see `diversion`).
     ("mekanism:diversion_transporter", tier(1, 5)),
 ];
+
+const DIVERSION: &str = "mekanism:diversion_transporter";
+
+/// A diversion transporter's side modes (`DiversionControl`: 0 always, 1 with a signal, 2
+/// without), saved as `diversion`.
+pub fn diversion(nbt: &Compound) -> [u8; 6] {
+    let mut out = [0; 6];
+    if let Some(Tag::ByteArray(bytes)) = nbt.get(&"diversion".into()) {
+        for (slot, b) in out.iter_mut().zip(bytes) {
+            *slot = (*b).min(2);
+        }
+    }
+    out
+}
+
+/// `modeReqsMet`: whether a side in `mode` connects while the transporter is `powered`.
+pub fn diversion_allows(mode: u8, powered: bool) -> bool {
+    match mode {
+        1 => powered,
+        2 => !powered,
+        _ => true,
+    }
+}
+
+/// The sides as they act now: a diversion transporter's sides whose redstone condition isn't
+/// met act as `none` (`canConnect`, `exposesInsertCap`).
+pub fn sides_now(host: &dyn Host, level: LevelRef, pos: [i32; 3], nbt: &Compound) -> [Connection; 6] {
+    let mut sides = connections(nbt);
+    let modes = diversion(nbt);
+    if modes.iter().any(|m| *m != 0) && level.block(host, pos).is_some_and(|b| b.id(host) == DIVERSION) {
+        let powered = level.has_neighbor_signal(host, pos);
+        for (side, mode) in sides.iter_mut().zip(modes) {
+            if !diversion_allows(mode, powered) {
+                *side = Connection::None;
+            }
+        }
+    }
+    sides
+}
 
 /// The pull back-off after `failures` failed pulls in a row: e^n ticks, at most 40.
 pub fn pull_delay(failures: u32) -> i32 {
@@ -456,7 +495,7 @@ fn node_at(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Option<
     }
     let tier = tier_of(&*host, level, pos)?;
     let data = host.block_entity(level, pos)?.data(&*host)?;
-    Some(Node { cost: tier.cost, sides: connections(&data), color: color_of(&data) })
+    Some(Node { cost: tier.cost, sides: sides_now(&*host, level, pos, &data), color: color_of(&data) })
 }
 
 /// How much of `count` of `resource` the inventory at `pos` takes through `face`, tried and
@@ -606,7 +645,7 @@ impl mod_api::BlockEntityPart for Transporter {
         let pos = event.pos;
         let before = event.entity.nbt.clone();
         let mut nbt = before.clone();
-        let sides = connections(&nbt);
+        let sides = sides_now(&*host, level, pos, &nbt);
         let color = color_of(&nbt);
         let mut list = read_transit(&nbt);
         let mut changed = false;
@@ -816,7 +855,7 @@ impl mod_api::BlockEntityPart for Transporter {
 pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], hit: &mod_api::BlockHit, player: u128) -> Option<InteractionResult> {
     let player = host.player(player)?;
     if player.entity().is_shift_key_down(&*host) != Some(true) {
-        return None;
+        return divert(host, pos, hit, player);
     }
     let level = player.level(&*host)?;
     let block = level.block(&*host, pos)?;
@@ -855,6 +894,31 @@ pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], hit: &mod_api::BlockH
     let mode = types[i].name();
     let _ = host.commands().run_command(&format!(
         "title {name} actionbar {{\"translate\":\"configurator.mekanism.mode_change\",\"with\":[{{\"translate\":\"connection.mekanism.{mode}\"}}]}}"
+    ));
+    Some(InteractionResult::Success)
+}
+
+/// A configurator click (not sneaking) on a diversion transporter steps the side pointed at
+/// through always, with a signal and without (`DiversionTransporter.onRightClick`).
+fn divert(host: &mut dyn ServerHost, pos: [i32; 3], hit: &mod_api::BlockHit, player: mod_api::PlayerRef) -> Option<InteractionResult> {
+    let level = player.level(&*host)?;
+    if level.block(&*host, pos)?.id(&*host) != DIVERSION {
+        return None;
+    }
+    let local = [0, 1, 2].map(|i| hit.point[i] - f64::from(pos[i]) - 0.5);
+    let side = side_pointed_at(local, hit.face, 0.25)?;
+    let entity = host.block_entity(level, pos)?;
+    let data = entity.data(&*host)?;
+    let mut modes = diversion(&data);
+    let i = side_index(side);
+    modes[i] = (modes[i] + 1) % 3;
+    let mut patch = Compound::new();
+    patch.insert("diversion".into(), Tag::ByteArray(modes.to_vec()));
+    let _ = entity.merge_data(host, patch);
+    let key = ["disabled", "high", "low"][usize::from(modes[i])];
+    let name = player.name(&*host).unwrap_or_default();
+    let _ = host.commands().run_command(&format!(
+        "title {name} actionbar {{\"translate\":\"transmitter.mekanism.configurator.toggle_diverter\",\"color\":\"gray\",\"with\":[{{\"translate\":\"transmitter.mekanism.control.{key}.desc\",\"color\":\"red\"}}]}}"
     ));
     Some(InteractionResult::Success)
 }
@@ -917,7 +981,7 @@ pub fn insert(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], side: D
     }
     let Some(entity) = host.block_entity(level, pos) else { return 0 };
     let Some(data) = entity.data(&*host) else { return 0 };
-    if !connections(&data)[side_index(side)].can_accept() {
+    if !sides_now(&*host, level, pos, &data)[side_index(side)].can_accept() {
         return 0;
     }
     let color = color.or_else(|| color_of(&data));
@@ -1111,5 +1175,16 @@ mod tests {
         // A click on the core's top face is the top; one on the east arm's top is east.
         assert_eq!(side_pointed_at([0.0, 0.25, 0.0], [0, 1, 0], 0.25), Some(Direction::Up));
         assert_eq!(side_pointed_at([0.4, 0.25, 0.0], [0, 1, 0], 0.25), Some(Direction::East));
+    }
+
+    #[test]
+    fn diversion_sides_follow_redstone() {
+        let mut nbt = Compound::new();
+        assert_eq!(diversion(&nbt), [0; 6]);
+        nbt.insert("diversion".into(), Tag::ByteArray(vec![0, 1, 2, 7]));
+        assert_eq!(diversion(&nbt), [0, 1, 2, 2, 0, 0]);
+        assert!(diversion_allows(0, false) && diversion_allows(0, true));
+        assert!(diversion_allows(1, true) && !diversion_allows(1, false));
+        assert!(diversion_allows(2, false) && !diversion_allows(2, true));
     }
 }

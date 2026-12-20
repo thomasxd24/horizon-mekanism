@@ -110,3 +110,9 @@ waiting too; [PORT_STATUS.md](../PORT_STATUS.md) marks every row that only needs
 3. Put a stone generator upgrade in an upgrade slot: replacement cobblestone needs no stock.
 4. Remove the upgrade, put a chest with cobblestone on top of the miner, turn Auto-pull on: replacements come from that chest.
 5. Anchor upgrade in, fly 200 blocks away: it keeps mining (to-mine count still drops when you come back).
+
+## Diversion transporter (~3 min)
+
+1. Chest → diversion transporter → two chests, one on each side of it (A east, B west).
+2. Configurator (configurate mode), click without sneaking on the east arm: action bar "Diverter mode changed to: Active with signal". Click the west arm twice: "Active without signal".
+3. No redstone: items go to B only. Put a lever on the transporter, on: items go to A only.
