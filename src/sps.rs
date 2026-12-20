@@ -173,8 +173,10 @@ pub struct State {
     pub input_processed: u64,
     /// Energy the coils handed over since the SPS last ran.
     pub received: u64,
-    /// What it received the last time it ran, for the click.
+    /// What it received the last time it ran, for the screen.
     pub last_received: u64,
+    /// The polonium it processed the last time it ran (`lastProcessed`), for the screen.
+    pub last_processed: f64,
 }
 
 const KEY: &str = "sps";
@@ -194,6 +196,7 @@ impl State {
             input_processed: long("input_processed"),
             received: long("received"),
             last_received: long("last_received"),
+            last_processed: crate::heat::double(c, "last_processed").unwrap_or(0.0),
         }
     }
 
@@ -210,6 +213,7 @@ impl State {
             c.insert(k.into(), Tag::Long(v.min(i64::MAX as u64) as i64));
         }
         crate::heat::put_double(&mut c, "progress", self.progress);
+        crate::heat::put_double(&mut c, "last_processed", self.last_processed);
         let mut patch = Compound::new();
         patch.insert(KEY.into(), Tag::Compound(c));
         patch
@@ -245,22 +249,26 @@ impl State {
     pub fn run(&mut self) {
         let received = std::mem::take(&mut self.received);
         self.last_received = received;
+        self.last_processed = 0.0;
         if !self.can_operate() || received == 0 {
             return;
         }
         let needed = (INPUT_PER_ANTIMATTER - self.input_processed) + INPUT_PER_ANTIMATTER * (OUTPUT_CAPACITY - self.output - 1);
         let processable = received as f64 / ENERGY_PER_INPUT as f64;
         if processable + self.progress >= needed as f64 {
-            self.process(needed);
+            self.last_processed = self.process(needed) as f64;
             self.progress = 0.0;
         } else {
+            let mut processed = processable;
             self.progress += processable;
             let to_process = self.progress.floor() as u64;
             let done = self.process(to_process);
             if done < to_process {
                 self.progress -= (to_process - done) as f64;
+                processed -= (to_process - done) as f64;
             }
             self.progress %= 1.0;
+            self.last_processed = processed;
         }
     }
 }
@@ -388,25 +396,18 @@ impl mod_api::BlockPart for SpsBlock {
         if player.entity().is_shift_key_down(&*host) == Some(true) {
             return None;
         }
-        say(host, player, event.click.pos)
+        let level = player.level(&*host)?;
+        sps_at(&*host, level, event.click.pos)?;
+        // Any item opens the screen, as an empty hand does.
+        Some(InteractionResult::TryWithEmptyHand)
     }
 
+    /// A formed SPS's casing or port opens its screen (`GuiSPS`).
     fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut mod_api::UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
         let player = host.player(event.click.player)?;
-        say(host, player, event.click.pos)
+        let level = player.level(&*host)?;
+        if sps_at(&*host, level, event.click.pos).is_some() { None } else { Some(InteractionResult::Pass) }
     }
-}
-
-/// Says what the SPS holds, where Mekanism's screen shows it.
-fn say(host: &mut dyn ServerHost, player: mod_api::PlayerRef, pos: [i32; 3]) -> Option<InteractionResult> {
-    let level = player.level(&*host)?;
-    let (_, _, s) = open(host, level, pos)?;
-    let json = format!(
-        "[{{\"translate\":\"sps.mekanism.sps\",\"color\":\"gray\"}},\": \",{{\"translate\":\"generic.mekanism.stored.mb\",\"with\":[{{\"translate\":\"chemical.mekanism.polonium\"}},\"{} / {}\"]}},\", \",{{\"translate\":\"generic.mekanism.stored.mb\",\"with\":[{{\"translate\":\"chemical.mekanism.antimatter\"}},\"{} / {}\"]}},\", \",{{\"translate\":\"sps.mekanism.energy_input\",\"with\":[\"{} J\"]}}]",
-        s.input, INPUT_CAPACITY, s.output, OUTPUT_CAPACITY, s.last_received
-    );
-    crate::configurator::actionbar(host, player, &json);
-    Some(InteractionResult::Success)
 }
 
 #[mod_api::horizon_part]
@@ -416,7 +417,7 @@ impl mod_api::BlockEntityPart for SpsBlock {
     }
 
     fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
-        event.ticks = event.block == "mekanism:sps_port";
+        event.ticks = true;
     }
 
     /// A port with a coil behind it hands its energy to the SPS while it can run
@@ -425,6 +426,15 @@ impl mod_api::BlockEntityPart for SpsBlock {
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
         let Some(level) = host.level(host.dimension()) else { return };
         let pos = event.pos;
+        let is_port = KEYS.get().is_some_and(|k| level.block(&*host, pos) == Some(k.port));
+        if !is_port {
+            // A casing only fills its screen's data, while someone looks.
+            *event.reply = mod_api::BlockEntityTickReply::Unchanged;
+            if crate::mb_screen::viewed(host.dimension(), pos) && let Some((_, _, s)) = open(host, level, pos) {
+                show(&s, event);
+            }
+            return;
+        }
         let Some((sps, keeper, mut s)) = open(host, level, pos) else { return };
         let before = s.clone();
         let index = sps.ports.iter().position(|(p, _)| *p == pos);
@@ -448,6 +458,116 @@ impl mod_api::BlockEntityPart for SpsBlock {
         if s != before {
             save(host, keeper, &s);
         }
+        if crate::mb_screen::viewed(host.dimension(), pos) {
+            show(&s, event);
+        }
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
+        Some(mod_api::Screen { width: 176.0, height: 182.0, slots: Vec::new(), inventory_y: 100.0, inventory_x: 8.0, own_background: true, ..Default::default() })
+    }
+
+    fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        let Some(v) = Shown::read(event.data) else { return };
+        for (r, t) in [(IN_GAUGE, &v.input), (OUT_GAUGE, &v.output)] {
+            if crate::mb_screen::inside(event.at, r) {
+                event.lines.push(if t.kind == 0 {
+                    crate::mb_screen::tr(host, "gui.mekanism.empty", &[])
+                } else {
+                    format!("{}: {} mB", t.name(host), crate::mb_screen::format(t.amount))
+                });
+            }
+        }
+        if crate::mb_screen::inside(event.at, PROGRESS_BAR) {
+            event.lines.push(crate::mb_screen::tr(host, "gui.mekanism.progress", &[&format!("{:.0}%", v.progress * 100.0)]));
+        }
+    }
+
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
+        let Some(v) = Shown::read(event.data) else { return };
+        let [ox, oy] = event.origin;
+        crate::gui::background(&mut *event.draw, event.origin, [176.0, 182.0], &[], |_| crate::gui::SlotKind::Normal, [8.0, 100.0]);
+        let draw = &mut *event.draw;
+        let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+        let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+        crate::gui::gauge(draw, at(IN_GAUGE), v.input.fill(), v.input.tint);
+        crate::gui::gauge(draw, at(OUT_GAUGE), v.output.fill(), v.output.tint);
+        let active = v.processed > 0.0;
+        let state = tr(if active { "boolean.mekanism.active" } else { "chemical_mode.mekanism.idle" }, &[]);
+        let mut lines = vec![tr("status.mekanism.format", &[&state])];
+        if active {
+            lines.push(tr("sps.mekanism.energy_input", &[&crate::mb_screen::joules(v.energy)]));
+            lines.push(tr("gui.mekanism.process_rate_mb", &[&format!("{}", (v.processed / INPUT_PER_ANTIMATTER as f64 * 1000.0).round() / 1000.0)]));
+        }
+        crate::mb_screen::inner_screen(draw, at([27.0, 17.0, 122.0, 60.0]), &lines, 0.75);
+        // `GuiDynamicHorizontalRateBar`, purple.
+        let bar = at(PROGRESS_BAR);
+        draw.fill(bar, 0xFF_3C_2D_4A);
+        let w = (v.progress.clamp(0.0, 1.0) * f64::from(bar[2] - 2.0)) as f32;
+        draw.fill([bar[0] + 1.0, bar[1] + 1.0, w, bar[3] - 2.0], 0xFF_64_1E_AA);
+        let title = tr("sps.mekanism.sps", &[]);
+        draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
+    }
+}
+
+const IN_GAUGE: [f32; 4] = [7.0, 17.0, 18.0, 60.0];
+const OUT_GAUGE: [f32; 4] = [151.0, 17.0, 18.0, 60.0];
+const PROGRESS_BAR: [f32; 4] = [7.0, 79.0, 160.0, 8.0];
+/// Menu data: energy received last tick (four slots), polonium processed and progress
+/// (thousandths, two slots each), then the polonium and antimatter tanks.
+pub const DATA: usize = 8 + 2 * crate::mb_screen::TANK;
+
+pub struct Shown {
+    pub energy: u64,
+    pub processed: f64,
+    pub progress: f64,
+    pub input: crate::mb_screen::Tank,
+    pub output: crate::mb_screen::Tank,
+}
+
+impl Shown {
+    pub fn read(d: &[i32]) -> Option<Self> {
+        if d.len() < DATA {
+            return None;
+        }
+        let t = crate::mb_screen::TANK;
+        let thousandths = |i: usize| crate::machine::join_data(d[i], d[i + 1]) as f64 / 1000.0;
+        Some(Shown {
+            energy: crate::mb_screen::join64(&d[0..4]),
+            processed: thousandths(4),
+            progress: thousandths(6),
+            input: crate::mb_screen::Tank::read(&d[8..8 + t])?,
+            output: crate::mb_screen::Tank::read(&d[8 + t..8 + 2 * t])?,
+        })
+    }
+}
+
+/// The screen's data for `s` (`getScaledProgress`: processed polonium and progress over 1,000).
+pub fn values(s: &State) -> Vec<i32> {
+    let mut v = crate::mb_screen::split64(s.last_received).to_vec();
+    v.extend(crate::machine::split_data((s.last_processed * 1000.0).round() as i64));
+    let scaled = (s.input_processed as f64 + s.progress) / INPUT_PER_ANTIMATTER as f64;
+    v.extend(crate::machine::split_data((scaled * 1000.0).round() as i64));
+    let tank = |id: &str, amount: u64, capacity: u64| crate::mb_screen::Tank {
+        kind: if amount > 0 { 2 } else { 0 },
+        amount,
+        capacity,
+        tint: crate::chemical::tint(id),
+        id: id.to_owned(),
+    };
+    v.extend(tank(POLONIUM, s.input, INPUT_CAPACITY).write());
+    v.extend(tank(ANTIMATTER, s.output, OUTPUT_CAPACITY).write());
+    v
+}
+
+fn show(s: &State, event: &mut BlockEntityTickEvent<'_>) {
+    let v = values(s);
+    if event.entity.data.len() < DATA {
+        event.entity.data.resize(DATA, 0);
+    }
+    if event.entity.data[..DATA] != v[..] {
+        event.entity.data[..DATA].copy_from_slice(&v);
+        *event.reply = mod_api::BlockEntityTickReply::Changed;
     }
 }
 
@@ -493,8 +613,10 @@ pub fn register(r: &mut dyn Registrar) {
         &port,
         ModEnergyBuffer { capacity: PORT_BUFFER, max_insert: PORT_BUFFER, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() },
     );
-    for name in ["sps_casing", "sps_port"] {
+    for (name, block) in [("sps_casing", casing), ("sps_port", port)] {
         let id = format!("mekanism:{name}");
+        // Horizon menus have at least one slot; the screen leaves it out, so nothing reaches it.
+        r.block_container(&block, mod_api::ModContainer { slots: 1, menu: Some("mekanism:sps".to_owned()), ..Default::default() });
         let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, SpsBlock).expect("mekanism sps type");
         if name == "sps_port" {
@@ -506,6 +628,22 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_screen_shows_what_was_processed_and_the_progress() {
+        let mut s = State { input: 2_000, received: 2_500_000, ..Default::default() };
+        s.run();
+        // 2.5 mB of polonium for 2.5 MJ: two processed now, half kept as progress.
+        assert!((s.last_processed - 2.5).abs() < 1e-9);
+        let v = Shown::read(&values(&s)).unwrap();
+        assert_eq!(v.energy, 2_500_000);
+        assert!((v.processed - 2.5).abs() < 1e-9);
+        assert!((v.progress - 0.0025).abs() < 1e-3);
+        assert_eq!((v.input.amount, v.input.capacity, v.output.kind), (1_998, INPUT_CAPACITY, 0));
+        // Nothing received: idle.
+        s.run();
+        assert_eq!(s.last_processed, 0.0);
+    }
 
     /// An SPS from `min` with ports in the middle of the west and east faces, coils behind them.
     fn world(min: [i32; 3]) -> HashMap<[i32; 3], Part> {
