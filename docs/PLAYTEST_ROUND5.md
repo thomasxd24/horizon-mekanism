@@ -14,3 +14,12 @@ account) who is not an operator.
 5. In the desk, click the private button, then the "!" override button (turns green). The chest now acts private even though its own tab says otherwise; click "!" again to turn it off.
 6. Put a personal chest item in the desk's bottom slot, take it out, place it: it is yours with the desk's mode. Put it in the top slot: it comes out public with no owner.
 7. Restart the world: the trusted list and override are still there.
+
+## Logistical sorter and transporter paint (~10 min)
+
+1. Chest A, then a sorter facing away from it, then a line of basic transporters splitting to chest B and chest C.
+2. Sneak-right-click the core of the transporters leading to B with a configurator until it says "Color bumped to: Red". Paint the C line blue the same way.
+3. Open the sorter. Put cobblestone in the first filter slot and click the square under it until it is red; put dirt in the second, blue.
+4. Fill chest A with cobblestone, dirt and sand. Cobblestone goes to B, dirt to C, sand stays in A.
+5. Click "Eject" (green) and set the default colour square to none: sand now goes out too, along an unpainted transporter if there is one (painted lines refuse it).
+6. "Single" on: items go one at a time.

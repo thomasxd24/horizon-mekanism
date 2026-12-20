@@ -76,6 +76,7 @@ mod plenisher;
 mod stabilizer;
 mod liquifier;
 mod security;
+mod sorter;
 
 use mod_api::{BreakBlockEvent, ServerTickEvent, ServerTickPhase, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
 
@@ -137,6 +138,7 @@ impl Hooks for Mekanism {
         stabilizer::register(r);
         liquifier::register(r);
         security::register(r);
+        sorter::register(r);
         alarm::register(r);
         light::register(r);
         comparator::register(r);
