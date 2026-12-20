@@ -11,8 +11,8 @@
 //!
 //! Adapted: the energy bar goes at the usual height of the armour row's neighbour (Horizon gives
 //! no `leftHeight`), so with absorption hearts it can overlap them; the HUD has no scale or
-//! reverse options (Mekanism's defaults: scale 0.6, left aligned); the MekaSuit helmet's
-//! compass and module overlay (`HUDRenderer`) is not drawn.
+//! reverse options (Mekanism's defaults: scale 0.6, left aligned). The MekaSuit helmet's
+//! compass and module overlay (`HUDRenderer`) is `helmet_hud.rs`, drawn in the same layer.
 
 use mod_api::{ClientHost, DrawContext, EquipmentSlot, GuiLayer, GuiLayerPlacement, ItemStack};
 
@@ -171,10 +171,12 @@ fn energy_level(host: &dyn ClientHost, draw: &mut dyn DrawContext) {
 fn hud(host: &dyn ClientHost, draw: &mut dyn DrawContext) {
     let Some(items) = held(host) else { return };
     let groups: Vec<Vec<String>> = items.iter().map(|(slot, stack)| lines(host, stack, *slot)).filter(|g| !g.is_empty()).collect();
+    let sizes: Vec<usize> = groups.iter().map(Vec::len).collect();
+    let top = if groups.is_empty() { draw.size()[1] } else { first_line(draw.size()[1], &sizes) * SCALE };
+    crate::helmet_hud::draw(host, draw, top);
     if groups.is_empty() {
         return;
     }
-    let sizes: Vec<usize> = groups.iter().map(Vec::len).collect();
     let mut y = first_line(draw.size()[1], &sizes);
     for group in &groups {
         for line in group {

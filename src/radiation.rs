@@ -17,8 +17,16 @@
 //! - The geiger counter tells the dose rate where you stand, the dosimeter your dose, each with the
 //!   time it will take to decay.
 //!
-//! Adapted: only players are irradiated (Mekanism: all living entities, and the fission reactor's
-//! hot zone); no geiger sounds, HUD readout or radiation command; the waste barrel doesn't decay.
+//! - Other living things near a source take a dose the same way and are hurt by it
+//!   (`PlayerExposure.onLivingTick`).
+//! - Each player hears the geiger crackle of the dose rate where they stand (`GeigerSound`:
+//!   slow, medium, elevated or fast), and their client learns the rate and dose for the MekaSuit
+//!   helmet's HUD (`helmet_hud.rs`).
+//!
+//! Adapted: mobs are looked at once a second, only within reach of a source, and their effects
+//! rolled then (Mekanism: every tick); the crackle restarts every 7.5 to 8 seconds (the length of
+//! Mekanism's loop) and a new level starts at once over the old; no radiation command; the waste
+//! barrel doesn't decay.
 
 use mod_api::{AttachmentCodec, AttachmentError, AttachmentType, Compound, EquipmentSlot, Holder, PlayerRef, ServerHost, Tag, Text};
 use std::collections::BTreeMap;
@@ -134,13 +142,35 @@ pub fn decay_ticks(magnitude: f64) -> u64 {
 
 /// `UnitDisplayUtils.getRadiationDisplay` with three decimals, truncated: `12.345 mSv`.
 pub fn display(value: f64, unit: &str) -> String {
+    display_places(value, unit, 3)
+}
+
+/// `getRadiationDisplay` with `places` decimals.
+pub fn display_places(value: f64, unit: &str, places: usize) -> String {
     if value == 0.0 {
         return format!("0 {unit}");
     }
     const PREFIXES: [(f64, &str); 9] = [(1e-12, "p"), (1e-9, "n"), (1e-6, "μ"), (1e-3, "m"), (1.0, ""), (1e3, "k"), (1e6, "M"), (1e9, "G"), (1e12, "T")];
     let (scale, prefix) = PREFIXES.iter().rev().find(|(s, _)| value >= *s).copied().unwrap_or(PREFIXES[0]);
-    let shown = ((value / scale) * 1000.0).floor() / 1000.0;
-    format!("{shown:.3} {prefix}{unit}")
+    let f = 10f64.powi(places as i32);
+    let shown = ((value / scale) * f).floor() / f;
+    format!("{shown:.places$} {prefix}{unit}")
+}
+
+/// `RadiationScale.get` of a dose rate: 0 none, 1 low, 2 medium, 3 elevated, 4 high, 5 extreme.
+pub fn scale(rate: f64) -> usize {
+    [MIN_MAGNITUDE, 0.001, 0.1, 10.0, 100.0].iter().filter(|t| rate >= **t).count()
+}
+
+/// The geiger loop of a scale (`RadiationScale.getSoundEvent`) and its length in ticks.
+pub fn geiger(scale: usize) -> Option<(&'static str, i64)> {
+    match scale {
+        1 => Some(("mekanism:item.geiger_slow", 150)),
+        2 => Some(("mekanism:item.geiger_medium", 160)),
+        3 | 4 => Some(("mekanism:item.geiger_elevated", 158)),
+        5 => Some(("mekanism:item.geiger_fast", 160)),
+        _ => None,
+    }
 }
 
 /// `TextUtils.getHoursMinutes` at 20 ticks a second.
@@ -274,6 +304,66 @@ fn roll() -> f64 {
 
 /// The game second each dimension last decayed its sources.
 static DECAYED: Mutex<BTreeMap<String, i64>> = Mutex::new(BTreeMap::new());
+/// Each player's geiger loop playing (scale, tick it ends) and the exposure last sent.
+static GEIGER: Mutex<BTreeMap<u128, (usize, i64)>> = Mutex::new(BTreeMap::new());
+static SENT: Mutex<BTreeMap<u128, (String, String)>> = Mutex::new(BTreeMap::new());
+
+/// Mobs carrying a dose, by dimension, so they keep decaying and hurting once out of reach.
+static DOSED: Mutex<BTreeMap<String, std::collections::BTreeSet<u32>>> = Mutex::new(BTreeMap::new());
+
+/// Once a second for a dimension: living things other than players near a source take their
+/// dose, and every dosed one decays and rolls its effects.
+fn mobs_tick(host: &mut dyn ServerHost, level: mod_api::LevelRef, s: &Sources) {
+    let dim = host.dimension().to_owned();
+    let mut ids: std::collections::BTreeSet<u32> = DOSED.lock().unwrap().get(&dim).cloned().unwrap_or_default();
+    for (p, _) in &s.0 {
+        let min = p.map(|v| f64::from(v - RANGE));
+        let max = p.map(|v| f64::from(v + RANGE + 1));
+        for e in level.entities_in(&*host, min, max).unwrap_or_default() {
+            if e.kind(&*host).is_some_and(|k| k.id(&*host) != "minecraft:player") && host.living(e).is_some() {
+                ids.insert(e.id());
+            }
+        }
+    }
+    let mut keep = std::collections::BTreeSet::new();
+    for id in ids {
+        let Some(e) = host.entity(id) else { continue };
+        if host.living(e).is_none() || !e.is_alive(&*host).unwrap_or(false) {
+            continue;
+        }
+        // The same attachment as a player's dose (`MekanismAttachmentTypes.RADIATION`).
+        let holder = Holder::Entity(id);
+        let mut dose = DOSE.get_existing(host.attachments(), holder).ok().flatten().unwrap_or(BASELINE);
+        if let Some(pos) = e.position(&*host) {
+            let rate = s.level_at(pos.map(|v| v.floor() as i32)).0;
+            if rate > BASELINE {
+                dose += rate / 3_600.0;
+            }
+        }
+        dose = (dose * DECAY).max(BASELINE);
+        let (damage, _) = effect(dose, roll(), roll() < 0.5);
+        if damage > 0.0 {
+            let _ = e.hurt(host, "mekanism:radiation", damage, None, None);
+        }
+        if dose > BASELINE {
+            let _ = DOSE.set(host.attachments(), holder, dose);
+            keep.insert(id);
+        } else {
+            let _ = DOSE.remove(host.attachments(), holder);
+        }
+    }
+    DOSED.lock().unwrap().insert(dim, keep);
+}
+
+/// The geiger crackle for a player at `rate`: what to play now, given the loop playing.
+pub fn crackle(playing: Option<(usize, i64)>, rate: f64, now: i64) -> (Option<&'static str>, Option<(usize, i64)>) {
+    let s = scale(rate);
+    let Some((sound, length)) = geiger(s) else { return (None, None) };
+    match playing {
+        Some((was, until)) if was == s && now < until => (None, playing),
+        _ => (Some(sound), Some((s, now + length))),
+    }
+}
 
 fn resistance(host: &mut dyn ServerHost, player: PlayerRef) -> f64 {
     let Some(living) = host.living(player.entity()) else { return 0.0 };
@@ -297,6 +387,10 @@ pub fn player_tick(host: &mut dyn ServerHost, player: PlayerRef) {
         if s.decay() {
             set_sources(host, s);
         }
+        let s = sources(host);
+        if !s.0.is_empty() || DOSED.lock().unwrap().get(host.dimension()).is_some_and(|d| !d.is_empty()) {
+            mobs_tick(host, level, &s);
+        }
     }
     let uuid = player.uuid();
     let playing = !matches!(player.game_mode(&*host), Some(mod_api::GameMode::Creative | mod_api::GameMode::Spectator));
@@ -310,6 +404,23 @@ pub fn player_tick(host: &mut dyn ServerHost, player: PlayerRef) {
             dose = Some(dose.unwrap_or(BASELINE) + taken);
         }
         dose = dose.map(|d| (d * DECAY).max(BASELINE));
+        // What the player hears and their HUD shows.
+        let (rate, max) = pos.map_or((BASELINE, BASELINE), |p| sources(host).level_at(p));
+        let playing = GEIGER.lock().unwrap().get(&uuid).copied();
+        let (play, next) = crackle(playing, rate, now);
+        match next {
+            Some(n) => GEIGER.lock().unwrap().insert(uuid, n),
+            None => GEIGER.lock().unwrap().remove(&uuid),
+        };
+        if let Some(sound) = play {
+            let _ = player.play_sound(host, sound, mod_api::SoundSource::Players, 0.05, 1.0);
+        }
+        let d = dose.unwrap_or(BASELINE);
+        let shown = (display_places(rate, "Sv/h", 2), display_places(d, "Sv", 2));
+        if SENT.lock().unwrap().get(&uuid) != Some(&shown) {
+            SENT.lock().unwrap().insert(uuid, shown);
+            crate::helmet_hud::send(host, player, crate::helmet_hud::Exposure { rate, max, dose: d });
+        }
     }
     if let Some(d) = dose
         && playing
@@ -379,6 +490,21 @@ pub fn register(r: &mut dyn mod_api::Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_geiger_crackles_by_scale_and_restarts_each_loop() {
+        assert_eq!([scale(BASELINE), scale(0.000_02), scale(0.01), scale(1.0), scale(50.0), scale(500.0)], [0, 1, 2, 3, 4, 5]);
+        // Nothing at the baseline.
+        assert_eq!(crackle(None, BASELINE, 0), (None, None));
+        // Low: starts, keeps playing until its 150 ticks are up, then again.
+        let (play, next) = crackle(None, 0.000_02, 100);
+        assert_eq!((play, next), (Some("mekanism:item.geiger_slow"), Some((1, 250))));
+        assert_eq!(crackle(next, 0.000_02, 249).0, None);
+        assert_eq!(crackle(next, 0.000_02, 250).0, Some("mekanism:item.geiger_slow"));
+        // A new level starts at once.
+        assert_eq!(crackle(next, 0.01, 120).0, Some("mekanism:item.geiger_medium"));
+        assert_eq!(display_places(0.012_345, "Sv/h", 2), "12.34 mSv/h");
+    }
 
     #[test]
     fn sources_fall_off_with_distance_squared_and_add_up() {

@@ -48,3 +48,12 @@ waiting too; [PORT_STATUS.md](../PORT_STATUS.md) marks every row that only needs
 4. Fill it: water reaches just under the roof. Drain it with buckets: the level drops.
 5. Empty it and pour in deuterium (creative chemical tank): the whole inside turns its colour, faint at first, more opaque as it fills. Sulfuric acid instead: fills by level, opaque.
 6. Break a wall casing: the contents vanish; replace it: they come back. Look away so the lowest corner is off screen: they may vanish (known).
+
+## Radiation: crackle, mobs, helmet HUD (~8 min)
+
+1. Survival. Put on a full MekaSuit, the helmet charged. The helmet HUD appears: a compass ring bottom left with N/E/S/W and your block position (turn: the letters move round, north ahead when you face north); energy percentages top left for each piece; module readouts on the right (install a vision enhancement unit: "ON" next to its icon).
+2. Install a dosimeter unit and a geiger unit in the bodyarmor: two lines on the right, `100.00 nSv` and `100.00 nSv/h`, cyan.
+3. Fill a basic chemical tank with ~1,000 mB of nuclear waste (creative chemical tank) and break it next to you: a slow crackle starts; the geiger line turns yellow with a decay time in brackets; the dose climbs.
+4. Walk up to the spot (closer: faster crackle once over 1 mSv/h). Walk ~40 blocks away: the crackle stops once under 10 µSv/h.
+5. Spawn a few cows near the spot (or pen them there) and wait a few minutes with a strong source (break a tank of 10,000 mB polonium): they take radiation damage. Take one far away: it keeps getting hurt now and then until its dose decays.
+6. Take the helmet off: the helmet HUD goes; the old bottom-left lines stay.

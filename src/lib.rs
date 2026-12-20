@@ -90,6 +90,7 @@ mod oredictionificator;
 mod chem_items;
 mod frequencies;
 mod hud;
+mod helmet_hud;
 mod radial;
 mod paxel;
 
@@ -138,6 +139,7 @@ impl Hooks for Mekanism {
         miner::register(r);
         teleporter::register(r);
         radiation::register(r);
+        helmet_hud::register(r);
         disassembler::register(r);
         qio::register(r);
         modules::register(r);
