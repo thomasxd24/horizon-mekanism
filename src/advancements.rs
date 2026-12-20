@@ -37,6 +37,41 @@ impl CriterionTest for Damage {
     }
 }
 
+/// `mekanism:sps_experiment`'s test (`SPSExperimentTrigger`): the criterion's `type` names the
+/// entity's type or a tag holding it.
+struct EntityType {
+    kind: String,
+    in_tag: Vec<String>,
+}
+
+impl CriterionTest for EntityType {
+    fn test(&self, criterion: &dyn CriterionContext) -> Result<bool, CriterionTestError> {
+        Ok(type_matches(&criterion.conditions_json(), &self.kind, &self.in_tag))
+    }
+}
+
+/// Whether conditions `{"type": "<id>" | "#<tag>"}` pass for an entity of `kind` in the tags
+/// `in_tag`; no type passes everything.
+pub fn type_matches(conditions: &str, kind: &str, in_tag: &[String]) -> bool {
+    let Ok(c) = mod_api::serde_json::from_str::<mod_api::serde_json::Value>(conditions) else { return false };
+    match c["type"].as_str() {
+        None => true,
+        Some(t) => match t.strip_prefix('#') {
+            Some(tag) => in_tag.iter().any(|x| x == tag),
+            None => t == kind,
+        },
+    }
+}
+
+/// Fires `trigger` with an entity-type test for an entity of `kind` (the tags its criteria
+/// name are looked up here, where the host is at hand).
+pub fn fire_entity(host: &mut dyn ServerHost, player: u128, trigger: &str, kind: &str) {
+    let in_tag: Vec<String> = ["c:creepers"].into_iter().filter(|t| host.entity_type_in_tag(kind, t)).map(str::to_owned).collect();
+    let Some(player) = host.player(player) else { return };
+    let Ok(id) = Identifier::parse(trigger) else { return };
+    let _ = player.trigger_criterion(host, &id, Arc::new(EntityType { kind: kind.to_owned(), in_tag }));
+}
+
 /// Whether a `mekanism:damage` criterion's `conditions` pass for `damage`, the player dead or not.
 pub fn damage_matches(conditions: &str, damage: &str, killed: bool) -> bool {
     let Ok(c) = mod_api::serde_json::from_str::<mod_api::serde_json::Value>(conditions) else { return false };
@@ -63,8 +98,8 @@ pub const TRIGGERS: [(&str, bool); 12] = [
     ("mekanism:unbox_cardboard_box", true),
     ("mekanism:change_robit_skin", false),
     ("mekanism:view_vibrations", true),
-    ("mekanism:sps_experiment", false),
-    ("mekanism:block_laser", false),
+    ("mekanism:sps_experiment", true),
+    ("mekanism:block_laser", true),
     ("mekanism:teleport", false),
 ];
 
@@ -82,6 +117,11 @@ mod tests {
         assert!(!damage_matches(death, "mekanism:radiation", true));
         assert!(damage_matches(hurt, "mekanism:radiation", false));
         assert!(!damage_matches(hurt, "mekanism:laser", false));
+        let creepers = vec!["c:creepers".to_owned()];
+        assert!(type_matches(r##"{"type":"#c:creepers"}"##, "minecraft:creeper", &creepers));
+        assert!(!type_matches(r##"{"type":"#c:creepers"}"##, "minecraft:pig", &[]));
+        assert!(type_matches(r#"{"type":"minecraft:pig"}"#, "minecraft:pig", &[]));
+        assert!(!type_matches(r#"{"type":"minecraft:pig"}"#, "minecraft:villager", &[]));
     }
 
     #[test]

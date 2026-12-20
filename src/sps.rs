@@ -301,6 +301,46 @@ static FOUND: Mutex<Option<Found>> = Mutex::new(None);
 
 /// The SPS the block at `pos` is part of, if formed (kept for a second, forgotten when a block
 /// breaks).
+/// `SPSMultiblockData.kill`: what is inside a running SPS takes `received / 1000` of SPS damage;
+/// a pig, mooshroom, villager or creeper that lives through it is struck by lightning (it turns
+/// as lightning turns it) and the players within 15 blocks get `mekanism:sps_experiment`.
+fn kill(host: &mut dyn ServerHost, level: LevelRef, sps: &Sps, received: u64) {
+    let (min, max) = death_zone(sps);
+    let damage = received as f32 / 1_000.0;
+    for e in level.entities_in(&*host, min, max).unwrap_or_default() {
+        if e.hurt(host, "mekanism:sps", damage, None, None) != Some(true) || e.is_alive(&*host) != Some(true) {
+            continue;
+        }
+        let Some(kind) = e.kind(&*host).map(|k| k.id(&*host)) else { continue };
+        if !host.entity_type_in_tag(&kind, "mekanism:valid_sps_experiment") {
+            continue;
+        }
+        let Some(at) = e.position(&*host) else { continue };
+        let _ = level.strike_lightning(host, at, false);
+        let lo = [min[0] - 15.0, min[1] - 15.0, min[2] - 15.0];
+        let hi = [max[0] + 15.0, max[1] + 15.0, max[2] + 15.0];
+        let near = level.entities_in(&*host, lo, hi).unwrap_or_default();
+        let mut players = Vec::new();
+        for p in near {
+            if let Some(u) = p.uuid(host)
+                && host.player(u).is_some()
+            {
+                players.push(u);
+            }
+        }
+        for p in players {
+            crate::advancements::fire_entity(host, p, "mekanism:sps_experiment", &kind);
+        }
+    }
+}
+
+/// The air inside the shell (`deathZone`).
+pub fn death_zone(sps: &Sps) -> ([f64; 3], [f64; 3]) {
+    let min = sps.min.map(|v| f64::from(v + 1));
+    let max = sps.min.map(|v| f64::from(v + SIZE - 1));
+    (min, max)
+}
+
 pub fn sps_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<Sps> {
     let now = level.game_time(host).unwrap_or(0);
     if let Some((at, found)) = FOUND.lock().unwrap().get_or_insert_with(HashMap::new).get(&(level, pos)).cloned()
@@ -445,7 +485,11 @@ impl mod_api::BlockEntityPart for SpsBlock {
             crate::power::set_energy(&mut event.entity.nbt, 0);
         }
         if index == Some(0) {
+            let could_operate = s.can_operate();
             s.run();
+            if could_operate && s.last_received > 0 && level.game_time(&*host).unwrap_or(0) % 20 == 0 {
+                kill(host, level, &sps, s.last_received);
+            }
         }
         if s.output > 0 && is_output(&*host, level, pos)
             && let Some((_, side)) = sps.ports.iter().find(|(p, _)| *p == pos)
@@ -628,6 +672,12 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_death_zone_is_the_air_inside_the_shell() {
+        let sps = Sps { min: [10, 60, -4], ports: vec![] };
+        assert_eq!(death_zone(&sps), ([11.0, 61.0, -3.0], [16.0, 66.0, 2.0]));
+    }
 
     #[test]
     fn the_screen_shows_what_was_processed_and_the_progress() {

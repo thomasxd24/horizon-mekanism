@@ -57,3 +57,13 @@ marks every row that only needs playing with "needs play-test".
 4. X leaves the frequency ("No frequency"); a frequency item in the slot then links as before.
 5. QIO: place a drive array with a drive and a dashboard. In each screen click the F tab on the right edge: a window with the same list. Name `base` on the drive array, pick it on the dashboard: the dashboard shows the drive's items. Importer, exporter and redstone adapter have the same tab.
 6. Sneak-use a portable QIO dashboard on the drive array: "Set Frequency"; use it in the air: it shows the same items.
+
+## Laser beam and shields (~4 min)
+
+1. Power a laser (a generator or creative energy cube behind it): a bright red bar comes out of its front to the first block, and the block gets dug as before. A laser amplifier fed by lasers draws a thicker bar.
+2. Stand in the beam holding a shield up, facing the laser: no damage, the shield's durability drops, the beam stops at you, and you get the "Stopping lasers" advancement. Turn your back to it: you take damage.
+
+## SPS death zone (~5 min, needs a running SPS)
+
+1. With the SPS running (polonium in, energy through coiled ports), break a glass block and push a pig inside, then close it.
+2. Within a few seconds the pig is hurt, struck by lightning and turns into a zombified piglin; you (within 15 blocks) get the hidden pig experiment advancement. A cow inside just takes damage.

@@ -83,6 +83,44 @@ pub fn beam_width(energy: i64) -> f64 {
     (energy as f64 / LASER_USAGE as f64 / 10.0).min(0.6)
 }
 
+/// Whether a shield held up by something at `at` looking along `yaw` faces a beam from `from`
+/// (`blocks_attacks`' default 90 degree horizontal angle).
+pub fn shield_faces(yaw: f32, at: [f64; 3], from: [f64; 3]) -> bool {
+    let r = f64::from(yaw).to_radians();
+    let view = [-r.sin(), r.cos()];
+    let to = [from[0] - at[0], from[2] - at[2]];
+    view[0] * to[0] + view[1] * to[1] >= 0.0
+}
+
+/// A shield's wear for blocking `damage` (vanilla `item_damage`: nothing under 3, then one plus
+/// the whole damage).
+pub fn shield_wear(damage: f32) -> i32 {
+    if damage < 3.0 { 0 } else { 1 + damage.floor().min(i32::MAX as f32) as i32 }
+}
+
+const BEAM_SPRITE: &str = "minecraft:block/white_concrete";
+const BEAM_TINT: u32 = 0xFF_30_30;
+
+/// The beam's box in texels of the laser's own block: from its front face out `length` blocks
+/// along `normal`, `width` blocks thick.
+pub fn beam_texels(normal: [i32; 3], length: f32, width: f32) -> ([f32; 3], [f32; 3]) {
+    let mut from = [0.0; 3];
+    let mut to = [0.0; 3];
+    for i in 0..3 {
+        let n = normal[i] as f32;
+        if n == 0.0 {
+            from[i] = 8.0 - width * 8.0;
+            to[i] = 8.0 + width * 8.0;
+        } else {
+            let a = 8.0 + n * 8.0;
+            let b = 8.0 + n * (8.0 + length * 16.0);
+            from[i] = a.min(b);
+            to[i] = a.max(b);
+        }
+    }
+    (from, to)
+}
+
 /// The box the beam fills from `from` to `to` (`getLaserBox`).
 fn beam_box(facing: Direction, from: [f64; 3], to: [f64; 3], width: f64) -> ([f64; 3], [f64; 3]) {
     let axis = facing.normal().iter().position(|v| *v != 0).unwrap_or(0);
@@ -183,7 +221,10 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
         })
         .collect();
     entities.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (_, e) in entities {
+    let full = (0..3).map(|i| (to[i] - from[i]).powi(2)).sum::<f64>().sqrt();
+    let mut beam_end = full;
+    for (d2, e) in entities {
+        let here = d2.sqrt().min(full);
         // A tractor beam takes dropped items it touches (`handleHitItem`).
         if let (Some(c), Some(item)) = (catch.as_mut(), host.item_entity(e))
             && let Some(stack) = item.stack(&*host)
@@ -198,10 +239,37 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
         // Worn MekaSuit pieces with a laser dissipation unit soak up part of the beam and let part
         // through (`ILaserDissipation`).
         let living = host.living(e);
+        // A raised shield facing the laser blocks the beam and wears for it (`damageShield`,
+        // vanilla's `blocks_attacks`: everything within 90 degrees of where it looks).
+        if let Some(l) = living
+            && l.is_blocking(&*host) == Some(true)
+            && let (Some(at), Some(rot)) = (e.position(&*host), e.rotation(&*host))
+            && shield_faces(rot[0], at, from)
+        {
+            let blocked = remaining as f64 / ENERGY_PER_DAMAGE;
+            if let Some(hand) = l.used_item_hand(&*host)
+                && let Some(shield) = l.hand_item(&*host, hand)
+            {
+                let wear = shield_wear(blocked as f32);
+                if wear > 0 {
+                    let player = e.uuid(host).and_then(|u| host.player(u));
+                    if let Ok(after) = shield.hurt_and_break(host, level, wear, player) {
+                        let _ = l.set_hand_item(host, hand, after);
+                    }
+                }
+            }
+            if let Some(uuid) = e.uuid(host).filter(|u| host.player(*u).is_some()) {
+                crate::advancements::fire(host, uuid, "mekanism:block_laser");
+            }
+            remaining = 0;
+            beam_end = here;
+            break;
+        }
         let (dissipation, refraction) = living.map_or((0.0, 0.0), |l| crate::mekasuit::laser_shares(&*host, l));
         if dissipation > 0.0 {
             remaining = (remaining as f64 * (1.0 - dissipation.min(1.0))) as i64;
             if remaining == 0 {
+                beam_end = here;
                 break;
             }
         }
@@ -211,6 +279,7 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
             if refraction > 0.0 {
                 continue;
             }
+            beam_end = here;
             break;
         }
         if e.fire_immune(&*host) == Some(false) {
@@ -229,10 +298,13 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
             }
             remaining = (remaining - (ENERGY_PER_DAMAGE * f64::from(damage)) as i64).max(0);
             if remaining == 0 {
+                beam_end = here;
                 break;
             }
         }
     }
+    // What the client draws (`LaserParticleData`): length and width, in thousandths.
+    nbt.insert("beam".into(), Tag::IntArray(vec![(beam_end * 1000.0) as i32, (beam_width(energy) * 1000.0) as i32]));
     let Some((at, block, _)) = hit.filter(|_| remaining > 0) else {
         nbt.remove(&"digging".into());
         return;
@@ -372,9 +444,13 @@ impl mod_api::BlockEntityPart for Laser {
             } else {
                 fire(host, level, pos, facing, firing, &mut event.entity.nbt, None);
             }
-        } else if event.entity.nbt.remove(&"digging".into()).is_some() {
-            // Digging starts over once the laser stops.
-            *event.reply = mod_api::BlockEntityTickReply::Changed;
+        } else {
+            // Digging starts over once the laser stops, and the beam goes out.
+            let dug = event.entity.nbt.remove(&"digging".into()).is_some();
+            let lit = event.entity.nbt.remove(&"beam".into()).is_some();
+            if dug || lit {
+                *event.reply = mod_api::BlockEntityTickReply::Changed;
+            }
         }
         if tractor {
             let e = crate::mb_screen::split64(crate::power::energy_of(&event.entity.nbt).max(0) as u64);
@@ -388,6 +464,32 @@ impl mod_api::BlockEntityPart for Laser {
                 *event.reply = mod_api::BlockEntityTickReply::Changed;
             }
         }
+    }
+
+    /// The client sees the beam (`LaserParticleData`).
+    fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
+        let mut tag = Compound::new();
+        if let Some(beam) = event.entity.nbt.get(&"beam".into()) {
+            tag.insert("beam".into(), beam.clone());
+        }
+        Some(tag)
+    }
+
+    /// The beam: a full-bright red box out of the front, as long as it reaches and as wide as
+    /// its energy (`LaserParticle`, drawn here by the block entity, not as a particle).
+    fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
+        let Some(Tag::IntArray(b)) = event.entity.nbt.get(&"beam".into()) else { return };
+        let [length, width] = [b.first(), b.get(1)].map(|v| v.copied().unwrap_or(0) as f32 / 1000.0);
+        if length <= 0.0 {
+            return;
+        }
+        let states = mod_api::HostBlockStates::block_states(host);
+        let Some(facing) = event.state.property(&states, "facing").ok().flatten().and_then(crate::transfer::direction) else { return };
+        let (from, to) = beam_texels(facing.normal(), length, width);
+        let draw = &mut *event.draw;
+        draw.unlit(true);
+        draw.cube(from, to, [Some(mod_api::CubeFace::new(BEAM_SPRITE)); 6], BEAM_TINT);
+        draw.unlit(false);
     }
 
     /// The experience button: the stored experience goes to the player (`popExperience`).
@@ -583,6 +685,20 @@ mod tests {
         fn stacks_with(&self, other: &Self) -> bool {
             self.0 == other.0
         }
+    }
+
+    #[test]
+    fn a_shield_facing_the_laser_blocks_it_and_wears() {
+        // Looking south (yaw 0) at a laser to the south: blocked; to the north: not.
+        assert!(shield_faces(0.0, [0.0, 64.0, 0.0], [0.0, 64.0, 5.0]));
+        assert!(!shield_faces(0.0, [0.0, 64.0, 0.0], [0.0, 64.0, -5.0]));
+        // Yaw 90 looks west (-x).
+        assert!(shield_faces(90.0, [0.0, 64.0, 0.0], [-5.0, 64.0, 0.0]));
+        assert_eq!(shield_wear(2.0), 0);
+        assert_eq!(shield_wear(8.4), 9);
+        // A beam 2 blocks north (-z), 0.5 wide.
+        assert_eq!(beam_texels([0, 0, -1], 2.0, 0.5), ([4.0, 4.0, -32.0], [12.0, 12.0, 0.0]));
+        assert_eq!(beam_texels([0, 1, 0], 1.0, 0.1).1[1], 32.0);
     }
 
     #[test]
