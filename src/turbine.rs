@@ -517,11 +517,25 @@ impl mod_api::BlockEntityPart for TurbineBlock {
         Some(mod_api::Screen { width: WIDTH, height: 166.0, slots: Vec::new(), inventory_y: 84.0, inventory_x: 15.0, own_background: true, ..Default::default() })
     }
 
+    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        if crate::mb_screen::inside(event.at, STAT_TAB) {
+            STATS.with(|s| s.set(!s.get()));
+        }
+        None
+    }
+
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         let Some(v) = Shown::read(event.data) else { return };
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         let j = crate::mb_screen::joules;
-        if crate::mb_screen::inside(event.at, GAUGE) {
+        if crate::mb_screen::inside(event.at, STAT_TAB) {
+            event.lines.push(tr(if STATS.with(|s| s.get()) { "tab.mekanism.main" } else { "turbine.mekanismgenerators.stats" }, &[]));
+        } else if crate::mb_screen::inside(event.at, ENERGY_TAB) {
+            event.lines.push(tr("gui.mekanism.storing", &[&format!("{} / {}", j(v.energy), j(v.energy_capacity))]));
+            event.lines.push(tr("gui.mekanismgenerators.producing.amount", &[&j(v.production)]));
+        } else if STATS.with(|s| s.get()) {
+            // The stats page has no gauges or bars.
+        } else if crate::mb_screen::inside(event.at, GAUGE) {
             event.lines.push(if v.steam.kind == 0 { tr("gui.mekanism.empty", &[]) } else { format!("{}: {} mB", v.steam.name(host), crate::mb_screen::format(v.steam.amount)) });
         } else if crate::mb_screen::inside(event.at, POWER_BAR) {
             event.lines.push(format!("{} / {}", j(v.energy), j(v.energy_capacity)));
@@ -538,6 +552,36 @@ impl mod_api::BlockEntityPart for TurbineBlock {
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         let f = crate::mb_screen::format;
+        for (tab, sprite) in [(STAT_TAB, "mekanism:button/stats"), (ENERGY_TAB, "mekanism:tab/energy_info")] {
+            let r = at(tab);
+            crate::mb_screen::panel(draw, r);
+            draw.sprite(sprite, [0.0, 0.0, 18.0, 18.0], [r[0] + 4.0, r[1] + 4.0, 18.0, 18.0], None);
+        }
+        if STATS.with(|s| s.get()) {
+            // `GuiTurbineStats`.
+            let title = tr("turbine.mekanismgenerators.stats", &[]);
+            draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
+            if let Some(s) = Stats::read(event.data) {
+                let limiting = tr("turbine.mekanismgenerators.stats.limiting", &[]);
+                let lim = |on: bool| if on { limiting.clone() } else { String::new() };
+                let [dl, vl, bl, cl] = s.limits();
+                let rows: [(f32, f32, String, u32); 9] = [
+                    (0.0, 26.0, tr("turbine.mekanismgenerators.stats.tank_volume", &[&s.lower_volume.to_string()]), 0xFF_40_40_40),
+                    (0.0, 40.0, tr("turbine.mekanismgenerators.stats.steam_flow", &[]), 0xFF_20_20_80),
+                    (4.0, 49.0, tr("turbine.mekanismgenerators.stats.dispersers", &[&s.dispersers.to_string(), &lim(dl)]), 0xFF_40_40_40),
+                    (4.0, 58.0, tr("turbine.mekanismgenerators.stats.vents", &[&s.vents.to_string(), &lim(vl)]), 0xFF_40_40_40),
+                    (0.0, 72.0, tr("turbine.mekanismgenerators.stats.production", &[]), 0xFF_20_20_80),
+                    (4.0, 81.0, tr("turbine.mekanismgenerators.stats.blades", &[&s.blades.to_string(), &lim(bl)]), 0xFF_40_40_40),
+                    (4.0, 90.0, tr("turbine.mekanismgenerators.stats.coils", &[&s.coils.to_string(), &lim(cl)]), 0xFF_40_40_40),
+                    (0.0, 104.0, tr("turbine.mekanismgenerators.stats.max_production", &[&crate::mb_screen::joules(s.max_production)]), 0xFF_40_40_40),
+                    (0.0, 113.0, tr("turbine.mekanismgenerators.stats.max_water_output", &[&f(s.max_water)]), 0xFF_40_40_40),
+                ];
+                for (x, y, text, colour) in rows {
+                    draw.text_scaled(&text, [ox + 6.0 + x, oy + y], colour, false, 1.0);
+                }
+            }
+            return;
+        }
         crate::gui::gauge(draw, at(GAUGE), v.steam.fill(), v.steam.tint);
         let fill = if v.energy_capacity == 0 { 0.0 } else { (v.energy as f64 / v.energy_capacity as f64) as f32 };
         crate::gui::power_bar(draw, at(POWER_BAR), fill);
@@ -563,6 +607,71 @@ const WIDTH: f32 = 190.0;
 const GAUGE: [f32; 4] = [6.0, 13.0, 34.0, 56.0];
 const RATE_BAR: [f32; 4] = [40.0, 13.0, 8.0, 60.0];
 const POWER_BAR: [f32; 4] = [178.0, 13.0, 6.0, 58.0];
+/// The stats tab (`GuiTurbineTab`) and the energy tab, right of the panel.
+const STAT_TAB: [f32; 4] = [WIDTH, 6.0, 26.0, 26.0];
+const ENERGY_TAB: [f32; 4] = [WIDTH, 34.0, 26.0, 26.0];
+
+thread_local! {
+    /// Whether this client shows the stats page (`GuiTurbineStats`).
+    static STATS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Menu data after [`DATA`] for the stats page: lower volume, dispersers, vents, blades, coils
+/// (one slot each), max production and max water output (four each).
+pub const STATS_DATA: usize = 5 + 8;
+
+/// The stats page (`GuiTurbineStats`).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Stats {
+    pub lower_volume: u64,
+    pub dispersers: u64,
+    pub vents: u64,
+    pub blades: u32,
+    pub coils: u32,
+    pub max_production: u64,
+    pub max_water: u64,
+}
+
+impl Stats {
+    fn of(t: &Turbine) -> Self {
+        Stats {
+            lower_volume: t.lower_volume,
+            dispersers: t.dispersers(),
+            vents: t.vents.len() as u64,
+            blades: t.blades,
+            coils: t.coils,
+            max_production: t.max_production(),
+            max_water: t.water_capacity(),
+        }
+    }
+    fn write(&self) -> Vec<i32> {
+        let c = |v: u64| v.min(0x7FFF) as i32;
+        let mut d = vec![c(self.lower_volume), c(self.dispersers), c(self.vents), c(u64::from(self.blades)), c(u64::from(self.coils))];
+        d.extend(crate::mb_screen::split64(self.max_production));
+        d.extend(crate::mb_screen::split64(self.max_water));
+        d
+    }
+    pub fn read(d: &[i32]) -> Option<Self> {
+        let d = d.get(DATA..DATA + STATS_DATA)?;
+        let u = |k: usize| d[k].max(0) as u64;
+        Some(Stats {
+            lower_volume: u(0),
+            dispersers: u(1),
+            vents: u(2),
+            blades: u(3) as u32,
+            coils: u(4) as u32,
+            max_production: crate::mb_screen::join64(&d[5..9]),
+            max_water: crate::mb_screen::join64(&d[9..13]),
+        })
+    }
+    /// Which of dispersers, vents, blades and coils is limiting, as `GuiTurbineStats` marks them.
+    pub fn limits(&self) -> [bool; 4] {
+        let disperser_flow = self.lower_volume as f64 * self.dispersers as f64 * DISPERSER_FLOW;
+        let vent_flow = self.vents as f64 * VENT_FLOW;
+        let coil_blades = self.coils * BLADES_PER_COIL;
+        [disperser_flow < vent_flow, disperser_flow > vent_flow, self.blades < MAX_BLADES && coil_blades > self.blades, coil_blades < self.blades]
+    }
+}
 /// Menu data: energy and its capacity, production, flow, max flow (four slots each, the
 /// energy reaching past 2^32), flow ratio and the minimum ratio (thousandths), then the steam.
 pub const DATA: usize = 20 + 2 + crate::mb_screen::TANK;
@@ -621,11 +730,13 @@ fn show(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], event: &mut B
         id: "mekanism:steam".to_owned(),
     };
     values.extend(steam.write());
-    if event.entity.data.len() < DATA {
-        event.entity.data.resize(DATA, 0);
+    values.extend(Stats::of(&turbine).write());
+    let n = DATA + STATS_DATA;
+    if event.entity.data.len() < n {
+        event.entity.data.resize(n, 0);
     }
-    if event.entity.data[..DATA] != values[..] {
-        event.entity.data[..DATA].copy_from_slice(&values);
+    if event.entity.data[..n] != values[..] {
+        event.entity.data[..n].copy_from_slice(&values);
         *event.reply = mod_api::BlockEntityTickReply::Changed;
     }
 }
@@ -876,6 +987,22 @@ mod tests {
         assert_eq!(v.steam, steam);
         // Mekanism's `%%` reads as one percent sign.
         assert_eq!("%1$s%%".replace("%1$s", "18").replace("%%", "%"), "18%");
+    }
+
+    #[test]
+    fn the_stats_page_reads_back_and_marks_what_limits() {
+        let s = Stats { lower_volume: 50, dispersers: 8, vents: 1, blades: 4, coils: 1, max_production: 143, max_water: 64_000 };
+        let mut d = vec![0; DATA];
+        d.extend(s.write());
+        assert_eq!(Stats::read(&d), Some(Stats { ..s }));
+        assert_eq!(Stats::read(&d[..DATA + 3]), None);
+        // 50 × 8 × 1,280 mB of dispersers beat one vent's 32,000; four blades are what one coil turns.
+        let s = Stats::read(&d).unwrap();
+        assert_eq!(s.limits(), [false, true, false, false]);
+        let few_dispersers = Stats { lower_volume: 2, vents: 4, blades: 9, coils: 2, ..s };
+        assert_eq!(few_dispersers.limits(), [true, false, false, true]);
+        let few_blades = Stats { blades: 3, ..few_dispersers };
+        assert_eq!(few_blades.limits()[2..], [true, false]);
     }
 
     /// A 5 by `h` by 5 turbine: rotors with two blades each up to the complex at `complex_y`,
