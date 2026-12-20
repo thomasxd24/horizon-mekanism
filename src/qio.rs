@@ -17,7 +17,8 @@
 //! Adapted: as with the teleporter, the frequency is the item in each block's frequency slot (the
 //! same item and name links them), not Mekanism's named public or private frequencies; filters
 //! are item slots matching the item id (Mekanism: item, tag and mod id filters with fuzzy mode);
-//! no upgrades, crafting windows, search box or portable dashboard; only loaded drive arrays count.
+//! no upgrades, crafting windows or search box; only loaded drive arrays count. The portable
+//! dashboard is `portable_qio.rs`.
 
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, Compound, Host, ItemResource, ItemStack, LevelRef, LevelSide, ModContainer, Registrar, Screen,
@@ -158,11 +159,11 @@ fn with_contents(stack: &ItemStack, c: &Contents) -> ItemStack {
 }
 
 /// One item's saved form, as a single item.
-fn key_of(host: &dyn Host, stack: &ItemStack) -> Option<Compound> {
+pub(crate) fn key_of(host: &dyn Host, stack: &ItemStack) -> Option<Compound> {
     ItemResource::of(stack).to_stack(1)?.to_nbt(host)
 }
 
-fn stack_of(host: &dyn Host, key: &Compound, count: u32) -> Option<ItemStack> {
+pub(crate) fn stack_of(host: &dyn Host, key: &Compound, count: u32) -> Option<ItemStack> {
     let mut s = ItemStack::from_nbt(host, key)?;
     s.set_count(count).ok()?;
     Some(s)

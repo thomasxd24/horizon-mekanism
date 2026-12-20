@@ -71,3 +71,12 @@ account) who is not an operator.
 4. Hold an iron ingot in the off hand, sneak-right-click: its item tags (" - c:ingots/iron" and others).
 5. Lay 5 basic universal cables between an energy cube and a machine. Right-click a cable with a network reader: Transmitters: 5, Acceptors: 2, Buffer in J.
 6. Right-click the machine: "Connected sides: [..]" under Energy.
+
+## Portable QIO dashboard (~4 min)
+
+1. Use the QIO setup from round 4 (drive array with a drive, frequency item in its slot, some items stored).
+2. Hold a portable QIO dashboard, the same frequency item (same name) in the off hand, sneak-right-click: "Set Frequency" in the actionbar.
+3. Right-click it: a chest screen titled Portable QIO Dashboard lists the stored items; the paper in the bottom row shows page, Items and Types.
+4. Click cobblestone: a stack goes into your inventory, the count drops. Right-click: half a stack.
+5. Click a stack in your own inventory (bottom part): it disappears into the frequency and shows in the list.
+6. With over 45 types, the arrows turn pages.
