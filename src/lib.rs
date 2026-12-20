@@ -46,6 +46,7 @@ mod gear;
 mod bounding;
 mod miner;
 mod teleporter;
+mod obsidian_tnt;
 mod alloys;
 mod gui;
 mod laser;
@@ -114,6 +115,7 @@ impl Hooks for Mekanism {
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
         if let ServerTickPhase::ServerTickEnd { world_running: true } = event.phase {
             fission::tick_meltdowns(host);
+            obsidian_tnt::tick(host);
         }
     }
 
@@ -128,10 +130,23 @@ impl Hooks for Mekanism {
     fn explosion_detonate(&self, host: &mut dyn ServerHost, event: &mut ExplosionDetonateEvent<'_>) {
         // Bins blown up keep their contents in their drop, as broken ones do.
         for pos in event.blocks.iter() {
+            obsidian_tnt::exploded(host, *pos);
             bins::break_block(host, *pos);
             keep::break_block(host, *pos);
             transporters::break_block(host, *pos);
         }
+    }
+
+    fn tnt_primed(&self, host: &mut dyn ServerHost, event: &mut mod_api::TntPrimedEvent) -> Flow {
+        obsidian_tnt::primed(host, event.pos);
+        Flow::Continue
+    }
+
+    fn explosion_start(&self, _: &mut dyn ServerHost, event: &mut mod_api::ExplosionStartEvent<'_>) -> Flow {
+        if obsidian_tnt::explosion(event.explosion.source, event.explosion.center) {
+            return Flow::Cancel;
+        }
+        Flow::Continue
     }
 
     fn loot_drops(&self, _: &mut dyn ServerHost, event: &mut LootDropsEvent<'_>) {
