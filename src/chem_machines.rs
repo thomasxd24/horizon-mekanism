@@ -587,25 +587,33 @@ fn slot_positions(def: &ChemDef) -> Vec<Option<[f32; 2]>> {
 }
 
 fn screen_for(def: &ChemDef) -> Screen {
-    Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slot_positions(def)), inventory_y: 84.0, inventory_x: 8.0, ..Default::default() }
+    Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slot_positions(def)), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() }
 }
 
-/// Plain bars: chemical and fluid inputs on the left, outputs on the right, energy at the far
-/// right, a progress arrow in the middle.
+/// Mekanism's panel and slots, gauges for chemical and fluid inputs on the left and outputs on
+/// the right, energy at the far right, a progress bar in the middle.
 fn draw(def: &ChemDef, event: &mut ScreenDrawEvent<'_>) {
     let d = event.data;
     if d.len() < data_count(def) {
         return;
     }
     let [ox, oy] = event.origin;
+    let l = &def.layout;
+    crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &slot_positions(def), |i| {
+        if Some(i) == l.item_in {
+            crate::gui::SlotKind::Input
+        } else if Some(i) == l.item_out {
+            crate::gui::SlotKind::Output
+        } else if Some(i) == l.energy {
+            crate::gui::SlotKind::Power
+        } else {
+            crate::gui::SlotKind::Normal
+        }
+    }, [8.0, 84.0]);
     let draw = &mut *event.draw;
     let bar = |draw: &mut dyn mod_api::DrawContext, x: f32, fill: i32, tint: u32| {
-        let (y, w, h) = (oy + 14.0, 12.0, 56.0);
-        let f = h * (fill.clamp(0, 1000) as f32 / 1000.0);
-        draw.fill([ox + x, y, w, h], 0xFF_37_37_37);
-        draw.fill([ox + x, y + h - f, w, f], 0xFF00_0000 | (tint & 0x00FF_FFFF));
+        crate::gui::gauge(draw, [ox + x, oy + 14.0, 12.0, 56.0], fill.clamp(0, 1000) as f32 / 1000.0, tint);
     };
-    let l = &def.layout;
     let tank_at = |k: usize| data::TANKS + data::PER_TANK * k;
     let read = |at: usize| (d[at], machine::join_data(d[at + 1], d[at + 2]) as u32);
     let mut left_x = 28.0;
@@ -624,18 +632,12 @@ fn draw(def: &ChemDef, event: &mut ScreenDrawEvent<'_>) {
     }
     let progress = d[data::PROGRESS].max(0) as f32;
     let ticks = d[data::TICKS].max(1) as f32;
-    let (x, y, w, h) = (ox + 80.0, oy + 38.0, 24.0, 8.0);
-    draw.fill([x, y, w, h], 0xFF_37_37_37);
-    if d[data::TICKS] > 0 {
-        draw.fill([x, y, w * (progress / ticks).min(1.0), h], 0xFF_3C_D3_3C);
-    }
+    let fraction = if d[data::TICKS] > 0 { progress / ticks } else { 0.0 };
+    crate::gui::progress(draw, [ox + 80.0, oy + 38.0], fraction);
     if def.power == Power::Electric {
         let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]) as f32;
         let max = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]).max(1) as f32;
-        let (x, y, w, h) = (ox + 160.0, oy + 8.0, 8.0, 50.0);
-        let filled = h * (energy / max).min(1.0);
-        draw.fill([x, y, w, h], 0xFF_37_37_37);
-        draw.fill([x, y + h - filled, w, filled], 0xFF_D0_30_30);
+        crate::gui::power_bar(draw, [ox + 160.0, oy + 8.0, 8.0, 50.0], energy / max);
     }
 }
 

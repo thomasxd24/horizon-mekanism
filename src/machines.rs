@@ -549,41 +549,47 @@ fn screen_for(layout: Layout) -> Screen {
         slots: crate::machine::screen_slots(slot_positions(layout)),
         inventory_y: 84.0,
         inventory_x: 8.0,
+        own_background: true,
         ..Default::default()
     }
 }
 
-/// Mekanism's look in plain shapes: a progress arrow, the energy bar on the right and the
-/// chemical gauge on the left (Mekanism's GUI textures are drawn by its Java widgets).
+/// Mekanism's look from its sprites: panel and coloured slots, a progress bar, the energy bar
+/// on the right and the chemical gauge on the left.
 fn draw(def: &MachineDef, event: &mut ScreenDrawEvent<'_>) {
     let d = event.data;
     if d.len() < data::COUNT {
         return;
     }
     let [ox, oy] = event.origin;
+    let slots = def.layout.slots();
+    crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &slot_positions(def.layout), |i| {
+        if i == slots.input {
+            crate::gui::SlotKind::Input
+        } else if slots.outputs.contains(&i) {
+            crate::gui::SlotKind::Output
+        } else if i == slots.energy {
+            crate::gui::SlotKind::Power
+        } else if Some(i) == slots.extra {
+            crate::gui::SlotKind::Extra
+        } else {
+            crate::gui::SlotKind::Normal
+        }
+    }, [8.0, 84.0]);
     let progress = d[data::PROGRESS].max(0) as f32;
     let ticks = d[data::TICKS].max(1) as f32;
     let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]) as f32;
     let max_energy = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]).max(1) as f32;
     let draw = &mut *event.draw;
-    // Progress arrow between input and output.
-    let (x, y, w, h) = (ox + 79.0, oy + 38.0, 24.0, 8.0);
-    draw.fill([x, y, w, h], 0xFF_37_37_37);
-    draw.fill([x, y, w * (progress / ticks).min(1.0), h], 0xFF_3C_D3_3C);
-    // Energy bar.
-    let (x, y, w, h) = (ox + 160.0, oy + 8.0, 8.0, 68.0);
-    let filled = h * (energy / max_energy).min(1.0);
-    draw.fill([x, y, w, h], 0xFF_37_37_37);
-    draw.fill([x, y + h - filled, w, filled], 0xFF_D0_30_30);
+    // Progress between input and output.
+    crate::gui::progress(draw, [ox + 79.0, oy + 38.0], progress / ticks);
+    crate::gui::power_bar(draw, [ox + 160.0, oy + 8.0, 8.0, 68.0], energy / max_energy);
     // Chemical gauge.
     if def.chemical_capacity > 0 {
         let amount = d[data::CHEMICAL].max(0) as f32;
         let max = d[data::CHEMICAL_MAX].max(1) as f32;
         let tint = machine::join_data(d[data::CHEMICAL_TINT], d[data::CHEMICAL_TINT + 1]) as u32;
-        let (x, y, w, h) = (ox + 30.0, oy + 8.0, 16.0, 42.0);
-        let filled = h * (amount / max).min(1.0);
-        draw.fill([x, y, w, h], 0xFF_37_37_37);
-        draw.fill([x, y + h - filled, w, filled], 0xFF00_0000 | (tint & 0x00FF_FFFF));
+        crate::gui::gauge(draw, [ox + 30.0, oy + 8.0, 16.0, 42.0], amount / max, tint);
     }
 }
 

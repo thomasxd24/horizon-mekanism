@@ -371,7 +371,7 @@ impl mod_api::BlockEntityPart for Holder {
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
         matches!(self.0, Kind::Fuelwood)
-            .then(|| Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(vec![Some([15.0, 29.0])]), inventory_y: 84.0, inventory_x: 8.0, ..Default::default() })
+            .then(|| Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(vec![Some([15.0, 29.0])]), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
     }
 
     fn screen_draw(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
@@ -380,6 +380,7 @@ impl mod_api::BlockEntityPart for Holder {
             return;
         }
         let [ox, oy] = event.origin;
+        crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &[Some([15.0, 29.0])], |_| crate::gui::SlotKind::Input, [8.0, 84.0]);
         let draw = &mut *event.draw;
         // Burn time left, as a furnace's flame.
         let (x, y, w, h) = (ox + 16.0, oy + 50.0, 14.0, 14.0);

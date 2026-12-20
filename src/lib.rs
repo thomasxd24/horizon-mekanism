@@ -42,6 +42,7 @@ mod dynamic_tank;
 mod evaporation;
 mod fission;
 mod fusion;
+mod gui;
 mod laser;
 mod induction;
 mod keep;

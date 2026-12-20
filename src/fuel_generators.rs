@@ -232,14 +232,8 @@ impl mod_api::BlockEntityPart for Generator {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
-        let mut slots = vec![Some([17.0, 35.0])];
-        if self.0.slots() > 1 {
-            slots.push(Some([138.0, 35.0]));
-        }
-        if matches!(self.0, Kind::Gas) {
-            slots = vec![Some([138.0, 35.0])];
-        }
-        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slots), inventory_y: 84.0, inventory_x: 8.0, ..Default::default() })
+        let slots = slot_positions(self.0);
+        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slots), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
     }
 
     fn screen_draw(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
@@ -248,18 +242,30 @@ impl mod_api::BlockEntityPart for Generator {
             return;
         }
         let [ox, oy] = event.origin;
+        let slots = slot_positions(self.0);
+        // The fuel slot on the left, the charge slot on the right.
+        let kinds: Vec<crate::gui::SlotKind> =
+            slots.iter().map(|s| if s.is_some_and(|p| p[0] > 100.0) { crate::gui::SlotKind::Power } else { crate::gui::SlotKind::Input }).collect();
+        crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &slots, |i| kinds[i], [8.0, 84.0]);
         let draw = &mut *event.draw;
         let energy = machine::join_data(d[0], d[1]) as f32;
         let max = machine::join_data(d[2], d[3]).max(1) as f32;
-        let (x, y, w, h) = (ox + 160.0, oy + 14.0, 8.0, 56.0);
-        let f = h * (energy / max).min(1.0);
-        draw.fill([x, y, w, h], 0xFF_37_37_37);
-        draw.fill([x, y + h - f, w, f], 0xFF_D0_30_30);
-        let (x, w) = (ox + 40.0, 12.0);
-        let f = h * (d[4].clamp(0, 1000) as f32 / 1000.0);
-        draw.fill([x, y, w, h], 0xFF_37_37_37);
-        draw.fill([x, y + h - f, w, f], 0xFF_E0_A0_30);
+        crate::gui::power_bar(draw, [ox + 160.0, oy + 14.0, 8.0, 56.0], energy / max);
+        crate::gui::gauge(draw, [ox + 40.0, oy + 14.0, 12.0, 56.0], d[4].clamp(0, 1000) as f32 / 1000.0, 0xFF_E0_A0_30);
     }
+}
+
+/// The generator's slots on its screen: fuel on the left, charge on the right (the gas-burning
+/// generator has only the charge slot).
+fn slot_positions(kind: Kind) -> Vec<Option<[f32; 2]>> {
+    if matches!(kind, Kind::Gas) {
+        return vec![Some([138.0, 35.0])];
+    }
+    let mut slots = vec![Some([17.0, 35.0])];
+    if kind.slots() > 1 {
+        slots.push(Some([138.0, 35.0]));
+    }
+    slots
 }
 
 /// Menu data slots: energy (2), max energy (2), fuel fill in thousandths, burning.

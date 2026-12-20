@@ -43,6 +43,9 @@ pub mod slot {
 /// Menu data slots: energy (2), max energy (2), tank fill in thousandths, progress, ticks.
 const DATA: usize = 7;
 
+/// Screen slots: bucket in, bucket out, energy, two upgrades.
+const SCREEN_SLOTS: [Option<[f32; 2]>; 5] = [Some([28.0, 20.0]), Some([28.0, 51.0]), Some([143.0, 35.0]), Some([8.0, 26.0]), Some([8.0, 44.0])];
+
 /// What one source gives: `(fluid, mB)`. A filter turns water into heavy water.
 pub fn output_of(fluid: &str, filter: bool) -> (&str, u32) {
     if filter && fluid == "minecraft:water" {
@@ -318,8 +321,7 @@ impl mod_api::BlockEntityPart for Pump {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
-        let slots = vec![Some([28.0, 20.0]), Some([28.0, 51.0]), Some([143.0, 35.0]), Some([8.0, 26.0]), Some([8.0, 44.0])];
-        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slots), inventory_y: 84.0, inventory_x: 8.0, ..Default::default() })
+        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(SCREEN_SLOTS.to_vec()), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
     }
 
     fn screen_draw(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
@@ -328,20 +330,15 @@ impl mod_api::BlockEntityPart for Pump {
             return;
         }
         let [ox, oy] = event.origin;
+        let kinds = [crate::gui::SlotKind::Input, crate::gui::SlotKind::Output, crate::gui::SlotKind::Power, crate::gui::SlotKind::Normal, crate::gui::SlotKind::Normal];
+        crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &SCREEN_SLOTS, |i| kinds[i], [8.0, 84.0]);
         let draw = &mut *event.draw;
         let energy = machine::join_data(d[0], d[1]) as f32;
         let max = machine::join_data(d[2], d[3]).max(1) as f32;
-        let (x, y, w, h) = (ox + 163.0, oy + 14.0, 6.0, 56.0);
-        let f = h * (energy / max).min(1.0);
-        draw.fill([x, y, w, h], 0xFF_37_37_37);
-        draw.fill([x, y + h - f, w, f], 0xFF_D0_30_30);
-        let (x, w) = (ox + 54.0, 16.0);
-        let f = h * (d[4].clamp(0, 1000) as f32 / 1000.0);
-        draw.fill([x, y, w, h], 0xFF_37_37_37);
-        draw.fill([x, y + h - f, w, f], 0xFF_30_60_E0);
+        crate::gui::power_bar(draw, [ox + 163.0, oy + 14.0, 6.0, 56.0], energy / max);
+        crate::gui::gauge(draw, [ox + 54.0, oy + 14.0, 16.0, 56.0], d[4].clamp(0, 1000) as f32 / 1000.0, 0xFF_30_60_E0);
         let p = (d[5].max(0) as f32 / d[6].max(1) as f32).min(1.0);
-        draw.fill([ox + 80.0, oy + 38.0, 24.0, 6.0], 0xFF_37_37_37);
-        draw.fill([ox + 80.0, oy + 38.0, 24.0 * p, 6.0], 0xFF_3C_D3_3C);
+        crate::gui::progress(draw, [ox + 80.0, oy + 38.0], p);
     }
 }
 

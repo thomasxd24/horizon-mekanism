@@ -308,6 +308,7 @@ fn screen_for(def: &FactoryDef) -> Screen {
         slots: crate::machine::screen_slots(slot_positions(&def.layout)),
         inventory_y: 102.0,
         inventory_x: ((w - 162.0) / 2.0).floor(),
+        own_background: true,
         ..Default::default()
     }
 }
@@ -320,6 +321,22 @@ fn draw(def: &FactoryDef, event: &mut ScreenDrawEvent<'_>) {
     }
     let [ox, oy] = event.origin;
     let w = width(n);
+    let l = &def.layout;
+    let inputs: Vec<usize> = (0..n).map(|p| l.proc(p).input).collect();
+    let outputs: Vec<usize> = (0..n).flat_map(|p| l.proc(p).outputs.into_iter().flatten()).collect();
+    crate::gui::background(&mut *event.draw, event.origin, [w, 184.0], &slot_positions(l), |i| {
+        if inputs.contains(&i) {
+            crate::gui::SlotKind::Input
+        } else if outputs.contains(&i) {
+            crate::gui::SlotKind::Output
+        } else if i == l.energy {
+            crate::gui::SlotKind::Power
+        } else if Some(i) == l.extra {
+            crate::gui::SlotKind::Extra
+        } else {
+            crate::gui::SlotKind::Normal
+        }
+    }, [((w - 162.0) / 2.0).floor(), 102.0]);
     let draw = &mut *event.draw;
     let ticks = d[data::TICKS].max(1) as f32;
     for p in 0..n {
@@ -328,19 +345,13 @@ fn draw(def: &FactoryDef, event: &mut ScreenDrawEvent<'_>) {
         draw.fill([x + 1.0, oy + 37.0, 16.0, 4.0], 0xFF_37_37_37);
         draw.fill([x + 1.0, oy + 37.0, 16.0 * f, 4.0], 0xFF_3C_D3_3C);
     }
-    let bar = |draw: &mut dyn mod_api::DrawContext, x: f32, frac: f32, color: u32| {
-        let (y, bw, h) = (oy + 8.0, 8.0, 80.0);
-        let f = h * frac.clamp(0.0, 1.0);
-        draw.fill([x, y, bw, h], 0xFF_37_37_37);
-        draw.fill([x, y + h - f, bw, f], color);
-    };
     let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]) as f32;
     let max = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]).max(1) as f32;
-    bar(draw, ox + w - 14.0, energy / max, 0xFF_D0_30_30);
+    crate::gui::power_bar(draw, [ox + w - 14.0, oy + 8.0, 8.0, 80.0], energy / max);
     if def.tank_capacity() > 0 {
         let tint = machine::join_data(d[data::TINT], d[data::TINT + 1]) as u32;
         let frac = d[data::TANK].max(0) as f32 / d[data::TANK_MAX].max(1) as f32;
-        bar(draw, ox + w - 26.0, frac, 0xFF00_0000 | (tint & 0x00FF_FFFF));
+        crate::gui::gauge(draw, [ox + w - 26.0, oy + 8.0, 10.0, 80.0], frac, tint);
     }
 }
 
