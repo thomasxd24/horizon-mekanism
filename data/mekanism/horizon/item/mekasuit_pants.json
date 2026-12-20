@@ -1,4 +1,36 @@
 {
+  "components": {
+    "minecraft:attribute_modifiers": [
+      {
+        "amount": 6.0,
+        "id": "minecraft:armor.leggings",
+        "operation": "add_value",
+        "slot": "legs",
+        "type": "minecraft:armor"
+      },
+      {
+        "amount": 3.0,
+        "id": "minecraft:armor.leggings",
+        "operation": "add_value",
+        "slot": "legs",
+        "type": "minecraft:armor_toughness"
+      },
+      {
+        "amount": 0.1,
+        "id": "minecraft:armor.leggings",
+        "operation": "add_value",
+        "slot": "legs",
+        "type": "minecraft:knockback_resistance"
+      }
+    ],
+    "minecraft:damage_resistant": {
+      "types": "#minecraft:is_fire"
+    },
+    "minecraft:equippable": {
+      "slot": "legs"
+    }
+  },
   "max_stack_size": 1,
+  "rarity": "epic",
   "template": "minecraft:stick"
 }

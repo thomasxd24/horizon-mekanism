@@ -57,6 +57,10 @@ mod induction;
 mod keep;
 mod sides;
 mod sps;
+mod mekasuit;
+mod mekatool;
+pub mod modules;
+mod station;
 
 use mod_api::{BreakBlockEvent, ServerTickEvent, ServerTickPhase, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
 
@@ -104,6 +108,10 @@ impl Hooks for Mekanism {
         radiation::register(r);
         disassembler::register(r);
         qio::register(r);
+        modules::register(r);
+        mekatool::register(r);
+        mekasuit::register(r);
+        station::register(r);
     }
 
     fn player_tick_pre(&self, host: HostSide<'_>, event: &mut mod_api::PlayerTickPreEvent) {
@@ -114,9 +122,18 @@ impl Hooks for Mekanism {
         if let HostSide::Server(server) = host {
             radiation::player_tick(server, event.player);
             gear::player_tick_post(HostSide::Server(server), event.player);
+            mekasuit::player_tick_post(HostSide::Server(server), event.player);
         } else {
             gear::player_tick_post(host, event.player);
         }
+    }
+
+    fn living_incoming_damage(&self, _: &mut dyn mod_api::LevelRandomHost, event: &mut mod_api::LivingIncomingDamageEvent<'_>) -> Flow {
+        mekasuit::incoming_damage(event)
+    }
+
+    fn get_enchantment_level(&self, event: &mut mod_api::GetEnchantmentLevelEvent<'_>) {
+        modules::get_enchantment_level(event);
     }
 
     fn living_fall(&self, context: &dyn mod_api::LoopContext, event: &mut mod_api::LivingFallEvent<'_>) -> Flow {
@@ -131,7 +148,7 @@ impl Hooks for Mekanism {
     }
 
     fn component_types(&self, _: &RegistrationContext, event: &mut ComponentTypesEvent<'_>) {
-        for id in generated::COMPONENT_TYPES.iter().chain(&[energy_items::COMPONENT, bins::CONTENTS, fusion::COMPONENT, keep::COMPONENT, gear::JETPACK_MODE, gear::FREE_RUNNER_MODE, gear::SCUBA_TANK_MODE, disassembler::MODE, qio::CONTENTS, teleporter::LINK]) {
+        for id in generated::COMPONENT_TYPES.iter().chain(&[energy_items::COMPONENT, bins::CONTENTS, fusion::COMPONENT, keep::COMPONENT, gear::JETPACK_MODE, gear::FREE_RUNNER_MODE, gear::SCUBA_TANK_MODE, disassembler::MODE, qio::CONTENTS, teleporter::LINK, modules::CONTAINER, modules::MODULE_TYPE]) {
             if !event.types.iter().any(|t| t == id) {
                 event.types.push(id.to_string());
             }
@@ -149,7 +166,16 @@ impl Hooks for Mekanism {
     }
 
     fn player_break_speed(&self, host: HostSide<'_>, event: &mut mod_api::PlayerBreakSpeedEvent) -> Flow {
-        disassembler::break_speed(host, event);
+        match host {
+            HostSide::Server(h) => {
+                disassembler::break_speed(HostSide::Server(&mut *h), event);
+                mekatool::break_speed(HostSide::Server(h), event);
+            }
+            HostSide::Client(h) => {
+                disassembler::break_speed(HostSide::Client(&mut *h), event);
+                mekatool::break_speed(HostSide::Client(h), event);
+            }
+        }
         Flow::Continue
     }
 
@@ -157,6 +183,7 @@ impl Hooks for Mekanism {
         let hardness = mod_api::HostBlockStates::block_states(&*host).destroy_speed(event.state).unwrap_or(1.0);
         let roll = (event.pos[0].wrapping_mul(73_856_093) ^ event.pos[1].wrapping_mul(19_349_663) ^ event.pos[2].wrapping_mul(83_492_791)) as u32 as f64 / f64::from(u32::MAX);
         disassembler::destroyed(host, hardness, roll);
+        mekatool::destroyed(host, event.pos, hardness, roll);
     }
 
     fn tnt_primed(&self, host: &mut dyn ServerHost, event: &mut mod_api::TntPrimedEvent) -> Flow {
@@ -181,6 +208,7 @@ impl Hooks for Mekanism {
     }
 
     fn break_block(&self, host: &mut dyn ServerHost, event: &mut BreakBlockEvent<'_>) -> Flow {
+        mekatool::breaking(host, event.pos);
         // A broken bounding block breaks its machine, which keeps its contents as if broken itself.
         if let Some(main) = bounding::broken_main(host, event.pos) {
             bins::break_block(host, main);

@@ -1,4 +1,36 @@
 {
+  "components": {
+    "minecraft:attribute_modifiers": [
+      {
+        "amount": 3.0,
+        "id": "minecraft:armor.helmet",
+        "operation": "add_value",
+        "slot": "head",
+        "type": "minecraft:armor"
+      },
+      {
+        "amount": 3.0,
+        "id": "minecraft:armor.helmet",
+        "operation": "add_value",
+        "slot": "head",
+        "type": "minecraft:armor_toughness"
+      },
+      {
+        "amount": 0.1,
+        "id": "minecraft:armor.helmet",
+        "operation": "add_value",
+        "slot": "head",
+        "type": "minecraft:knockback_resistance"
+      }
+    ],
+    "minecraft:damage_resistant": {
+      "types": "#minecraft:is_fire"
+    },
+    "minecraft:equippable": {
+      "slot": "head"
+    }
+  },
   "max_stack_size": 1,
+  "rarity": "epic",
   "template": "minecraft:stick"
 }

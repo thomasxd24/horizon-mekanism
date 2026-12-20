@@ -133,6 +133,29 @@ ATOMIC_DISASSEMBLER = {
     },
 }
 GEAR["mekanism:atomic_disassembler"] = ATOMIC_DISASSEMBLER
+# ItemMekaTool: an epic, fire-proof energy tool that drops whatever the basic tools can, except
+# `mekanism:incorrect_for_meka_tool`. Its speed, energy and modules live in `src/mekatool.rs`, which
+# rewrites the attack damage as attack amplification and the energy held change.
+MEKA_TOOL = copy.deepcopy(ATOMIC_DISASSEMBLER)
+MEKA_TOOL["rarity"] = "epic"
+MEKA_TOOL["components"]["minecraft:tool"]["rules"][0]["blocks"] = "#mekanism:incorrect_for_meka_tool"
+MEKA_TOOL["components"]["minecraft:damage_resistant"] = {"types": "#minecraft:is_fire"}
+del MEKA_TOOL["components"]["minecraft:weapon"]["disable_blocking_for_seconds"]
+GEAR["mekanism:meka_tool"] = MEKA_TOOL
+# ItemMekaSuitArmor: epic, fire-proof, with netherite's armour (MekanismArmorMaterials.mekaSuit with
+# MekanismStartupConfig's defaults); `src/modules.rs` rewrites the modifiers as modules add theirs.
+# Mekanism draws the suit with a Java model renderer, so there is no equipment asset.
+for _slot, _id, _armor, _name in (("head", "helmet", 3.0, "helmet"), ("chest", "bodyarmor", 8.0, "chestplate"), ("legs", "pants", 6.0, "leggings"), ("feet", "boots", 3.0, "boots")):
+    GEAR[f"mekanism:mekasuit_{_id}"] = _worn(
+        _slot,
+        rarity="epic",
+        damage_resistant={"types": "#minecraft:is_fire"},
+        attribute_modifiers=[
+            _modifier("armor", f"minecraft:armor.{_name}", _armor, _slot),
+            _modifier("armor_toughness", f"minecraft:armor.{_name}", 3.0, _slot),
+            _modifier("knockback_resistance", f"minecraft:armor.{_name}", 0.1, _slot),
+        ],
+    )
 COLORS = [
     "black", "red", "green", "brown", "blue", "purple", "cyan", "light_gray", "gray", "pink",
     "lime", "yellow", "light_blue", "magenta", "orange", "white", "dark_red", "aqua",

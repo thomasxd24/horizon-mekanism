@@ -214,6 +214,27 @@ fn jetpack_mode(stack: &ItemStack) -> Jetpack {
     stack.get(&Text(JETPACK_MODE)).map_or(Jetpack::Normal, |s| Jetpack::parse(&s))
 }
 
+pub(crate) fn hydrogen(stack: &ItemStack) -> u64 {
+    held(stack, HYDROGEN)
+}
+
+pub(crate) fn with_hydrogen(stack: &ItemStack, amount: u64) -> ItemStack {
+    with_chemical(stack, HYDROGEN, amount)
+}
+
+/// The jetpack a chest item is, if any: its mode and thrust multiplier. A MekaSuit bodyarmor's
+/// enabled jetpack unit flies with its own mode and multipliers (`ModuleJetpackUnit`).
+fn jetpack_of(k: &Keys, stack: &ItemStack) -> Option<(Jetpack, f64)> {
+    if is_jetpack(k, stack) {
+        return Some((jetpack_mode(stack), 1.0));
+    }
+    let c = crate::modules::Container::of(stack);
+    let m = c.enabled("mekanism:jetpack_unit")?;
+    let mode = Jetpack::ALL[m.choice("jetpack_mode").min(3)];
+    let mult = if mode == Jetpack::Hover { m.choice("jetpack_mult.hover") } else { m.choice("jetpack_mult") };
+    Some((mode, crate::modules::THRUST_MULT[mult.min(4)]))
+}
+
 fn free_runner_mode(stack: &ItemStack) -> FreeRunner {
     stack.get(&Text(FREE_RUNNER_MODE)).map_or(FreeRunner::Normal, |s| FreeRunner::parse(&s))
 }
@@ -222,7 +243,7 @@ fn scuba_on(stack: &ItemStack) -> bool {
     stack.get(&Flag(SCUBA_TANK_MODE)).unwrap_or(false)
 }
 
-fn modifier(kind: &str, id: &str, amount: f64, slot: &str) -> Tag {
+pub(crate) fn modifier(kind: &str, id: &str, amount: f64, slot: &str) -> Tag {
     let mut c = Compound::new();
     c.insert("type".into(), Tag::String(format!("minecraft:{kind}").as_str().into()));
     c.insert("id".into(), Tag::String(id.into()));
@@ -384,13 +405,16 @@ static FALL_GUARDS: Mutex<BTreeMap<u32, i64>> = Mutex::new(BTreeMap::new());
 static FALL_BILLS: Mutex<BTreeMap<u32, i64>> = Mutex::new(BTreeMap::new());
 
 const MOD: &str = "mekanism";
+const HEAD_KEY: &str = "head_mode";
 const CHEST_KEY: &str = "chest_mode";
+const LEGS_KEY: &str = "legs_mode";
 const FEET_KEY: &str = "feet_mode";
 
-/// `PacketModeChange` for an armour slot: step the worn item's mode, backwards with sneak.
+/// `PacketModeChange` for an armour slot (head, chest, legs, feet): step the worn item's mode,
+/// backwards with sneak.
 #[derive(PayloadCodec)]
 pub struct ArmorMode {
-    feet: bool,
+    slot: u8,
     back: bool,
 }
 
@@ -440,11 +464,11 @@ fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, feet: bool, back: b
 
 /// Client: the mode keys, and the jump state the server needs for the jetpack.
 pub fn client_tick(host: &mut dyn mod_api::ClientHost) {
-    for (key, feet) in [(CHEST_KEY, false), (FEET_KEY, true)] {
+    for (key, slot) in [(HEAD_KEY, 0), (CHEST_KEY, 1), (LEGS_KEY, 2), (FEET_KEY, 3)] {
         while host.consume_click(MOD, key) {
             let back = host.mapping("key.sneak").ok().flatten().is_some_and(|m| m.down);
             if let Some(token) = MODE_SWITCH.get() {
-                let _ = token.send(host, &ArmorMode { feet, back });
+                let _ = token.send(host, &ArmorMode { slot, back });
             }
         }
     }
@@ -469,7 +493,8 @@ fn client_player_tick(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> 
     }
     let living = host.living(player.entity())?;
     let chest = living.equipment(&*host, EquipmentSlot::Chest)?;
-    if !is_jetpack(k, &chest) || held(&chest, HYDROGEN) == 0 {
+    let (worn_mode, mult) = jetpack_of(k, &chest)?;
+    if held(&chest, HYDROGEN) == 0 {
         return None;
     }
     let flight = Flight {
@@ -480,12 +505,12 @@ fn client_player_tick(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> 
         spectator: player.is_spectator(&*host).unwrap_or(false),
         rotation: host.local_rotation().unwrap_or([0.0, 0.0]),
     };
-    let mode = active_mode(jetpack_mode(&chest), &flight);
+    let mode = active_mode(worn_mode, &flight);
     if mode == Jetpack::Disabled {
         return None;
     }
     let motion = player.entity().velocity(&*host)?;
-    let (next, _) = jetpack_motion(mode, THRUST_PER_MB, motion, &flight);
+    let (next, _) = jetpack_motion(mode, THRUST_PER_MB * mult, motion, &flight);
     host.set_local_player_velocity(next);
     Some(())
 }
@@ -522,7 +547,7 @@ fn server_player_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()
     }
 
     let chest = living.equipment(&*host, EquipmentSlot::Chest)?;
-    if is_jetpack(k, &chest) {
+    if let Some((worn_mode, mult)) = jetpack_of(k, &chest) {
         let fuel = held(&chest, HYDROGEN);
         if fuel == 0 {
             return None;
@@ -538,12 +563,14 @@ fn server_player_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()
             spectator: player.is_spectator(&*host).unwrap_or(false),
             rotation: entity.rotation(&*host).unwrap_or([0.0, 0.0]),
         };
-        let mode = active_mode(jetpack_mode(&chest), &flight);
+        let mode = active_mode(worn_mode, &flight);
         if mode == Jetpack::Disabled {
             return None;
         }
-        let (_, forgets_fall) = jetpack_motion(mode, THRUST_PER_MB, [0.0; 3], &flight);
-        let _ = living.set_equipment(host, EquipmentSlot::Chest, Some(with_chemical(&chest, HYDROGEN, fuel - 1)));
+        let (_, forgets_fall) = jetpack_motion(mode, THRUST_PER_MB * mult, [0.0; 3], &flight);
+        // `useJetpackFuel`: a whole mB per started unit of thrust multiplier.
+        let burn = (mult.ceil() as u64).max(1).min(fuel);
+        let _ = living.set_equipment(host, EquipmentSlot::Chest, Some(with_chemical(&chest, HYDROGEN, fuel - burn)));
         if forgets_fall {
             entity.reset_fall_distance(host);
         }
@@ -605,6 +632,10 @@ struct Tank {
 impl mod_api::ItemPart for Tank {
     fn use_on(&self, host: HostSide<'_>, event: &mut UseOnEvent<'_>) -> Option<InteractionResult> {
         let HostSide::Server(host) = host else { return None };
+        // A MekaSuit bodyarmor holds hydrogen only with a jetpack unit.
+        if crate::modules::kind_of(event.stack).is_some() && crate::modules::Container::of(event.stack).get("mekanism:jetpack_unit").is_none() {
+            return None;
+        }
         let player = host.player(event.player)?;
         let level = player.level(&*host)?;
         let have = held(event.stack, self.chemical);
@@ -639,8 +670,10 @@ pub fn register(r: &mut dyn Registrar) {
     r.item_part(keys.jetpack, Tank { chemical: HYDROGEN });
     r.item_part(keys.jetpack_armored, Tank { chemical: HYDROGEN });
     r.item_part(keys.scuba_tank, Tank { chemical: OXYGEN });
+    let bodyarmor = r.item_key("mekanism:mekasuit_bodyarmor");
+    r.item_part(bodyarmor, Tank { chemical: HYDROGEN });
     let _ = KEYS.set(keys);
-    for (key, code) in [(CHEST_KEY, "key.keyboard.g"), (FEET_KEY, "key.keyboard.b")] {
+    for (key, code) in [(HEAD_KEY, "key.keyboard.v"), (CHEST_KEY, "key.keyboard.g"), (LEGS_KEY, "key.keyboard.j"), (FEET_KEY, "key.keyboard.b")] {
         r.register_key_mapping(
             mod_api::KeyRegistration::new(key, code)
                 .label(&format!("key.mekanism.{key}"))
@@ -651,7 +684,10 @@ pub fn register(r: &mut dyn Registrar) {
     let token = r.payload_handlers().registrar("1").play_to_server_typed::<ArmorMode>(PayloadId("mekanism:armor_mode_change".into()), |value, cx| {
         let player = cx.player().map_err(|e| format!("{e:?}"))?;
         let host = cx.server_host().map_err(|e| format!("{e:?}"))?;
-        change_mode(host, player, value.feet, value.back);
+        let slot = [EquipmentSlot::Head, EquipmentSlot::Chest, EquipmentSlot::Legs, EquipmentSlot::Feet][usize::from(value.slot.min(3))];
+        if !crate::mekasuit::change_mode(host, player, slot, value.back) && matches!(value.slot, 1 | 3) {
+            change_mode(host, player, value.slot == 3, value.back);
+        }
         Ok(())
     });
     let _ = MODE_SWITCH.set(token);

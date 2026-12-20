@@ -63,6 +63,9 @@ pub fn stored(stack: &ItemStack) -> Option<i64> {
 
 /// How much an item of this kind holds when full, if it holds Mekanism energy at all.
 pub fn capacity(_: &dyn Host, stack: &ItemStack) -> Option<i64> {
+    if let Some(cap) = crate::modules::capacity_of(stack) {
+        return Some(cap);
+    }
     KEYS.get()?.iter().find(|(key, _)| *key == stack.item()).map(|(_, c)| *c)
 }
 
@@ -91,7 +94,7 @@ pub fn bar(stored: i64, capacity: i64) -> (i32, u32) {
     ((13.0 * share).round() as i32, 0x3C_FE_9A)
 }
 
-struct Bar;
+pub(crate) struct Bar;
 
 #[mod_api::horizon_part]
 impl mod_api::ItemPart for Bar {

@@ -280,7 +280,7 @@ fn resistance(host: &mut dyn ServerHost, player: PlayerRef) -> f64 {
     let mut total = 0.0;
     for slot in [EquipmentSlot::Head, EquipmentSlot::Chest, EquipmentSlot::Legs, EquipmentSlot::Feet] {
         if let Some(stack) = living.equipment(&*host, slot) {
-            total += shielding(&stack.item().id(&*host));
+            total += shielding(&stack.item().id(&*host)) + crate::mekasuit::shielding(&stack);
         }
     }
     total.min(1.0)
