@@ -1,0 +1,304 @@
+//! Machines, generators, factories, energy cubes and fluid and chemical tanks keep what they hold
+//! when broken, as Mekanism's loot tables copy it from the block entity onto the drop
+//! (`minecraft:copy_components` of `mekanism:energy`, `items`, `chemicals`, `fluids`, `heat`,
+//! `upgrades`). Horizon's block entities carry no such components, so the port does it itself:
+//! on a break or an explosion the block's items leave it (nothing spills) and its saved data
+//! waits for the drop, which `loot_drops` patches; placing the item puts both back.
+//!
+//! The joules go in `mekanism:energy` (one long, as energy items keep them, so a broken energy
+//! cube charges machines from a slot); everything else in `mekanism:saved_data`, a component of
+//! this port: Mekanism's own components have Java codecs this port doesn't reproduce.
+//! Bins keep their contents their own way (`bins.rs`). Destroyed by a command, a piston or
+//! another mod, a block drops without its contents (API gap 2).
+
+use crate::energy_items;
+use crate::generated::KEEPS_CONTENTS;
+use mod_api::{BlockKey, Compound, HostTransaction, ItemKey, ItemStack, Registrar, ServerHost, Tag};
+use std::sync::{Mutex, OnceLock};
+
+/// The component holding a broken block's saved data and items.
+pub const COMPONENT: &str = "mekanism:saved_data";
+
+/// Saved-data keys that stay with the block: identity, position, and items (moved one by one).
+const LEFT_OUT: [&str; 5] = ["id", "x", "y", "z", "Items"];
+
+static BLOCKS: OnceLock<Vec<BlockKey>> = OnceLock::new();
+static ITEMS: OnceLock<Vec<ItemKey>> = OnceLock::new();
+
+/// What a block being broken held, by position, from `break_block` to `loot_drops`.
+static BREAKING: Mutex<Vec<([i32; 3], Kept)>> = Mutex::new(Vec::new());
+
+/// What a broken block hands its drop.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Kept {
+    /// Joules, if the block had an energy buffer.
+    pub energy: Option<i64>,
+    /// Its saved data without `LEFT_OUT`, and its items under `items` as `{slot, item}`.
+    pub saved: Compound,
+}
+
+impl Kept {
+    /// Splits a block entity's saved data: the joules apart, identity and items left out.
+    pub fn of(data: &Compound, items: Vec<(u32, Compound)>) -> Self {
+        let mut saved = Compound::new();
+        let mut energy = None;
+        for (key, tag) in data.iter() {
+            let name = key.to_string_lossy();
+            if LEFT_OUT.contains(&name.as_ref()) {
+                continue;
+            }
+            if name == "energy" {
+                energy = match tag {
+                    Tag::Int(v) => Some(i64::from(*v)),
+                    Tag::Long(v) => Some(*v),
+                    _ => None,
+                };
+                continue;
+            }
+            saved.insert(key.clone(), tag.clone());
+        }
+        if !items.is_empty() {
+            let list = items
+                .into_iter()
+                .map(|(slot, item)| {
+                    let mut c = Compound::new();
+                    c.insert("slot".into(), Tag::Int(slot as i32));
+                    c.insert("item".into(), Tag::Compound(item));
+                    Tag::Compound(c)
+                })
+                .collect();
+            saved.insert("items".into(), Tag::List(list));
+        }
+        Kept { energy, saved }
+    }
+
+    /// Whether there is anything worth carrying (an empty machine drops a plain item, so it
+    /// stacks with others).
+    pub fn is_empty(&self) -> bool {
+        self.energy.unwrap_or(0) <= 0 && !self.saved.contains_key(&"items".into()) && !holds_something(&self.saved)
+    }
+
+    /// The data to merge into a placed block, and its items by slot.
+    pub fn restore(&self) -> (Compound, Vec<(u32, Compound)>) {
+        let mut data = Compound::new();
+        let mut items = Vec::new();
+        for (key, tag) in self.saved.iter() {
+            if key.to_string_lossy() == "items" {
+                if let Tag::List(list) = tag {
+                    for entry in list {
+                        let Tag::Compound(c) = entry else { continue };
+                        if let (Some(Tag::Int(slot)), Some(Tag::Compound(item))) = (c.get(&"slot".into()), c.get(&"item".into())) {
+                            items.push((*slot as u32, item.clone()));
+                        }
+                    }
+                }
+                continue;
+            }
+            data.insert(key.clone(), tag.clone());
+        }
+        if let Some(energy) = self.energy {
+            data.insert("energy".into(), Tag::Int(crate::energy::clamp_i32(energy)));
+        }
+        (data, items)
+    }
+}
+
+/// Whether saved tanks hold anything: a `chemicals` or `fluids` list with a non-empty entry.
+fn holds_something(saved: &Compound) -> bool {
+    ["chemicals", "fluids"].iter().any(|key| match saved.get(&(*key).into()) {
+        Some(Tag::List(list)) => list.iter().any(|t| match t {
+            Tag::Compound(c) => c.iter().any(|(k, v)| {
+                let k = k.to_string_lossy();
+                (k == "amount" || k == "count") && !matches!(v, Tag::Long(0) | Tag::Int(0))
+            }),
+            _ => false,
+        }),
+        _ => false,
+    })
+}
+
+fn keeps(host: &dyn mod_api::Host, pos: [i32; 3]) -> bool {
+    let Some(level) = host.level(host.dimension()) else { return false };
+    let Some(block) = level.block(host, pos) else { return false };
+    BLOCKS.get().is_some_and(|b| b.contains(&block))
+}
+
+/// Breaking (or blowing up) a block that keeps its contents: its items leave it and wait for
+/// its drop with its saved data.
+pub fn break_block(host: &mut dyn ServerHost, pos: [i32; 3]) {
+    if !keeps(&*host, pos) {
+        return;
+    }
+    let Some(level) = host.level(host.dimension()) else { return };
+    let Some(entity) = host.block_entity(level, pos) else { return };
+    let Some(data) = entity.data(&*host) else { return };
+    let mut items = Vec::new();
+    let mut slot = 0u32;
+    while let Ok(stack) = entity.item_slot(&*host, slot) {
+        if let Some(nbt) = stack.and_then(|s| s.to_nbt(&*host)) {
+            items.push((slot, nbt));
+        }
+        slot += 1;
+        if slot > 256 {
+            break;
+        }
+    }
+    let kept = Kept::of(&data, items.clone());
+    if !items.is_empty() {
+        let _: Result<(), ()> = host.transaction(|h, tx| {
+            for (slot, _) in &items {
+                let _ = entity.set_item_slot(h, tx, *slot, None);
+            }
+            Ok(())
+        });
+    }
+    let mut breaking = BREAKING.lock().unwrap();
+    breaking.retain(|(p, _)| *p != pos);
+    // A creative break makes no drop: forget the oldest so the list stays small.
+    if breaking.len() >= 64 {
+        breaking.remove(0);
+    }
+    breaking.push((pos, kept));
+}
+
+/// A broken block's drop carries what the block held.
+pub fn loot_drops(event: &mut mod_api::LootDropsEvent<'_>) {
+    let Some((pos, _)) = event.context.block else { return };
+    let kept = {
+        let mut breaking = BREAKING.lock().unwrap();
+        let Some(i) = breaking.iter().position(|(p, _)| *p == pos) else { return };
+        breaking.remove(i).1
+    };
+    let Some(items) = ITEMS.get() else { return };
+    let Some(drop) = event.drops.iter_mut().find(|s| items.contains(&s.item())) else { return };
+    let mut patch = drop.components().map(|c| c.as_nbt().clone()).unwrap_or_default();
+    patch.remove(&COMPONENT.into());
+    patch.remove(&energy_items::COMPONENT.into());
+    if !kept.is_empty() {
+        if let Some(energy) = kept.energy.filter(|e| *e > 0) {
+            patch.insert(energy_items::COMPONENT.into(), Tag::Long(energy));
+        }
+        patch.insert(COMPONENT.into(), Tag::Compound(kept.saved));
+    }
+    let _ = drop.set_components(patch);
+}
+
+/// What an item carries for the block it places.
+fn carried(stack: &ItemStack) -> Option<Kept> {
+    let nbt = stack.components()?.as_nbt();
+    let saved = match nbt.get(&COMPONENT.into()) {
+        Some(Tag::Compound(c)) => Some(c.clone()),
+        _ => None,
+    };
+    let energy = match nbt.get(&energy_items::COMPONENT.into()) {
+        Some(Tag::Long(v)) => Some(*v),
+        Some(Tag::Int(v)) => Some(i64::from(*v)),
+        _ => None,
+    };
+    if saved.is_none() && energy.is_none() {
+        return None;
+    }
+    Some(Kept { energy, saved: saved.unwrap_or_default() })
+}
+
+/// Placing an item that carries a block's contents puts them back.
+struct KeptItem;
+
+#[mod_api::horizon_part]
+impl mod_api::ItemPart for KeptItem {
+    fn on_block_placed_by(&self, host: &mut dyn ServerHost, event: &mut mod_api::OnBlockPlacedByEvent<'_>) {
+        let Some(kept) = carried(event.stack) else { return };
+        let Some(level) = host.level(host.dimension()) else { return };
+        let Some(entity) = host.block_entity(level, event.pos) else { return };
+        let (data, items) = kept.restore();
+        if !data.is_empty() {
+            let _ = entity.merge_data(host, data);
+        }
+        if !items.is_empty() {
+            let stacks: Vec<(u32, ItemStack)> = items.iter().filter_map(|(slot, nbt)| Some((*slot, ItemStack::from_nbt(&*host, nbt)?))).collect();
+            let _: Result<(), ()> = host.transaction(|h, tx| {
+                for (slot, stack) in stacks {
+                    let _ = entity.set_item_slot(h, tx, slot, Some(stack));
+                }
+                Ok(())
+            });
+        }
+    }
+}
+
+pub fn register(r: &mut dyn Registrar) {
+    let _ = BLOCKS.set(KEEPS_CONTENTS.iter().map(|id| r.block_key(id)).collect());
+    let items: Vec<ItemKey> = KEEPS_CONTENTS.iter().map(|id| r.item_key(id)).collect();
+    for item in &items {
+        r.item_part(*item, KeptItem);
+    }
+    let _ = ITEMS.set(items);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn machine_data() -> Compound {
+        let mut d = Compound::new();
+        for (k, v) in [("id", Tag::String("mekanism:crusher".into())), ("x", Tag::Int(1)), ("y", Tag::Int(2)), ("z", Tag::Int(3))] {
+            d.insert(k.into(), v);
+        }
+        d.insert("energy".into(), Tag::Int(4_000));
+        d.insert("progress".into(), Tag::Int(17));
+        d.insert("Items".into(), Tag::List(vec![]));
+        d
+    }
+
+    fn item(id: &str) -> Compound {
+        let mut c = Compound::new();
+        c.insert("id".into(), Tag::String(id.into()));
+        c.insert("count".into(), Tag::Int(5));
+        c
+    }
+
+    #[test]
+    fn a_broken_machine_keeps_its_energy_items_and_state_but_not_where_it_stood() {
+        let kept = Kept::of(&machine_data(), vec![(0, item("minecraft:raw_iron")), (4, item("mekanism:speed_upgrade"))]);
+        assert_eq!(kept.energy, Some(4_000));
+        for gone in ["id", "x", "y", "z", "Items", "energy"] {
+            assert!(!kept.saved.contains_key(&gone.into()), "{gone} left out");
+        }
+        assert!(!kept.is_empty());
+        let (data, items) = kept.restore();
+        assert_eq!(data.get(&"energy".into()), Some(&Tag::Int(4_000)));
+        assert_eq!(data.get(&"progress".into()), Some(&Tag::Int(17)));
+        assert!(!data.contains_key(&"items".into()));
+        assert_eq!(items.iter().map(|(s, _)| *s).collect::<Vec<_>>(), vec![0, 4]);
+        assert_eq!(items[1].1, item("mekanism:speed_upgrade"));
+    }
+
+    #[test]
+    fn an_empty_block_drops_a_plain_item() {
+        let mut d = machine_data();
+        d.insert("energy".into(), Tag::Int(0));
+        let mut tank = Compound::new();
+        tank.insert("amount".into(), Tag::Long(0));
+        d.insert("chemicals".into(), Tag::List(vec![Tag::Compound(tank.clone())]));
+        assert!(Kept::of(&d, vec![]).is_empty());
+        tank.insert("amount".into(), Tag::Long(250));
+        d.insert("chemicals".into(), Tag::List(vec![Tag::Compound(tank)]));
+        assert!(!Kept::of(&d, vec![]).is_empty());
+    }
+
+    #[test]
+    fn a_cube_charged_past_a_buffer_places_at_its_limit() {
+        let kept = Kept { energy: Some(i64::MAX), saved: Compound::new() };
+        assert_eq!(kept.restore().0.get(&"energy".into()), Some(&Tag::Int(i32::MAX)));
+    }
+
+    #[test]
+    fn every_kept_block_is_a_mekanism_block() {
+        assert!(KEEPS_CONTENTS.len() > 100);
+        assert!(KEEPS_CONTENTS.iter().all(|id| id.starts_with("mekanism")));
+        for id in ["mekanism:enrichment_chamber", "mekanism:basic_energy_cube", "mekanism:basic_fluid_tank", "mekanism:basic_chemical_tank", "mekanismgenerators:heat_generator"] {
+            assert!(KEEPS_CONTENTS.contains(&id), "{id}");
+        }
+        assert!(!KEEPS_CONTENTS.contains(&"mekanism:basic_bin"));
+    }
+}

@@ -44,6 +44,7 @@ mod fission;
 mod fusion;
 mod laser;
 mod induction;
+mod keep;
 mod sides;
 mod sps;
 
@@ -69,6 +70,7 @@ impl Hooks for Mekanism {
         fuel_generators::register(r);
         factories::register(r);
         bins::register(r);
+        keep::register(r);
         pump::register(r);
         configurator::register(r);
         dynamic_tank::register(r);
@@ -93,7 +95,7 @@ impl Hooks for Mekanism {
     }
 
     fn component_types(&self, _: &RegistrationContext, event: &mut ComponentTypesEvent<'_>) {
-        for id in generated::COMPONENT_TYPES.iter().chain(&[energy_items::COMPONENT, bins::CONTENTS, fusion::COMPONENT]) {
+        for id in generated::COMPONENT_TYPES.iter().chain(&[energy_items::COMPONENT, bins::CONTENTS, fusion::COMPONENT, keep::COMPONENT]) {
             if !event.types.iter().any(|t| t == id) {
                 event.types.push(id.to_string());
             }
@@ -104,12 +106,14 @@ impl Hooks for Mekanism {
         // Bins blown up keep their contents in their drop, as broken ones do.
         for pos in event.blocks.iter() {
             bins::break_block(host, *pos);
+            keep::break_block(host, *pos);
             transporters::break_block(host, *pos);
         }
     }
 
     fn loot_drops(&self, _: &mut dyn ServerHost, event: &mut LootDropsEvent<'_>) {
         bins::loot_drops(event);
+        keep::loot_drops(event);
     }
 
     fn player_logged_in(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedInEvent<'_>) {
@@ -118,6 +122,7 @@ impl Hooks for Mekanism {
 
     fn break_block(&self, host: &mut dyn ServerHost, event: &mut BreakBlockEvent<'_>) -> Flow {
         bins::break_block(host, event.pos);
+        keep::break_block(host, event.pos);
         transporters::break_block(host, event.pos);
         cuboid::forget();
         evaporation::forget();

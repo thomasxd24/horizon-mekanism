@@ -1238,6 +1238,7 @@ class Converter:
         dump(gen / "blocks.json", {"classes": dict(sorted(self.block_class.items()))})
         horizontal = sorted(b for b, d in self.blocks.items() if len(d.get("state_properties", {}).get("facing", {}).get("values", [])) == 4)
         all_facing = sorted(b for b, d in self.blocks.items() if len(d.get("state_properties", {}).get("facing", {}).get("values", [])) == 6)
+        keeps = self.blocks_keeping_contents()
         rt = sorted(self.recipe_types)
         ct = sorted(self.component_types | set(self.stats.get("extra_components", [])))
         lines = [
@@ -1263,6 +1264,12 @@ class Converter:
             *[f"    \"{t}\"," for t in all_facing],
             "];",
             "",
+            "/// Blocks whose drop keeps what the block held (their loot tables copy `mekanism:energy`,",
+            "/// `items`, `chemicals`, `fluids`, `heat` or `upgrades` from the block entity); bins aside.",
+            f"pub const KEEPS_CONTENTS: [&str; {len(keeps)}] = [",
+            *[f"    \"{t}\"," for t in keeps],
+            "];",
+            "",
         ]
         # The launcher packs only Rust sources from src/, so data the crate reads is embedded here.
         chem_json = (gen / "chemicals.json").read_text(encoding="utf-8")
@@ -1273,6 +1280,26 @@ class Converter:
             "",
         ]
         (gen / "tables.rs").write_text("\n".join(lines), encoding="utf-8")
+
+    def blocks_keeping_contents(self) -> list[str]:
+        """Blocks whose loot table copies what the block entity holds onto the drop."""
+        held = {f"mekanism:{c}" for c in ("energy", "items", "chemicals", "fluids", "heat", "upgrades")}
+        out = []
+        for rel, src in sorted(self.data.items()):
+            m = re.match(r"(mekanism\w*)/loot_table/blocks/(\w+)\.json$", rel)
+            if not m or f"{m.group(1)}:{m.group(2)}" not in self.blocks:
+                continue
+            copied = set()
+            for pool in load(src).get("pools", []):
+                for entry in pool.get("entries", []):
+                    mods = entry.get("functions", [])
+                    mods = mods + (entry["modifier"] if isinstance(entry.get("modifier"), list) else [entry["modifier"]] if "modifier" in entry else [])
+                    for f in mods:
+                        if f.get("type") == "minecraft:copy_components":
+                            copied |= set(f.get("include", []))
+            if copied & held and "mekanism:lock" not in copied:
+                out.append(f"{m.group(1)}:{m.group(2)}")
+        return out
 
     def write_overrides(self) -> None:
         """Hand-written files in tools/overrides/{assets,data} go over the converted ones."""
