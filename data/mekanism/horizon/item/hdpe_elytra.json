@@ -1,3 +1,18 @@
 {
-  "template": "minecraft:iron_ingot"
+  "components": {
+    "minecraft:equippable": {
+      "asset_id": "mekanism:hdpe_elytra",
+      "damage_on_hurt": false,
+      "equip_sound": "minecraft:item.armor.equip_elytra",
+      "slot": "chest"
+    },
+    "minecraft:glider": {},
+    "minecraft:max_damage": 648,
+    "minecraft:repairable": {
+      "items": "mekanism:hdpe_sheet"
+    }
+  },
+  "max_stack_size": 1,
+  "rarity": "epic",
+  "template": "minecraft:elytra"
 }

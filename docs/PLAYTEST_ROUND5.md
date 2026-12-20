@@ -101,3 +101,8 @@ account) who is not an operator.
 2. Blow it up with TNT (or `/setblock ~ ~ ~ air` on it).
 3. Next tick: the chunks are no longer force-loaded. Save, quit and reload: still not loaded.
 4. Tractor beam with stored XP, `/setblock` it to air: XP orbs pop out where it stood.
+
+## HDPE elytra (~2 min)
+
+1. Wear an HDPE elytra (chest slot): Mekanism's wings show on your back.
+2. Jump off something high and press jump in the air: you glide. Its durability drops while gliding.

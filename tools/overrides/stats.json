@@ -763,6 +763,24 @@
     "mekanism:upgrade": {
       "template": "minecraft:iron_ingot"
     },
+    "mekanism:hdpe_elytra": {
+      "template": "minecraft:elytra",
+      "max_stack_size": 1,
+      "rarity": "epic",
+      "components": {
+        "minecraft:max_damage": 648,
+        "minecraft:glider": {},
+        "minecraft:equippable": {
+          "slot": "chest",
+          "equip_sound": "minecraft:item.armor.equip_elytra",
+          "asset_id": "mekanism:hdpe_elytra",
+          "damage_on_hurt": false
+        },
+        "minecraft:repairable": {
+          "items": "mekanism:hdpe_sheet"
+        }
+      }
+    },
     "mekanism:electric_bow": {
       "template": "minecraft:bow",
       "max_stack_size": 1
