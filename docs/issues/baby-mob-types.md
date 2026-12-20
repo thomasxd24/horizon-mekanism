@@ -14,6 +14,8 @@ Paste everything below the line as the issue body.
 
 They spawn through biome modifiers next to their adults and have spawn eggs. The port can only make the spawn eggs place the adult vanilla mob.
 
+The same limit blocks Mekanism's Robit, a `PathfinderMob` with an owner, energy and an inventory: no allowed template is a plain owned pathfinder (the tameable ones tame with their own item and fight).
+
 **Counterpart.** NeoForge: `EntityType.Builder.of(EntityBabyCreeper::new, MobCategory.MONSTER)`, a subclass overriding `isBaby()`; Fabric does the same with `FabricEntityTypeBuilder`.
 
 **Sketch.**
