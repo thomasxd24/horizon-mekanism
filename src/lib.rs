@@ -205,6 +205,10 @@ impl Hooks for Mekanism {
         world_data::level_load(host, event.dimension);
     }
 
+    fn validate_tickets(&self, host: &mut dyn ServerHost, event: &mut mod_api::ValidateTicketsEvent<'_>) {
+        stabilizer::validate(host, event);
+    }
+
     fn level_save(&self, host: &mut dyn ServerHost, event: &mut mod_api::LevelSaveEvent<'_>) {
         world_data::level_save(host, event.dimension);
     }
@@ -216,6 +220,8 @@ impl Hooks for Mekanism {
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
         if let ServerTickPhase::ServerTickEnd { world_running: true } = event.phase {
             fission::tick_meltdowns(host);
+            stabilizer::tick(host);
+            laser::tick(host);
             obsidian_tnt::tick(host);
         }
     }

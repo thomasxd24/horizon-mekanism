@@ -311,6 +311,15 @@ impl mod_api::BlockEntityPart for Laser {
         Some(Compound::new())
     }
 
+    /// A removed tractor beam's stored experience drops as orbs (`preRemoveSideEffects`), on the
+    /// next server tick.
+    fn pre_remove_side_effects(&self, _: &mut dyn mod_api::LevelRandomHost, event: &mut mod_api::PreRemoveSideEffectsEvent<'_>) {
+        let xp = experience_of(&event.entity.nbt);
+        if xp > 0 {
+            DROP_XP.lock().unwrap().push(([event.pos.x, event.pos.y, event.pos.z], xp));
+        }
+    }
+
     fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
         event.ticks = matches!(event.block, "mekanism:laser" | "mekanism:laser_amplifier" | "mekanism:laser_tractor_beam");
     }
@@ -437,6 +446,23 @@ impl mod_api::BlockEntityPart for Laser {
             let [x, y, w, h] = XP_BUTTON;
             draw.fill([ox + x, oy + y, w, h], 0xFF_3A_8F_2E);
             draw.text_scaled("XP", [ox + x + 6.0, oy + y + 2.0], 0xFF_FF_FF_FF, false, 0.8);
+        }
+    }
+}
+
+/// Experience of removed tractor beams to drop: where, and how much.
+static DROP_XP: std::sync::Mutex<Vec<([i32; 3], i64)>> = std::sync::Mutex::new(Vec::new());
+
+/// Drops the experience of tractor beams removed since the last tick (`ExperienceOrb.award`),
+/// in the overworld: the removal names no dimension.
+pub fn tick(host: &mut dyn ServerHost) {
+    let pending = std::mem::take(&mut *DROP_XP.lock().unwrap());
+    for (pos, xp) in pending {
+        let mut left = xp;
+        while left > 0 {
+            let orb = left.min(32_767);
+            left -= orb;
+            let _ = host.commands().run_command(&format!("summon minecraft:experience_orb {}.5 {}.5 {}.5 {{Value:{orb}s}}", pos[0], pos[1], pos[2]));
         }
     }
 }

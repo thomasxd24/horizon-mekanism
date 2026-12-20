@@ -94,3 +94,10 @@ account) who is not an operator.
 3. Energy cube: configurator in energy mode, sneak-click its back face: it steps to Output (then Input/Output, None). A cable on that face now draws power out.
 4. Click the front face to None: the cable on the front stops getting power.
 5. Laser tractor beam: put an experience containment upgrade in the slot right of its screen. Dig coal ore with a laser through the beam: no orbs drop; an XP button appears top right; hover shows the XP, click it: your XP bar fills.
+
+## Stabilizer removed by explosion (~3 min)
+
+1. Power a dimensional stabilizer, pick a few chunks. `/forceload query` (or F3 chunk borders + walk away) shows them loaded.
+2. Blow it up with TNT (or `/setblock ~ ~ ~ air` on it).
+3. Next tick: the chunks are no longer force-loaded. Save, quit and reload: still not loaded.
+4. Tractor beam with stored XP, `/setblock` it to air: XP orbs pop out where it stood.

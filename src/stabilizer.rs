@@ -12,7 +12,7 @@ use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, Compound, Host, LevelRef, LevelSide, ModContainer, ModEnergyBuffer, Registrar, ServerHost, Tag, TicketController,
     TicketOwner,
 };
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 pub const ID: &str = "mekanism:dimensional_stabilizer";
 /// `UsageConfig.dimensionalStabilizer`: J a tick per chunk.
@@ -131,6 +131,55 @@ fn refresh(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], had: &[[i3
     }
 }
 
+/// Stabilizers removed other than by a player (an explosion, a command, a piston can't): their
+/// dimension, position and chunks, let go on the next server tick (`pre_remove_side_effects`
+/// answers from inside the level's write).
+static REMOVED: Mutex<Vec<Removed>> = Mutex::new(Vec::new());
+
+/// A removed stabilizer's dimension, position and forced chunks.
+type Removed = (String, [i32; 3], Vec<[i32; 2]>);
+
+/// Whether the removed block entity data `nbt` at `pos` held tickets, and where.
+pub fn removed(nbt: &Compound, pos: [i32; 3]) -> Option<(String, Vec<[i32; 2]>)> {
+    let chunks = forced(nbt, pos);
+    if chunks.is_empty() {
+        return None;
+    }
+    let dim = match nbt.get(&"forced_dim".into()) {
+        Some(Tag::String(d)) => d.to_string_lossy(),
+        _ => "minecraft:overworld".to_owned(),
+    };
+    Some((dim, chunks))
+}
+
+/// Lets go of the chunks of stabilizers removed since the last tick.
+pub fn tick(host: &mut dyn ServerHost) {
+    let pending = std::mem::take(&mut *REMOVED.lock().unwrap());
+    for (dim, pos, chunks) in pending {
+        let Some(level) = host.level(&dim) else { continue };
+        // Placed again at the same spot meanwhile: its own tick keeps what it wants.
+        if level.block(&*host, pos) == host.block_key(ID) {
+            continue;
+        }
+        refresh(host, level, pos, &chunks, &[]);
+    }
+}
+
+/// A level's saved tickets: those of a position with no stabilizer go
+/// (`LoadingValidationCallback`).
+pub fn validate(host: &mut dyn ServerHost, event: &mut mod_api::ValidateTicketsEvent<'_>) {
+    if CONTROLLER.get() != Some(&event.controller) {
+        return;
+    }
+    let Some(level) = host.level(event.dimension) else { return };
+    let id = host.block_key(ID);
+    for (pos, _) in event.validation.block_tickets() {
+        if level.block(&*host, pos) != id {
+            event.validation.remove_block_tickets(pos);
+        }
+    }
+}
+
 /// A broken stabilizer lets its chunks go.
 pub fn break_block(host: &mut dyn ServerHost, pos: [i32; 3]) {
     let Some(level) = host.level(host.dimension()) else { return };
@@ -163,6 +212,13 @@ impl mod_api::BlockEntityPart for Stabilizer {
         Some(nbt)
     }
 
+    fn pre_remove_side_effects(&self, _: &mut dyn mod_api::LevelRandomHost, event: &mut mod_api::PreRemoveSideEffectsEvent<'_>) {
+        let pos = [event.pos.x, event.pos.y, event.pos.z];
+        if let Some((dim, chunks)) = removed(&event.entity.nbt, pos) {
+            REMOVED.lock().unwrap().push((dim, pos, chunks));
+        }
+    }
+
     fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
         event.ticks = true;
     }
@@ -189,6 +245,7 @@ impl mod_api::BlockEntityPart for Stabilizer {
         if had != want {
             refresh(host, level, pos, &had, &want);
             fields.nbt.insert("forced_at".into(), Tag::IntArray(pos.to_vec()));
+            fields.nbt.insert("forced_dim".into(), Tag::String(host.dimension().into()));
             fields.nbt.insert("forced".into(), Tag::IntArray(want.iter().flatten().copied().collect()));
         }
         let active_text = if active { "true" } else { "false" };
@@ -308,7 +365,7 @@ fn square_at(at: [f32; 2]) -> Option<usize> {
 }
 
 pub fn register(r: &mut dyn Registrar) {
-    let _ = CONTROLLER.set(r.register_ticket_controller("dimensional_stabilizer", false));
+    let _ = CONTROLLER.set(r.register_ticket_controller("dimensional_stabilizer", true));
     let block = r.block_key(ID);
     r.block_container(
         &block,
@@ -324,6 +381,18 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_removed_stabilizer_names_its_own_tickets_only() {
+        let mut nbt = Compound::new();
+        assert_eq!(removed(&nbt, [0, 64, 0]), None);
+        nbt.insert("forced_at".into(), Tag::IntArray(vec![0, 64, 0]));
+        nbt.insert("forced".into(), Tag::IntArray(vec![0, 0, 1, 0]));
+        nbt.insert("forced_dim".into(), Tag::String("minecraft:the_nether".into()));
+        assert_eq!(removed(&nbt, [0, 64, 0]), Some(("minecraft:the_nether".to_owned(), vec![[0, 0], [1, 0]])));
+        // A placed item's list names where it was before.
+        assert_eq!(removed(&nbt, [5, 64, 0]), None);
+    }
 
     #[test]
     fn the_stabilizer_loads_its_chunk_and_the_rings_picked() {
