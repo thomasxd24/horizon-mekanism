@@ -74,6 +74,7 @@ mod dropper;
 mod personal;
 mod plenisher;
 mod stabilizer;
+mod liquifier;
 
 use mod_api::{BreakBlockEvent, ServerTickEvent, ServerTickPhase, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
 
@@ -133,9 +134,14 @@ impl Hooks for Mekanism {
         personal::register(r);
         plenisher::register(r);
         stabilizer::register(r);
+        liquifier::register(r);
         alarm::register(r);
         light::register(r);
         comparator::register(r);
+    }
+
+    fn living_entity_use_item_finish(&self, host: HostSide<'_>, event: &mut mod_api::LivingEntityUseItemFinishEvent<'_>) {
+        liquifier::finish_using(host, event);
     }
 
     fn player_tick_pre(&self, host: HostSide<'_>, event: &mut mod_api::PlayerTickPreEvent) {
@@ -182,7 +188,7 @@ impl Hooks for Mekanism {
     }
 
     fn component_types(&self, _: &RegistrationContext, event: &mut ComponentTypesEvent<'_>) {
-        for id in generated::COMPONENT_TYPES.iter().chain(&[energy_items::COMPONENT, bins::CONTENTS, fusion::COMPONENT, keep::COMPONENT, gear::JETPACK_MODE, gear::FREE_RUNNER_MODE, gear::SCUBA_TANK_MODE, disassembler::MODE, qio::CONTENTS, teleporter::LINK, modules::CONTAINER, modules::MODULE_TYPE, config_card::COMPONENT, cardboard::COMPONENT]) {
+        for id in generated::COMPONENT_TYPES.iter().chain(&[energy_items::COMPONENT, bins::CONTENTS, fusion::COMPONENT, keep::COMPONENT, gear::JETPACK_MODE, gear::FREE_RUNNER_MODE, gear::SCUBA_TANK_MODE, disassembler::MODE, qio::CONTENTS, teleporter::LINK, modules::CONTAINER, modules::MODULE_TYPE, config_card::COMPONENT, cardboard::COMPONENT, liquifier::COMPONENT]) {
             if !event.types.iter().any(|t| t == id) {
                 event.types.push(id.to_string());
             }

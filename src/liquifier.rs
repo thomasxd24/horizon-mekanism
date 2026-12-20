@@ -1,0 +1,378 @@
+//! The nutritional liquifier (`TileEntityNutritionalLiquifier`) and the canteen (`ItemCanteen`).
+//!
+//! The liquifier turns one food at a time into nutritional paste, 50 mB per point of the food's
+//! nutrition, in 100 ticks at 8 J a tick, into a 10,000 mB tank; what the food leaves behind (a
+//! bowl, a bottle: its `use_remainder`) goes to the output slot. A fluid container in the fill
+//! slot is filled from the tank. Pipes drain the tank from any side.
+//!
+//! The canteen holds up to 64,000 mB of paste. A hungry player with at least 50 mB in it drinks
+//! for 1.6 seconds and gets back as much food as the paste covers (50 mB a point, saturation
+//! 0.8 a point, as `FoodData.eat`).
+
+use crate::energy::{self, Upgrades};
+use crate::machine;
+use crate::tanks::{self, FluidTank};
+use mod_api::{
+    BlockEntityEvent, BlockEntityTickEvent, Compound, FluidResource, Host, HostSide, InteractionResult, ItemPlace, LevelSide, ModContainer, ModEnergyBuffer,
+    ModFluidTanks, Registrar, ResourceHandler, Screen, ScreenDrawEvent, ScreenEvent, ServerHost, Tag, Transaction,
+};
+use std::sync::OnceLock;
+
+pub const ID: &str = "mekanism:nutritional_liquifier";
+pub const CANTEEN: &str = "mekanism:canteen";
+pub const PASTE: &str = "mekanism:nutritional_paste";
+/// The canteen's component: `{id, amount}` as Horizon's item fluid tanks keep it.
+pub const COMPONENT: &str = "mekanism:canteen_fluid";
+pub const BASE_TICKS: u32 = 100;
+pub const BASE_USAGE: u32 = 8;
+pub const TANK: u32 = 10_000;
+/// `GeneralConfig.nutritionalPasteMBPerFood`, `nutritionalPasteSaturation`.
+pub const PER_FOOD: u32 = 50;
+pub const SATURATION: f32 = 0.8;
+/// `GearConfig.canteenMaxStorage`.
+pub const CANTEEN_CAPACITY: u32 = 64_000;
+pub const MAX_FOOD: i32 = 20;
+
+pub mod slot {
+    pub const INPUT: usize = 0;
+    pub const OUTPUT: usize = 1;
+    pub const FILL: usize = 2;
+    pub const FILLED: usize = 3;
+    pub const ENERGY: usize = 4;
+    pub const COUNT: usize = 5;
+}
+
+/// Menu data: energy (2), max energy (2), tank fill in thousandths, progress, ticks.
+const DATA: usize = 7;
+const SCREEN_SLOTS: [Option<[f32; 2]>; 5] = [Some([26.0, 36.0]), Some([110.0, 36.0]), Some([155.0, 25.0]), Some([155.0, 56.0]), Some([155.0, 5.0])];
+
+static CANTEEN_KEY: OnceLock<mod_api::ItemKey> = OnceLock::new();
+
+/// The paste one food gives (`getRecipe`): none for food with no nutrition.
+pub fn paste_for(nutrition: i32) -> Option<u32> {
+    (nutrition > 0).then(|| nutrition as u32 * PER_FOOD)
+}
+
+/// A stack's nutrition: its own `minecraft:food`, else its item's.
+fn nutrition(host: &dyn Host, stack: &mod_api::ItemStack) -> i32 {
+    let own = stack.components().and_then(|c| c.as_nbt().get(&"minecraft:food".into()).cloned());
+    let food = own.or_else(|| host.item_default_component(stack.item(), "minecraft:food"));
+    match food {
+        Some(Tag::Compound(c)) => match c.get(&"nutrition".into()) {
+            Some(Tag::Int(n)) => *n,
+            _ => 0,
+        },
+        _ => 0,
+    }
+}
+
+/// What eating leaves: `minecraft:use_remainder`, own else the item's.
+fn remainder(host: &dyn Host, stack: &mod_api::ItemStack) -> Option<mod_api::ItemStack> {
+    let own = stack.components().and_then(|c| c.as_nbt().get(&"minecraft:use_remainder".into()).cloned());
+    match own.or_else(|| host.item_default_component(stack.item(), "minecraft:use_remainder")) {
+        Some(Tag::Compound(c)) => mod_api::ItemStack::from_nbt(host, &c),
+        _ => None,
+    }
+}
+
+/// `FoodData.eat(food, saturation)`: the new food level and saturation.
+pub fn eat(level: i32, saturation: f32, food: i32) -> (i32, f32) {
+    let level = (level + food).clamp(0, MAX_FOOD);
+    (level, (saturation + food as f32 * SATURATION * 2.0).min(level as f32))
+}
+
+/// How many food points a drink gives a player at `level` from `paste` mB (`finishUsingItem`).
+pub fn drink(level: i32, paste: u32) -> i32 {
+    (MAX_FOOD - level).max(0).min((paste / PER_FOOD) as i32)
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct State {
+    energy: i64,
+    progress: u32,
+}
+
+impl State {
+    fn read(nbt: &Compound) -> Self {
+        let int = |k: &str| match nbt.get(&k.into()) {
+            Some(Tag::Int(v)) => i64::from(*v),
+            Some(Tag::Long(v)) => *v,
+            _ => 0,
+        };
+        State { energy: int("energy"), progress: int("progress").max(0) as u32 }
+    }
+
+    fn write(&self, nbt: &mut Compound) {
+        nbt.insert("energy".into(), Tag::Int(energy::clamp_i32(self.energy)));
+        nbt.insert("progress".into(), Tag::Int(self.progress as i32));
+    }
+}
+
+struct Liquifier;
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for Liquifier {}
+
+#[mod_api::horizon_part]
+impl mod_api::BlockEntityPart for Liquifier {
+    fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
+        let mut nbt = Compound::new();
+        State::default().write(&mut nbt);
+        tanks::write_fluids(&mut nbt, &[FluidTank::new(TANK)]);
+        Some(nbt)
+    }
+
+    fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
+    fn can_place_item(&self, event: &mut mod_api::CanPlaceItemEvent<'_>) -> Option<bool> {
+        (event.slot as usize == slot::INPUT).then_some(true)
+    }
+
+    fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        let Some(level) = host.level(host.dimension()) else { return };
+        let pos = event.pos;
+        let before = (*event.entity).clone();
+        let mut fields = before.clone();
+        fields.items.resize(fields.items.len().max(slot::COUNT), None);
+        fields.data.resize(fields.data.len().max(DATA), 0);
+        let mut state = State::read(&fields.nbt);
+        let mut tank = tanks::read_fluids(&fields.nbt, &[TANK]).remove(0);
+        let upgrades = Upgrades::default();
+        let per_tick = energy::energy_per_tick(BASE_USAGE, &upgrades);
+        let ticks = energy::ticks_required(BASE_TICKS, &upgrades);
+        let cap = energy::max_energy(BASE_USAGE, BASE_TICKS, 1, &upgrades);
+        state.energy = state.energy.clamp(0, cap);
+        crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut state.energy, cap);
+        if tank.amount > 0
+            && let crate::mb_screen::Moved::Gave(n) = crate::mb_screen::fill_item(host, &mut fields.items, slot::FILL, slot::FILLED, PASTE, u64::from(tank.amount))
+        {
+            tank.extract(n.min(u64::from(u32::MAX)) as u32);
+        }
+        // The food in, what it makes, and whether both have room.
+        let input = fields.items[slot::INPUT].clone();
+        let job = input.as_ref().and_then(|s| Some((paste_for(nutrition(&*host, s))?, remainder(&*host, s))));
+        let fits = job.as_ref().is_some_and(|(paste, rest)| {
+            tank.insert(PASTE, *paste, true) == *paste
+                && rest.as_ref().is_none_or(|r| machine::fits(&fields.items[slot::OUTPUT], r, host.max_stack_size(r.item()).unwrap_or(64)))
+        });
+        let redstone = level.has_neighbor_signal(&*host, pos);
+        let mut active = false;
+        if fits && !redstone && state.energy >= per_tick {
+            state.energy -= per_tick;
+            state.progress += 1;
+            active = true;
+            if state.progress >= ticks {
+                state.progress = 0;
+                if let Some((paste, rest)) = job {
+                    tank.insert(PASTE, paste, false);
+                    machine::take(&mut fields.items[slot::INPUT], 1);
+                    if let Some(r) = rest {
+                        machine::put(&mut fields.items[slot::OUTPUT], &r);
+                    }
+                }
+            }
+        } else if !fits {
+            state.progress = 0;
+        }
+        let active_text = if active { "true" } else { "false" };
+        if level.block_property(&*host, pos, "active").is_some_and(|v| v != active_text) {
+            host.set_block_property(pos, "active", active_text);
+        }
+        state.write(&mut fields.nbt);
+        let fill = (u64::from(tank.amount) * 1000 / u64::from(TANK)) as i32;
+        tanks::write_fluids(&mut fields.nbt, &[tank]);
+        let [e0, e1] = machine::split_data(state.energy);
+        let [m0, m1] = machine::split_data(cap);
+        fields.data[..DATA].copy_from_slice(&[e0, e1, m0, m1, fill, state.progress as i32, ticks as i32]);
+        if fields == before {
+            *event.reply = mod_api::BlockEntityTickReply::Unchanged;
+        } else {
+            *event.entity = fields;
+        }
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
+        Some(Screen { width: 176.0, height: 166.0, slots: machine::screen_slots(SCREEN_SLOTS.to_vec()), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
+    }
+
+    fn screen_draw(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        let d = event.data;
+        if d.len() < DATA {
+            return;
+        }
+        let [ox, oy] = event.origin;
+        let kinds = [crate::gui::SlotKind::Input, crate::gui::SlotKind::Output, crate::gui::SlotKind::Normal, crate::gui::SlotKind::Output, crate::gui::SlotKind::Power];
+        crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &SCREEN_SLOTS, |i| kinds[i], [8.0, 84.0]);
+        let draw = &mut *event.draw;
+        let energy = machine::join_data(d[0], d[1]) as f32;
+        let max = machine::join_data(d[2], d[3]).max(1) as f32;
+        crate::gui::power_bar(draw, [ox + 164.0, oy + 75.0, 6.0, 4.0], energy / max);
+        crate::gui::gauge(draw, [ox + 131.0, oy + 13.0, 18.0, 60.0], d[4].clamp(0, 1000) as f32 / 1000.0, 0xFF_F0_C0_60);
+        let p = (d[5].max(0) as f32 / d[6].max(1) as f32).min(1.0);
+        crate::gui::progress(draw, [ox + 64.0, oy + 40.0], p);
+    }
+}
+
+/// The canteen's tank: paste only.
+struct CanteenTank(mod_api::ItemComponentFluidTank);
+
+impl CanteenTank {
+    fn paste(resource: &FluidResource, host: &dyn Host) -> bool {
+        resource.fluid().key().is_some_and(|k| k.id(host) == PASTE)
+    }
+}
+
+impl ResourceHandler<FluidResource> for CanteenTank {
+    fn size(&self, host: &mut dyn ServerHost) -> usize {
+        self.0.size(host)
+    }
+    fn resource(&self, host: &mut dyn ServerHost, i: usize) -> Option<FluidResource> {
+        self.0.resource(host, i)
+    }
+    fn amount(&self, host: &mut dyn ServerHost, i: usize) -> u32 {
+        self.0.amount(host, i)
+    }
+    fn capacity(&self, host: &mut dyn ServerHost, i: usize, resource: &FluidResource) -> u32 {
+        if Self::paste(resource, &*host) { self.0.capacity(host, i, resource) } else { 0 }
+    }
+    fn is_valid(&self, host: &mut dyn ServerHost, i: usize, resource: &FluidResource) -> bool {
+        Self::paste(resource, &*host) && self.0.is_valid(host, i, resource)
+    }
+    fn insert(&self, host: &mut dyn ServerHost, tx: &Transaction, i: usize, resource: &FluidResource, amount: u32) -> u32 {
+        if !Self::paste(resource, &*host) {
+            return 0;
+        }
+        self.0.insert(host, tx, i, resource, amount)
+    }
+    fn extract(&self, host: &mut dyn ServerHost, tx: &Transaction, i: usize, resource: &FluidResource, amount: u32) -> u32 {
+        self.0.extract(host, tx, i, resource, amount)
+    }
+}
+
+/// The paste in a canteen stack.
+pub fn paste_in(stack: &mod_api::ItemStack) -> u32 {
+    match stack.components().and_then(|c| c.as_nbt().get(&COMPONENT.into()).cloned()) {
+        Some(Tag::Compound(c)) => match (c.get(&"id".into()), c.get(&"amount".into())) {
+            (Some(Tag::String(id)), Some(Tag::Int(n))) if id.to_string_lossy() == PASTE => (*n).max(0) as u32,
+            _ => 0,
+        },
+        _ => 0,
+    }
+}
+
+fn with_paste(stack: &mod_api::ItemStack, amount: u32) -> mod_api::ItemStack {
+    let mut out = stack.clone();
+    let mut patch = Compound::new();
+    if amount == 0 {
+        patch.insert(format!("!{COMPONENT}").as_str().into(), Tag::Compound(Compound::new()));
+    } else {
+        let mut c = Compound::new();
+        c.insert("id".into(), Tag::String(PASTE.into()));
+        c.insert("amount".into(), Tag::Int(amount as i32));
+        patch.insert(COMPONENT.into(), Tag::Compound(c));
+    }
+    let _ = out.apply_components(&patch);
+    out
+}
+
+struct Canteen;
+
+#[mod_api::horizon_part]
+impl mod_api::ItemPart for Canteen {
+    /// Drinking starts only for a player who can eat, with a point's worth of paste (`use`).
+    fn use_item(&self, host: HostSide, event: &mut mod_api::UseItemEvent<'_>) -> Option<InteractionResult> {
+        let HostSide::Server(host) = host else { return None };
+        let player = host.player(event.player)?;
+        if player.needs_food(&*host) == Some(true) && paste_in(event.stack) >= PER_FOOD { None } else { Some(InteractionResult::Pass) }
+    }
+
+    fn use_duration(&self, _: &dyn Host, event: &mut mod_api::UseDurationEvent<'_>) {
+        event.duration = 32;
+    }
+
+    fn use_animation(&self, _: &dyn Host, event: &mut mod_api::UseAnimationEvent<'_>) {
+        *event.animation = mod_api::UseAnimation::Drink;
+    }
+
+    fn item_bar(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ItemBarEvent<'_>) {
+        let paste = paste_in(event.stack);
+        *event.bar = (paste > 0).then(|| (((13 * u64::from(paste)) / u64::from(CANTEEN_CAPACITY)) as i32, 0xF0_C0_60));
+    }
+}
+
+/// The end of a drink (`finishUsingItem`): food for the paste it covers.
+pub fn finish_using(host: HostSide, event: &mut mod_api::LivingEntityUseItemFinishEvent<'_>) {
+    let HostSide::Server(host) = host else { return };
+    if CANTEEN_KEY.get() != Some(&event.stack.item()) {
+        return;
+    }
+    let Some(entity) = event.entity.and_then(|id| host.entity(id as u32)) else { return };
+    let Some(player) = entity.uuid(host).and_then(|u| host.player(u)) else { return };
+    let Some(food) = player.food(&*host) else { return };
+    let held = event.result.clone().unwrap_or_else(|| event.stack.clone());
+    let paste = paste_in(&held);
+    let points = drink(food.level, paste);
+    if points <= 0 {
+        return;
+    }
+    let (level, saturation) = eat(food.level, food.saturation, points);
+    let _ = player.set_food_level(host, level);
+    let _ = player.set_saturation(host, saturation);
+    *event.result = Some(with_paste(&held, paste - points as u32 * PER_FOOD));
+}
+
+pub fn register(r: &mut dyn Registrar) {
+    let block = r.block_key(ID);
+    let all: Vec<usize> = (0..slot::COUNT).collect();
+    r.block_container(
+        &block,
+        ModContainer {
+            slots: slot::COUNT,
+            faces: std::array::from_fn(|_| all.clone()),
+            inputs: vec![slot::INPUT, slot::FILL, slot::ENERGY],
+            outputs: vec![slot::OUTPUT, slot::FILLED],
+            menu: Some(ID.to_owned()),
+            ..Default::default()
+        },
+    );
+    let most = energy::clamp_i32(energy::max_energy(BASE_USAGE, BASE_TICKS, 1, &Upgrades::default()));
+    r.block_energy(&block, ModEnergyBuffer { capacity: most, max_insert: most, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });
+    let mut fluids = ModFluidTanks::default();
+    fluids.tanks = vec![TANK as i32];
+    fluids.faces = std::array::from_fn(|_| vec![0]);
+    fluids.outputs = vec![0];
+    r.block_fluids(&block, fluids);
+    let be = r.block_entity_type(ID).blocks(&[ID]).build();
+    r.block_entity_part(&be, Liquifier).expect("mekanism nutritional liquifier type");
+    r.block_part(block, crate::machines::OpenMenu);
+    let canteen = r.item_key(CANTEEN);
+    let _ = CANTEEN_KEY.set(canteen);
+    r.item_part(canteen, Canteen);
+    r.item_capability(&mod_api::ITEM_FLUIDS, CANTEEN, |_, place: &ItemPlace| {
+        let id = mod_api::ComponentId::new(COMPONENT)?;
+        Some(Box::new(CanteenTank(mod_api::ItemComponentFluidTank::new(place.clone(), id, CANTEEN_CAPACITY))) as Box<dyn ResourceHandler<FluidResource>>)
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn food_becomes_paste_and_the_canteen_feeds_what_it_covers() {
+        // A steak (8) makes 400 mB; a food with no nutrition makes none.
+        assert_eq!(paste_for(8), Some(400));
+        assert_eq!(paste_for(0), None);
+        // At 14 food with 1,000 mB: six points, not twenty.
+        assert_eq!(drink(14, 1_000), 6);
+        // At 14 food with 120 mB: two whole points.
+        assert_eq!(drink(14, 120), 2);
+        assert_eq!(drink(20, 5_000), 0);
+        // `FoodData.eat`: saturation grows by food * 0.8 * 2, capped at the food level.
+        assert_eq!(eat(14, 1.0, 6), (20, 10.6));
+        assert_eq!(eat(2, 0.0, 2), (4, 3.2));
+        assert_eq!(eat(1, 0.0, 1).1, 1.6f32.min(2.0));
+    }
+}
