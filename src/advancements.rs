@@ -57,7 +57,7 @@ pub const TRIGGERS: [(&str, bool); 12] = [
     ("mekanism:logged_in", true),
     ("mekanism:use_tier_installer", true),
     ("mekanism:alloy_upgrade", true),
-    ("mekanism:use_gauge_dropper", false),
+    ("mekanism:use_gauge_dropper", true),
     ("mekanism:configuration_card", true),
     ("mekanism:damage", true),
     ("mekanism:unbox_cardboard_box", true),

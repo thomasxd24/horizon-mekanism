@@ -63,6 +63,7 @@ pub mod modules;
 mod station;
 mod config_card;
 mod cardboard;
+mod dropper;
 
 use mod_api::{BreakBlockEvent, ServerTickEvent, ServerTickPhase, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
 
@@ -116,6 +117,7 @@ impl Hooks for Mekanism {
         station::register(r);
         config_card::register(r);
         cardboard::register(r);
+        dropper::register(r);
     }
 
     fn player_tick_pre(&self, host: HostSide<'_>, event: &mut mod_api::PlayerTickPreEvent) {
