@@ -108,6 +108,7 @@ impl mod_api::BlockEntityPart for Holder {
                 if creative {
                     tank = held;
                 }
+                crate::comparator::report(host, level, pos, crate::comparator::from_contents(u128::from(tank.amount), u128::from(tank.capacity)));
                 tanks::write_chemicals(&mut nbt, &[tank]);
             }
             Kind::Pipe { capacity, rate } => {
@@ -124,6 +125,7 @@ impl mod_api::BlockEntityPart for Holder {
                 if creative {
                     tank = held;
                 }
+                crate::comparator::report(host, level, pos, crate::comparator::from_contents(u128::from(tank.amount), u128::from(tank.capacity)));
                 tanks::write_fluids(&mut nbt, &[tank]);
             }
         }

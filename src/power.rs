@@ -170,6 +170,10 @@ impl mod_api::BlockEntityPart for Holder {
         if !matches!(self.kind, HolderKind::Cube { creative: true, .. }) {
             stored -= moved;
         }
+        if matches!(self.kind, HolderKind::Cube { .. }) {
+            // `TileEntityEnergyCube.getRedstoneLevel`.
+            crate::comparator::report(host, level, pos, crate::comparator::from_contents(stored.max(0) as u128, self.capacity.max(0) as u128));
+        }
         if stored == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {

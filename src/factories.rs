@@ -247,6 +247,9 @@ impl mod_api::BlockEntityPart for Factory {
             if let Some(items) = &self.1.items {
                 crate::sides::eject_items(server, level, event.pos, &fields.nbt, items, &mut fields.items);
             }
+            // `TileEntityMekanism.getRedstoneLevel`: the inventory's slots (upgrades are not in it).
+            let signal = crate::comparator::from_items(&*server, &fields.items[..l.upgrades[0].min(fields.items.len())]);
+            crate::comparator::report(server, level, event.pos, signal);
         }
         state.write(&mut fields.nbt);
         let [e0, e1] = machine::split_data(state.energy);

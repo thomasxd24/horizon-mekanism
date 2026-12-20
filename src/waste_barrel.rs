@@ -132,6 +132,7 @@ impl mod_api::BlockEntityPart for Barrel {
             let max = to_emit(tank.amount, room);
             crate::transfer::emit_chemical(host, level, pos, &[Direction::Down], &mut tank, max);
         }
+        crate::comparator::report(host, level, pos, crate::comparator::from_contents(u128::from(tank.amount), u128::from(CAPACITY)));
         if (tank.clone(), progress) != before {
             crate::tanks::write_chemicals(nbt, std::slice::from_ref(&tank));
             nbt.insert("progress".into(), Tag::Int(progress));

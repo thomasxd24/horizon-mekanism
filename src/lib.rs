@@ -60,6 +60,7 @@ mod chargepad;
 mod waste_barrel;
 mod alarm;
 mod light;
+mod comparator;
 mod side_screen;
 mod sps;
 mod mekasuit;
@@ -127,6 +128,7 @@ impl Hooks for Mekanism {
         waste_barrel::register(r);
         alarm::register(r);
         light::register(r);
+        comparator::register(r);
     }
 
     fn player_tick_pre(&self, host: HostSide<'_>, event: &mut mod_api::PlayerTickPreEvent) {

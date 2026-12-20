@@ -285,6 +285,12 @@ impl mod_api::BlockEntityPart for Bin {
             fields.nbt.insert("add_ticks".into(), Tag::Int(t - 1));
         }
         fields.nbt.insert("stored".into(), Tag::Long(stored as i64));
+        // The bin's one slot against its tier's storage (`BinInventorySlot`; creative: `Integer.MAX_VALUE`).
+        if let Some(level) = host.level(host.dimension()) {
+            let capacity = self.0.unwrap_or(i32::MAX as u64);
+            let signal = crate::comparator::from_contents(u128::from(total(&fields.items, stored)), u128::from(capacity));
+            crate::comparator::report(host, level, event.pos, signal);
+        }
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {
