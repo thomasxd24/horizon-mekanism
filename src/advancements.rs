@@ -29,7 +29,7 @@ pub fn fire(host: &mut dyn ServerHost, player: u128, trigger: &str) {
 pub const TRIGGERS: [(&str, bool); 12] = [
     ("mekanism:logged_in", true),
     ("mekanism:use_tier_installer", true),
-    ("mekanism:alloy_upgrade", false),
+    ("mekanism:alloy_upgrade", true),
     ("mekanism:use_gauge_dropper", false),
     ("mekanism:configuration_card", false),
     ("mekanism:damage", false),

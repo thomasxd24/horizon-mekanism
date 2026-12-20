@@ -42,6 +42,7 @@ mod dynamic_tank;
 mod evaporation;
 mod fission;
 mod fusion;
+mod alloys;
 mod gui;
 mod laser;
 mod induction;
@@ -87,6 +88,7 @@ impl Hooks for Mekanism {
         power::register(r);
         heat::register(r);
         transporters::register(r);
+        alloys::register(r);
     }
 
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {

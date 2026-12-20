@@ -16,7 +16,8 @@ Some of it has been played: see the `played:` proofs in [PORT.md](PORT.md). "Wor
 | Transmitter models | 🟡 | Generated multipart core plus arms per side (Mekanism uses an OBJ model with Java-picked parts). Mekanism's tier colours and transporter glass are approximate. |
 | Ores and worldgen | ✅ | Tin, osmium, uranium, fluorite and lead veins and salt disks, with Mekanism's default config values resolved to vanilla placements. Retrogen left out. |
 | Tier installers | ✅ | Machine to factory and factory, bin, cube and tank tiers up, keeping contents. |
-| Advancements | 🟡 | All load; `logged_in` and `use_tier_installer` fire, the rest wait for their features. |
+| Advancements | 🟡 | All load; `logged_in`, `use_tier_installer` and `alloy_upgrade` fire, the rest wait for their features. |
+| Alloy upgrades (`alloys.rs`) | ✅ | Infused, reinforced and atomic alloys right-clicked on a cable, pipe, tube, transporter or conductor upgrade the eight nearest transmitters one tier below in its network, keeping connections and contents, and use one alloy. Not played. |
 | Creative tabs | ✅ | One per module. |
 
 ## Native code (`src/`)
