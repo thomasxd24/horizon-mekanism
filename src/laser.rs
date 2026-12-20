@@ -245,7 +245,9 @@ pub fn register(r: &mut dyn Registrar) {
         laser: r.block_key("mekanism:laser"),
         amplifier: r.block_key("mekanism:laser_amplifier"),
         air: [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")],
-        disassembler: r.item_key("mekanism:atomic_disassembler"),
+        // Mekanism digs with a charged atomic disassembler, which is right for every block; the
+        // port's disassembler is a plain item, so a netherite pickaxe stands in.
+        disassembler: r.item_key("minecraft:netherite_pickaxe"),
     };
     // Lasers take energy from any side (Mekanism: the back only); amplifiers take only beams
     // and give to cables on every side.
