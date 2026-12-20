@@ -48,6 +48,30 @@ Some of it has been played: see the `played:` proofs in [PORT.md](PORT.md). "Wor
 | Teleporter (`teleporter.rs`) | 🟡 | With a frame of teleporter frames (any side, upright or flat), sends what walks into it to the nearest loaded teleporter on its frequency, here first, then in other dimensions, at Mekanism's cost (100 J + 2 J a block, 1,000 J more across dimensions, times riders); arrivals face out and aren't sent back until they step out; sounds and the `teleport` advancement. The frequency is the item in its frequency slot (same item and name links teleporters) instead of Mekanism's named public or private frequencies. The portable teleporter (1,000 J) takes a teleporter's frequency when used on it, then goes to the nearest one on it when used, at 100 J + 1 J a block. No portal drawn, no chunk loading. Not played. |
 | QIO (`qio.rs`) | 🟡 | Drives (Mekanism's four sizes) hold items wherever they go; drive arrays put 12 on a frequency; the dashboard lists the frequency's items 45 a page, most first, to take out, with a deposit slot; importers pull and exporters push a stack every half second through the block behind them, by item filters; the redstone adapter signals while its target count is stored. The frequency is the item in each block's frequency slot (as the teleporter). No crafting window, search, upgrades, tag or mod filters, or portable dashboard. Not played. |
 | Robit | ⛔ | Item only (needs a mod entity type Horizon can't declare yet, API gap 5). |
+
+## Not started
+
+These blocks and items load (model, recipe, loot) but do nothing yet. Found by checking every block and item id against `src/` on 2026-12-20; the rows above didn't list them.
+
+| Block or item | Status | Notes |
+| --- | --- | --- |
+| Personal chest and personal barrel | ⛔ | No inventory or owner lock. |
+| Chargepad | ⛔ | Doesn't charge what stands on it. |
+| Nutritional liquifier, canteen | ⛔ | No food to nutritional paste; the canteen doesn't drink. |
+| Fluidic plenisher | ⛔ | Doesn't place fluids. |
+| Radioactive waste barrel | ⛔ | Holds nothing. |
+| Industrial alarm | ⛔ | Silent. |
+| Dimensional stabilizer | ⛔ | Loads no chunks. |
+| Laser tractor beam | ⛔ | Not a laser receptor; collects no drops. |
+| Logistical sorter | ⛔ | No filters, doesn't sort. |
+| Quantum entangloporter | ⛔ | No frequency inventory, tanks, energy or heat. |
+| Seismic vibrator, seismic reader | ⛔ | The vibrator fills its bounding blocks only; the reader shows nothing. |
+| Formulaic assemblicator, crafting formula | ⛔ | No auto-crafting. |
+| Security desk | ⛔ | Fills its bounding block only; no ownership or security modes anywhere. |
+| Electric bow, flamethrower | ⛔ | Items only. |
+| Dictionary, network reader | ⛔ | Items only (Mekanism: tags of a block or item; a transmitter network's state). |
+| Portable QIO dashboard | ⛔ | Item only. |
+| Walkie-talkie (Additions) | ⛔ | Item only (Mekanism hooks voice chat mods). |
 | Dynamic tank (`dynamic_tank.rs`) | 🟡 | Forms at any size from 3 to 18, 16,000 mB per block, one fluid or chemical; valves take and give both, buckets fill and empty it. Played. No screen, item slots or fluid render; contents kept in the lowest corner. |
 | Induction matrix (`induction.rs`) | 🟡 | Forms at any size with cells and providers, stores and moves what they give, ports switch input and output with the configurator and push out. Played. No screen or charge slots; energy kept in the lowest corner. |
 | Thermal evaporation plant (`evaporation.rs`) | 🟡 | Forms 4×4, 3 to 18 high; heated by heaters and advanced solar generators, makes brine and lithium at Mekanism's rate; valves fill and drain it. Played. No screen or item slots. |
