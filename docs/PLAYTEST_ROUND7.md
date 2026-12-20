@@ -57,3 +57,10 @@ waiting too; [PORT_STATUS.md](../PORT_STATUS.md) marks every row that only needs
 4. Walk up to the spot (closer: faster crackle once over 1 mSv/h). Walk ~40 blocks away: the crackle stops once under 10 µSv/h.
 5. Spawn a few cows near the spot (or pen them there) and wait a few minutes with a strong source (break a tank of 10,000 mB polonium): they take radiation damage. Take one far away: it keeps getting hurt now and then until its dose decays.
 6. Take the helmet off: the helmet HUD goes; the old bottom-left lines stay.
+
+## Gauge dropper fluids (~3 min)
+
+1. Use an empty gauge dropper on a basic fluid tank holding water: it takes up to 16,000 mB with the bucket-fill sound (tooltip shows water).
+2. Use it on an empty fluid tank: the water goes in with the empty sound.
+3. Put the filled dropper in an electric pump's or rotary condensentrator's fluid container slot: it empties or fills like a bucket.
+4. Holding water, use it on a chemical tank: nothing. Sneak-use in the air: it empties.
