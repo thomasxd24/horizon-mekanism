@@ -42,3 +42,13 @@ account) who is not an operator.
 3. Stand in the same chunk and use the reader: a screen opens showing the blocks under you. Scroll down: the height number drops, the selected block's name and "Abundancy" change (count of that block in the column). The arrows do the same.
 4. Escape closes it. The "Just Vibing" advancement unlocks.
 5. Power a lever next to the vibrator: it stops, and the reader stops working a moment later.
+
+## Formulaic assemblicator (~10 min)
+
+1. Place a formulaic assemblicator, power it. Put 3 oak planks and 2 sticks... simpler: lay out a crafting table recipe (4 oak planks in a square) in the 3×3 grid. The check mark turns green.
+2. Click "1" (Craft Single): a crafting table lands in the outputs, one plank goes from each grid slot.
+3. Put a blank crafting formula in the top-left slot and click "E": its name becomes "Crafting Formula (Encoded)" and its tooltip lists "Oak Planks (4)".
+4. Empty the grid ("↑" without a formula moves it to the inputs). Put a stack of oak planks in the inputs, the encoded formula back in its slot. Click "↓" (Fill Grid): four planks jump into place.
+5. Click "M" to switch to Auto ("A"): every 2 s a crafting table is made until the planks run out. A hopper into the top feeding planks keeps it going.
+6. Water bucket recipe check: a cake (3 milk buckets...) puts the empty buckets in the outputs too.
+7. Sneak-right-click the formula in your hand: it's blank again.
