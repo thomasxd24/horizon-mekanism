@@ -48,3 +48,12 @@ marks every row that only needs playing with "needs play-test".
 2. Put the helmet in the nutritional liquifier's container slot (top right) with paste in the liquifier: it fills (the paste bar in the liquifier drops).
 3. Wear it in survival, get hungry (sprint and jump): the hunger bar refills on its own, and the helmet's energy drops 20 kJ a point.
 4. Wear the bodyarmor, double-jump to fly, hold left Ctrl while flying forward: noticeably faster; the bodyarmor's energy drains faster than plain flight. Set the unit's speed boost to Off in the station: Ctrl does nothing.
+
+## Named teleporter and QIO frequencies (~8 min)
+
+1. Place two teleporters with frames (as before), each placed by you. Right-click one: a taller screen with a frequency list at the top, a name field, a Public/Private button and X. Type `home`, press Enter: "home (Public)" appears highlighted and on the green screen.
+2. Open the other teleporter: "home (Public)" is listed; click it. Charge both: walking into one frame sends you to the other, as with the frequency item.
+3. Click Public so it reads Private, type `secret`, Enter: listed as "secret (Private)". A second player (or another account) does not see it.
+4. X leaves the frequency ("No frequency"); a frequency item in the slot then links as before.
+5. QIO: place a drive array with a drive and a dashboard. In each screen click the F tab on the right edge: a window with the same list. Name `base` on the drive array, pick it on the dashboard: the dashboard shows the drive's items. Importer, exporter and redstone adapter have the same tab.
+6. Sneak-use a portable QIO dashboard on the drive array: "Set Frequency"; use it in the air: it shows the same items.

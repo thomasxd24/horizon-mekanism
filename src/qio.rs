@@ -14,8 +14,11 @@
 //! - The redstone adapter gives a signal while the frequency holds at least as many of its
 //!   target item as the target slot holds.
 //!
-//! Adapted: as with the teleporter, the frequency is the item in each block's frequency slot (the
-//! same item and name links them), not Mekanism's named public or private frequencies; filters
+//! Frequencies are named (public or private) in each block's frequency window, a tab on the
+//! screen's right edge (`frequencies.rs`); with none named, the item in the block's frequency
+//! slot links them (the port's first workaround).
+//!
+//! Adapted: filters
 //! are item slots matching the item id (Mekanism: item, tag and mod id filters with fuzzy mode);
 //! no upgrades, crafting windows or search box; only loaded drive arrays count. The portable
 //! dashboard is `portable_qio.rs`.
@@ -248,8 +251,58 @@ pub fn remove(host: &mut dyn ServerHost, freq: &str, item: &Compound, count: u64
     count - left
 }
 
-fn freq_in(host: &dyn Host, items: &[Option<ItemStack>], slot: usize) -> Option<String> {
+/// The frequency a QIO block is on: its named one, else its frequency slot's item.
+fn freq_in(host: &dyn Host, nbt: &Compound, items: &[Option<ItemStack>], slot: usize) -> Option<String> {
+    if let Some(k) = crate::frequencies::of(nbt) {
+        return Some(crate::frequencies::link(&k));
+    }
     items.get(slot)?.as_ref().map(|s| crate::teleporter::frequency(host, s))
+}
+
+const KIND: &str = "qio";
+const IDS: [&str; 5] = [DRIVE_ARRAY, DASHBOARD, IMPORTER, EXPORTER, REDSTONE_ADAPTER];
+
+/// The frequency of the QIO block at `pos`, if one is there and on a frequency.
+pub fn block_frequency(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<String> {
+    let id = level.block_state(host, pos)?.block().id(host);
+    let slot = match id.as_str() {
+        DRIVE_ARRAY => ARRAY_FREQ,
+        DASHBOARD => DASH_FREQ,
+        IMPORTER | EXPORTER => IO_FREQ,
+        REDSTONE_ADAPTER => RA_FREQ,
+        _ => return None,
+    };
+    let be = host.block_entity(level, pos)?;
+    let nbt = be.data(host).unwrap_or_default();
+    let item = be.item_slot(host, slot as u32).ok().flatten();
+    freq_in(host, &nbt, std::slice::from_ref(&item), 0)
+}
+static PUBLIC: Mutex<bool> = Mutex::new(true);
+
+/// A frequency typed in a QIO block's frequency window.
+pub fn set_frequency(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text: &str) {
+    crate::frequencies::set_typed(host, KIND, &IDS, player, pos, text);
+}
+
+/// Writes the frequency window's data at `at` while someone has the screen open.
+fn window(host: &dyn ServerHost, fields: &mut mod_api::item::containers::ModBlockEntityFields, pos: [i32; 3], at: usize) {
+    if crate::mb_screen::viewed(host.dimension(), pos) {
+        let d = crate::frequencies::window_data(KIND, &fields.nbt, crate::frequencies::owner(&fields.nbt), pos);
+        fields.data[at..at + crate::frequencies::WINDOW_DATA].copy_from_slice(&d);
+    }
+}
+
+fn press(event: &mut mod_api::MenuButtonEvent<'_>) -> bool {
+    let mut fields = (*event.entity).clone();
+    if crate::frequencies::press(KIND, &mut fields.nbt, event.context.id, event.context.player) {
+        *event.entity = fields;
+        return true;
+    }
+    false
+}
+
+fn window_of(id: &'static str) -> crate::frequencies::Window {
+    crate::frequencies::Window { menu: id, width: 176.0 }
 }
 
 fn resize(fields: &mut mod_api::item::containers::ModBlockEntityFields, slots: usize, data: usize) {
@@ -290,10 +343,15 @@ fn grid(x: f32, y: f32, cols: usize, n: usize) -> Vec<Option<[f32; 2]>> {
 struct DriveArray;
 
 #[mod_api::horizon_part]
-impl mod_api::BlockPart for DriveArray {}
+impl mod_api::BlockPart for DriveArray {
+    fn set_placed_by(&self, host: &mut dyn ServerHost, event: &mut mod_api::SetPlacedByEvent<'_>) {
+        crate::frequencies::own(host, event);
+    }
+}
 
 const ARRAY_FREQ: usize = DRIVE_SLOTS;
-const ARRAY_DATA: usize = 8;
+const ARRAY_OWN: usize = 8;
+const ARRAY_DATA: usize = ARRAY_OWN + crate::frequencies::WINDOW_DATA;
 
 #[mod_api::horizon_part]
 impl mod_api::BlockEntityPart for DriveArray {
@@ -319,7 +377,7 @@ impl mod_api::BlockEntityPart for DriveArray {
         resize(&mut fields, DRIVE_SLOTS + 1, ARRAY_DATA);
         let here: Place = (host.dimension().to_owned(), event.pos);
         let now = level.game_time(&*host).unwrap_or(0);
-        let freq = freq_in(&*host, &fields.items, ARRAY_FREQ);
+        let freq = freq_in(&*host, &fields.nbt, &fields.items, ARRAY_FREQ);
         {
             let mut all = ARRAYS.lock().unwrap();
             for list in all.values_mut() {
@@ -345,7 +403,8 @@ impl mod_api::BlockEntityPart for DriveArray {
         let [c, d] = split(cap);
         let [e, f] = split(types);
         let [g, h] = split(cap_types);
-        fields.data[..ARRAY_DATA].copy_from_slice(&[a, b, c, d, e, f, g, h]);
+        fields.data[..ARRAY_OWN].copy_from_slice(&[a, b, c, d, e, f, g, h]);
+        window(&*host, &mut fields, event.pos, ARRAY_OWN);
         set_active(host, level, event.pos, freq.is_some() && cap > 0);
         finish(&before, fields, event);
     }
@@ -371,6 +430,15 @@ impl mod_api::BlockEntityPart for DriveArray {
         let label_t = host.translate("qio.mekanism.types").unwrap_or_else(|| "Types".into());
         event.draw.text_scaled(&format!("{label}: {items}"), [ox + 44.0, oy + 58.0], 0xFF_40_40_40, false, 0.75);
         event.draw.text_scaled(&format!("{label_t}: {types}"), [ox + 44.0, oy + 67.0], 0xFF_40_40_40, false, 0.75);
+        window_of(DRIVE_ARRAY).draw(host, &mut *event.draw, event.origin, &PUBLIC, &d[ARRAY_OWN..]);
+    }
+
+    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        window_of(DRIVE_ARRAY).click(&PUBLIC, event.at, event.data.get(ARRAY_OWN..).unwrap_or_default())
+    }
+
+    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        press(event);
     }
 }
 
@@ -381,13 +449,18 @@ static DRIVE_KEYS: std::sync::OnceLock<Vec<mod_api::ItemKey>> = std::sync::OnceL
 struct Dashboard;
 
 #[mod_api::horizon_part]
-impl mod_api::BlockPart for Dashboard {}
+impl mod_api::BlockPart for Dashboard {
+    fn set_placed_by(&self, host: &mut dyn ServerHost, event: &mut mod_api::SetPlacedByEvent<'_>) {
+        crate::frequencies::own(host, event);
+    }
+}
 
 const DASH_FREQ: usize = 0;
 const DEPOSIT: usize = 1;
 const FIRST_VIEW: usize = 2;
 const DASH_SLOTS: usize = FIRST_VIEW + VIEW;
-const DASH_DATA: usize = 8;
+const DASH_OWN: usize = 8;
+const DASH_DATA: usize = DASH_OWN + crate::frequencies::WINDOW_DATA;
 
 fn read_view(nbt: &Compound) -> Vec<Option<(Compound, u32)>> {
     let mut out = vec![None; VIEW];
@@ -451,6 +524,10 @@ impl mod_api::BlockEntityPart for Dashboard {
     }
 
     fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        if !matches!(event.context.id, 0 | 1) {
+            press(event);
+            return;
+        }
         let mut fields = (*event.entity).clone();
         resize(&mut fields, DASH_SLOTS, DASH_DATA);
         let page = fields.data[0];
@@ -467,14 +544,15 @@ impl mod_api::BlockEntityPart for Dashboard {
         let before = (*event.entity).clone();
         let mut fields = before.clone();
         resize(&mut fields, DASH_SLOTS, DASH_DATA);
-        let freq = freq_in(&*host, &fields.items, DASH_FREQ);
+        let freq = freq_in(&*host, &fields.nbt, &fields.items, DASH_FREQ);
+        window(&*host, &mut fields, event.pos, DASH_OWN);
         let shown = read_view(&fields.nbt);
         let Some(freq) = freq else {
             for s in &mut fields.items[FIRST_VIEW..DASH_SLOTS] {
                 *s = None;
             }
             fields.nbt.insert("view".into(), Tag::List(Vec::new()));
-            fields.data[..DASH_DATA].fill(0);
+            fields.data[..DASH_OWN].fill(0);
             set_active(host, level, event.pos, false);
             return finish(&before, fields, event);
         };
@@ -513,7 +591,7 @@ impl mod_api::BlockEntityPart for Dashboard {
         fields.nbt.insert("view".into(), view_tag(&view));
         let [a, b] = split(total);
         let [c, d] = split(cap);
-        fields.data[..DASH_DATA].copy_from_slice(&[page, pages, a, b, c, d, types as i32, cap_types as i32]);
+        fields.data[..DASH_OWN].copy_from_slice(&[page, pages, a, b, c, d, types as i32, cap_types as i32]);
         set_active(host, level, event.pos, true);
         finish(&before, fields, event);
     }
@@ -523,6 +601,9 @@ impl mod_api::BlockEntityPart for Dashboard {
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        if let Some(b) = window_of(DASHBOARD).click(&PUBLIC, event.at, event.data.get(DASH_OWN..).unwrap_or_default()) {
+            return Some(b);
+        }
         let [x, y] = event.at;
         if !(4.0..16.0).contains(&y) {
             return None;
@@ -551,6 +632,7 @@ impl mod_api::BlockEntityPart for Dashboard {
         let types = host.translate("qio.mekanism.types").unwrap_or_else(|| "Types".into());
         draw.text_scaled(&format!("{items}: {} / {}", join(d, 2), join(d, 4)), [ox + 8.0, oy + 116.0], 0xFF_40_40_40, false, 0.7);
         draw.text_scaled(&format!("{types}: {} / {}", d[6], d[7]), [ox + 8.0, oy + 124.0], 0xFF_40_40_40, false, 0.7);
+        window_of(DASHBOARD).draw(host, draw, event.origin, &PUBLIC, &d[DASH_OWN..]);
     }
 }
 
@@ -633,7 +715,11 @@ struct Mover {
 }
 
 #[mod_api::horizon_part]
-impl mod_api::BlockPart for Mover {}
+impl mod_api::BlockPart for Mover {
+    fn set_placed_by(&self, host: &mut dyn ServerHost, event: &mut mod_api::SetPlacedByEvent<'_>) {
+        crate::frequencies::own(host, event);
+    }
+}
 
 #[mod_api::horizon_part]
 impl mod_api::BlockEntityPart for Mover {
@@ -649,8 +735,9 @@ impl mod_api::BlockEntityPart for Mover {
         let Some(level) = host.level(host.dimension()) else { return };
         let before = (*event.entity).clone();
         let mut fields = before.clone();
-        resize(&mut fields, IO_SLOTS, 0);
-        let freq = freq_in(&*host, &fields.items, IO_FREQ);
+        resize(&mut fields, IO_SLOTS, crate::frequencies::WINDOW_DATA);
+        let freq = freq_in(&*host, &fields.nbt, &fields.items, IO_FREQ);
+        window(&*host, &mut fields, event.pos, 0);
         set_active(host, level, event.pos, freq.is_some());
         let delay = match fields.nbt.get(&"delay".into()) {
             Some(Tag::Int(d)) => *d,
@@ -682,6 +769,16 @@ impl mod_api::BlockEntityPart for Mover {
         let state = host.translate(if self.export { "boolean.mekanism.off" } else { "boolean.mekanism.on" }).unwrap_or_default();
         let text = format!("{label} {state}");
         event.draw.text_scaled(&text, [ox + 44.0, oy + 18.0], 0xFF_40_40_40, false, 0.75);
+        let id = if self.export { EXPORTER } else { IMPORTER };
+        window_of(id).draw(host, &mut *event.draw, event.origin, &PUBLIC, event.data);
+    }
+
+    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        window_of(if self.export { EXPORTER } else { IMPORTER }).click(&PUBLIC, event.at, event.data)
+    }
+
+    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        press(event);
     }
 }
 
@@ -700,6 +797,10 @@ struct RedstoneAdapter;
 
 #[mod_api::horizon_part]
 impl mod_api::BlockPart for RedstoneAdapter {
+    fn set_placed_by(&self, host: &mut dyn ServerHost, event: &mut mod_api::SetPlacedByEvent<'_>) {
+        crate::frequencies::own(host, event);
+    }
+
     fn is_signal_source(&self, _: &dyn mod_api::LevelHost, event: &mut mod_api::IsSignalSourceEvent) {
         event.source = true;
     }
@@ -728,9 +829,11 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
 
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
         let Some(level) = host.level(host.dimension()) else { return };
-        let mut fields = (*event.entity).clone();
-        resize(&mut fields, 2, 0);
-        let freq = freq_in(&*host, &fields.items, RA_FREQ);
+        let before = (*event.entity).clone();
+        let mut fields = before.clone();
+        resize(&mut fields, 2, crate::frequencies::WINDOW_DATA);
+        let freq = freq_in(&*host, &fields.nbt, &fields.items, RA_FREQ);
+        window(&*host, &mut fields, event.pos, 0);
         let on = match (freq, fields.items[TARGET].as_ref()) {
             (Some(freq), Some(target)) => {
                 let key = key_of(&*host, target);
@@ -741,15 +844,24 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
             _ => false,
         };
         set_active(host, level, event.pos, on);
-        *event.reply = mod_api::BlockEntityTickReply::Unchanged;
+        finish(&before, fields, event);
     }
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
         Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(vec![Some([8.0, 27.0]), Some([80.0, 34.0])]), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
     }
 
-    fn screen_draw(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
         crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &[Some([8.0, 27.0]), Some([80.0, 34.0])], |_| crate::gui::SlotKind::Extra, [8.0, 84.0]);
+        window_of(REDSTONE_ADAPTER).draw(host, &mut *event.draw, event.origin, &PUBLIC, event.data);
+    }
+
+    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        window_of(REDSTONE_ADAPTER).click(&PUBLIC, event.at, event.data)
+    }
+
+    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        press(event);
     }
 }
 

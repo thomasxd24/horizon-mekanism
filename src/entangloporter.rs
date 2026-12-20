@@ -48,14 +48,14 @@ pub struct Key {
 }
 
 impl Key {
-    fn encode(&self) -> String {
+    pub(crate) fn encode(&self) -> String {
         match self.owner {
             Some(o) => format!("{o:032x}:{}", self.name),
             None => format!("public:{}", self.name),
         }
     }
 
-    fn decode(s: &str) -> Option<Self> {
+    pub(crate) fn decode(s: &str) -> Option<Self> {
         let (owner, name) = s.split_once(':')?;
         let owner = if owner == "public" { None } else { Some(u128::from_str_radix(owner, 16).ok()?) };
         Some(Key { owner, name: name.to_owned() })

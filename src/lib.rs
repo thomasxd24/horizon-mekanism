@@ -88,6 +88,7 @@ mod text_input;
 mod world_data;
 mod oredictionificator;
 mod chem_items;
+mod frequencies;
 
 use mod_api::{BreakBlockEvent, ServerTickEvent, ServerTickPhase, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
 
@@ -160,7 +161,17 @@ impl Hooks for Mekanism {
         oredictionificator::register(r);
         text_input::register(
             r,
-            &[(security::ID, security::add_trusted), (entangloporter::ID, entangloporter::set_frequency), (oredictionificator::ID, oredictionificator::add_filter)],
+            &[
+                (security::ID, security::add_trusted),
+                (entangloporter::ID, entangloporter::set_frequency),
+                (oredictionificator::ID, oredictionificator::add_filter),
+                (teleporter::ID, teleporter::set_frequency),
+                (qio::DRIVE_ARRAY, qio::set_frequency),
+                (qio::DASHBOARD, qio::set_frequency),
+                (qio::IMPORTER, qio::set_frequency),
+                (qio::EXPORTER, qio::set_frequency),
+                (qio::REDSTONE_ADAPTER, qio::set_frequency),
+            ],
         );
         alarm::register(r);
         light::register(r);

@@ -8,10 +8,12 @@
 //! destination's own frame spot, facing out of a sideways frame, and isn't sent back until it
 //! leaves that frame. Players get Mekanism's `teleport` advancement trigger.
 //!
-//! Adapted: Mekanism names frequencies in the teleporter's screen (public or private, with a
-//! colour); here the frequency is the item in the teleporter's frequency slot: the same item with
-//! the same name (an anvil-named paper, say) links teleporters. Teleporters are found while loaded
-//! (Mekanism also keeps them in a saved frequency list), no portal is drawn and no particles shown.
+//! The frequency is named in the teleporter's screen (public or private, `frequencies.rs`); with
+//! none named, the item in its frequency slot links teleporters (the same item with the same
+//! name, the port's first workaround).
+//!
+//! Adapted: frequencies have no colour; teleporters are found while loaded (Mekanism also keeps
+//! them in a saved frequency list), no portal is drawn and no particles shown.
 
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, Compound, Host, ItemStack, LevelRef, LevelSide, ModContainer, ModEnergyBuffer, Registrar, Screen, ScreenDrawEvent,
@@ -286,9 +288,25 @@ fn tick(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], energy: &mut 
 struct Teleporter;
 
 #[mod_api::horizon_part]
-impl mod_api::BlockPart for Teleporter {}
+impl mod_api::BlockPart for Teleporter {
+    /// Its placer owns it, so its screen lists their private frequencies.
+    fn set_placed_by(&self, host: &mut dyn ServerHost, event: &mut mod_api::SetPlacedByEvent<'_>) {
+        crate::frequencies::own(host, event);
+    }
+}
 
-const DATA: usize = 3;
+/// Menu data: energy (2), status, position (6), then the frequency panel.
+const D_POS: usize = 3;
+const D_FREQ: usize = D_POS + 6;
+const DATA: usize = D_FREQ + crate::frequencies::DATA;
+const KIND: &str = "teleporter";
+const PANEL: crate::frequencies::Panel = crate::frequencies::Panel { at: [8.0, 14.0] };
+static PUBLIC: Mutex<bool> = Mutex::new(true);
+
+/// The frequency a teleporter links by: its named one, else its slot's item.
+fn linked(host: &dyn Host, nbt: &Compound, item: Option<&ItemStack>) -> Option<String> {
+    crate::frequencies::of(nbt).map(|k| crate::frequencies::link(&k)).or_else(|| item.map(|s| frequency(host, s)))
+}
 
 #[mod_api::horizon_part]
 impl mod_api::BlockEntityPart for Teleporter {
@@ -315,11 +333,19 @@ impl mod_api::BlockEntityPart for Teleporter {
         }
         .clamp(0, CAPACITY);
         crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut energy, CAPACITY);
-        let freq = fields.items[slot::FREQUENCY].as_ref().map(|s| frequency(&*host, s));
+        let freq = linked(&*host, &fields.nbt, fields.items[slot::FREQUENCY].as_ref());
         let status = tick(host, level, event.pos, &mut energy, freq);
         fields.nbt.insert("energy".into(), Tag::Long(energy));
         let [e0, e1] = crate::machine::split_data(energy);
-        fields.data[..DATA].copy_from_slice(&[e0, e1, status as i32]);
+        fields.data[..3].copy_from_slice(&[e0, e1, status as i32]);
+        if crate::mb_screen::viewed(host.dimension(), event.pos) {
+            for (i, v) in event.pos.iter().enumerate() {
+                fields.data[D_POS + 2 * i] = v >> 16;
+                fields.data[D_POS + 2 * i + 1] = v & 0xFFFF;
+            }
+            let owner = crate::frequencies::owner(&fields.nbt);
+            fields.data[D_FREQ..DATA].copy_from_slice(&crate::frequencies::menu_data(KIND, &fields.nbt, owner));
+        }
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {
@@ -327,8 +353,20 @@ impl mod_api::BlockEntityPart for Teleporter {
         }
     }
 
+    /// 199 leaves the named frequency, 200 + i picks listed one i.
+    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        let mut fields = (*event.entity).clone();
+        if crate::frequencies::press(KIND, &mut fields.nbt, event.context.id, event.context.player) {
+            *event.entity = fields;
+        }
+    }
+
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
-        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(SCREEN_SLOTS.to_vec()), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
+        Some(Screen { width: 176.0, height: 220.0, slots: crate::machine::screen_slots(SCREEN_SLOTS.to_vec()), inventory_y: 138.0, inventory_x: 8.0, own_background: true, ..Default::default() })
+    }
+
+    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        PANEL.click(ID, &PUBLIC, event.at, event.data.get(D_FREQ..).unwrap_or_default())
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
@@ -338,11 +376,15 @@ impl mod_api::BlockEntityPart for Teleporter {
         }
         let [ox, oy] = event.origin;
         let kinds = [crate::gui::SlotKind::Power, crate::gui::SlotKind::Extra];
-        crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &SCREEN_SLOTS, |i| kinds[i], [8.0, 84.0]);
+        crate::gui::background(&mut *event.draw, event.origin, [176.0, 220.0], &SCREEN_SLOTS, |i| kinds[i], [8.0, 138.0]);
+        let pos: [i32; 3] = std::array::from_fn(|i| (d[D_POS + 2 * i] << 16) | (d[D_POS + 2 * i + 1] & 0xFFFF));
+        crate::text_input::attach(ID, pos, 16, crate::frequencies::valid_char);
         let draw = &mut *event.draw;
+        let title = host.translate("block.mekanism.teleporter").unwrap_or_default();
+        draw.text_scaled(&title, [ox + 8.0, oy + 4.0], 0xFF_40_40_40, false, 0.8);
+        PANEL.draw(host, draw, event.origin, ID, &PUBLIC, &d[D_FREQ..]);
         let energy = crate::machine::join_data(d[0], d[1]) as f32;
-        crate::gui::power_bar(draw, [ox + 157.0, oy + 26.0, 6.0, 50.0], energy / CAPACITY as f32);
-        draw.fill([ox + 30.0, oy + 20.0, 118.0, 40.0], 0xFF_1A_2A_1A);
+        crate::gui::power_bar(draw, [ox + 160.0, oy + 86.0, 8.0, 48.0], energy / CAPACITY as f32);
         let key = match d[2] {
             1 => "teleporter.mekanism.ready",
             2 => "teleporter.mekanism.no_frame",
@@ -351,8 +393,11 @@ impl mod_api::BlockEntityPart for Teleporter {
             _ => "frequency.mekanism.none",
         };
         let text = host.translate(key).unwrap_or_else(|| key.to_owned());
-        let color = if d[2] == 1 { 0xFF_3C_FE_9A } else { 0xFF_FF_55_55 };
-        draw.text_scaled(&text, [ox + 54.0, oy + 34.0], color, false, 0.9);
+        let lines = [crate::frequencies::current_line(host, &d[D_FREQ..]), text];
+        crate::mb_screen::inner_screen(draw, [ox + 30.0, oy + 86.0, 126.0, 26.0], &lines, 0.8);
+        if d[2] != 1 {
+            draw.fill([ox + 31.0, oy + 98.0, 2.0, 8.0], 0xFF_FF_55_55);
+        }
     }
 }
 
@@ -396,8 +441,13 @@ impl mod_api::ItemPart for Portable {
             return None;
         }
         let entity = host.block_entity(level, event.pos)?;
-        let freq = entity.item_slot(&*host, slot::FREQUENCY as u32).ok().flatten().map(|s| frequency(&*host, &s))?;
-        let shown = freq.split('|').next().unwrap_or_default().to_owned();
+        let nbt = entity.data(&*host).unwrap_or_default();
+        let item = entity.item_slot(&*host, slot::FREQUENCY as u32).ok().flatten();
+        let freq = linked(&*host, &nbt, item.as_ref())?;
+        let shown = match crate::frequencies::of(&nbt) {
+            Some(k) => k.name,
+            None => freq.split('|').next().unwrap_or_default().to_owned(),
+        };
         let mut stack = event.stack.clone();
         stack.set(&Link, freq).ok()?;
         set_held(host, player, event.hand, stack);
@@ -458,7 +508,12 @@ impl mod_api::ItemPart for Portable {
     }
 }
 
-const SCREEN_SLOTS: [Option<[f32; 2]>; 2] = [Some([153.0, 7.0]), Some([34.0, 31.0])];
+const SCREEN_SLOTS: [Option<[f32; 2]>; 2] = [Some([8.0, 116.0]), Some([8.0, 86.0])];
+
+/// A frequency typed into a teleporter's screen: made if new, and the teleporter's.
+pub fn set_frequency(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text: &str) {
+    crate::frequencies::set_typed(host, KIND, &[ID], player, pos, text);
+}
 
 pub fn register(r: &mut dyn Registrar) {
     let block = r.block_key(ID);

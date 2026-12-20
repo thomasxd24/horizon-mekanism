@@ -1,7 +1,8 @@
 //! The portable QIO dashboard (`ItemPortableQIODashboard`): a QIO dashboard in the hand.
 //!
-//! Its frequency is set as the blocks' are (`qio.rs`): sneak-use it with the frequency item in
-//! the other hand and it remembers that item and name. Using it opens a six-row chest screen
+//! Its frequency is taken from a QIO block by sneak-using it on the block (its named frequency
+//! or frequency item), or from the frequency item in the other hand by sneak-using it in the
+//! air. Using it opens a six-row chest screen
 //! with the frequency's items, most first, 45 a page; the bottom row turns pages and shows the
 //! totals. A click on an item puts up to a stack of it in your inventory; a click on a stack in
 //! your inventory stores it. Mekanism's screen (crafting grids, search, sorting, the cursor
@@ -186,6 +187,23 @@ struct Portable;
 
 #[mod_api::horizon_part]
 impl mod_api::ItemPart for Portable {
+    /// Sneak-used on a QIO block: takes that block's frequency.
+    fn use_on(&self, host: HostSide<'_>, event: &mut mod_api::UseOnEvent<'_>) -> Option<InteractionResult> {
+        let HostSide::Server(host) = host else { return None };
+        let player = host.player(event.player)?;
+        if player.entity().is_crouching(&*host) != Some(true) {
+            return None;
+        }
+        let level = player.level(&*host)?;
+        let freq = qio::block_frequency(&*host, level, event.pos)?;
+        let mut stack = event.stack.clone();
+        stack.set(&Link, freq).ok()?;
+        let living = host.living(player.entity())?;
+        let _ = living.set_hand_item(host, event.hand, Some(stack));
+        crate::configurator::actionbar(host, player, "{\"translate\":\"qio.mekanism.set_frequency\",\"color\":\"green\"}");
+        Some(InteractionResult::Success)
+    }
+
     fn use_item(&self, host: HostSide<'_>, event: &mut mod_api::UseItemEvent<'_>) -> Option<InteractionResult> {
         let HostSide::Server(host) = host else { return Some(InteractionResult::Consume) };
         let player = host.player(event.player)?;
