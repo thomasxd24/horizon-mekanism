@@ -323,7 +323,7 @@ pub fn paste_in(stack: &mod_api::ItemStack) -> u32 {
     }
 }
 
-fn with_paste(stack: &mod_api::ItemStack, amount: u32) -> mod_api::ItemStack {
+pub(crate) fn with_paste(stack: &mod_api::ItemStack, amount: u32) -> mod_api::ItemStack {
     let mut out = stack.clone();
     let mut patch = Compound::new();
     if amount == 0 {
@@ -422,6 +422,15 @@ pub fn register(r: &mut dyn Registrar) {
     r.item_capability(&mod_api::ITEM_FLUIDS, CANTEEN, |_, place: &ItemPlace| {
         let id = mod_api::ComponentId::new(COMPONENT)?;
         Some(Box::new(CanteenTank(mod_api::ItemComponentFluidTank::new(place.clone(), id, CANTEEN_CAPACITY))) as Box<dyn ResourceHandler<FluidResource>>)
+    });
+    // A MekaSuit helmet with a nutritional injection unit holds paste as a canteen does
+    // (`ModuleNutritionalInjectionUnit`, `mekaSuitNutritionalMaxStorage`): fill it in the
+    // liquifier's container slot.
+    r.item_capability(&mod_api::ITEM_FLUIDS, "mekanism:mekasuit_helmet", |host, place: &ItemPlace| {
+        let stack = place.stack(host)?;
+        crate::modules::Container::of(&stack).get("mekanism:nutritional_injection_unit")?;
+        let id = mod_api::ComponentId::new(COMPONENT)?;
+        Some(Box::new(CanteenTank(mod_api::ItemComponentFluidTank::new(place.clone(), id, crate::mekasuit::NUTRITION_CAPACITY))) as Box<dyn ResourceHandler<FluidResource>>)
     });
 }
 

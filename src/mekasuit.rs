@@ -23,9 +23,13 @@
 //! Head, chest, legs and feet mode keys (V, G, J, B) step or switch the modules that follow
 //! them.
 //!
+//! - Helmet: nutritional injection (paste filled in the liquifier's container slot, 128,000 mB,
+//!   feeds a hungry survival player at 50 mB and 20,000 J a point).
+//! - Bodyarmor: gravitational modulation's speed boost with the boost key while flying (four
+//!   times the flight's energy).
+//!
 //! Adapted: armour's share comes off before armour rather than after it; vision enhancement is
-//! night vision; locomotive boosting, the hydraulic jump boost, gravitational boost, nutritional
-//! injection and the HUD (dosimeter, geiger) are not ported (PORT.md).
+//! night vision; the HUD (dosimeter, geiger) is not ported (PORT.md).
 
 use crate::modules::{self, Container, Kind};
 use mod_api::{EquipmentSlot, HostSide, ItemStack, PayloadCodec, PayloadId, PlayerRef, ServerHost, ToServer};
@@ -58,6 +62,21 @@ pub const ATTRACTION_USAGE: f64 = 250.0;
 pub const GRAVITY_USAGE: i64 = 1_000;
 pub const INVENTORY_CHARGE: i64 = 10_000;
 pub const SOLAR_RATE: f64 = 500.0;
+/// `mekaSuitEnergyUsageNutritionalInjection`, joules per food point, and
+/// `mekaSuitNutritionalMaxStorage`, the helmet's paste.
+pub const NUTRITION_USAGE: i64 = 20_000;
+/// `ModuleGravitationalModulatingUnit.BOOST_ENERGY_MULTIPLIER`.
+pub const FLIGHT_BOOST_MULTIPLIER: i64 = 4;
+pub const NUTRITION_CAPACITY: u32 = 128_000;
+
+/// `ModuleNutritionalInjectionUnit.tickServer`: the food points a player at `level` gets from
+/// `paste` mB and `energy` J (50 mB and 20,000 J a point, up to full).
+pub fn injected(level: i32, paste: u32, energy: i64) -> i32 {
+    let missing = (crate::liquifier::MAX_FOOD - level).max(0);
+    let by_paste = (paste / crate::liquifier::PER_FOOD) as i32;
+    let by_energy = (energy / NUTRITION_USAGE).min(i64::from(i32::MAX)) as i32;
+    missing.min(by_paste).min(by_energy)
+}
 pub const GEOTHERMAL_RATE: f64 = 10.0;
 pub const HEAT_REDUCTION: f32 = 0.8;
 /// Hydrogen's `fuelEnergyDensity` (2 J/mB), twice over per unit of breath.
@@ -483,6 +502,23 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
             let gain = solar(m.amount, level.can_see_sky(&*host, at) == Some(true), level.day_time(&*host).unwrap_or(6_000), level.is_raining(&*host) == Some(true));
             energies[0] = (energies[0] + gain).min(caps[0]);
         }
+        // Nutritional injection: paste in the helmet feeds a hungry player (survival only).
+        if helmet.enabled("mekanism:nutritional_injection_unit").is_some()
+            && !creative
+            && !player.is_spectator(&*host).unwrap_or(false)
+            && let Some(food) = player.food(&*host)
+            && let Some(stack) = stacks[0].as_mut()
+        {
+            let paste = crate::liquifier::paste_in(stack);
+            let points = injected(food.level, paste, energies[0]);
+            if points > 0 {
+                let (level, saturation) = crate::liquifier::eat(food.level, food.saturation, points);
+                let _ = player.set_food_level(host, level);
+                let _ = player.set_saturation(host, saturation);
+                energies[0] -= i64::from(points) * NUTRITION_USAGE;
+                *stack = crate::liquifier::with_paste(stack, paste - points as u32 * crate::liquifier::PER_FOOD);
+            }
+        }
     }
     // Pants: the geothermal generator.
     if let Some(m) = containers[2].enabled("mekanismgenerators:geothermal_generator_unit")
@@ -506,6 +542,14 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
             && let Some(mut a) = player.abilities(&*host) {
                 if flight && a.flying {
                     use_energy(&mut energies[1], GRAVITY_USAGE);
+                    // The boost key held: the speed boost costs four times the flight
+                    // (`BOOST_ENERGY_MULTIPLIER`); the client pushes itself.
+                    if let Some(m) = containers[1].enabled("mekanism:gravitational_modulating_unit")
+                        && modules::SPRINT_BOOST[m.choice("speed_boost")] > 0.0
+                        && BOOSTING.lock().unwrap().contains(&player.uuid())
+                    {
+                        use_energy(&mut energies[1], (FLIGHT_BOOST_MULTIPLIER - 1) * GRAVITY_USAGE);
+                    }
                 }
                 let allowed = flight && energies[1] >= GRAVITY_USAGE;
                 if a.may_fly != allowed {
@@ -760,6 +804,23 @@ fn client_tick(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> Option<
         }
     }
     LOCAL_SPRINTING.store(boosting, Ordering::Relaxed);
+    // Gravitational modulation's speed boost while flying with the boost key (`tickClient`:
+    // `moveRelative(boost, (0, 0, 1))`).
+    let chest = living.equipment(&*host, EquipmentSlot::Chest).filter(|s| modules::kind_of(s) == Some(Kind::Chest));
+    if down
+        && let Some(chest) = chest
+        && let Some(m) = Container::of(&chest).enabled("mekanism:gravitational_modulating_unit")
+        && player.abilities(&*host).is_some_and(|a| a.flying)
+        && player.is_creative(&*host) != Some(true)
+    {
+        let boost = modules::SPRINT_BOOST[m.choice("speed_boost")];
+        if boost > 0.0 && energy(&chest) >= FLIGHT_BOOST_MULTIPLIER * GRAVITY_USAGE {
+            let yaw = host.local_rotation().unwrap_or([0.0, 0.0])[0];
+            let v = entity.velocity(&*host)?;
+            let f = forward(yaw, boost);
+            host.set_local_player_velocity([v[0] + f[0], v[1], v[2] + f[2]]);
+        }
+    }
     let boots = living.equipment(&*host, EquipmentSlot::Feet).filter(|s| modules::kind_of(s) == Some(Kind::Feet));
     let jump = boots
         .and_then(|b| {
@@ -833,6 +894,17 @@ mod tests {
 
     fn suit(energy: i64) -> [Piece; 4] {
         [Kind::Helmet, Kind::Chest, Kind::Legs, Kind::Feet].map(|k| Piece { kind: Some(k), energy, modules: vec![] })
+    }
+
+    #[test]
+    fn the_helmet_feeds_what_paste_and_energy_cover() {
+        // At 14 food: six points missing.
+        assert_eq!(injected(14, 128_000, 10_000_000), 6);
+        // 120 mB covers two points, 50,000 J two.
+        assert_eq!(injected(14, 120, 10_000_000), 2);
+        assert_eq!(injected(14, 128_000, 50_000), 2);
+        assert_eq!(injected(20, 128_000, 10_000_000), 0);
+        assert_eq!(injected(0, 0, 10_000_000), 0);
     }
 
     #[test]

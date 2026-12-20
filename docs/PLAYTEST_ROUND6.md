@@ -41,3 +41,10 @@ marks every row that only needs playing with "needs play-test".
 3. Click the dump button: orange (dumping excess); a full tank drops to 85% and stops. Click again: red (dumping); the tank empties at 160 mB a tick and gives nothing out of its front. Again: grey (idle).
 4. Side tab: chemical front Output (eject on), items front Output, no item eject button.
 5. A hopper above with an empty jetpack: it goes to the top slot and comes out of the front only when full.
+
+## MekaSuit: nutritional injection and flight boost (~5 min, survival)
+
+1. In a modification station, install a nutritional injection unit in a charged MekaSuit helmet, and a gravitational modulating unit in a charged bodyarmor.
+2. Put the helmet in the nutritional liquifier's container slot (top right) with paste in the liquifier: it fills (the paste bar in the liquifier drops).
+3. Wear it in survival, get hungry (sprint and jump): the hunger bar refills on its own, and the helmet's energy drops 20 kJ a point.
+4. Wear the bodyarmor, double-jump to fly, hold left Ctrl while flying forward: noticeably faster; the bodyarmor's energy drains faster than plain flight. Set the unit's speed boost to Off in the station: Ctrl does nothing.
