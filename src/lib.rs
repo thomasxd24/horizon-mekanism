@@ -86,6 +86,7 @@ mod seismic;
 mod entangloporter;
 mod text_input;
 mod world_data;
+mod oredictionificator;
 
 use mod_api::{BreakBlockEvent, ServerTickEvent, ServerTickPhase, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
 
@@ -155,7 +156,11 @@ impl Hooks for Mekanism {
         readers::register(r);
         portable_qio::register(r);
         walkie::register(r);
-        text_input::register(r, &[(security::ID, security::add_trusted), (entangloporter::ID, entangloporter::set_frequency)]);
+        oredictionificator::register(r);
+        text_input::register(
+            r,
+            &[(security::ID, security::add_trusted), (entangloporter::ID, entangloporter::set_frequency), (oredictionificator::ID, oredictionificator::add_filter)],
+        );
         alarm::register(r);
         light::register(r);
         comparator::register(r);

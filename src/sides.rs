@@ -371,16 +371,24 @@ pub fn fluid_config(id: &str) -> Option<ChemSides> {
 pub struct ItemSlots {
     pub inputs: Vec<usize>,
     pub outputs: Vec<usize>,
+    /// The energy slot, or [`NO_ENERGY`] for a block without one.
     pub energy: usize,
     pub extra: Option<usize>,
 }
 
+/// `ItemSlots::energy` of a block with no energy slot (the oredictionificator,
+/// `setupIOConfig(ITEM, input, output)`): no energy face, the back takes input.
+pub const NO_ENERGY: usize = usize::MAX;
+
 impl ItemSlots {
-    /// The defaults: `EXTRA_MACHINE` with an extra slot, else `MACHINE`.
+    /// The defaults: `EXTRA_MACHINE` with an extra slot, else `MACHINE`; without an energy
+    /// slot `OUT_NO_EJECT` (input everywhere, output right).
     pub fn defaults(&self) -> [DataType; 6] {
         let mut sides = [DataType::Input; 6];
         sides[Relative::Right as usize] = DataType::Output;
-        sides[Relative::Back as usize] = DataType::Energy;
+        if self.energy != NO_ENERGY {
+            sides[Relative::Back as usize] = DataType::Energy;
+        }
         if self.extra.is_some() {
             sides[Relative::Bottom as usize] = DataType::Extra;
         }
@@ -389,7 +397,8 @@ impl ItemSlots {
 
     pub fn supports(&self, t: DataType) -> bool {
         match t {
-            DataType::None | DataType::Input | DataType::Output | DataType::InputOutput | DataType::Energy => true,
+            DataType::None | DataType::Input | DataType::Output | DataType::InputOutput => true,
+            DataType::Energy => self.energy != NO_ENERGY,
             DataType::Extra => self.extra.is_some(),
             _ => false,
         }
@@ -402,7 +411,7 @@ impl ItemSlots {
             DataType::Input => (self.inputs.clone(), true, false),
             DataType::Output => (self.outputs.clone(), false, true),
             DataType::InputOutput => (self.inputs.iter().chain(&self.outputs).copied().collect(), true, true),
-            DataType::Energy => (vec![self.energy], true, true),
+            DataType::Energy if self.energy != NO_ENERGY => (vec![self.energy], true, true),
             DataType::Extra => (self.extra.into_iter().collect(), true, true),
             _ => (Vec::new(), false, false),
         }
@@ -474,6 +483,10 @@ fn game_items(host: &mut dyn ServerHost, at: BlockSide) -> Option<mod_api::Capab
 /// What an item in the energy slot may do: whether it may go in, and whether it may come out.
 pub type EnergySlotRule = fn(&dyn Host, &ItemStack) -> bool;
 
+/// What a block lets automation put into one of its input slots, beyond its side configuration
+/// (an `InputInventorySlot`'s insert predicate): the block, the slot and the item.
+pub type InsertRule = fn(&mut dyn ServerHost, BlockSide, usize, &ItemResource) -> bool;
+
 /// One face's view of a machine's slots.
 struct Sided {
     at: BlockSide,
@@ -482,6 +495,7 @@ struct Sided {
     can_out: bool,
     layout: Arc<ItemSlots>,
     charges: EnergySlotRule,
+    rule: Option<InsertRule>,
 }
 
 impl Sided {
@@ -518,11 +532,11 @@ impl ResourceHandler<ItemResource> for Sided {
     }
     fn is_valid(&self, host: &mut dyn ServerHost, index: usize, resource: &ItemResource) -> bool {
         let Some(slot) = self.slot(index) else { return false };
-        self.may_insert(&*host, slot, resource) && game_items(host, self.at).is_some_and(|h| h.is_valid(host, slot, resource))
+        self.may_insert(&*host, slot, resource) && self.rule.is_none_or(|ok| ok(host, self.at, slot, resource)) && game_items(host, self.at).is_some_and(|h| h.is_valid(host, slot, resource))
     }
     fn insert(&self, host: &mut dyn ServerHost, tx: &Transaction, index: usize, resource: &ItemResource, amount: u32) -> u32 {
         let Some(slot) = self.slot(index) else { return 0 };
-        if !self.may_insert(&*host, slot, resource) {
+        if !self.may_insert(&*host, slot, resource) || self.rule.is_some_and(|ok| !ok(host, self.at, slot, resource)) {
             return 0;
         }
         game_items(host, self.at).map_or(0, |h| h.insert(host, tx, slot, resource, amount))
@@ -545,7 +559,9 @@ impl ResourceHandler<ItemResource> for Sided {
 pub fn container_slots(layout: &ItemSlots) -> (Vec<usize>, Vec<usize>) {
     let mut ins: Vec<usize> = layout.inputs.clone();
     ins.extend(layout.extra);
-    ins.push(layout.energy);
+    if layout.energy != NO_ENERGY {
+        ins.push(layout.energy);
+    }
     let mut outs = ins.clone();
     outs.extend(&layout.outputs);
     outs.sort_unstable();
@@ -556,6 +572,11 @@ pub fn container_slots(layout: &ItemSlots) -> (Vec<usize>, Vec<usize>) {
 /// Without a side, a caller reaches the inputs and the extra slot to put in and the outputs to
 /// take out, as before side configuration.
 pub fn provide(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEntityTypeKey, layout: ItemSlots, charges: EnergySlotRule) -> Arc<ItemSlots> {
+    provide_with_rule(r, block, kind, layout, charges, None)
+}
+
+/// [`provide`], with `rule` deciding what automation may put into the inputs.
+pub fn provide_with_rule(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEntityTypeKey, layout: ItemSlots, charges: EnergySlotRule, rule: Option<InsertRule>) -> Arc<ItemSlots> {
     let layout = Arc::new(layout);
     let kept = layout.clone();
     CONFIGURABLE.lock().unwrap().push((block, layout.clone()));
@@ -575,14 +596,16 @@ pub fn provide(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEntityTypeKey
                 }
             };
             let without_side = at.side.is_none();
-            let handler = Sided { at, slots, can_in, can_out, layout: items.clone(), charges };
+            let handler = Sided { at, slots, can_in, can_out, layout: items.clone(), charges, rule };
             if without_side {
                 return Box::new(NoSide(handler)) as Box<dyn ResourceHandler<ItemResource>>;
             }
             Box::new(handler) as Box<dyn ResourceHandler<ItemResource>>
         });
     });
-    provide_energy(r, block, kind);
+    if kept.energy != NO_ENERGY {
+        provide_energy(r, block, kind);
+    }
     kept
 }
 
