@@ -1,6 +1,6 @@
 # Port status
 
-Mekanism 10.8.0 (branch 26.3, commit in `tools/MEKANISM_COMMIT`) on Horizon SDK 7ec3f5b. ✅ works · 🟡 partial · ⛔ stubbed or missing.
+Mekanism 10.8.0 (branch 26.3, commit in `tools/MEKANISM_COMMIT`) on Horizon SDK c666da0 (Nightly 2026-12-20; play-tests so far on 7ec3f5b). ✅ works · 🟡 partial · ⛔ stubbed or missing.
 
 Some of it has been played: see the `played:` proofs in [PORT.md](PORT.md). "Works" means the code is written, unit-tested, and passes `cargo horizon-mod check` and Horizon's own content loader (`horizon-mod-package`'s `Content::read`). It has not been tried in a world.
 

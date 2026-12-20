@@ -1,19 +1,26 @@
 # API gaps
 
-What `horizon-mod-api` (SDK 7ec3f5b) lacks for a full Mekanism port, and which Mekanism feature each gap
+What `horizon-mod-api` (SDK c666da0, Nightly 2026-12-20) lacks for a full Mekanism port, and which Mekanism feature each gap
 blocks. Each one also has a ready-to-post issue in [issues/](issues/). Nothing here was patched in Horizon.
 
 Gaps are listed in order of impact.
 
 | # | Gap | Blocks in Mekanism | Workaround in this port | Issue to post |
 | - | --- | --- | --- | --- |
-| 1 | **64-bit energy amounts.** `EnergyHandler` reports amount and capacity as `u32` and `ModEnergyBuffer` holds `i32`; NeoForge reports both as `long` (transfers stay `int` per call there too). | Induction matrix, creative energy cube. | Buffers clamped to `i32::MAX`, transfers to `u32::MAX`. The induction matrix keeps its own 64-bit count and reports at most `u32::MAX` through its ports (B62). | [64-bit-energy.md](issues/64-bit-energy.md) |
-| 2 | **Block entity components on its drop.** No `BlockEntityPart` hook puts components on the item a block becomes. | Bins, cubes and tanks keeping contents when destroyed by a command, a piston or another mod; Ctrl pick-block with contents. | Contents saved in `break_block` and `explosion_detonate`, patched onto the drop in `loot_drops` (`src/bins.rs`). | [block-entity-components.md](issues/block-entity-components.md) |
-| 3 | **Variable-size cuboid multiblocks.** `Pattern` matches fixed shapes only. | Dynamic tank, induction matrix, boiler, turbine, fission and fusion reactors, SPS, evaporation plant. | The dynamic tank, induction matrix, evaporation plant, SPS, boiler, turbine, fission and fusion reactors walk their own walls (`src/cuboid.rs`, B49, B61 to B67), keeping a found shape for a second; the others are B49 todo. | [cuboid-multiblocks.md](issues/cuboid-multiblocks.md) |
-| 4 | **Menu data wider than 16 bits.** Data slots reach the client as shorts. | Every machine screen's energy, fluid and chemical gauges. | Each value split over two slots (`machine::split_data`), capped at 2³²−1. | [wide-menu-data.md](issues/wide-menu-data.md) |
-| 5 | **Block entity data in the testing host.** `mod_api::testing` doesn't model `data`/`merge_data`. | End-to-end tests of tanks, tubes, bins and the pump. | Rule tests on the pure functions, then play-tests. | [test-host-block-entity-data.md](issues/test-host-block-entity-data.md) |
+| 1 | **64-bit energy amounts.** `EnergyHandler` reports amount and capacity as `u32` and `ModEnergyBuffer` holds `i32`; NeoForge reports both as `long` (transfers stay `int` per call there too). | Induction matrix, creative energy cube. | Buffers clamped to `i32::MAX`, transfers to `u32::MAX`. The induction matrix keeps its own 64-bit count and reports at most `u32::MAX` through its ports (B62). | [64-bit-energy.md](issues/64-bit-energy.md), posted as [horizon#25222](https://github.com/horizon-rust/horizon/issues/25222) (open) |
+| 2 | **Block entity components on its drop.** No `BlockEntityPart` hook puts components on the item a block becomes. | Bins, cubes and tanks keeping contents when destroyed by a command, a piston or another mod; Ctrl pick-block with contents. | Contents saved in `break_block` and `explosion_detonate`, patched onto the drop in `loot_drops` (`src/bins.rs`). | [block-entity-components.md](issues/block-entity-components.md), posted as [horizon#25223](https://github.com/horizon-rust/horizon/issues/25223) (open) |
+| 3 | **Variable-size cuboid multiblocks.** `Pattern` matches fixed shapes only. Fixed upstream (see below) but not yet in a Nightly. | Dynamic tank, induction matrix, boiler, turbine, fission and fusion reactors, SPS, evaporation plant. | The dynamic tank, induction matrix, evaporation plant, SPS, boiler, turbine, fission and fusion reactors walk their own walls (`src/cuboid.rs`, B49, B61 to B67), keeping a found shape for a second. Move to `CuboidPattern` once a Nightly after c666da0 ships it. | [cuboid-multiblocks.md](issues/cuboid-multiblocks.md), posted as [horizon#25224](https://github.com/horizon-rust/horizon/issues/25224) (closed) |
+| 4 | **Menu data wider than 16 bits.** Data slots reach the client as shorts. | Every machine screen's energy, fluid and chemical gauges. | Each value split over two slots (`machine::split_data`), capped at 2³²−1. | [wide-menu-data.md](issues/wide-menu-data.md), posted as [horizon#25226](https://github.com/horizon-rust/horizon/issues/25226) (open) |
 
-Each file in [issues/](issues/) starts with the title to use (`mod API: ...`, as Horizon's CONTRIBUTING.md asks), then the body to paste. None has been posted. Before posting one, search open issues for a duplicate; #22536 (fixed-shape patterns) is the closest one found, and it doesn't cover gap 3.
+Each file in [issues/](issues/) starts with the title to use (`mod API: ...`, as Horizon's CONTRIBUTING.md asks), then the body to paste. Before posting one, search open issues for a duplicate; #22536 (fixed-shape patterns) is the closest one found, and it doesn't cover gap 3.
+
+## Resolved upstream
+
+| Gap | Horizon fix | In this port |
+| --- | --- | --- |
+| Block entity data in the testing host (`BlockEntityRef::data`, `merge_data` on `mod_api::testing::FakeHost`); blocked end-to-end tests of tanks, tubes, bins and the pump | [horizon#25233](https://github.com/horizon-rust/horizon/pull/25233), closing [#25227](https://github.com/horizon-rust/horizon/issues/25227); in Nightly 2026-12-20 (c666da0) | Pin moved to c666da0. Fake-host tests now fill and drain a chemical tank through its saved data (`transfer::host_tests`), run in CI by `tools/host_tests.py`. The fake's own slots, tanks and energy are still kept apart from `data` (the PR's stated limit). |
+| Variable-size cuboid multiblocks (`CuboidPattern` in `horizon-mod-vocab`'s `multiblock.rs`, `find` / `find_level` from any frame or face block, sides 3 to 64) | [horizon#25343](https://github.com/horizon-rust/horizon/pull/25343) (merged 2026-12-19 23:05, commit ac652f5), closing [#25224](https://github.com/horizon-rust/horizon/issues/25224) | Not in Nightly 2026-12-20 (c666da0, cut before it): `src/cuboid.rs` stays until the next Nightly, then the walkers move to `CuboidPattern`. |
+| A fluid's, item's or block's registry name from its key | Not a gap: [#25225](https://github.com/horizon-rust/horizon/issues/25225) closed by a maintainer pointing to `key.id(host)` (below) | Used by the pump. |
 
 ## Not gaps (checked, the API has them)
 

@@ -2,7 +2,7 @@
 //! sets it (four ways for machines, six for energy cubes and glow panels).
 
 use crate::generated::{ALL_FACING, HORIZONTAL_FACING};
-use mod_api::{BlockState, LevelHost, Registrar, StateForPlacementEvent};
+use mod_api::{BlockState, Direction, LevelHost, PlacementSource, Registrar, StateForPlacementEvent};
 
 /// The horizontal direction a player looking along `yaw` faces (`Direction.fromYRot`).
 pub fn horizontal_from_yaw(yaw: f32) -> &'static str {
@@ -32,11 +32,44 @@ pub fn six_way(yaw: f32, pitch: f32) -> &'static str {
     }
 }
 
+fn name(d: Direction) -> &'static str {
+    match d {
+        Direction::Down => "down",
+        Direction::Up => "up",
+        Direction::North => "north",
+        Direction::South => "south",
+        Direction::West => "west",
+        Direction::East => "east",
+    }
+}
+
+/// Four-way facing for a placement: toward a player, or away from a dispenser-like placer
+/// (`DirectionalPlaceContext.getHorizontalDirection`, north when it points up or down).
+pub fn horizontal_for(source: &PlacementSource) -> &'static str {
+    match *source {
+        PlacementSource::Player { yaw, .. } => opposite(horizontal_from_yaw(yaw)),
+        PlacementSource::Directional { direction } => match direction {
+            Direction::Up | Direction::Down => "south",
+            d => opposite(name(d)),
+        },
+        _ => "north",
+    }
+}
+
+/// Six-way facing for a placement: toward a player, or toward a directional placer.
+pub fn six_way_for(source: &PlacementSource) -> &'static str {
+    match *source {
+        PlacementSource::Player { yaw, pitch, .. } => six_way(yaw, pitch),
+        PlacementSource::Directional { direction } => opposite(name(direction)),
+        _ => "north",
+    }
+}
+
 struct FaceHorizontal;
 #[mod_api::horizon_part]
 impl mod_api::BlockPart for FaceHorizontal {
     fn state_for_placement(&self, level: &dyn LevelHost, event: &mut StateForPlacementEvent<'_>) -> Option<Option<BlockState>> {
-        let facing = opposite(horizontal_from_yaw(event.context.yaw));
+        let facing = horizontal_for(&event.context.source);
         level.state_with_property(event.state, "facing", facing).map(Some)
     }
 }
@@ -45,7 +78,7 @@ struct FaceAll;
 #[mod_api::horizon_part]
 impl mod_api::BlockPart for FaceAll {
     fn state_for_placement(&self, level: &dyn LevelHost, event: &mut StateForPlacementEvent<'_>) -> Option<Option<BlockState>> {
-        let facing = six_way(event.context.yaw, event.context.pitch);
+        let facing = six_way_for(&event.context.source);
         level.state_with_property(event.state, "facing", facing).map(Some)
     }
 }
@@ -80,5 +113,15 @@ mod tests {
         assert_eq!(opposite(horizontal_from_yaw(180.0)), "south");
         assert_eq!(six_way(0.0, 80.0), "up");
         assert_eq!(six_way(0.0, -80.0), "down");
+    }
+
+    #[test]
+    fn placers_face_players_and_dispensers_face_away() {
+        let player = PlacementSource::Player { yaw: 180.0, pitch: 80.0, sneaking: false };
+        assert_eq!((horizontal_for(&player), six_way_for(&player)), ("south", "up"));
+        let east = PlacementSource::Directional { direction: Direction::East };
+        assert_eq!((horizontal_for(&east), six_way_for(&east)), ("west", "west"));
+        let down = PlacementSource::Directional { direction: Direction::Down };
+        assert_eq!((horizontal_for(&down), six_way_for(&down)), ("south", "up"));
     }
 }

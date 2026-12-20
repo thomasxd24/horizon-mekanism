@@ -371,7 +371,7 @@ impl mod_api::BlockEntityPart for Holder {
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
         matches!(self.0, Kind::Fuelwood)
-            .then(|| Screen { width: 176.0, height: 166.0, slots: vec![Some([15.0, 29.0])], inventory_y: 84.0, inventory_x: 8.0, ..Default::default() })
+            .then(|| Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(vec![Some([15.0, 29.0])]), inventory_y: 84.0, inventory_x: 8.0, ..Default::default() })
     }
 
     fn screen_draw(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
@@ -439,7 +439,8 @@ pub fn register(r: &mut dyn Registrar) {
         let name = id.split(':').nth(1).unwrap_or(&id).to_owned();
         let be = r.block_entity_type(&name).blocks(&[id.as_str()]).build();
         let spec = Arc::new(kind.spec());
-        r.block_entity_capability(&HEAT, &be, move |_, at| Some(Box::new(SavedHeat { at, spec: *spec }) as Box<dyn HeatHandler>));
+        let spec = *spec;
+        r.block_entity_capability(&HEAT, &be, crate::transfer::always(move |at| Box::new(SavedHeat { at, spec }) as Box<dyn HeatHandler>));
         r.block_entity_part(&be, Holder(kind)).expect("mekanism heat type");
     }
 }

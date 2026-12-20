@@ -557,10 +557,10 @@ pub fn register(r: &mut dyn Registrar) {
         let id = format!("mekanism:{name}");
         let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, BoilerBlock).expect("mekanism boiler type");
-        r.block_entity_capability(&HEAT, &kind, |_, at| Some(Box::new(BoilerHeat { at }) as Box<dyn HeatHandler>));
+        r.block_entity_capability(&HEAT, &kind, crate::transfer::always(|at| Box::new(BoilerHeat { at }) as Box<dyn HeatHandler>));
         if name == "boiler_valve" {
-            r.block_entity_capability(&FLUIDS, &kind, |_, at| Some(Box::new(Water { at }) as Box<dyn ResourceHandler<FluidResource>>));
-            r.block_entity_capability(&CHEMICAL, &kind, |_, at| Some(Box::new(Chemicals { at }) as Box<dyn ChemicalHandler>));
+            r.block_entity_capability(&FLUIDS, &kind, crate::transfer::always(|at| Box::new(Water { at }) as Box<dyn ResourceHandler<FluidResource>>));
+            r.block_entity_capability(&CHEMICAL, &kind, crate::transfer::always(|at| Box::new(Chemicals { at }) as Box<dyn ChemicalHandler>));
         }
     }
 }

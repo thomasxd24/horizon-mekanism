@@ -784,9 +784,9 @@ pub fn register(r: &mut dyn Registrar) {
         let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, ReactorBlock).expect("mekanism fusion type");
         if name == "fusion_reactor_port" {
-            r.block_entity_capability(&FLUIDS, &kind, |_, at| Some(Box::new(Water { at }) as Box<dyn ResourceHandler<FluidResource>>));
-            r.block_entity_capability(&CHEMICAL, &kind, |_, at| Some(Box::new(Chemicals { at }) as Box<dyn ChemicalHandler>));
-            r.block_entity_capability(&ENERGY, &kind, |_, at| Some(Box::new(Power { at }) as Box<dyn EnergyHandler>));
+            r.block_entity_capability(&FLUIDS, &kind, crate::transfer::always(|at| Box::new(Water { at }) as Box<dyn ResourceHandler<FluidResource>>));
+            r.block_entity_capability(&CHEMICAL, &kind, crate::transfer::always(|at| Box::new(Chemicals { at }) as Box<dyn ChemicalHandler>));
+            r.block_entity_capability(&ENERGY, &kind, crate::transfer::always(|at| Box::new(Power { at }) as Box<dyn EnergyHandler>));
         }
     }
 }

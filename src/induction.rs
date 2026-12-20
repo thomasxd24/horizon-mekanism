@@ -312,7 +312,7 @@ pub fn register(r: &mut dyn Registrar) {
         let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, MatrixBlock).expect("mekanism induction matrix type");
         if name == "induction_port" {
-            r.block_entity_capability(&ENERGY, &kind, |_, at| Some(Box::new(Port { at }) as Box<dyn EnergyHandler>));
+            r.block_entity_capability(&ENERGY, &kind, crate::transfer::always(|at| Box::new(Port { at }) as Box<dyn EnergyHandler>));
         }
     }
 }

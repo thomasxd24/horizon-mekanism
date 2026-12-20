@@ -807,7 +807,7 @@ pub fn register(r: &mut dyn Registrar) {
         keys.push((block, tier));
         let name = id.split(':').nth(1).unwrap_or(id);
         let be = r.block_entity_type(name).blocks(&[id]).build();
-        r.block_entity_capability(&ITEMS, &be, move |_, at| Some(Box::new(Input { at, tier }) as Box<dyn ResourceHandler<ItemResource>>));
+        r.block_entity_capability(&ITEMS, &be, crate::transfer::always(move |at| Box::new(Input { at, tier }) as Box<dyn ResourceHandler<ItemResource>>));
         r.block_entity_part(&be, Transporter(tier)).expect("mekanism transporter type");
     }
     let _ = KEYS.set(keys);

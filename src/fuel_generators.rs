@@ -239,7 +239,7 @@ impl mod_api::BlockEntityPart for Generator {
         if matches!(self.0, Kind::Gas) {
             slots = vec![Some([138.0, 35.0])];
         }
-        Some(Screen { width: 176.0, height: 166.0, slots, inventory_y: 84.0, inventory_x: 8.0, ..Default::default() })
+        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slots), inventory_y: 84.0, inventory_x: 8.0, ..Default::default() })
     }
 
     fn screen_draw(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {

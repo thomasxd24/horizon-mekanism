@@ -290,12 +290,9 @@ pub fn register(r: &mut dyn Registrar) {
         r.block_entity_part(&kind, TankBlock).expect("mekanism dynamic tank type");
         let is_valve = block == valve;
         // Valves answer on every face; a casing only without a side (a bucket click).
-        r.block_entity_capability(&FLUIDS, &kind, move |_, at| {
-            (is_valve || at.side.is_none()).then(|| Box::new(Fluids { at }) as Box<dyn ResourceHandler<FluidResource>>)
-        });
-        r.block_entity_capability(&CHEMICAL, &kind, move |_, at| {
-            (is_valve || at.side.is_none()).then(|| Box::new(Chemicals { at }) as Box<dyn ChemicalHandler>)
-        });
+        let on = move |side: Option<mod_api::Direction>| is_valve || side.is_none();
+        r.block_entity_capability(&FLUIDS, &kind, crate::transfer::only_on(on, |at| Box::new(Fluids { at }) as Box<dyn ResourceHandler<FluidResource>>));
+        r.block_entity_capability(&CHEMICAL, &kind, crate::transfer::only_on(on, |at| Box::new(Chemicals { at }) as Box<dyn ChemicalHandler>));
     }
     r.block_part(glass, TankBlock);
 }

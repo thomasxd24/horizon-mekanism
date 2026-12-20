@@ -469,24 +469,6 @@ impl ResourceHandler<ItemResource> for Sided {
     }
 }
 
-/// A face that takes no energy.
-struct Closed;
-
-impl EnergyHandler for Closed {
-    fn amount(&self, _: &mut dyn ServerHost) -> u32 {
-        0
-    }
-    fn capacity(&self, _: &mut dyn ServerHost) -> u32 {
-        0
-    }
-    fn insert(&self, _: &mut dyn ServerHost, _: &Transaction, _: u32) -> u32 {
-        0
-    }
-    fn extract(&self, _: &mut dyn ServerHost, _: &Transaction, _: u32) -> u32 {
-        0
-    }
-}
-
 /// Every slot the game's container must open for the narrowed views: all but the upgrades in,
 /// and out. The views decide what each face may do.
 pub fn container_slots(layout: &ItemSlots) -> (Vec<usize>, Vec<usize>) {
@@ -506,24 +488,27 @@ pub fn provide(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEntityTypeKey
     let layout = Arc::new(layout);
     CONFIGURABLE.lock().unwrap().push((block, layout.clone()));
     let items = layout.clone();
-    r.block_entity_capability_before_game(&ITEMS, kind, move |host, at| {
+    r.block_entity_capability_before_game(&ITEMS, kind, move |_, _, _, offer| {
         if INNER.with(Cell::get) {
-            return None;
+            return;
         }
-        let (slots, can_in, can_out) = match at.side {
-            Some(side) => items.reach(type_at(host, at, side, Transmission::Item, items.defaults())),
-            None => {
-                let mut slots: Vec<usize> = items.inputs.iter().chain(&items.extra).chain(&items.outputs).copied().collect();
-                slots.sort_unstable();
-                (slots, true, true)
+        let items = items.clone();
+        offer.offer(move |host, at| {
+            let (slots, can_in, can_out) = match at.side {
+                Some(side) => items.reach(type_at(host, at, side, Transmission::Item, items.defaults())),
+                None => {
+                    let mut slots: Vec<usize> = items.inputs.iter().chain(&items.extra).chain(&items.outputs).copied().collect();
+                    slots.sort_unstable();
+                    (slots, true, true)
+                }
+            };
+            let without_side = at.side.is_none();
+            let handler = Sided { at, slots, can_in, can_out, layout: items.clone(), charges };
+            if without_side {
+                return Box::new(NoSide(handler)) as Box<dyn ResourceHandler<ItemResource>>;
             }
-        };
-        let without_side = at.side.is_none();
-        let handler = Sided { at, slots, can_in, can_out, layout: items.clone(), charges };
-        if without_side {
-            return Some(Box::new(NoSide(handler)) as Box<dyn ResourceHandler<ItemResource>>);
-        }
-        Some(Box::new(handler) as Box<dyn ResourceHandler<ItemResource>>)
+            Box::new(handler) as Box<dyn ResourceHandler<ItemResource>>
+        });
     });
     provide_energy(r, block, kind);
 }
@@ -532,10 +517,47 @@ pub fn provide(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEntityTypeKey
 /// none takes nothing.
 pub fn provide_energy(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEntityTypeKey) {
     ENERGY_CONFIGURABLE.lock().unwrap().push(block);
-    r.block_entity_capability_before_game(&ENERGY, kind, move |host, at| {
-        let side = at.side?;
-        (type_at(host, at, side, Transmission::Energy, [DataType::Input; 6]) == DataType::None).then(|| Box::new(Closed) as Box<dyn EnergyHandler>)
+    r.block_entity_capability_before_game(&ENERGY, kind, move |_, _, side, offer| {
+        // Without a side, or while a face's view asks the game for its own buffer, the game's
+        // handler answers.
+        if side.is_none() || INNER.with(Cell::get) {
+            return;
+        }
+        offer.offer(|_, at| Box::new(SidedEnergy { at }) as Box<dyn EnergyHandler>);
     });
+}
+
+/// One face of a machine's energy: closed when the face is set to none, else the game's buffer.
+struct SidedEnergy {
+    at: BlockSide,
+}
+
+impl SidedEnergy {
+    fn open(&self, host: &mut dyn ServerHost) -> Option<mod_api::Capability<dyn EnergyHandler>> {
+        let side = self.at.side?;
+        if type_at(host, self.at, side, Transmission::Energy, [DataType::Input; 6]) == DataType::None {
+            return None;
+        }
+        INNER.with(|c| c.set(true));
+        let found = self.at.level.capability(host, &ENERGY, self.at.pos, Some(side));
+        INNER.with(|c| c.set(false));
+        found
+    }
+}
+
+impl EnergyHandler for SidedEnergy {
+    fn amount(&self, host: &mut dyn ServerHost) -> u32 {
+        self.open(host).map_or(0, |e| e.amount(host))
+    }
+    fn capacity(&self, host: &mut dyn ServerHost) -> u32 {
+        self.open(host).map_or(0, |e| e.capacity(host))
+    }
+    fn insert(&self, host: &mut dyn ServerHost, tx: &Transaction, amount: u32) -> u32 {
+        self.open(host).map_or(0, |e| e.insert(host, tx, amount))
+    }
+    fn extract(&self, host: &mut dyn ServerHost, tx: &Transaction, amount: u32) -> u32 {
+        self.open(host).map_or(0, |e| e.extract(host, tx, amount))
+    }
 }
 
 /// The chemical configuration of `id`, made once.

@@ -587,7 +587,7 @@ fn slot_positions(def: &ChemDef) -> Vec<Option<[f32; 2]>> {
 }
 
 fn screen_for(def: &ChemDef) -> Screen {
-    Screen { width: 176.0, height: 166.0, slots: slot_positions(def), inventory_y: 84.0, inventory_x: 8.0, ..Default::default() }
+    Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slot_positions(def)), inventory_y: 84.0, inventory_x: 8.0, ..Default::default() }
 }
 
 /// Plain bars: chemical and fluid inputs on the left, outputs on the right, energy at the far

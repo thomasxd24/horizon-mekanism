@@ -305,7 +305,7 @@ fn screen_for(def: &FactoryDef) -> Screen {
     Screen {
         width: w,
         height: 184.0,
-        slots: slot_positions(&def.layout),
+        slots: crate::machine::screen_slots(slot_positions(&def.layout)),
         inventory_y: 102.0,
         inventory_x: ((w - 162.0) / 2.0).floor(),
         ..Default::default()

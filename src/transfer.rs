@@ -21,6 +21,30 @@ use mod_api::{
 };
 use std::sync::Arc;
 
+/// A block entity capability provider that answers on every face (and without one) with the
+/// handler `build` makes for the side asked (the SDK's offer form).
+pub fn always<T: ?Sized + 'static>(
+    build: impl Fn(BlockSide) -> Box<T> + Clone + Send + Sync + 'static,
+) -> impl Fn(&dyn mod_api::LevelHost, [i32; 3], Option<Direction>, &mut mod_api::CapabilityOffer<'_, T>) + Send + Sync + 'static {
+    move |_, _, _, offer| {
+        let build = build.clone();
+        offer.offer(move |_, at| build(at));
+    }
+}
+
+/// `always`, but only on the faces `on` accepts (`None` is a call without a side).
+pub fn only_on<T: ?Sized + 'static>(
+    on: impl Fn(Option<Direction>) -> bool + Send + Sync + 'static,
+    build: impl Fn(BlockSide) -> Box<T> + Clone + Send + Sync + 'static,
+) -> impl Fn(&dyn mod_api::LevelHost, [i32; 3], Option<Direction>, &mut mod_api::CapabilityOffer<'_, T>) + Send + Sync + 'static {
+    move |_, _, side, offer| {
+        if on(side) {
+            let build = build.clone();
+            offer.offer(move |_, at| build(at));
+        }
+    }
+}
+
 /// A block's chemical tanks as one side reaches them (the chemical counterpart of
 /// `ResourceHandler<FluidResource>`).
 pub trait ChemicalHandler: Send + Sync {
@@ -181,9 +205,11 @@ pub fn provide_sided(r: &mut dyn Registrar, block: mod_api::BlockKey, kind: &mod
 
 fn provide_with(r: &mut dyn Registrar, kind: &mod_api::BlockEntityTypeKey, ports: ChemicalPorts, sides: Option<Arc<ChemSides>>) {
     let ports = Arc::new(ports);
-    r.block_entity_capability(&CHEMICAL, kind, move |_, at| {
-        Some(Box::new(SavedChemicals { at, ports: ports.clone(), sides: sides.clone() }) as Box<dyn ChemicalHandler>)
-    });
+    r.block_entity_capability(
+        &CHEMICAL,
+        kind,
+        always(move |at| Box::new(SavedChemicals { at, ports: ports.clone(), sides: sides.clone() }) as Box<dyn ChemicalHandler>),
+    );
 }
 
 pub fn offset(pos: [i32; 3], side: Direction) -> [i32; 3] {
@@ -314,5 +340,52 @@ mod tests {
         assert_eq!(ports.drain(&mut list, None, 100).map(|s| s.amount), Some(30));
         assert!(list[1].is_empty());
         assert_eq!(list[0].amount, 100);
+    }
+}
+
+/// Chemical tanks kept in block entity data, through the SDK's fake host (horizon#25227).
+#[cfg(all(test, host_tests))]
+mod host_tests {
+    use super::*;
+    use mod_api::testing::FakeHost;
+
+    const POS: [i32; 3] = [0, 64, 0];
+
+    fn tank_at(host: &mut FakeHost) -> SavedChemicals {
+        mod_api::__private::initialize().unwrap();
+        host.level.set_block(POS, "mekanism:basic_chemical_tank");
+        host.level.block_entity(POS);
+        let ports = ChemicalPorts { capacities: vec![64_000], inputs: vec![0], outputs: vec![0], accepts: Box::new(|_, _| true) };
+        SavedChemicals { at: BlockSide { level: host.level.level(), pos: POS, side: None }, ports: Arc::new(ports), sides: None }
+    }
+
+    /// A fill writes the `chemicals` list into the block entity's data, and a drain reads it back.
+    #[test]
+    fn host_tests_a_filled_tank_saves_its_chemical_and_drains_it() {
+        let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        let mut host = FakeHost::new();
+        let tank = tank_at(&mut host);
+        let went = host.transaction(|h, tx| Ok::<_, ()>(tank.insert(h, tx, "mekanism:hydrogen", 70_000))).unwrap();
+        assert_eq!(went, 64_000);
+        let data = host.level.block_entity_at(POS).unwrap().data.clone();
+        assert_eq!(tanks::read_chemicals(&data, &[64_000])[0].amount, 64_000);
+        assert_eq!(tank.contents(&mut host, 0).map(|s| (s.id, s.amount)), Some(("mekanism:hydrogen".to_owned(), 64_000)));
+        let out = host.transaction(|h, tx| Ok::<_, ()>(tank.extract(h, tx, Some("mekanism:oxygen"), 10))).unwrap();
+        assert_eq!(out, None);
+        let out = host.transaction(|h, tx| Ok::<_, ()>(tank.extract(h, tx, None, 4_000))).unwrap();
+        assert_eq!(out.map(|s| s.amount), Some(4_000));
+        assert_eq!(tank.contents(&mut host, 0).map(|s| s.amount), Some(60_000));
+    }
+
+    /// Data written by an earlier save (a `/data merge`, or the world loading) is what the tank holds.
+    #[test]
+    fn host_tests_saved_data_is_what_the_tank_holds() {
+        let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        let mut host = FakeHost::new();
+        let tank = tank_at(&mut host);
+        let mut list = vec![ChemicalTank::new(64_000)];
+        list[0].insert("mekanism:oxygen", 1_234, false);
+        host.level.block_entity(POS).data.insert("chemicals".into(), tanks::chemicals_tag(&list));
+        assert_eq!(tank.contents(&mut host, 0).map(|s| (s.id, s.amount)), Some(("mekanism:oxygen".to_owned(), 1_234)));
     }
 }

@@ -2,7 +2,7 @@
 
 - Original: Mekanism 10.8.0 (core, Generators, Additions, Tools), NeoForge, Minecraft 26.3, https://github.com/mekanism/Mekanism (resources taken from commit in `tools/MEKANISM_COMMIT`)
 - Licence: MIT / MIT (textures and models by CyanideX, Ridanisaurus, Cheapshot and Archadia, shipped under the same licence) -> publishable
-- Horizon pin: 7ec3f5b46c2cd06bff377e8080bffef3e7edff19
+- Horizon pin: c666da0ce8ba97d5542e9d321d40f9df10455e29 (Nightly 2026-12-20; earlier play-tests on 7ec3f5b)
 - Shape: native
 - Evidence: Mekanism's own source at the commit in `tools/MEKANISM_COMMIT`, read at the owner's request (`docs/SOURCE_FACTS.md`), besides its wiki, data and play.
 - Scope of this version: Mekanism's content (blocks, items, recipes, worldgen, assets) with the energy network, basic and chemical machines, ore processing to ×4, fuel and ambient generators, and chemical, fluid and energy transport; multiblocks, QIO, teleporter, digital miner, radiation and the MekaSuit are left for later versions.
@@ -100,11 +100,11 @@ rows without `played:` are delivered as never seen in the game.
 
 | Rows | What is missing | Counterpart in NeoForge or Fabric | Request |
 |---|---|---|---|
-| B8 | 64-bit energy amounts (`EnergyHandler` reports `u32`, `ModEnergyBuffer` holds `i32`) | NeoForge transfer `EnergyHandler` reports amount and capacity as `long`, moves `int` per call | `docs/issues/64-bit-energy.md` (not yet posted) |
-| B47 | A block entity's components on the item it drops | `BlockEntity.collectImplicitComponents` | `docs/issues/block-entity-components.md` (not yet posted) |
-| B49 | Variable-size cuboid multiblock matching | Mekanism's own `CuboidStructureValidator` | `docs/issues/cuboid-multiblocks.md` (not yet posted) |
-| B53 | Menu data slots wider than 16 bits | Mekanism's own menu sync payloads | `docs/issues/wide-menu-data.md` (not yet posted) |
-| B26 | Block entity data in the testing host | GameTest levels | `docs/issues/test-host-block-entity-data.md` (not yet posted) |
+| B8 | 64-bit energy amounts (`EnergyHandler` reports `u32`, `ModEnergyBuffer` holds `i32`) | NeoForge transfer `EnergyHandler` reports amount and capacity as `long`, moves `int` per call | horizon#25222 (open) |
+| B47 | A block entity's components on the item it drops | `BlockEntity.collectImplicitComponents` | horizon#25223 (open) |
+| B49 | Variable-size cuboid multiblock matching | Mekanism's own `CuboidStructureValidator` | horizon#25224, fixed by PR #25343 after Nightly 2026-12-20; adopt at the next Nightly |
+| B53 | Menu data slots wider than 16 bits | Mekanism's own menu sync payloads | horizon#25226 (open) |
+| B26 | Block entity data in the testing host | GameTest levels | horizon#25227, fixed by PR #25233, in use since pin c666da0 |
 
 ## Compatibility
 
@@ -112,6 +112,7 @@ Only builds that were checked.
 
 | Build | `check` and `fits` | Tests | Played |
 |---|---|---|---|
+| c666da0ce8ba97d5542e9d321d40f9df10455e29 | `cargo horizon-mod check`: OK, portable | 115 unit tests and 4 fake-host tests pass; clippy clean | not yet |
 | 7ec3f5b46c2cd06bff377e8080bffef3e7edff19 | `cargo horizon-mod check`: OK, portable; launcher `native-build` OK | 56 unit tests pass; clippy clean | 2026-12-18, creative world, offscreen with horizon-ctl |
 
 ## Debt

@@ -498,7 +498,7 @@ pub fn register(r: &mut dyn Registrar) {
         let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, SpsBlock).expect("mekanism sps type");
         if name == "sps_port" {
-            r.block_entity_capability(&CHEMICAL, &kind, |_, at| Some(Box::new(Port { at }) as Box<dyn ChemicalHandler>));
+            r.block_entity_capability(&CHEMICAL, &kind, crate::transfer::always(|at| Box::new(Port { at }) as Box<dyn ChemicalHandler>));
         }
     }
 }

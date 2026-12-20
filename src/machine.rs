@@ -158,6 +158,11 @@ pub fn take<S: Stack>(slot: &mut Option<S>, count: u32) {
 }
 
 /// Splits a value over two 16-bit menu data slots (the network carries data slots as shorts).
+/// Screen slots at these top-left positions, with no empty-slot icon (`None` hides a slot).
+pub fn screen_slots(positions: Vec<Option<[f32; 2]>>) -> Vec<Option<mod_api::ScreenSlot>> {
+    positions.into_iter().map(|p| p.map(|position| mod_api::ScreenSlot { position, ..Default::default() })).collect()
+}
+
 pub fn split_data(value: i64) -> [i32; 2] {
     let v = value.clamp(0, i64::from(u32::MAX)) as u32;
     [(v & 0xFFFF) as i32, (v >> 16) as i32]

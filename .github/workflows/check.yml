@@ -41,6 +41,9 @@ jobs:
         run: cargo horizon-mod check
       - name: cargo test
         run: cargo test
+      # Tests on the SDK's fake host (`mod_api::testing`), built from a throwaway crate under target/.
+      - name: Fake-host tests
+        run: python3 tools/host_tests.py
       - name: cargo clippy
         run: cargo clippy --all-targets -- -D warnings
       - name: Build the .hmod
