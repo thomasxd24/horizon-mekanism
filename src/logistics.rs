@@ -454,13 +454,19 @@ fn push_chemical(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], side
     }
     let shares = plan(tank.amount.min(rate), tank.amount, &targets.iter().map(|t| (t.1, t.2, t.3)).collect::<Vec<_>>());
     let mut moved = 0;
-    for ((cap, ..), share) in targets.iter().zip(shares) {
+    let mut delivered = 0;
+    for ((cap, tube, ..), share) in targets.iter().zip(shares) {
         if share == 0 {
             continue;
         }
         let went: Result<u64, ()> = host.transaction(|h, tx| Ok(cap.insert(h, tx, &chemical, share)));
-        moved += went.unwrap_or(0).min(share);
+        let went = went.unwrap_or(0).min(share);
+        moved += went;
+        if !tube {
+            delivered += went;
+        }
     }
+    crate::readers::flowed(&*host, level, pos, delivered);
     tank.extract(moved, false);
 }
 
@@ -490,14 +496,20 @@ fn push_fluid(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], sides: 
     }
     let shares = plan(u64::from(tank.amount.min(rate)), u64::from(tank.amount), &targets.iter().map(|t| (t.1, t.2, u64::MAX)).collect::<Vec<_>>());
     let mut moved = 0u32;
-    for ((cap, ..), share) in targets.iter().zip(shares) {
+    let mut delivered = 0u64;
+    for ((cap, pipe, ..), share) in targets.iter().zip(shares) {
         let share = share.min(u64::from(u32::MAX)) as u32;
         if share == 0 {
             continue;
         }
         let went: Result<u32, ()> = host.transaction(|h, tx| Ok(cap.insert_any(h, tx, &resource, share)));
-        moved += went.unwrap_or(0).min(share);
+        let went = went.unwrap_or(0).min(share);
+        moved += went;
+        if !pipe {
+            delivered += u64::from(went);
+        }
     }
+    crate::readers::flowed(&*host, level, pos, delivered);
     tank.extract(moved);
 }
 

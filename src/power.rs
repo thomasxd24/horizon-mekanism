@@ -98,14 +98,20 @@ pub(crate) fn push(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], si
     }
     let plan = plan_push(budget, stored, &targets.iter().map(|t| (t.1, t.2, t.3)).collect::<Vec<_>>());
     let mut moved = 0;
-    for ((cap, ..), amount) in targets.iter().zip(plan) {
+    let mut delivered = 0u64;
+    for ((cap, is_cable, ..), amount) in targets.iter().zip(plan) {
         if amount <= 0 {
             continue;
         }
         let amount = amount.min(i64::from(u32::MAX)) as u32;
         let inserted: Result<u32, ()> = host.transaction(|h, tx| Ok(cap.insert(h, tx, amount)));
-        moved += i64::from(inserted.unwrap_or(0));
+        let went = inserted.unwrap_or(0);
+        moved += i64::from(went);
+        if !is_cable {
+            delivered += u64::from(went);
+        }
     }
+    crate::readers::flowed(&*host, level, pos, delivered);
     moved
 }
 

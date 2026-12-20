@@ -2,22 +2,50 @@
 //!
 //! The dictionary prints the tags of what it is used on in chat: a block's block, fluid and
 //! block entity tags, a mob's entity type tags, the fluid looked at; sneak-using it lists the
-//! item tags of the item in the other hand (Mekanism opens a screen to drop items into). Tags
-//! are checked against every tag vanilla and this mod name (`generated::*_TAGS`).
+//! item tags of the item in the other hand (Mekanism opens a screen to drop items into). Block,
+//! fluid and item tags are every tag the game holds them in, any mod's; entity type tags are
+//! checked against every tag vanilla and this mod name (`generated::ENTITY_TYPE_TAGS`), as
+//! Horizon lists no entity type's tags.
 //!
 //! The network reader prints what a transmitter line holds. Transmitters here have no network
 //! object (`power.rs`, `logistics.rs`), so it walks the connected transmitters of the same kind:
-//! their count, the blocks they touch and the sum of what they hold, plus the temperature of a
-//! heat block.
+//! their count, the blocks they touch, the sum of what they hold, what they could hold more
+//! (needed) and in all (capacity, each tier's own), and what left the line into other blocks
+//! on the last tick (throughput), plus the temperature of a heat block.
 
 use crate::generated::{BLOCK_TAGS, ENTITY_TYPE_TAGS, FLUID_TAGS, ITEM_TAGS};
 use mod_api::{ClipBlock, ClipFluid, Direction, Hand, Host, HostSide, Identifier, InteractionResult, LevelRef, PlayerRef, Registrar, ServerHost, Text};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Mutex;
 
 pub const DICTIONARY: &str = "mekanism:dictionary";
 pub const NETWORK_READER: &str = "mekanism:network_reader";
 /// The most transmitters a reading walks.
 const MAX_WALK: usize = 4096;
+
+/// What each transmitter last handed to blocks outside its line: (dimension, pos) → (game
+/// time, amount).
+type Flows = HashMap<(String, [i32; 3]), (i64, u64)>;
+static FLOW: Mutex<Option<Flows>> = Mutex::new(None);
+
+/// A transmitter at `pos` handed `amount` to other blocks this tick (`prevTransferAmount`).
+pub fn flowed(host: &dyn Host, level: LevelRef, pos: [i32; 3], amount: u64) {
+    let Ok(mut f) = FLOW.lock() else { return };
+    let map = f.get_or_insert_with(HashMap::new);
+    let key = (host.dimension().to_owned(), pos);
+    if amount == 0 {
+        map.remove(&key);
+        return;
+    }
+    let now = level.game_time(host).unwrap_or(0);
+    map.insert(key, (now, amount));
+}
+
+/// What a transmitter handed on the last tick or this one.
+fn flow_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> u64 {
+    let now = level.game_time(host).unwrap_or(0);
+    FLOW.lock().ok().and_then(|f| f.as_ref()?.get(&(host.dimension().to_owned(), pos)).copied()).filter(|(t, _)| now - t <= 1).map_or(0, |(_, a)| a)
+}
 
 fn say(host: &mut dyn ServerHost, player: PlayerRef, line: Text) {
     let _ = player.tell(host, line);
@@ -28,13 +56,13 @@ fn gray(key: &str, args: Vec<Text>) -> Text {
 }
 
 /// `sendTagsToPlayer`: the heading and one line per tag; false when there are none.
-fn send_tags(host: &mut dyn ServerHost, player: PlayerRef, found: &str, tags: &[&str]) -> bool {
+fn send_tags<S: AsRef<str>>(host: &mut dyn ServerHost, player: PlayerRef, found: &str, tags: &[S]) -> bool {
     if tags.is_empty() {
         return false;
     }
     say(host, player, Text::translate(found, vec![]));
     for t in tags {
-        say(host, player, Text::translate("dictionary.mekanism.key", vec![Text::literal(*t)]));
+        say(host, player, Text::translate("dictionary.mekanism.key", vec![Text::literal(t.as_ref())]));
     }
     true
 }
@@ -48,19 +76,31 @@ pub fn matching<'a>(all: &[&'a str], is_in: impl Fn(&str) -> bool) -> Vec<&'a st
     all.iter().copied().filter(|t| is_in(t)).collect()
 }
 
-fn block_tags(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Vec<&'static str> {
-    let Some(block) = level.block(host, pos) else { return Vec::new() };
-    matching(&BLOCK_TAGS, |t| host.block_in_tag(block, t) == Some(true))
+/// Tag names, sorted; `None` (no tag tables) falls back to the names this mod knows.
+fn named(host: &dyn Host, tags: Option<Vec<mod_api::TagKey>>, known: &[&str], is_in: impl Fn(&str) -> bool) -> Vec<String> {
+    match tags {
+        Some(list) => {
+            let mut names: Vec<String> = list.into_iter().filter_map(|t| host.tags().name(t).map(|id| id.to_string())).collect();
+            names.sort();
+            names
+        }
+        None => matching(known, is_in).into_iter().map(str::to_owned).collect(),
+    }
 }
 
-fn fluid_tags(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Vec<&'static str> {
+fn block_tags(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Vec<String> {
+    let Some(block) = level.block(host, pos) else { return Vec::new() };
+    named(host, host.tags().block_tags(block), &BLOCK_TAGS, |t| host.block_in_tag(block, t) == Some(true))
+}
+
+fn fluid_tags(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Vec<String> {
     let Some(state) = level.fluid_state(host, pos).filter(|f| !f.is_empty()) else { return Vec::new() };
     let id = state.fluid.id(host);
-    matching(&FLUID_TAGS, |t| host.fluid_in_tag(&id, t) == Some(true))
+    named(host, host.fluid_key(&id).and_then(|k| host.tags().fluid_tags(k)), &FLUID_TAGS, |t| host.fluid_in_tag(&id, t) == Some(true))
 }
 
-fn item_tags(host: &dyn Host, item: mod_api::ItemKey) -> Vec<&'static str> {
-    matching(&ITEM_TAGS, |t| {
+fn item_tags(host: &dyn Host, item: mod_api::ItemKey) -> Vec<String> {
+    named(host, host.tags().item_tags(item), &ITEM_TAGS, |t| {
         let Ok(id) = Identifier::parse(t) else { return false };
         host.tags().key(&id).and_then(|k| host.tags().is_in_tag(item, k)) == Some(true)
     })
@@ -176,18 +216,24 @@ pub struct Line {
     pub transmitters: usize,
     pub acceptors: usize,
     pub stored: u64,
+    pub capacity: u64,
+    pub flow: u64,
 }
 
 /// Walks the line from `start` through neighbours `same` says are of its family; `acceptor`
-/// says whether a neighbour outside it takes part (a block entity).
-pub fn walk(start: [i32; 3], same: impl Fn([i32; 3]) -> bool, acceptor: impl Fn([i32; 3]) -> bool, held: impl Fn([i32; 3]) -> u64) -> Line {
+/// says whether a neighbour outside it takes part (a block entity); `held` gives each
+/// transmitter's amount, capacity and last flow out.
+pub fn walk(start: [i32; 3], same: impl Fn([i32; 3]) -> bool, acceptor: impl Fn([i32; 3]) -> bool, held: impl Fn([i32; 3]) -> [u64; 3]) -> Line {
     let mut seen = HashSet::from([start]);
     let mut queue = VecDeque::from([start]);
     let mut touched = HashSet::new();
     let mut line = Line::default();
     while let Some(pos) = queue.pop_front() {
         line.transmitters += 1;
-        line.stored += held(pos);
+        let [stored, capacity, flow] = held(pos);
+        line.stored += stored;
+        line.capacity += capacity;
+        line.flow += flow;
         for d in Direction::ALL {
             let next = step(pos, d);
             if seen.contains(&next) {
@@ -207,14 +253,27 @@ pub fn walk(start: [i32; 3], same: impl Fn([i32; 3]) -> bool, acceptor: impl Fn(
     line
 }
 
-fn held(host: &dyn Host, level: LevelRef, pos: [i32; 3], fam: usize) -> u64 {
-    let Some(nbt) = host.block_entity(level, pos).and_then(|e| e.data(host)) else { return 0 };
+/// A transmitter's capacity by its tier (`CableTier`, `PipeTier`, `TubeTier`).
+pub fn capacity_of(id: &str, fam: usize) -> u64 {
+    let tier = id.split_once(':').map_or(id, |(_, p)| p).split('_').next().unwrap_or("");
     match fam {
+        0 => crate::energy::CABLE_CAPACITY.iter().find(|(t, _)| *t == tier).map_or(0, |(_, c)| *c as u64),
+        1 => crate::logistics::PIPES.iter().find(|(t, ..)| *t == tier).map_or(0, |(_, c, _)| u64::from(*c)),
+        2 => crate::logistics::TUBES.iter().find(|(t, _)| *t == tier).map_or(0, |(_, c)| *c),
+        _ => 0,
+    }
+}
+
+fn held(host: &dyn Host, level: LevelRef, pos: [i32; 3], fam: usize) -> [u64; 3] {
+    let Some(nbt) = host.block_entity(level, pos).and_then(|e| e.data(host)) else { return [0; 3] };
+    let stored = match fam {
         0 => crate::power::energy_of(&nbt).max(0) as u64,
         1 => crate::tanks::read_fluids(&nbt, &[u32::MAX]).iter().map(|t| u64::from(t.amount)).sum(),
         2 => crate::tanks::read_chemicals(&nbt, &[u64::MAX]).iter().map(|t| t.amount).sum(),
         _ => 0,
-    }
+    };
+    let capacity = level.block(host, pos).map_or(0, |b| capacity_of(&b.id(host), fam));
+    [stored, capacity, flow_at(host, level, pos)]
 }
 
 fn border(host: &mut dyn ServerHost, player: PlayerRef, title: Text) {
@@ -254,13 +313,22 @@ impl mod_api::ItemPart for NetworkReader {
             };
             say(host, player, gray("network_reader.mekanism.transmitters", vec![Text::literal(line.transmitters.to_string())]));
             say(host, player, gray("network_reader.mekanism.acceptors", vec![Text::literal(line.acceptors.to_string())]));
-            let buffer = match fam {
-                0 => Some(crate::mb_screen::joules(line.stored)),
-                1 | 2 => Some(format!("{} mB", line.stored)),
+            let show = |v: u64| match fam {
+                0 => Some(crate::mb_screen::joules(v)),
+                1 | 2 => Some(format!("{v} mB")),
                 _ => None,
             };
-            if let Some(b) = buffer {
+            if let Some(b) = show(line.capacity.saturating_sub(line.stored)) {
+                say(host, player, gray("network_reader.mekanism.needed", vec![Text::literal(b)]));
+            }
+            if let Some(b) = show(line.stored) {
                 say(host, player, gray("network_reader.mekanism.buffer", vec![Text::literal(b)]));
+            }
+            if let Some(b) = show(line.flow) {
+                say(host, player, gray("network_reader.mekanism.throughput", vec![Text::translate("generic.mekanism.per_tick", vec![Text::literal(b)])]));
+            }
+            if let Some(b) = show(line.capacity) {
+                say(host, player, gray("network_reader.mekanism.capacity", vec![Text::literal(b)]));
             }
             if let Some(t) = temperature(host, level, pos, opposite) {
                 say_temperature(host, player, t);
@@ -319,8 +387,12 @@ mod tests {
         // Three cables along x, a machine at each end and one beside the middle.
         let cables = [[0, 0, 0], [1, 0, 0], [2, 0, 0]];
         let machines = [[-1, 0, 0], [3, 0, 0], [1, 1, 0]];
-        let line = walk([0, 0, 0], |p| cables.contains(&p), |p| machines.contains(&p), |_| 10);
-        assert_eq!(line, Line { transmitters: 3, acceptors: 3, stored: 30 });
+        let line = walk([0, 0, 0], |p| cables.contains(&p), |p| machines.contains(&p), |p| [10, 100, u64::from(p == [2, 0, 0]) * 7]);
+        assert_eq!(line, Line { transmitters: 3, acceptors: 3, stored: 30, capacity: 300, flow: 7 });
+        // Each tier's own capacity.
+        assert_eq!(capacity_of("mekanism:elite_universal_cable", 0), 1_024_000);
+        assert_eq!(capacity_of("mekanism:ultimate_mechanical_pipe", 1), 128_000);
+        assert_eq!(capacity_of("mekanism:basic_pressurized_tube", 2), 4_000);
         assert_eq!(matching(&["a", "b", "c"], |t| t != "b"), vec!["a", "c"]);
     }
 }

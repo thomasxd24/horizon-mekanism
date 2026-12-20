@@ -17,7 +17,7 @@ use mod_api::{EquipmentSlot, HumanoidPart, ModelPart, ModelPolygon, ModelVertex,
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-const OBJ: &str = include_str!("../assets/mekanism/models/entity/mekasuit.obj");
+const OBJ: &str = include_str!("generated/mekasuit.obj");
 /// The render-state value: which pieces are worn, a bit each (head, chest, legs, feet).
 const WORN: &str = "mekanism:mekasuit_worn";
 

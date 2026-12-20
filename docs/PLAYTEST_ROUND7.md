@@ -96,3 +96,9 @@ waiting too; [PORT_STATUS.md](../PORT_STATUS.md) marks every row that only needs
 3. Boots without pants: a shin plate shows on each leg; put pants on: it goes and the leg frame stays (no flicker or double plates).
 4. Look at another player wearing it (or ask a second client): same model.
 5. Known gaps: no jetpack/elytra module models, no colour from the colour modulation unit, no enchanted glint, first-person arm shows your skin.
+
+## Network reader lines, dictionary tags (~3 min)
+
+1. Lay 10 basic universal cables from an energy cube to a machine. Use the network reader on a cable: Transmitters 10, Acceptors 2, Needed, Buffer, Throughput (e.g. "…J/t" while the machine runs, 0 J/t when it's full), Capacity 80 kJ (10 × 8 kJ).
+2. Same on a line of mechanical pipes from a pump into a tank: capacity 2,000 mB per basic pipe; throughput in mB/t.
+3. Use the dictionary on a log: tags such as `minecraft:logs`, `minecraft:logs_that_burn`, `c:...` (any mod's now). Sneak-use with an ingot in the off hand: its item tags, including `c:ingots`.

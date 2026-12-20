@@ -1412,6 +1412,11 @@ class Converter:
             if m:
                 upgrades[f"{m.group(1)}:{m.group(2)}"] = load(src)
         dump(gen / "upgrades.json", upgrades)
+        # The MekaSuit's OBJ model, which `src/mekasuit_model.rs` draws itself (the native build
+        # stages only src/, so it is kept there).
+        suit = self.out / "assets" / "mekanism" / "models" / "entity" / "mekasuit.obj"
+        if suit.exists():
+            shutil.copyfile(suit, gen / "mekasuit.obj")
         dump(gen / "blocks.json", {"classes": dict(sorted(self.block_class.items()))})
         horizontal = sorted(b for b, d in self.blocks.items() if len(d.get("state_properties", {}).get("facing", {}).get("values", [])) == 4)
         all_facing = sorted(b for b, d in self.blocks.items() if len(d.get("state_properties", {}).get("facing", {}).get("values", [])) == 6)
