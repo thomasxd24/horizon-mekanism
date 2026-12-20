@@ -76,6 +76,44 @@ pub fn side_index(side: Direction) -> usize {
     Direction::ALL.iter().position(|d| *d == side).unwrap_or(0)
 }
 
+/// The names of `Direction::ALL`, as the block's state properties.
+pub const SIDE_NAMES: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
+
+/// The painted glass and the box a painted stack travels in.
+const GLASS: &str = "mekanism:block/models/multipart/logistical_transporter_glass_colored";
+const BOX: &str = "mekanism:block/transporter_box";
+
+/// The boxes (texels) a painted transporter's glass covers: a shell just outside the core
+/// (4 to 12) and one arm toward each joined side (`Direction::ALL` order).
+pub fn glass_boxes(joined: [bool; 6]) -> Vec<([f32; 3], [f32; 3])> {
+    let (lo, hi) = (3.9, 12.1);
+    let mut out = vec![([lo; 3], [hi; 3])];
+    for (i, on) in joined.iter().enumerate() {
+        if !on {
+            continue;
+        }
+        let (axis, toward_max) = match i {
+            0 => (1, false),
+            1 => (1, true),
+            2 => (2, false),
+            3 => (2, true),
+            4 => (0, false),
+            _ => (0, true),
+        };
+        let mut from = [lo; 3];
+        let mut to = [hi; 3];
+        if toward_max {
+            from[axis] = hi;
+            to[axis] = 16.0;
+        } else {
+            from[axis] = 0.0;
+            to[axis] = lo;
+        }
+        out.push((from, to));
+    }
+    out
+}
+
 /// A transmitter's side modes, saved as `connections` (all `normal` when unset).
 pub fn connections(nbt: &Compound) -> [Connection; 6] {
     let mut out = [Connection::Normal; 6];
@@ -702,17 +740,33 @@ impl mod_api::BlockEntityPart for Transporter {
                 c.insert("progress".into(), Tag::Int(s.progress));
                 c.insert("from".into(), Tag::Byte(dir(s.prev(pos))));
                 c.insert("to".into(), Tag::Byte(dir(s.next(pos))));
+                if let Some(color) = s.color {
+                    c.insert("color".into(), Tag::Byte(color as i8));
+                }
                 Tag::Compound(c)
             })
             .collect();
         let mut tag = Compound::new();
         tag.insert("view".into(), Tag::List(view));
         tag.insert("synced".into(), nbt.get(&"synced".into()).cloned().unwrap_or(Tag::Long(0)));
+        if let Some(color) = color_of(nbt) {
+            tag.insert("color".into(), Tag::Byte(color as i8));
+        }
         Some(tag)
     }
 
     fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
         let nbt = &event.entity.nbt;
+        // Paint: Mekanism's coloured glass over the core and each joined arm
+        // (`TransmitterBlockStateModel`'s glass parts, tinted by `EnumColor`).
+        if let Some(color) = color_of(nbt) {
+            let states = mod_api::HostBlockStates::block_states(host);
+            let joined: [bool; 6] = std::array::from_fn(|i| event.state.property(&states, SIDE_NAMES[i]).ok().flatten() == Some("true"));
+            let face = Some(mod_api::CubeFace::new(GLASS));
+            for (from, to) in glass_boxes(joined) {
+                event.draw.cube(from, to, [face; 6], COLORS[usize::from(color)].1);
+            }
+        }
         let Some(Tag::List(view)) = nbt.get(&"view".into()) else { return };
         if view.is_empty() {
             return;
@@ -741,6 +795,12 @@ impl mod_api::BlockEntityPart for Transporter {
             let at = draw_position((progress + self.0.speed as f32 * elapsed).min(limit), dir("from"), to);
             draw.push();
             draw.translate(at);
+            if let Some(Tag::Byte(c)) = c.get(&"color".into())
+                && let Some((_, rgb)) = COLORS.get(*c as usize)
+            {
+                // A painted stack travels in a box of its colour (`RenderLogisticalTransporter`).
+                draw.cube([-3.0, -3.0, -3.0], [3.0, 3.0, 3.0], [Some(mod_api::CubeFace::new(BOX)); 6], *rgb);
+            }
             draw.scale([0.6, 0.6, 0.6]);
             draw.item(&stack, ItemDisplayContext::Fixed, None, i as i32);
             draw.pop();
@@ -1009,6 +1069,18 @@ mod tests {
         assert_eq!(draw_position(0.0, from, to), [0.0, 0.5, 0.5]);
         assert_eq!(draw_position(50.0, from, to), [0.5, 0.5, 0.5]);
         assert_eq!(draw_position(100.0, from, to), [0.5, 1.0, 0.5]);
+    }
+
+    #[test]
+    fn paint_covers_the_core_and_each_joined_arm() {
+        assert_eq!(glass_boxes([false; 6]).len(), 1);
+        let boxes = glass_boxes([false, true, false, false, false, true]);
+        assert_eq!(boxes.len(), 3);
+        // Up: from the core's top to the block's.
+        assert_eq!(boxes[1], ([3.9, 12.1, 3.9], [12.1, 16.0, 12.1]));
+        // East: x out to 16.
+        assert_eq!(boxes[2], ([12.1, 3.9, 3.9], [16.0, 12.1, 12.1]));
+        assert_eq!(SIDE_NAMES.iter().map(|n| crate::transfer::direction(n).map(side_index)).collect::<Vec<_>>(), (0..6).map(Some).collect::<Vec<_>>());
     }
 
     #[test]

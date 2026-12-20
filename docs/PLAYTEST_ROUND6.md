@@ -18,3 +18,10 @@ marks every row that only needs playing with "needs play-test".
 8. Add four filters: `^` and `v` page through them three at a time.
 9. A hopper above pushing cobblestone: refused; osmium ore: accepted (with its filter on). Turn item ejecting on in the side tab (right edge) with a chest on the machine's right face: converted items go into the chest.
 10. Break it and place it again: filters and items are still there.
+
+## Painted transporters (~3 min)
+
+1. Lay a line of basic logistical transporters with a bend. Sneak-right-click the core of one with a configurator until it says "Color bumped to: Red": its core and joined arms show red glass.
+2. Keep clicking through the colours: the glass follows; past pink it goes back to none and the glass disappears.
+3. Paint the line blue, feed it from a sorter with a blue filter (round 5 steps): the moving items travel inside small blue boxes.
+4. Break and replace a neighbour: the glass arm toward it disappears and comes back.
