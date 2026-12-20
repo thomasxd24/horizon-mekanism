@@ -463,6 +463,29 @@ impl mod_api::BlockEntityPart for TurbineBlock {
         let mut s = State::read(&event.entity.nbt);
         let before = s.clone();
         s.run(&turbine);
+        // The rotors' spin follows the flow ratio (`clientFlowRatio`), sent on a change.
+        let ratio = blade_ratio(s.flow, turbine.max_flow());
+        let sent = match event.entity.nbt.get(&"sent_ratio".into()) {
+            Some(Tag::Int(v)) => *v,
+            _ => -1,
+        };
+        if ratio != sent {
+            let (x, z) = ((turbine.cuboid.min[0] + turbine.cuboid.max[0]) / 2, (turbine.cuboid.min[2] + turbine.cuboid.max[2]) / 2);
+            let mut y = turbine.cuboid.min[1] + 1;
+            let mut index = 0;
+            while is_rotor(&*host, level, [x, y, z]) {
+                if let Some(be) = host.block_entity(level, [x, y, z]) {
+                    let mut patch = Compound::new();
+                    patch.insert("ratio".into(), Tag::Int(ratio));
+                    patch.insert("index".into(), Tag::Int(index));
+                    let _ = be.merge_data(host, patch);
+                }
+                y += 1;
+                index += 1;
+            }
+            event.entity.nbt.insert("sent_ratio".into(), Tag::Int(ratio));
+            *event.reply = mod_api::BlockEntityTickReply::Changed;
+        }
         if s.water > 0 {
             let mut tank = crate::tanks::FluidTank::new(turbine.water_capacity().min(u64::from(u32::MAX)) as u32);
             tank.insert("minecraft:water", s.water.min(u64::from(u32::MAX)) as u32, false);
@@ -717,6 +740,75 @@ impl mod_api::BlockEntityPart for Rotor {
         c.insert("blades".into(), Tag::Int(0));
         Some(c)
     }
+
+    /// The client sees the blades, the rotor's place in the shaft and the flow ratio.
+    fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
+        let mut tag = Compound::new();
+        for k in ["blades", "ratio", "index"] {
+            if let Some(v) = event.entity.nbt.get(&k.into()) {
+                tag.insert(k.into(), v.clone());
+            }
+        }
+        Some(tag)
+    }
+
+    /// The blades (`RenderTurbineRotor`, `ModelTurbine`): a lower and an upper cross of four
+    /// tilted blades, each pair of the shaft reaching 2 pixels further and turned 5 degrees on,
+    /// spinning with the flow ratio, slower the higher it sits.
+    fn block_entity_submit(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
+        let int = |k: &str| match event.entity.nbt.get(&k.into()) {
+            Some(Tag::Int(v)) => *v,
+            _ => 0,
+        };
+        let (blades, ratio, index) = (int("blades").clamp(0, 2), int("ratio"), int("index").max(0));
+        let draw = &mut *event.draw;
+        for b in 0..blades {
+            let blade = (index * 2 + b) as u32;
+            let y = if b == 0 { 4.0 } else { 12.0 };
+            let centre = [0.5, (y + 0.5) / 16.0, 0.5];
+            draw.push();
+            draw.spin([0.0, 1.0, 0.0], centre, spin_speed(ratio, blade), 5.0 * blade as f32);
+            for arm in 0..4 {
+                draw.push();
+                draw.rotate_about([0.0, 1.0, 0.0], 90.0 * arm as f32, centre);
+                let (from, to) = extension_box(y);
+                draw.cube(from, to, [Some(mod_api::CubeFace::new(ROTOR_SPRITE)); 6], 0xFF_FF_FF);
+                draw.rotate_about([0.0, 0.0, 1.0], BLADE_TILT, centre);
+                let (from, to) = blade_box(y, blade);
+                draw.cube(from, to, [Some(mod_api::CubeFace::new(BLADE_SPRITE)); 6], 0xFF_FF_FF);
+                draw.pop();
+            }
+            draw.still();
+            draw.pop();
+        }
+    }
+}
+
+const ROTOR_SPRITE: &str = "mekanismgenerators:block/turbine_rotor";
+const BLADE_SPRITE: &str = "mekanism:block/steel_casing";
+/// `ModelTurbine`'s `bladeRotate` (0.418879 rad).
+const BLADE_TILT: f32 = 24.0;
+
+/// The flow ratio in thousandths (`clientFlowRatio`, sent past `FLOW_RATIO_UPDATE_THRESHOLD`).
+pub fn blade_ratio(flow: u64, max_flow: f64) -> i32 {
+    if max_flow <= 0.0 { 0 } else { ((flow as f64 / max_flow).clamp(0.0, 1.0) * 1000.0).round() as i32 }
+}
+
+/// Degrees a tick: Mekanism turns `ratio × 512 / (blade + 1)` a frame; here an eighth of that a
+/// tick, so a full turbine's lowest blades turn about 3.5 times a second.
+pub fn spin_speed(ratio: i32, blade: u32) -> f32 {
+    ratio as f32 / 1000.0 * 512.0 / (blade as f32 + 1.0) / 8.0
+}
+
+/// The north arm's extension (`-1..1 × -4..-1` about the shaft), in texels of the rotor block.
+pub fn extension_box(y: f32) -> ([f32; 3], [f32; 3]) {
+    ([7.0, y, 4.0], [9.0, y + 1.0, 7.0])
+}
+
+/// The north blade of blade `blade` up the shaft: 3 wide, from 4 out to `8 + 2 × blade` pixels
+/// from the shaft (`offsetScale` and `offsetPos` in `ModelTurbine.setupAnim`).
+pub fn blade_box(y: f32, blade: u32) -> ([f32; 3], [f32; 3]) {
+    ([6.5, y, -2.0 * blade as f32], [9.5, y + 1.0, 4.0])
 }
 
 pub fn register(r: &mut dyn Registrar) {
@@ -755,6 +847,19 @@ pub fn register(r: &mut dyn Registrar) {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn blades_reach_further_up_the_shaft_and_spin_with_the_flow() {
+        assert_eq!(blade_ratio(500, 1000.0), 500);
+        assert_eq!(blade_ratio(5, 0.0), 0);
+        assert_eq!(blade_ratio(2000, 1000.0), 1000);
+        assert_eq!(spin_speed(1000, 0), 64.0);
+        assert_eq!(spin_speed(1000, 1), 32.0);
+        assert_eq!(spin_speed(0, 3), 0.0);
+        assert_eq!(blade_box(4.0, 0), ([6.5, 4.0, 0.0], [9.5, 5.0, 4.0]));
+        assert_eq!(blade_box(12.0, 3).0[2], -6.0);
+        assert_eq!(extension_box(4.0).1, [9.0, 5.0, 7.0]);
+    }
 
     #[test]
     fn the_screen_reads_back_energy_flow_and_steam() {

@@ -79,3 +79,8 @@ marks every row that only needs playing with "needs play-test".
 1. Configurator in the main hand: tap N, the mode steps (action bar), as before but on release. Hold N: a ring of 8 modes opens around the screen centre, the current one green. Move the mouse over "Rotate" and let go of N: the action bar says the new mode and the ring closes. Hold again and click a wedge instead: same.
 2. Atomic disassembler: a ring of Normal / Slow / Fast / Off. Flamethrower: Combat / Heat / Inferno.
 3. Meka-Tool with an excavation escalation unit (2 installed) and a vein mining unit: hold N, a ring with Excavation Speed and Vein Mining; click Excavation Speed, a ring of Off..Fast (4 values) opens; pick Fast, then break stone: noticeably faster. Escape closes without changes.
+
+## Turbine blades (~3 min, needs a formed turbine)
+
+1. Look through the turbine's structural glass: each rotor with blades shows one or two crosses of tilted grey blades; higher blades reach further out.
+2. Feed steam: the blades turn, faster with more flow, the higher ones slower. Stop the steam: they stop within a moment.
