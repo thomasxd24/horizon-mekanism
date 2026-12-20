@@ -13,8 +13,10 @@
 //!
 //! The laser tractor beam (`TileEntityLaserTractorBeam`) takes beams as an amplifier does (up to
 //! 5,000,000) and fires all it holds every tick; what its beam digs, and dropped items its beam
-//! touches, go into its 27 slots, the rest dropping two blocks in front of it. No experience
-//! containment: dug blocks drop their experience as usual.
+//! touches, go into its 27 slots, the rest dropping two blocks in front of it. With an
+//! experience containment upgrade in its upgrade slot, the experience of what it digs is kept
+//! (`storedExperience`) until a player takes it with the screen's button; without one, dug
+//! blocks drop their experience as usual.
 
 use mod_api::{BlockEntityEvent, BlockEntityTickEvent, BlockKey, Compound, Direction, Host, InteractionResult, LevelRef, LevelSide, ModEnergyBuffer, Registrar, ServerHost, Tag};
 use crate::machine::Stack as _;
@@ -29,6 +31,13 @@ pub const AMPLIFIER_STORAGE: i64 = 5_000_000;
 pub const TRACTOR_STORAGE: i64 = 5_000_000;
 /// The tractor beam's slots: three rows of nine from 8,16.
 pub const TRACTOR_SLOTS: usize = 27;
+/// The tractor beam's upgrade slot (`AttributeUpgradeSupport.XP_CONTAINMENT_ONLY`).
+pub const UPGRADE_SLOT: usize = TRACTOR_SLOTS;
+const XP_UPGRADE: &str = "mekanism:xp_containment";
+/// The tractor beam's menu data: energy (4), whether the upgrade is in, stored experience (2).
+const TRACTOR_DATA: usize = 7;
+/// The screen's button that gives the stored experience (`GuiXpContainmentTab`).
+const XP_BUTTON: [f32; 4] = [146.0, 3.0, 22.0, 11.0];
 /// `general.laserRange`.
 pub const RANGE: i32 = 64;
 /// `general.laserEnergyPerHardness`, `general.laserEnergyPerDamage`.
@@ -115,6 +124,21 @@ pub fn collect<S: crate::machine::Stack>(items: &mut [Option<S>], stack: &S, max
 struct Catch<'a> {
     items: &'a mut Vec<Option<mod_api::ItemStack>>,
     drop_at: [i32; 3],
+    /// Whether experience is contained, and how much is.
+    contain: bool,
+    experience: i64,
+}
+
+/// Experience kept after `got` more (`Integer.MAX_VALUE` at most).
+pub fn contained(stored: i64, got: i64) -> i64 {
+    (stored + got.max(0)).min(i64::from(i32::MAX))
+}
+
+fn experience_of(nbt: &Compound) -> i64 {
+    match nbt.get(&"experience".into()) {
+        Some(Tag::Int(v)) => i64::from(*v),
+        _ => 0,
+    }
 }
 
 impl Catch<'_> {
@@ -127,7 +151,7 @@ impl Catch<'_> {
 
 /// Fires `energy` out of the front of the laser at `pos` (`TileEntityBasicLaser.fireLaser`),
 /// keeping its digging in `nbt`; a tractor beam's catch goes into `catch`.
-fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direction, energy: i64, nbt: &mut Compound, mut catch: Option<Catch<'_>>) {
+fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direction, energy: i64, nbt: &mut Compound, mut catch: Option<&mut Catch<'_>>) {
     let Some(keys) = KEYS.get() else { return };
     let n = facing.normal();
     let centre = |p: [i32; 3]| [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
@@ -242,8 +266,21 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
                 match catch.as_mut() {
                     // `handleBreakBlock`: the drops go into the slots, the rest out in front.
                     Some(c) => {
-                        let drops = level.block_drops(host, at, Some(&tool), None).ok().flatten().unwrap_or_default();
-                        let _ = level.destroy_block(host, at, false, Some(&tool), false);
+                        // The drops come back; the experience spawns as orbs, which a contained
+                        // beam takes back at once.
+                        let dim = host.dimension().to_owned();
+                        let lo = [f64::from(at[0]) - 0.5, f64::from(at[1]) - 0.5, f64::from(at[2]) - 0.5];
+                        let hi = [f64::from(at[0]) + 1.5, f64::from(at[1]) + 1.5, f64::from(at[2]) + 1.5];
+                        let before: Vec<u32> = if c.contain { host.experience_orbs(&dim, lo, hi).iter().map(|o| o.id).collect() } else { Vec::new() };
+                        let drops = level.destroy_block(host, at, true, Some(&tool), true).ok().flatten().unwrap_or_default();
+                        if c.contain {
+                            for orb in host.experience_orbs(&dim, lo, hi) {
+                                if !before.contains(&orb.id) {
+                                    c.experience = contained(c.experience, i64::from(orb.value) * i64::from(orb.count));
+                                    host.set_experience_orb(&dim, orb.id, Some(0), None, Some(6000));
+                                }
+                            }
+                        }
                         for d in drops {
                             let left = c.take(&*host, d.clone());
                             if left > 0 {
@@ -313,8 +350,14 @@ impl mod_api::BlockEntityPart for Laser {
                 let n = facing.normal();
                 let mut fields = (*event.entity).clone();
                 let mut data = std::mem::take(&mut fields.nbt);
-                let catch = Catch { items: &mut fields.items, drop_at: [pos[0] + 2 * n[0], pos[1] + 2 * n[1], pos[2] + 2 * n[2]] };
-                fire(host, level, pos, facing, firing, &mut data, Some(catch));
+                let contain = has_upgrade(&*host, &fields.items);
+                let experience = experience_of(&data);
+                let mut catch = Catch { items: &mut fields.items, drop_at: [pos[0] + 2 * n[0], pos[1] + 2 * n[1], pos[2] + 2 * n[2]], contain, experience };
+                fire(host, level, pos, facing, firing, &mut data, Some(&mut catch));
+                let kept = catch.experience;
+                if kept != experience {
+                    data.insert("experience".into(), Tag::Int(kept as i32));
+                }
                 fields.nbt = data;
                 *event.entity = fields;
             } else {
@@ -325,15 +368,36 @@ impl mod_api::BlockEntityPart for Laser {
             *event.reply = mod_api::BlockEntityTickReply::Changed;
         }
         if tractor {
-            let shown = crate::mb_screen::split64(crate::power::energy_of(&event.entity.nbt).max(0) as u64);
-            if event.entity.data.len() < 4 || event.entity.data[..4] != shown {
+            let e = crate::mb_screen::split64(crate::power::energy_of(&event.entity.nbt).max(0) as u64);
+            let [x0, x1] = crate::machine::split_data(experience_of(&event.entity.nbt));
+            let shown = [e[0], e[1], e[2], e[3], i32::from(has_upgrade(&*host, &event.entity.items)), x0, x1];
+            if event.entity.data.len() < TRACTOR_DATA || event.entity.data[..TRACTOR_DATA] != shown {
                 let mut fields = (*event.entity).clone();
-                fields.data.resize(fields.data.len().max(4), 0);
-                fields.data[..4].copy_from_slice(&shown);
+                fields.data.resize(fields.data.len().max(TRACTOR_DATA), 0);
+                fields.data[..TRACTOR_DATA].copy_from_slice(&shown);
                 *event.entity = fields;
                 *event.reply = mod_api::BlockEntityTickReply::Changed;
             }
         }
+    }
+
+    /// The experience button: the stored experience goes to the player (`popExperience`).
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        if event.context.id != 0 {
+            return;
+        }
+        let stored = experience_of(&event.entity.nbt);
+        let Some(player) = host.player(event.context.player) else { return };
+        if stored <= 0 || !player.give_experience_points(host, stored as u32) {
+            return;
+        }
+        let mut fields = (*event.entity).clone();
+        fields.nbt.insert("experience".into(), Tag::Int(0));
+        *event.entity = fields;
+    }
+
+    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        (event.data.get(4) == Some(&1) && crate::mb_screen::inside(event.at, XP_BUTTON)).then_some(0)
     }
 
     fn screen(&self, _: &dyn Host, event: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
@@ -353,6 +417,10 @@ impl mod_api::BlockEntityPart for Laser {
             let e = crate::mb_screen::join64(&event.data[..4]);
             event.lines.push(format!("{} / {}", crate::mb_screen::joules(e), crate::mb_screen::joules(TRACTOR_STORAGE as u64)));
         }
+        if event.data.get(4) == Some(&1) && crate::mb_screen::inside(event.at, XP_BUTTON) {
+            let xp = event.data.get(5..7).map_or(0, |d| crate::machine::join_data(d[0], d[1]));
+            event.lines.push(format!("{xp} XP"));
+        }
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
@@ -365,6 +433,11 @@ impl mod_api::BlockEntityPart for Laser {
         }
         let title = crate::mb_screen::tr(host, "block.mekanism.laser_tractor_beam", &[]);
         draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
+        if event.data.get(4) == Some(&1) {
+            let [x, y, w, h] = XP_BUTTON;
+            draw.fill([ox + x, oy + y, w, h], 0xFF_3A_8F_2E);
+            draw.text_scaled("XP", [ox + x + 6.0, oy + y + 2.0], 0xFF_FF_FF_FF, false, 0.8);
+        }
     }
 }
 
@@ -372,7 +445,27 @@ impl mod_api::BlockEntityPart for Laser {
 const TRACTOR_SCREEN: [f32; 2] = [176.0, 166.0];
 
 fn tractor_slots() -> Vec<Option<[f32; 2]>> {
-    (0..TRACTOR_SLOTS).map(|i| Some([8.0 + (i % 9) as f32 * 18.0, 16.0 + (i / 9) as f32 * 18.0])).collect()
+    let mut slots: Vec<Option<[f32; 2]>> = (0..TRACTOR_SLOTS).map(|i| Some([8.0 + (i % 9) as f32 * 18.0, 16.0 + (i / 9) as f32 * 18.0])).collect();
+    // The upgrade slot, outside the panel's right edge where Mekanism's upgrade tab is.
+    slots.push(Some([180.0, 4.0]));
+    slots
+}
+
+/// Whether an experience containment upgrade is in the tractor beam's upgrade slot.
+fn has_upgrade(host: &dyn Host, items: &[Option<mod_api::ItemStack>]) -> bool {
+    items.get(UPGRADE_SLOT).and_then(Option::as_ref).and_then(|s| crate::machines::upgrade_type(host, s)).is_some_and(|k| k == XP_UPGRADE)
+}
+
+/// Only the experience containment upgrade goes in the upgrade slot, nothing else in the catch.
+struct TractorSlots;
+
+#[mod_api::horizon_part]
+impl mod_api::MenuPart for TractorSlots {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
+        if event.container == mod_api::MenuContainer::Main && event.slot == UPGRADE_SLOT {
+            event.may_place &= crate::machines::upgrade_type(host, event.stack).is_some_and(|k| k == XP_UPGRADE);
+        }
+    }
 }
 
 /// A sneaking configurator click in a configurating mode on an amplifier steps its redstone
@@ -430,7 +523,7 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_container(
         &keys.tractor,
         mod_api::ModContainer {
-            slots: TRACTOR_SLOTS,
+            slots: TRACTOR_SLOTS + 1,
             faces: std::array::from_fn(|_| all.clone()),
             inputs: vec![],
             outputs: all.clone(),
@@ -439,6 +532,7 @@ pub fn register(r: &mut dyn Registrar) {
         },
     );
     r.block_part(keys.tractor, crate::machines::OpenMenu);
+    r.menu_part("mekanism:laser_tractor_beam", TractorSlots);
     let _ = KEYS.set(keys);
     for name in ["laser", "laser_amplifier", "laser_tractor_beam"] {
         let id = format!("mekanism:{name}");
@@ -463,6 +557,13 @@ mod tests {
         fn stacks_with(&self, other: &Self) -> bool {
             self.0 == other.0
         }
+    }
+
+    #[test]
+    fn contained_experience_stops_at_the_int_limit() {
+        assert_eq!(contained(5, 7), 12);
+        assert_eq!(contained(5, -3), 5);
+        assert_eq!(contained(i64::from(i32::MAX) - 1, 10), i64::from(i32::MAX));
     }
 
     #[test]

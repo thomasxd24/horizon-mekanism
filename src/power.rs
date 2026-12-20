@@ -153,8 +153,8 @@ impl mod_api::BlockEntityPart for Holder {
                 if creative {
                     stored = self.capacity;
                 }
-                let facing = level.block_property(host, pos, "facing").and_then(|f| direction(&f));
-                (facing.into_iter().collect(), output)
+                let facing = level.block_property(host, pos, "facing").and_then(|f| direction(&f)).unwrap_or(Direction::North);
+                (crate::sides::cube_out_sides(&event.entity.nbt, facing), output)
             }
             HolderKind::Solar { max } => {
                 stored += solar_production(host, level, pos, max);
@@ -275,8 +275,8 @@ pub fn register(r: &mut dyn Registrar) {
         let block = r.block_key(&id);
         let capacity = capacity.min(i64::from(i32::MAX));
         let cap = energy::clamp_i32(capacity);
-        // Cables and cubes take energy on every side (Mekanism's cube takes it on all but its
-        // front, which Horizon's per-block buffer can't say); generators take none.
+        // Cables and cubes take energy on every side (a cube's faces then follow its side
+        // configuration, `sides::provide_cube_energy`); generators take none.
         let takes = !matches!(kind, HolderKind::Solar { .. } | HolderKind::Wind);
         r.block_energy(
             &block,
@@ -293,6 +293,9 @@ pub fn register(r: &mut dyn Registrar) {
         let ns = id.split(':').next().unwrap_or("mekanism");
         let type_id = format!("{ns}:{name}");
         let be = r.block_entity_type(&type_id).blocks(&[id.as_str()]).build();
+        if matches!(kind, HolderKind::Cube { .. }) {
+            crate::sides::provide_cube_energy(r, block, &be);
+        }
         r.block_entity_part(&be, Holder { kind, capacity }).expect("mekanism energy type");
     }
 }

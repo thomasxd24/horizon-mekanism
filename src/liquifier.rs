@@ -3,7 +3,10 @@
 //! The liquifier turns one food at a time into nutritional paste, 50 mB per point of the food's
 //! nutrition, in 100 ticks at 8 J a tick, into a 10,000 mB tank; what the food leaves behind (a
 //! bowl, a bottle: its `use_remainder`) goes to the output slot. A fluid container in the fill
-//! slot is filled from the tank. Pipes drain the tank from any side.
+//! slot is filled from the tank. Items, fluid and energy follow its side configuration
+//! (`AttachedSideConfig.LIQUIFIER`: the machine's item faces, the paste out of the right face,
+//! ejecting), set with the configurator or the side tab. Speed and energy upgrades go in its
+//! two upgrade slots (left edge), as Mekanism's `DEFAULT_MACHINE_UPGRADES`.
 //!
 //! The canteen holds up to 64,000 mB of paste. A hungry player with at least 50 mB in it drinks
 //! for 1.6 seconds and gets back as much food as the paste covers (50 mB a point, saturation
@@ -39,14 +42,19 @@ pub mod slot {
     pub const FILL: usize = 2;
     pub const FILLED: usize = 3;
     pub const ENERGY: usize = 4;
-    pub const COUNT: usize = 5;
+    pub const UPGRADES: [usize; 2] = [5, 6];
+    pub const COUNT: usize = 7;
 }
 
-/// Menu data: energy (2), max energy (2), tank fill in thousandths, progress, ticks.
-const DATA: usize = 7;
-const SCREEN_SLOTS: [Option<[f32; 2]>; 5] = [Some([26.0, 36.0]), Some([110.0, 36.0]), Some([155.0, 25.0]), Some([155.0, 56.0]), Some([155.0, 5.0])];
+/// Menu data: energy (2), max energy (2), tank fill in thousandths, progress, ticks, then the
+/// side configuration.
+const SIDE_DATA: usize = 7;
+const DATA: usize = SIDE_DATA + crate::sides::MENU_SLOTS;
+const SCREEN_SLOTS: [Option<[f32; 2]>; 7] =
+    [Some([26.0, 36.0]), Some([110.0, 36.0]), Some([155.0, 25.0]), Some([155.0, 56.0]), Some([155.0, 5.0]), Some([4.0, 26.0]), Some([4.0, 44.0])];
 
 static CANTEEN_KEY: OnceLock<mod_api::ItemKey> = OnceLock::new();
+static SIDES: OnceLock<std::sync::Arc<crate::sides::BlockSides>> = OnceLock::new();
 
 /// The paste one food gives (`getRecipe`): none for food with no nutrition.
 pub fn paste_for(nutrition: i32) -> Option<u32> {
@@ -127,7 +135,8 @@ impl mod_api::BlockEntityPart for Liquifier {
     }
 
     fn can_place_item(&self, event: &mut mod_api::CanPlaceItemEvent<'_>) -> Option<bool> {
-        (event.slot as usize == slot::INPUT).then_some(true)
+        let at = event.slot as usize;
+        (at == slot::INPUT || slot::UPGRADES.contains(&at)).then_some(true)
     }
 
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
@@ -139,7 +148,7 @@ impl mod_api::BlockEntityPart for Liquifier {
         fields.data.resize(fields.data.len().max(DATA), 0);
         let mut state = State::read(&fields.nbt);
         let mut tank = tanks::read_fluids(&fields.nbt, &[TANK]).remove(0);
-        let upgrades = Upgrades::default();
+        let upgrades = crate::machines::upgrades_in(&fields.items, slot::UPGRADES, &*host);
         let per_tick = energy::energy_per_tick(BASE_USAGE, &upgrades);
         let ticks = energy::ticks_required(BASE_TICKS, &upgrades);
         let cap = energy::max_energy(BASE_USAGE, BASE_TICKS, 1, &upgrades);
@@ -176,6 +185,18 @@ impl mod_api::BlockEntityPart for Liquifier {
         } else if !fits {
             state.progress = 0;
         }
+        if let Some(sides) = SIDES.get() {
+            let facing = crate::sides::facing(&*host, level, pos);
+            if let Some(f) = &sides.fluid
+                && crate::sides::ejecting(&fields.nbt, crate::sides::Transmission::Fluid, f.eject)
+            {
+                let out = crate::sides::fluid_eject_sides(&fields.nbt, facing, f, 0);
+                crate::transfer::emit_fluid(host, level, pos, &out, &mut tank, TANK);
+            }
+            if let Some(items) = &sides.items {
+                crate::sides::eject_items(host, level, pos, &fields.nbt.clone(), items, &mut fields.items);
+            }
+        }
         let active_text = if active { "true" } else { "false" };
         if level.block_property(&*host, pos, "active").is_some_and(|v| v != active_text) {
             host.set_block_property(pos, "active", active_text);
@@ -185,7 +206,10 @@ impl mod_api::BlockEntityPart for Liquifier {
         tanks::write_fluids(&mut fields.nbt, &[tank]);
         let [e0, e1] = machine::split_data(state.energy);
         let [m0, m1] = machine::split_data(cap);
-        fields.data[..DATA].copy_from_slice(&[e0, e1, m0, m1, fill, state.progress as i32, ticks as i32]);
+        fields.data[..SIDE_DATA].copy_from_slice(&[e0, e1, m0, m1, fill, state.progress as i32, ticks as i32]);
+        if let Some(sides) = SIDES.get() {
+            fields.data[SIDE_DATA..DATA].copy_from_slice(&crate::sides::menu_data(&fields.nbt, sides));
+        }
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {
@@ -193,17 +217,41 @@ impl mod_api::BlockEntityPart for Liquifier {
         }
     }
 
+    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        let Some(sides) = SIDES.get() else { return };
+        let mut fields = (*event.entity).clone();
+        if crate::sides::press(&mut fields.nbt, sides, event.context.id) {
+            *event.entity = fields;
+        }
+    }
+
+    fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        crate::side_screen::screen_click(host, event, SIDE_DATA, 176.0)
+    }
+
+    fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        crate::side_screen::screen_tooltip(host, event, SIDE_DATA, 176.0);
+    }
+
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
         Some(Screen { width: 176.0, height: 166.0, slots: machine::screen_slots(SCREEN_SLOTS.to_vec()), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
     }
 
-    fn screen_draw(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
         let d = event.data;
         if d.len() < DATA {
             return;
         }
         let [ox, oy] = event.origin;
-        let kinds = [crate::gui::SlotKind::Input, crate::gui::SlotKind::Output, crate::gui::SlotKind::Normal, crate::gui::SlotKind::Output, crate::gui::SlotKind::Power];
+        let kinds = [
+            crate::gui::SlotKind::Input,
+            crate::gui::SlotKind::Output,
+            crate::gui::SlotKind::Normal,
+            crate::gui::SlotKind::Output,
+            crate::gui::SlotKind::Power,
+            crate::gui::SlotKind::Normal,
+            crate::gui::SlotKind::Normal,
+        ];
         crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &SCREEN_SLOTS, |i| kinds[i], [8.0, 84.0]);
         let draw = &mut *event.draw;
         let energy = machine::join_data(d[0], d[1]) as f32;
@@ -212,6 +260,19 @@ impl mod_api::BlockEntityPart for Liquifier {
         crate::gui::gauge(draw, [ox + 131.0, oy + 13.0, 18.0, 60.0], d[4].clamp(0, 1000) as f32 / 1000.0, 0xFF_F0_C0_60);
         let p = (d[5].max(0) as f32 / d[6].max(1) as f32).min(1.0);
         crate::gui::progress(draw, [ox + 64.0, oy + 40.0], p);
+        crate::side_screen::screen_draw(host, event, SIDE_DATA, 176.0);
+    }
+}
+
+/// Only upgrades go in the upgrade slots.
+struct LiquifierSlots;
+
+#[mod_api::horizon_part]
+impl mod_api::MenuPart for LiquifierSlots {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
+        if event.container == mod_api::MenuContainer::Main && slot::UPGRADES.contains(&event.slot) {
+            event.may_place &= crate::machines::upgrade_type(host, event.stack).is_some();
+        }
     }
 }
 
@@ -337,7 +398,7 @@ pub fn register(r: &mut dyn Registrar) {
             ..Default::default()
         },
     );
-    let most = energy::clamp_i32(energy::max_energy(BASE_USAGE, BASE_TICKS, 1, &Upgrades::default()));
+    let most = energy::clamp_i32(energy::max_energy(BASE_USAGE, BASE_TICKS, 1, &Upgrades { speed: energy::MAX_UPGRADES, ..Default::default() }));
     r.block_energy(&block, ModEnergyBuffer { capacity: most, max_insert: most, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });
     let mut fluids = ModFluidTanks::default();
     fluids.tanks = vec![TANK as i32];
@@ -345,8 +406,16 @@ pub fn register(r: &mut dyn Registrar) {
     fluids.outputs = vec![0];
     r.block_fluids(&block, fluids);
     let be = r.block_entity_type(ID).blocks(&[ID]).build();
+    let layout = crate::sides::ItemSlots { inputs: vec![slot::INPUT, slot::FILL], outputs: vec![slot::OUTPUT, slot::FILLED], energy: slot::ENERGY, extra: None };
+    let items = crate::sides::provide(r, block, &be, layout, crate::machines::charges);
+    let fluid = crate::sides::fluid_config(ID).map(std::sync::Arc::new);
+    if let Some(f) = &fluid {
+        crate::sides::provide_fluids(r, block, &be, f.clone());
+    }
+    let _ = SIDES.set(std::sync::Arc::new(crate::sides::BlockSides { items: Some(items), chem: None, fluid, energy: true, qe: false }));
     r.block_entity_part(&be, Liquifier).expect("mekanism nutritional liquifier type");
     r.block_part(block, crate::machines::OpenMenu);
+    r.menu_part(ID, LiquifierSlots);
     let canteen = r.item_key(CANTEEN);
     let _ = CANTEEN_KEY.set(canteen);
     r.item_part(canteen, Canteen);

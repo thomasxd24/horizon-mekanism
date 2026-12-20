@@ -355,6 +355,12 @@ pub fn fluid_config(id: &str) -> Option<ChemSides> {
         "chemical_washer" | "electrolytic_separator" | "pressurized_reaction_chamber" => ChemSides::input(all_input(None), 0),
         // `OUT_EJECT`, one tank both ways (`setupIOConfig(fluidTank, true)`).
         "rotary_condensentrator" => ChemSides::io(all_input(Some(Relative::Right)), 0, 0, true, true, true),
+        // `RIGHT_OUTPUT`: the paste out of the right face only, ejecting.
+        "nutritional_liquifier" => {
+            let mut right_only = [DataType::None; 6];
+            right_only[Relative::Right as usize] = DataType::Output;
+            ChemSides::output(right_only, 0)
+        }
         _ => return None,
     })
 }
@@ -849,6 +855,39 @@ fn merge(data: &mut Compound, patch: Compound) {
     }
 }
 
+/// The energy cube's energy configuration (`ItemBlockEnergyCube.SIDE_CONFIG`,
+/// `FRONT_OUT_EJECT`): every face takes energy, the front gives it out, ejecting.
+pub fn cube_defaults() -> [DataType; 6] {
+    all_input(Some(Relative::Front))
+}
+
+/// What the cube's configuration takes (`setupIOConfig(ENERGY, container)`).
+pub fn cube_supports(t: DataType) -> bool {
+    matches!(t, DataType::None | DataType::Input | DataType::Output | DataType::InputOutput)
+}
+
+/// The faces an energy cube gives energy out of: none while ejecting is off, else those whose
+/// type outputs.
+pub fn cube_out_sides(data: &Compound, facing: Direction) -> Vec<Direction> {
+    if !ejecting(data, Transmission::Energy, true) {
+        return Vec::new();
+    }
+    let types = read(data, Transmission::Energy, cube_defaults());
+    Direction::ALL.into_iter().filter(|&d| outputs(types[relative(facing, d) as usize])).collect()
+}
+
+/// Answers `ENERGY` for the energy cube type `kind` by its configuration: faces set to none or
+/// output take nothing.
+pub fn provide_cube_energy(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEntityTypeKey) {
+    CUBES.lock().unwrap().push(block);
+    r.block_entity_capability_before_game(&ENERGY, kind, move |_, _, side, offer| {
+        if side.is_none() || INNER.with(Cell::get) {
+            return;
+        }
+        offer.offer(|_, at| Box::new(SidedEnergy { at, cube: true }) as Box<dyn EnergyHandler>);
+    });
+}
+
 /// Answers `ENERGY` for block entity type `kind` by its energy configuration: a face set to
 /// none takes nothing.
 pub fn provide_energy(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEntityTypeKey) {
@@ -859,19 +898,22 @@ pub fn provide_energy(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEntity
         if side.is_none() || INNER.with(Cell::get) {
             return;
         }
-        offer.offer(|_, at| Box::new(SidedEnergy { at }) as Box<dyn EnergyHandler>);
+        offer.offer(|_, at| Box::new(SidedEnergy { at, cube: false }) as Box<dyn EnergyHandler>);
     });
 }
 
 /// One face of a machine's energy: closed when the face is set to none, else the game's buffer.
 struct SidedEnergy {
     at: BlockSide,
+    cube: bool,
 }
 
 impl SidedEnergy {
     fn open(&self, host: &mut dyn ServerHost) -> Option<mod_api::Capability<dyn EnergyHandler>> {
         let side = self.at.side?;
-        if type_at(host, self.at, side, Transmission::Energy, [DataType::Input; 6]) == DataType::None {
+        let defaults = if self.cube { cube_defaults() } else { [DataType::Input; 6] };
+        let t = type_at(host, self.at, side, Transmission::Energy, defaults);
+        if t == DataType::None || (self.cube && t == DataType::Output) {
             return None;
         }
         INNER.with(|c| c.set(true));
@@ -1001,6 +1043,8 @@ static ENERGY_CONFIGURABLE: Mutex<Vec<BlockKey>> = Mutex::new(Vec::new());
 static CHEM_CONFIGURABLE: Mutex<Vec<(BlockKey, Arc<ChemSides>)>> = Mutex::new(Vec::new());
 /// The blocks with a fluid configuration.
 static FLUID_CONFIGURABLE: Mutex<Vec<(BlockKey, Arc<ChemSides>)>> = Mutex::new(Vec::new());
+/// Energy cubes.
+static CUBES: Mutex<Vec<BlockKey>> = Mutex::new(Vec::new());
 /// Blocks configured as the quantum entangloporter is.
 static QE_CONFIGURABLE: Mutex<Vec<BlockKey>> = Mutex::new(Vec::new());
 
@@ -1015,6 +1059,7 @@ pub fn configurable(block: BlockKey) -> bool {
         || CHEM_CONFIGURABLE.lock().unwrap().iter().any(|(k, _)| *k == block)
         || FLUID_CONFIGURABLE.lock().unwrap().iter().any(|(k, _)| *k == block)
         || QE_CONFIGURABLE.lock().unwrap().contains(&block)
+        || CUBES.lock().unwrap().contains(&block)
         || crate::laser::is_amplifier(block)
 }
 
@@ -1042,6 +1087,7 @@ pub fn click(host: &mut dyn ServerHost, pos: [i32; 3], face: [i32; 3], player: u
             let layout = CONFIGURABLE.lock().unwrap().iter().find(|(k, _)| *k == block).map(|(_, l)| l.clone())?;
             (layout.defaults(), Box::new(move |t| layout.supports(t)))
         }
+        Transmission::Energy if CUBES.lock().unwrap().contains(&block) => (cube_defaults(), Box::new(cube_supports)),
         Transmission::Energy => {
             ENERGY_CONFIGURABLE.lock().unwrap().contains(&block).then_some(())?;
             ([DataType::Input; 6], Box::new(energy_supports))
@@ -1083,6 +1129,20 @@ pub fn click(host: &mut dyn ServerHost, pos: [i32; 3], face: [i32; 3], player: u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_energy_cube_gives_out_of_its_front_until_configured() {
+        let empty = Compound::new();
+        assert_eq!(cube_out_sides(&empty, Direction::Up), vec![Direction::Up]);
+        assert_eq!(cube_out_sides(&empty, Direction::East), vec![Direction::East]);
+        let mut faces = cube_defaults();
+        faces[Relative::Back as usize] = DataType::InputOutput;
+        let data = write(&empty, Transmission::Energy, faces);
+        assert_eq!(cube_out_sides(&data, Direction::North), vec![Direction::North, Direction::South]);
+        let off = write_eject(&data, Transmission::Energy, false);
+        assert!(cube_out_sides(&off, Direction::North).is_empty());
+        assert!(cube_supports(DataType::Output) && !cube_supports(DataType::Energy));
+    }
 
     #[test]
     fn relative_sides_follow_mekanisms_table() {

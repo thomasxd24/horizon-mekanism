@@ -86,3 +86,11 @@ account) who is not an operator.
 1. Hover a walkie-talkie: tooltip "OFF", "Channel: 1", "Voice server disabled."
 2. Sneak-right-click it: tooltip says "ON"; the model shows channel 1.
 3. Press N: "Channel changed to: 2" and the model changes. Sneak+N goes back. At 8, N wraps to 1.
+
+## Liquifier sides and upgrades, energy cube sides, tractor beam XP (~8 min)
+
+1. Open a nutritional liquifier: two upgrade slots on the left edge, a side tab on the right. Put 2 speed upgrades in: the progress runs faster.
+2. Side tab, Fluids: only the right face shows Output. Put a mechanical pipe on the right face: paste flows out on its own. A pipe on the left gets nothing.
+3. Energy cube: configurator in energy mode, sneak-click its back face: it steps to Output (then Input/Output, None). A cable on that face now draws power out.
+4. Click the front face to None: the cable on the front stops getting power.
+5. Laser tractor beam: put an experience containment upgrade in the slot right of its screen. Dig coal ore with a laser through the beam: no orbs drop; an XP button appears top right; hover shows the XP, click it: your XP bar fills.
