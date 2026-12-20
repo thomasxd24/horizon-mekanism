@@ -109,6 +109,27 @@ impl Tank {
     }
 }
 
+/// A 64-bit value in four 16-bit slots, lowest first.
+pub fn split64(v: u64) -> [i32; 4] {
+    [0, 16, 32, 48].map(|s| ((v >> s) & 0xFFFF) as i32)
+}
+
+pub fn join64(d: &[i32]) -> u64 {
+    d.iter().take(4).enumerate().fold(0, |acc, (i, v)| acc | (u64::from((*v as u32) & 0xFFFF) << (16 * i)))
+}
+
+/// `UnitDisplayUtils.getDisplayShort` for joules: three significant decimals with an SI prefix.
+pub fn joules(v: u64) -> String {
+    const PREFIXES: [&str; 7] = ["", "k", "M", "G", "T", "P", "E"];
+    let mut value = v as f64;
+    let mut i = 0;
+    while value >= 1000.0 && i < PREFIXES.len() - 1 {
+        value /= 1000.0;
+        i += 1;
+    }
+    if i == 0 { format!("{v} J") } else { format!("{value:.2} {}J", PREFIXES[i]) }
+}
+
 /// `TextUtils.format`: a number with thousands separators.
 pub fn format(n: u64) -> String {
     let s = n.to_string();
@@ -184,6 +205,16 @@ mod tests {
         assert_eq!(Tank::read(&data), Some(tank));
         assert_eq!(format(1_234_567), "1,234,567");
         assert_eq!(format(999), "999");
+    }
+
+    #[test]
+    fn energy_reads_back_from_four_slots() {
+        let v = 4_000_000_000_123u64;
+        assert_eq!(join64(&split64(v)), v);
+        assert!(split64(u64::MAX).iter().all(|s| (0..0x1_0000).contains(s)));
+        assert_eq!(joules(999), "999 J");
+        assert_eq!(joules(8_000_000_000), "8.00 GJ");
+        assert_eq!(joules(256_000), "256.00 kJ");
     }
 
     #[test]

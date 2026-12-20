@@ -365,13 +365,14 @@ impl mod_api::BlockPart for TankBlock {
         if player.entity().is_shift_key_down(&*host) == Some(true) {
             return None;
         }
-        let tank = tank_at(&*host, level, click.pos)?;
+        tank_at(&*host, level, click.pos)?;
         // A fluid container fills from or empties into the tank, through its handler without a
         // side (`getDirectFluidHandler`), which every casing and valve answers.
         if fluid_util::interact_with_fluid_handler(host, player, click.hand, level, click.pos, None) {
             return Some(InteractionResult::Success);
         }
-        say(host, player, level, tank)
+        // Anything else opens the screen, as an empty hand does (`TRY_WITH_EMPTY_HAND`).
+        Some(InteractionResult::TryWithEmptyHand)
     }
 
     /// A formed tank's casing or valve opens its screen; glass, or an unformed tank, does nothing.

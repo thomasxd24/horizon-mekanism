@@ -14,8 +14,8 @@
 //!
 //! Mekanism keeps the energy in the cells, so it travels with them; here it is kept in the
 //! block entity of the cuboid's lowest corner, like the dynamic tank's contents, and cut to
-//! the matrix's capacity when the matrix shrinks. A plain click says what it holds, where
-//! Mekanism opens its screen.
+//! the matrix's capacity when the matrix shrinks. A click on a formed matrix opens its screen
+//! (`GuiInductionMatrix`, the stats tab, two charge slots).
 
 use crate::cuboid::{Cell, Cuboid};
 use mod_api::{
@@ -111,16 +111,39 @@ pub fn matrix_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<Matr
     Some(Matrix { cuboid, capacity, transfer })
 }
 
-/// What has gone in and out of each matrix this tick (`queuedInput`, `queuedOutput`).
-type Moved = HashMap<(LevelRef, [i32; 3]), (i64, u64, u64)>;
+/// What has gone in and out of each matrix this tick (`queuedInput`, `queuedOutput`), and in
+/// the tick before (`lastInput`, `lastOutput`, what the screen shows).
+type Moved = HashMap<(LevelRef, [i32; 3]), Flow>;
 static MOVED: Mutex<Option<Moved>> = Mutex::new(None);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Flow {
+    tick: i64,
+    input: u64,
+    output: u64,
+    last_input: u64,
+    last_output: u64,
+}
+
+impl Flow {
+    /// The flow as of tick `now`: a new tick moves this one's totals to last.
+    fn at(self, now: i64) -> Self {
+        match now - self.tick {
+            0 => self,
+            1 => Flow { tick: now, input: 0, output: 0, last_input: self.input, last_output: self.output },
+            _ => Flow { tick: now, ..Default::default() },
+        }
+    }
+}
+
+fn flow(level: LevelRef, m: &Matrix, now: i64) -> Flow {
+    MOVED.lock().unwrap().get_or_insert_with(HashMap::new).get(&(level, m.cuboid.min)).copied().unwrap_or_default().at(now)
+}
 
 /// The energy in and out of `m` so far in tick `now`.
 fn moved(level: LevelRef, m: &Matrix, now: i64) -> (u64, u64) {
-    match MOVED.lock().unwrap().get_or_insert_with(HashMap::new).get(&(level, m.cuboid.min)) {
-        Some((t, i, o)) if *t == now => (*i, *o),
-        _ => (0, 0),
-    }
+    let f = flow(level, m, now);
+    (f.input, f.output)
 }
 
 fn count(level: LevelRef, m: &Matrix, now: i64, input: u64, output: u64) {
@@ -129,12 +152,10 @@ fn count(level: LevelRef, m: &Matrix, now: i64, input: u64, output: u64) {
     if map.len() > 1024 {
         map.clear();
     }
-    let entry = map.entry((level, m.cuboid.min)).or_insert((now, 0, 0));
-    if entry.0 != now {
-        *entry = (now, 0, 0);
-    }
-    entry.1 += input;
-    entry.2 += output;
+    let entry = map.entry((level, m.cuboid.min)).or_default();
+    *entry = entry.at(now);
+    entry.input += input;
+    entry.output += output;
 }
 
 fn read_energy(data: &Compound) -> u64 {
@@ -219,29 +240,21 @@ impl mod_api::BlockPart for MatrixBlock {
         if player.entity().is_shift_key_down(&*host) == Some(true) {
             return None;
         }
-        say(host, player, click.pos)
+        let level = player.level(&*host)?;
+        matrix_at(&*host, level, click.pos)?;
+        // Any item opens the screen, as an empty hand does (`TRY_WITH_EMPTY_HAND`).
+        Some(InteractionResult::TryWithEmptyHand)
     }
 
+    /// A formed matrix's casing or port opens its screen (the block's menu); unformed, nothing.
     fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut mod_api::UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
         let player = host.player(event.click.player)?;
-        say(host, player, event.click.pos)
+        let level = player.level(&*host)?;
+        if matrix_at(&*host, level, event.click.pos).is_some() {
+            return None;
+        }
+        Some(InteractionResult::Pass)
     }
-}
-
-/// Says what the matrix holds, where Mekanism's screen shows it.
-fn say(host: &mut dyn ServerHost, player: mod_api::PlayerRef, pos: [i32; 3]) -> Option<InteractionResult> {
-    let level = player.level(&*host)?;
-    let m = matrix_at(&*host, level, pos)?;
-    let energy = stored(&*host, level, &m);
-    crate::configurator::actionbar(
-        host,
-        player,
-        &format!(
-            "{{\"translate\":\"generic.mekanism.stored\",\"color\":\"gray\",\"with\":[{{\"translate\":\"matrix.mekanism.induction_matrix\"}},\"{energy} / {} J, {} J/t\"]}}",
-            m.capacity, m.transfer
-        ),
-    );
-    Some(InteractionResult::Success)
 }
 
 #[mod_api::horizon_part]
@@ -251,30 +264,229 @@ impl mod_api::BlockEntityPart for MatrixBlock {
     }
 
     fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
-        event.ticks = event.block == "mekanism:induction_port";
+        event.ticks = true;
     }
 
     /// An output port pushes into the block outside its wall (`MatrixEnergyContainer.tick`,
-    /// `EnergyUtils.emit` over the output ports).
+    /// `EnergyUtils.emit` over the output ports). A block with items in its slots or its
+    /// screen open charges and discharges them and fills its menu data.
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
-        let Some(level) = host.level(host.dimension()) else { return };
+        *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         let pos = event.pos;
-        if !is_output(&*host, level, pos) {
+        let has_items = event.entity.items.iter().any(Option::is_some);
+        let viewed = crate::mb_screen::viewed(host.dimension(), pos);
+        let Some(level) = host.level(host.dimension()) else { return };
+        if is_output(&*host, level, pos) {
+            push_out(host, level, pos);
+        }
+        if !has_items && !viewed {
             return;
         }
         let Some(m) = matrix_at(&*host, level, pos) else { return };
-        let Some(side) = m.cuboid.side(pos) else { return };
+        let before = (*event.entity).clone();
+        let mut fields = before.clone();
+        if fields.items.len() < 2 {
+            fields.items.resize(2, None);
+        }
+        if fields.data.len() < DATA {
+            fields.data.resize(DATA, 0);
+        }
         let now = level.game_time(&*host).unwrap_or(0);
-        let (_, output) = moved(level, &m, now);
-        let have = stored(&*host, level, &m);
-        let budget = m.transfer.saturating_sub(output).min(have);
-        if budget == 0 {
-            return;
+        let corner = pos == m.cuboid.min;
+        let mut have = if corner { read_energy(&fields.nbt).min(m.capacity) } else { stored(&*host, level, &m) };
+        let start = have;
+        if has_items {
+            // `MatrixMultiblockData.tick`: the input slot gives energy to the matrix, the
+            // output slot takes it, both within the matrix's transfer, counted as input and
+            // output (`EnergyInventorySlot.fillContainerOrConvert`, `drainContainer`).
+            let (input, output) = moved(level, &m, now);
+            let room = (m.capacity - have).min(m.transfer.saturating_sub(input)).min(i64::MAX as u64) as i64;
+            let mut e = 0i64;
+            crate::machines::charge_from_slot(&*host, &mut fields.items, INPUT, &mut e, room);
+            let took = e.max(0) as u64;
+            have += took;
+            let budget = have.min(m.transfer.saturating_sub(output)).min(i64::MAX as u64) as i64;
+            let mut gave = 0;
+            if let Some(stack) = fields.items[OUTPUT].clone() {
+                let (went, after) = crate::energy_items::charge(&*host, &stack, budget);
+                if went > 0 {
+                    fields.items[OUTPUT] = Some(after);
+                    gave = went as u64;
+                    have -= gave;
+                }
+            }
+            if took > 0 || gave > 0 {
+                count(level, &m, now, took, gave);
+            }
         }
-        let sent = crate::power::push(host, level, pos, &[side], budget as i64, budget as i64).max(0) as u64;
-        if sent > 0 && set_stored(host, level, &m, have - sent.min(have)) {
-            count(level, &m, now, 0, sent);
+        if have != start {
+            if corner {
+                fields.nbt.insert(KEY.into(), Tag::Long(have.min(i64::MAX as u64) as i64));
+            } else {
+                set_stored(host, level, &m, have);
+            }
         }
+        let f = flow(level, &m, now);
+        let mut values = Vec::with_capacity(DATA);
+        for v in [have, m.capacity, f.last_input, f.last_output] {
+            values.extend(crate::mb_screen::split64(v));
+        }
+        let (cells, providers) = parts(&*host, level, &m);
+        values.extend(crate::mb_screen::split64(m.transfer));
+        values.push(cells.min(0x7FFF) as i32);
+        values.push(providers.min(0x7FFF) as i32);
+        let size = m.cuboid.max.iter().zip(m.cuboid.min).map(|(a, b)| a - b + 1).collect::<Vec<_>>();
+        values.extend([size[0], size[1], size[2]]);
+        fields.data[..DATA].copy_from_slice(&values);
+        if fields != before {
+            *event.entity = fields;
+            *event.reply = mod_api::BlockEntityTickReply::Changed;
+        }
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
+        Some(mod_api::Screen {
+            width: 176.0,
+            height: 166.0,
+            slots: crate::machine::screen_slots(vec![Some([146.0, 21.0]), Some([146.0, 51.0])]),
+            inventory_y: 84.0,
+            inventory_x: 8.0,
+            own_background: true,
+            ..Default::default()
+        })
+    }
+
+    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        if crate::mb_screen::inside(event.at, STAT_TAB) {
+            STATS.with(|s| s.set(!s.get()));
+        }
+        None
+    }
+
+    fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        let Some(v) = Shown::read(event.data) else { return };
+        let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+        let j = crate::mb_screen::joules;
+        if crate::mb_screen::inside(event.at, GAUGE) {
+            event.lines.push(format!("{} / {}", j(v.energy), j(v.capacity)));
+        } else if crate::mb_screen::inside(event.at, STAT_TAB) {
+            event.lines.push(tr(if STATS.with(|s| s.get()) { "tab.mekanism.main" } else { "matrix.mekanism.stats" }, &[]));
+        } else if crate::mb_screen::inside(event.at, ENERGY_TAB) {
+            event.lines.push(tr("gui.mekanism.storing", &[&format!("{} / {}", j(v.energy), j(v.capacity))]));
+            event.lines.push(tr("matrix.mekanism.input_rate", &[&j(v.input)]));
+            event.lines.push(tr("matrix.mekanism.output_rate", &[&j(v.output)]));
+        }
+    }
+
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
+        let Some(v) = Shown::read(event.data) else { return };
+        let [ox, oy] = event.origin;
+        let slots = [Some([146.0, 21.0]), Some([146.0, 51.0])];
+        crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &slots, |_| crate::gui::SlotKind::Power, [8.0, 84.0]);
+        let draw = &mut *event.draw;
+        let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+        let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+        let j = crate::mb_screen::joules;
+        let fill = if v.capacity == 0 { 0.0 } else { (v.energy as f64 / v.capacity as f64) as f32 };
+        crate::gui::gauge(draw, at(GAUGE), fill, 0xFF_3C_FE_9A);
+        for (tab, sprite) in [(STAT_TAB, "mekanism:button/stats"), (ENERGY_TAB, "mekanism:tab/energy_info")] {
+            let r = at(tab);
+            crate::mb_screen::panel(draw, r);
+            draw.sprite(sprite, [0.0, 0.0, 18.0, 18.0], [r[0] + 4.0, r[1] + 4.0, 18.0, 18.0], None);
+        }
+        let title = tr(if STATS.with(|s| s.get()) { "matrix.mekanism.stats" } else { "matrix.mekanism.induction_matrix" }, &[]);
+        if STATS.with(|s| s.get()) {
+            // `GuiMatrixStats`: the matrix's make-up and rates.
+            let lines = vec![
+                tr("matrix.mekanism.receiving_rate", &[&j(v.input)]),
+                tr("matrix.mekanism.outputting_rate", &[&j(v.output)]),
+                format!("{} {}", tr("matrix.mekanism.dimensions", &[]), format_args!("{}x{}x{}", v.size[0], v.size[1], v.size[2])),
+                tr("matrix.mekanism.constituents", &[]),
+                tr("matrix.mekanism.cells", &[&v.cells.to_string()]),
+                tr("matrix.mekanism.providers", &[&v.providers.to_string()]),
+                tr("capacity.mekanism.per_tick", &[&j(v.transfer)]),
+            ];
+            crate::mb_screen::inner_screen(draw, at([49.0, 14.0, 84.0, 60.0]), &lines, 0.6);
+        } else {
+            let lines = vec![
+                tr("gui.mekanism.energy", &[&j(v.energy)]),
+                tr("capacity.mekanism.generic", &[&j(v.capacity)]),
+                tr("matrix.mekanism.input_amount", &[&tr("generic.mekanism.per_tick", &[&j(v.input)])]),
+                tr("matrix.mekanism.output_amount", &[&tr("generic.mekanism.per_tick", &[&j(v.output)])]),
+            ];
+            crate::mb_screen::inner_screen(draw, at([49.0, 21.0, 84.0, 46.0]), &lines, 0.65);
+        }
+        draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 1.0);
+    }
+}
+
+thread_local! {
+    /// Whether this client shows the stats page (`GuiMatrixTab.STAT`).
+    static STATS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Menu data: energy, capacity, last input and output (four slots each), transfer (four),
+/// cells, providers, and the size.
+pub const DATA: usize = 4 * 5 + 2 + 3;
+const INPUT: usize = 0;
+const OUTPUT: usize = 1;
+/// The energy gauge (`GuiEnergyGauge`, medium).
+const GAUGE: [f32; 4] = [7.0, 16.0, 34.0, 56.0];
+/// The stats tab and the energy tab, right of and above the panel.
+const STAT_TAB: [f32; 4] = [176.0, 6.0, 26.0, 26.0];
+const ENERGY_TAB: [f32; 4] = [176.0, 34.0, 26.0, 26.0];
+
+/// What the screen shows, read back from menu data.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub energy: u64,
+    pub capacity: u64,
+    pub input: u64,
+    pub output: u64,
+    pub transfer: u64,
+    pub cells: i32,
+    pub providers: i32,
+    pub size: [i32; 3],
+}
+
+impl Shown {
+    pub fn read(d: &[i32]) -> Option<Self> {
+        if d.len() < DATA {
+            return None;
+        }
+        let w = |k: usize| crate::mb_screen::join64(&d[4 * k..4 * k + 4]);
+        Some(Shown { energy: w(0), capacity: w(1), input: w(2), output: w(3), transfer: w(4), cells: d[20], providers: d[21], size: [d[22], d[23], d[24]] })
+    }
+}
+
+/// The cells and providers inside the matrix.
+fn parts(host: &dyn Host, level: LevelRef, m: &Matrix) -> (usize, usize) {
+    let Some(keys) = KEYS.get() else { return (0, 0) };
+    let (mut c, mut p) = (0, 0);
+    for b in m.cuboid.inside().filter_map(|at| level.block(host, at)) {
+        if keys.cells.iter().any(|(k, _)| *k == b) {
+            c += 1;
+        } else if keys.providers.iter().any(|(k, _)| *k == b) {
+            p += 1;
+        }
+    }
+    (c, p)
+}
+
+/// An output port's push into the block outside its wall.
+fn push_out(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) {
+    let Some(m) = matrix_at(&*host, level, pos) else { return };
+    let Some(side) = m.cuboid.side(pos) else { return };
+    let now = level.game_time(&*host).unwrap_or(0);
+    let (_, output) = moved(level, &m, now);
+    let have = stored(&*host, level, &m);
+    let budget = m.transfer.saturating_sub(output).min(have);
+    if budget == 0 {
+        return;
+    }
+    let sent = crate::power::push(host, level, pos, &[side], budget as i64, budget as i64).max(0) as u64;
+    if sent > 0 && set_stored(host, level, &m, have - sent.min(have)) {
+        count(level, &m, now, 0, sent);
     }
 }
 
@@ -307,8 +519,12 @@ pub fn register(r: &mut dyn Registrar) {
     let cells = CELLS.iter().map(|(t, c)| (r.block_key(&format!("mekanism:{t}_induction_cell")), *c)).collect();
     let providers = PROVIDERS.iter().map(|(t, c)| (r.block_key(&format!("mekanism:{t}_induction_provider")), *c)).collect();
     let _ = KEYS.set(Keys { casing, port, glass, air, cells, providers });
-    for name in ["induction_casing", "induction_port"] {
+    for (name, block) in [("induction_casing", casing), ("induction_port", port)] {
         let id = format!("mekanism:{name}");
+        r.block_container(
+            &block,
+            mod_api::ModContainer { slots: 2, inputs: vec![INPUT, OUTPUT], menu: Some("mekanism:induction_matrix".to_owned()), ..Default::default() },
+        );
         let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, MatrixBlock).expect("mekanism induction matrix type");
         if name == "induction_port" {
@@ -320,6 +536,22 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_screen_shows_last_ticks_flow() {
+        let f = Flow { tick: 10, input: 500, output: 200, last_input: 1, last_output: 2 };
+        assert_eq!(f.at(10), f);
+        assert_eq!(f.at(11), Flow { tick: 11, input: 0, output: 0, last_input: 500, last_output: 200 });
+        // A matrix nothing touched for a while moved nothing last tick.
+        assert_eq!(f.at(15), Flow { tick: 15, ..Default::default() });
+        let mut d = Vec::new();
+        for v in [7u64, 8_000_000_000, 3, 4, 256_000] {
+            d.extend(crate::mb_screen::split64(v));
+        }
+        d.extend([1, 2, 3, 4, 5]);
+        let s = Shown::read(&d).unwrap();
+        assert_eq!((s.energy, s.capacity, s.transfer, s.cells, s.size), (7, 8_000_000_000, 256_000, 1, [3, 4, 5]));
+    }
 
     #[test]
     fn a_matrix_needs_a_cell_and_a_provider_and_adds_them_up() {
