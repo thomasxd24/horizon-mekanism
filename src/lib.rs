@@ -48,6 +48,7 @@ mod miner;
 mod teleporter;
 mod obsidian_tnt;
 mod radiation;
+mod disassembler;
 mod alloys;
 mod gui;
 mod laser;
@@ -100,6 +101,7 @@ impl Hooks for Mekanism {
         miner::register(r);
         teleporter::register(r);
         radiation::register(r);
+        disassembler::register(r);
     }
 
     fn player_tick_pre(&self, host: HostSide<'_>, event: &mut mod_api::PlayerTickPreEvent) {
@@ -127,7 +129,7 @@ impl Hooks for Mekanism {
     }
 
     fn component_types(&self, _: &RegistrationContext, event: &mut ComponentTypesEvent<'_>) {
-        for id in generated::COMPONENT_TYPES.iter().chain(&[energy_items::COMPONENT, bins::CONTENTS, fusion::COMPONENT, keep::COMPONENT, gear::JETPACK_MODE, gear::FREE_RUNNER_MODE, gear::SCUBA_TANK_MODE]) {
+        for id in generated::COMPONENT_TYPES.iter().chain(&[energy_items::COMPONENT, bins::CONTENTS, fusion::COMPONENT, keep::COMPONENT, gear::JETPACK_MODE, gear::FREE_RUNNER_MODE, gear::SCUBA_TANK_MODE, disassembler::MODE]) {
             if !event.types.iter().any(|t| t == id) {
                 event.types.push(id.to_string());
             }
@@ -142,6 +144,17 @@ impl Hooks for Mekanism {
             keep::break_block(host, *pos);
             transporters::break_block(host, *pos);
         }
+    }
+
+    fn player_break_speed(&self, host: HostSide<'_>, event: &mut mod_api::PlayerBreakSpeedEvent) -> Flow {
+        disassembler::break_speed(host, event);
+        Flow::Continue
+    }
+
+    fn player_destroyed_block(&self, host: &mut dyn ServerHost, event: &mut mod_api::PlayerDestroyedBlockEvent) {
+        let hardness = mod_api::HostBlockStates::block_states(&*host).destroy_speed(event.state).unwrap_or(1.0);
+        let roll = (event.pos[0].wrapping_mul(73_856_093) ^ event.pos[1].wrapping_mul(19_349_663) ^ event.pos[2].wrapping_mul(83_492_791)) as u32 as f64 / f64::from(u32::MAX);
+        disassembler::destroyed(host, hardness, roll);
     }
 
     fn tnt_primed(&self, host: &mut dyn ServerHost, event: &mut mod_api::TntPrimedEvent) -> Flow {

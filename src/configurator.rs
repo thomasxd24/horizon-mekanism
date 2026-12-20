@@ -289,7 +289,9 @@ pub fn register(r: &mut dyn Registrar) {
     let token = r.payload_handlers().registrar("1").play_to_server_typed::<ModeChange>(PayloadId("mekanism:mode_change".into()), |value, cx| {
         let player = cx.player().map_err(|e| format!("{e:?}"))?;
         let host = cx.server_host().map_err(|e| format!("{e:?}"))?;
-        change_mode(host, player, value.back);
+        if !crate::disassembler::change_mode(host, player, value.back) {
+            change_mode(host, player, value.back);
+        }
         Ok(())
     });
     let _ = MODE_CHANGE.set(token);

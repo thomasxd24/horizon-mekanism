@@ -1,0 +1,279 @@
+//! The atomic disassembler (`ItemAtomicDisassembler`, `GearConfig` disassembler settings).
+//!
+//! An energy tool (1,500 J) that breaks everything a pickaxe, axe, shovel, hoe or sword can, with
+//! drops, at its mode's speed: normal 20, slow 8, fast 128, off 0. Each block costs 1 J (fast 5 J;
+//! half for blocks with no hardness; slow mode only half the time); with too little energy it digs
+//! slower in proportion. It hits for 20 (down to 4 when out of energy) at Mekanism's attack speed,
+//! using 5 J a hit. The mode key (N, sneak for back) steps its mode.
+//!
+//! Adapted: Mekanism's vein mode is off by default and isn't ported; the mode is changed with the
+//! mode key rather than a radial menu.
+
+use mod_api::{Hand, HostSide, ItemStack, PlayerBreakSpeedEvent, PlayerRef, ServerHost, Tag};
+
+pub const ID: &str = "mekanism:atomic_disassembler";
+pub const MODE: &str = "mekanism:disassembler_mode";
+/// `disassemblerMaxEnergy`, `disassemblerEnergyUsage`, `disassemblerFastEnergyUsage`,
+/// `disassemblerEnergyUsageWeapon`, `disassemblerMinDamage`, `disassemblerMaxDamage`,
+/// `disassemblerSlowEnergyChance`, `disassemblerAttackSpeed`.
+pub const CAPACITY: i64 = 1_500;
+pub const USAGE: i64 = 1;
+pub const FAST_USAGE: i64 = 5;
+pub const WEAPON_USAGE: i64 = 5;
+pub const MIN_DAMAGE: f64 = 4.0;
+pub const MAX_DAMAGE: f64 = 20.0;
+pub const SLOW_CHANCE: f64 = 0.5;
+pub const ATTACK_SPEED: f64 = -2.4;
+
+/// `DisassemblerMode`, without vein mining (off by default).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Normal,
+    Slow,
+    Fast,
+    Off,
+}
+
+impl Mode {
+    const ALL: [Mode; 4] = [Mode::Normal, Mode::Slow, Mode::Fast, Mode::Off];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::Normal => "normal",
+            Mode::Slow => "slow",
+            Mode::Fast => "fast",
+            Mode::Off => "off",
+        }
+    }
+
+    pub fn parse(s: &str) -> Mode {
+        Mode::ALL.into_iter().find(|m| m.name() == s).unwrap_or(Mode::Normal)
+    }
+
+    pub fn efficiency(self) -> f32 {
+        match self {
+            Mode::Normal => 20.0,
+            Mode::Slow => 8.0,
+            Mode::Fast => 128.0,
+            Mode::Off => 0.0,
+        }
+    }
+
+    pub fn usage(self) -> i64 {
+        match self {
+            Mode::Fast => FAST_USAGE,
+            Mode::Off => 0,
+            _ => USAGE,
+        }
+    }
+
+    /// `adjust`: the next mode, wrapping.
+    pub fn adjust(self, shift: i32) -> Mode {
+        let i = Mode::ALL.iter().position(|m| *m == self).unwrap_or(0) as i32;
+        Mode::ALL[(i + shift).rem_euclid(Mode::ALL.len() as i32) as usize]
+    }
+}
+
+/// `getDestroyEnergy`.
+pub fn destroy_energy(usage: i64, hardness: f32) -> i64 {
+    if hardness == 0.0 { (usage / 2).max(1) } else { usage }
+}
+
+/// `getDestroySpeed`: the mode's efficiency, slowed in proportion when the energy falls short.
+pub fn destroy_speed(mode: Mode, energy: i64, hardness: f32) -> f32 {
+    if mode == Mode::Off {
+        return 0.0;
+    }
+    let required = destroy_energy(mode.usage(), hardness);
+    if energy < required {
+        return mode.efficiency() * energy.max(0) as f32 / required as f32;
+    }
+    mode.efficiency()
+}
+
+/// `adjustAttributes`: the hit's damage for the energy held.
+pub fn attack_damage(energy: i64) -> f64 {
+    if energy < WEAPON_USAGE {
+        return MIN_DAMAGE + (MAX_DAMAGE - MIN_DAMAGE) * energy.max(0) as f64 / WEAPON_USAGE as f64;
+    }
+    MAX_DAMAGE
+}
+
+struct Raw(&'static str);
+impl mod_api::Component for Raw {
+    type Value = Tag;
+    fn id(&self) -> &str {
+        self.0
+    }
+    fn decode(&self, value: &Tag) -> Option<Tag> {
+        Some(value.clone())
+    }
+    fn encode(&self, value: Tag) -> Tag {
+        value
+    }
+}
+
+pub fn mode(stack: &ItemStack) -> Mode {
+    match stack.get(&Raw(MODE)) {
+        Some(Tag::String(s)) => Mode::parse(&s.to_string_lossy()),
+        _ => Mode::Normal,
+    }
+}
+
+fn energy(stack: &ItemStack) -> i64 {
+    crate::energy_items::stored(stack).unwrap_or(0)
+}
+
+fn is_disassembler(host: &dyn mod_api::Host, stack: &ItemStack) -> bool {
+    stack.item().id(host) == ID
+}
+
+/// `player_break_speed`: the tool's speed in its mode (its `minecraft:tool` rules give 1).
+pub fn break_speed(host: HostSide<'_>, event: &mut PlayerBreakSpeedEvent) {
+    let host: &dyn mod_api::Host = match &host {
+        HostSide::Server(h) => &**h,
+        HostSide::Client(h) => &**h,
+    };
+    let Some(entity) = host.entity(event.player) else { return };
+    let Some(stack) = host.living(entity).and_then(|l| l.hand_item(host, Hand::Main)) else { return };
+    if !is_disassembler(host, &stack) {
+        return;
+    }
+    let hardness = entity
+        .level(host)
+        .and_then(|l| l.block_state(host, event.pos))
+        .and_then(|s| mod_api::HostBlockStates::block_states(host).destroy_speed(s))
+        .unwrap_or(1.0);
+    event.new_speed = event.original_speed * destroy_speed(mode(&stack), energy(&stack), hardness);
+}
+
+fn with_energy(stack: &ItemStack, energy: i64) -> ItemStack {
+    crate::energy_items::with_stored(stack, energy)
+}
+
+/// `mineBlock`: a block broken with the disassembler in hand costs its energy.
+pub fn destroyed(host: &mut dyn ServerHost, hardness: f32, roll: f64) {
+    let Some(player) = host.acting_player() else { return };
+    let Some(living) = host.living(player.entity()) else { return };
+    let Some(stack) = living.hand_item(&*host, Hand::Main) else { return };
+    if !is_disassembler(&*host, &stack) {
+        return;
+    }
+    let m = mode(&stack);
+    if m == Mode::Off || (m == Mode::Slow && roll >= SLOW_CHANCE) {
+        return;
+    }
+    let held = energy(&stack);
+    let used = destroy_energy(m.usage(), hardness).min(held);
+    if used > 0 {
+        let _ = living.set_hand_item(host, Hand::Main, Some(with_energy(&stack, held - used)));
+    }
+}
+
+/// The attack modifiers for the energy held (`adjustAttributes`).
+fn modifiers(energy: i64) -> Tag {
+    let modifier = |kind: &str, id: &str, amount: f64| {
+        let mut c = mod_api::Compound::new();
+        c.insert("type".into(), Tag::String(format!("minecraft:{kind}").as_str().into()));
+        c.insert("id".into(), Tag::String(id.into()));
+        c.insert("amount".into(), Tag::Double(amount.to_bits()));
+        c.insert("operation".into(), Tag::String("add_value".into()));
+        c.insert("slot".into(), Tag::String("mainhand".into()));
+        Tag::Compound(c)
+    };
+    Tag::List(vec![modifier("attack_damage", "minecraft:base_attack_damage", attack_damage(energy)), modifier("attack_speed", "minecraft:base_attack_speed", ATTACK_SPEED)])
+}
+
+struct Disassembler;
+
+#[mod_api::horizon_part]
+impl mod_api::ItemPart for Disassembler {
+    /// `postHurtEnemy`: a hit uses 5 J.
+    fn hurt_enemy(&self, host: &mut dyn ServerHost, event: &mut mod_api::HurtEnemyEvent<'_>) {
+        let Some(player) = host.acting_player() else { return };
+        let Some(living) = host.living(player.entity()) else { return };
+        let held = energy(event.stack);
+        if held <= 0 {
+            return;
+        }
+        let _ = living.set_hand_item(host, Hand::Main, Some(with_energy(event.stack, held - WEAPON_USAGE.min(held))));
+    }
+
+    /// Keeps the hit's damage in step with the energy held.
+    fn inventory_tick(&self, host: &mut dyn ServerHost, event: &mut mod_api::InventoryTickEvent<'_>) {
+        if !event.selected {
+            return;
+        }
+        let want = modifiers(energy(event.stack));
+        if event.stack.get(&Raw("minecraft:attribute_modifiers")).as_ref() == Some(&want) {
+            return;
+        }
+        let Some(player) = host.acting_player() else { return };
+        let Some(living) = host.living(player.entity()) else { return };
+        let mut stack = event.stack.clone();
+        let mut patch = mod_api::Compound::new();
+        patch.insert("minecraft:attribute_modifiers".into(), want);
+        if stack.set_components(patch).is_ok() {
+            let _ = living.set_hand_item(host, Hand::Main, Some(stack));
+        }
+    }
+}
+
+/// The mode key with the disassembler in the main hand (`changeMode`). True when it was there.
+pub fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, back: bool) -> bool {
+    let Some(living) = host.living(player.entity()) else { return false };
+    let Some(mut stack) = living.hand_item(&*host, Hand::Main) else { return false };
+    if !is_disassembler(&*host, &stack) {
+        return false;
+    }
+    let next = mode(&stack).adjust(if back { -1 } else { 1 });
+    let mut patch = mod_api::Compound::new();
+    patch.insert(MODE.into(), Tag::String(next.name().into()));
+    if stack.set_components(patch).is_err() {
+        return true;
+    }
+    let _ = living.set_hand_item(host, Hand::Main, Some(stack));
+    let name = format!("{{\"translate\":\"radial.mekanism.excavation_speed.{}\",\"color\":\"dark_purple\"}}", next.name());
+    let json = format!("{{\"translate\":\"disassembler.mekanism.mode_change\",\"color\":\"gray\",\"with\":[{name},{{\"text\":\"{}\",\"color\":\"aqua\"}}]}}", next.efficiency());
+    crate::configurator::actionbar(host, player, &json);
+    true
+}
+
+pub fn register(r: &mut dyn mod_api::Registrar) {
+    let key = r.item_key(ID);
+    r.item_part(key, Disassembler);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modes_cycle_and_keep_mekanisms_speeds() {
+        assert_eq!(Mode::Normal.adjust(1), Mode::Slow);
+        assert_eq!(Mode::Off.adjust(1), Mode::Normal);
+        assert_eq!(Mode::Normal.adjust(-1), Mode::Off);
+        assert_eq!(Mode::parse("fast"), Mode::Fast);
+        assert_eq!(Mode::parse("vein"), Mode::Normal);
+        assert_eq!([Mode::Normal, Mode::Slow, Mode::Fast, Mode::Off].map(Mode::efficiency), [20.0, 8.0, 128.0, 0.0]);
+    }
+
+    #[test]
+    fn short_energy_slows_digging_in_proportion() {
+        assert_eq!(destroy_speed(Mode::Normal, 1_500, 1.5), 20.0);
+        assert_eq!(destroy_speed(Mode::Fast, 5, 1.5), 128.0);
+        assert_eq!(destroy_speed(Mode::Fast, 2, 1.5), 128.0 * 2.0 / 5.0);
+        assert_eq!(destroy_speed(Mode::Normal, 0, 1.5), 0.0);
+        assert_eq!(destroy_speed(Mode::Off, 1_500, 1.5), 0.0);
+        // Hardness 0 needs half (at least 1).
+        assert_eq!(destroy_energy(5, 0.0), 2);
+        assert_eq!(destroy_energy(1, 0.0), 1);
+    }
+
+    #[test]
+    fn hits_weaken_without_energy() {
+        assert_eq!(attack_damage(1_500), 20.0);
+        assert_eq!(attack_damage(0), 4.0);
+        assert!((attack_damage(2) - (4.0 + 16.0 * 0.4)).abs() < 1e-9);
+    }
+}

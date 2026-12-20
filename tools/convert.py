@@ -110,6 +110,29 @@ GEAR = {
     "mekanism:hazmat_pants": _worn("legs", "mekanism:hazmat", "uncommon"),
     "mekanism:hazmat_boots": _worn("feet", "mekanism:hazmat", "uncommon"),
 }
+# ItemAtomicDisassembler: one rare energy tool that drops whatever the basic tools can, except
+# `mekanism:incorrect_for_disassembler`; its speed per mode and its hit's damage (4 empty, 20 charged,
+# GearConfig) are set by `src/disassembler.rs`.
+ATOMIC_DISASSEMBLER = {
+    "template": "minecraft:stick",
+    "max_stack_size": 1,
+    "rarity": "rare",
+    "components": {
+        "minecraft:tool": {
+            "rules": [{"blocks": "#mekanism:incorrect_for_disassembler", "correct_for_drops": False}]
+            + [{"blocks": f"#minecraft:{t}", "correct_for_drops": True} for t in ("mineable/pickaxe", "mineable/axe", "mineable/shovel", "mineable/hoe", "sword_efficient")],
+            "default_mining_speed": 1.0,
+            "damage_per_block": 0,
+            "can_destroy_blocks_in_creative": True,
+        },
+        "minecraft:weapon": {"item_damage_per_attack": 0, "disable_blocking_for_seconds": 2.5},
+        "minecraft:attribute_modifiers": [
+            _modifier("attack_damage", "minecraft:base_attack_damage", 4.0, "mainhand"),
+            _modifier("attack_speed", "minecraft:base_attack_speed", -2.4, "mainhand"),
+        ],
+    },
+}
+GEAR["mekanism:atomic_disassembler"] = ATOMIC_DISASSEMBLER
 COLORS = [
     "black", "red", "green", "brown", "blue", "purple", "cyan", "light_gray", "gray", "pink",
     "lime", "yellow", "light_blue", "magenta", "orange", "white", "dark_red", "aqua",

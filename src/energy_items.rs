@@ -12,13 +12,19 @@ static KEYS: OnceLock<Vec<(ItemKey, i64)>> = OnceLock::new();
 
 /// Resolves the energy items' keys once, at registration.
 pub fn register(r: &mut dyn Registrar) {
-    let _ = KEYS.set(ENERGY_ITEMS.iter().map(|(id, cap)| (r.item_key(id), *cap)).collect());
+    let keys: Vec<(ItemKey, i64)> = ENERGY_ITEMS.iter().map(|(id, cap)| (r.item_key(id), *cap)).collect();
+    for (key, _) in &keys {
+        r.item_part(*key, Bar);
+    }
+    let _ = KEYS.set(keys);
 }
 
 pub const COMPONENT: &str = "mekanism:energy";
 
 /// Item id and joules it holds when full.
-pub const ENERGY_ITEMS: [(&str, i64); 8] = [
+pub const ENERGY_ITEMS: [(&str, i64); 9] = [
+    // `GearConfig.disassemblerMaxEnergy` (`disassembler.rs`).
+    ("mekanism:atomic_disassembler", crate::disassembler::CAPACITY),
     ("mekanism:energy_tablet", 1_000_000),
     // `GearConfig.freeRunnerMaxEnergy` (`gear.rs`).
     ("mekanism:free_runners", crate::gear::FREE_RUNNER_CAPACITY),
@@ -68,6 +74,32 @@ pub fn discharge(stack: &ItemStack, stored: i64, max: i64) -> (i64, ItemStack) {
     let mut out = stack.clone();
     let _ = out.set(&Energy, stored - taken);
     (taken, out)
+}
+
+/// The stack holding `energy` joules.
+pub fn with_stored(stack: &ItemStack, energy: i64) -> ItemStack {
+    let mut out = stack.clone();
+    let _ = out.set(&Energy, energy.max(0));
+    out
+}
+
+/// `ItemEnergized`'s bar: the share charged, in Mekanism's energy colour (`energyColor`).
+pub fn bar(stored: i64, capacity: i64) -> (i32, u32) {
+    let share = if capacity <= 0 { 0.0 } else { stored.clamp(0, capacity) as f64 / capacity as f64 };
+    ((13.0 * share).round() as i32, 0x3C_FE_9A)
+}
+
+struct Bar;
+
+#[mod_api::horizon_part]
+impl mod_api::ItemPart for Bar {
+    fn item_bar(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ItemBarEvent<'_>) {
+        let Some(cap) = capacity(host, event.stack) else { return };
+        if cap == i64::MAX {
+            return;
+        }
+        *event.bar = Some(bar(stored(event.stack).unwrap_or(0), cap));
+    }
 }
 
 /// Puts up to `max` joules into a stack: what went, and the stack after.
