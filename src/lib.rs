@@ -45,6 +45,7 @@ mod fusion;
 mod gear;
 mod bounding;
 mod miner;
+mod teleporter;
 mod alloys;
 mod gui;
 mod laser;
@@ -95,6 +96,7 @@ impl Hooks for Mekanism {
         gear::register(r);
         bounding::register(r);
         miner::register(r);
+        teleporter::register(r);
     }
 
     fn player_tick_pre(&self, host: HostSide<'_>, event: &mut mod_api::PlayerTickPreEvent) {

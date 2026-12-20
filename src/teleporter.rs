@@ -1,0 +1,423 @@
+//! The teleporter (`TileEntityTeleporter`, `TeleporterFrequency`).
+//!
+//! A teleporter with a frame of teleporter frame blocks around the two blocks beside it (any
+//! side, upright or turned, `hasFrame`) sends what walks into the frame to the nearest other
+//! teleporter on its frequency, in this dimension first, then in others. Each entity costs 100 J
+//! plus 2 J a block, or 1,000 J plus 2 J a block of scaled distance to another dimension, times
+//! one plus its passengers (`calculateEnergyCost`); the teleporter holds 1,000 J. It arrives on the
+//! destination's own frame spot, facing out of a sideways frame, and isn't sent back until it
+//! leaves that frame. Players get Mekanism's `teleport` advancement trigger.
+//!
+//! Adapted: Mekanism names frequencies in the teleporter's screen (public or private, with a
+//! colour); here the frequency is the item in the teleporter's frequency slot: the same item with
+//! the same name (an anvil-named paper, say) links teleporters. Teleporters are found while loaded
+//! (Mekanism also keeps them in a saved frequency list), no portal is drawn and no particles shown.
+
+use mod_api::{
+    BlockEntityEvent, BlockEntityTickEvent, Compound, Host, ItemStack, LevelRef, LevelSide, ModContainer, ModEnergyBuffer, Registrar, Screen, ScreenDrawEvent,
+    ScreenEvent, ServerHost, Tag,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
+
+pub const ID: &str = "mekanism:teleporter";
+pub const FRAME: &str = "mekanism:teleporter_frame";
+/// `UsageConfig.teleporterBase`, `teleporterDistance`, `teleporterDimensionPenalty`; `StorageConfig.teleporter`.
+pub const BASE_COST: i64 = 100;
+pub const DISTANCE_COST: f64 = 2.0;
+pub const DIMENSION_PENALTY: i64 = 1_000;
+pub const CAPACITY: i64 = 1_000;
+/// Ticks a destination waits after receiving (`teleDelay`).
+const DELAY: i32 = 5;
+
+pub mod slot {
+    pub const ENERGY: usize = 0;
+    pub const FREQUENCY: usize = 1;
+    pub const COUNT: usize = 2;
+}
+
+/// `TeleporterStatus`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Ready = 1,
+    NoFrame = 2,
+    NoDestination = 3,
+    NeedsEnergy = 4,
+    NoFrequency = 5,
+}
+
+/// The six directions as steps.
+pub const DIRECTIONS: [[i32; 3]; 6] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
+
+fn add(a: [i32; 3], b: [i32; 3], k: i32) -> [i32; 3] {
+    [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k]
+}
+
+/// The frame blocks for a frame on side `dir` (`hasFrame`): pairs either side of the two inner
+/// spots and of the end, and the end itself.
+pub fn frame_blocks(dir: [i32; 3], rotated: bool) -> Vec<[i32; 3]> {
+    let alt = if rotated {
+        if dir[2] != 0 { [1, 0, 0] } else { [0, 0, 1] }
+    } else if dir[1] != 0 {
+        [1, 0, 0]
+    } else {
+        [0, 1, 0]
+    };
+    let mut out = Vec::with_capacity(9);
+    for k in 0..=3 {
+        let c = add([0, 0, 0], dir, k);
+        out.push(add(c, alt, -1));
+        out.push(add(c, alt, 1));
+    }
+    out.push(add([0, 0, 0], dir, 3));
+    out
+}
+
+/// `getFrameDirection`: the first side with a frame, upright then turned.
+pub fn frame_direction(is_frame: impl Fn([i32; 3]) -> bool) -> Option<[i32; 3]> {
+    DIRECTIONS.into_iter().find(|d| [false, true].into_iter().any(|r| frame_blocks(*d, r).into_iter().all(&is_frame)))
+}
+
+/// `getTeleporterTargetPos`: where entities arrive, from the teleporter.
+pub fn target_offset(frame: Option<[i32; 3]>) -> [i32; 3] {
+    match frame {
+        None => [0, 1, 0],
+        Some([0, -1, 0]) => [0, -2, 0],
+        Some(d) => d,
+    }
+}
+
+/// `alignPlayer` for a sideways frame: the yaw facing the frame's far end.
+pub fn arrival_yaw(frame: Option<[i32; 3]>) -> Option<f32> {
+    match frame? {
+        [0, 0, -1] => Some(180.0),
+        [0, 0, 1] => Some(0.0),
+        [-1, 0, 0] => Some(90.0),
+        [1, 0, 0] => Some(270.0),
+        _ => None,
+    }
+}
+
+/// `calculateEnergyCost` for an entity at `from` going to `to`; `scales` are the coordinate
+/// scales of the two dimensions when they differ.
+pub fn energy_cost(from: [f64; 3], to: [i32; 3], scales: Option<(f64, f64)>, passengers: usize) -> i64 {
+    let to = to.map(f64::from);
+    let distance_cost = match scales {
+        None => (DISTANCE_COST * ((from[0] - to[0]).powi(2) + (from[1] - to[1]).powi(2) + (from[2] - to[2]).powi(2)).sqrt()).round() as i64,
+        Some((current, target)) => {
+            let dy = from[1] - to[1];
+            let (dx, dz) = if current <= target {
+                let s = current / target;
+                (from[0] * s - to[0], from[2] * s - to[2])
+            } else {
+                let s = target / current;
+                (from[0] - to[0] * s, from[2] - to[2] * s)
+            };
+            DIMENSION_PENALTY + (DISTANCE_COST * (dx * dx + dy * dy + dz * dz).sqrt()).round() as i64
+        }
+    };
+    let cost = BASE_COST.saturating_add(distance_cost.min(i64::from(i32::MAX)));
+    cost.saturating_mul(1 + passengers as i64).min(i64::from(i32::MAX))
+}
+
+/// A teleporter somewhere: dimension and position.
+pub type Place = (String, [i32; 3]);
+
+/// `TeleporterFrequency.getClosestCoords`: the nearest other one in this dimension, else the
+/// first in another.
+pub fn closest<'a>(here: &Place, others: impl Iterator<Item = &'a Place>) -> Option<Place> {
+    let mut best: Option<(f64, &Place)> = None;
+    let mut elsewhere = None;
+    for p in others {
+        if p == here {
+            continue;
+        }
+        if p.0 == here.0 {
+            let d: f64 = (0..3).map(|i| f64::from(p.1[i] - here.1[i]).powi(2)).sum();
+            if best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, p));
+            }
+        } else if elsewhere.is_none() {
+            elsewhere = Some(p);
+        }
+    }
+    best.map(|(_, p)| p).or(elsewhere).cloned()
+}
+
+/// The loaded teleporters by frequency, with the game time each last ticked.
+static FREQUENCIES: Mutex<BTreeMap<String, BTreeMap<Place, i64>>> = Mutex::new(BTreeMap::new());
+
+/// Per teleporter: who just arrived (not sent back while in the frame), and the receive delay.
+#[derive(Default)]
+struct Arrivals {
+    entities: BTreeSet<u32>,
+    delay: i32,
+}
+static ARRIVALS: Mutex<BTreeMap<Place, Arrivals>> = Mutex::new(BTreeMap::new());
+
+struct Raw(&'static str);
+impl mod_api::Component for Raw {
+    type Value = Tag;
+    fn id(&self) -> &str {
+        self.0
+    }
+    fn decode(&self, value: &Tag) -> Option<Tag> {
+        Some(value.clone())
+    }
+    fn encode(&self, value: Tag) -> Tag {
+        value
+    }
+}
+
+/// The frequency an item names: its id and its custom name.
+fn frequency(host: &dyn Host, stack: &ItemStack) -> String {
+    let name = stack.get(&Raw("minecraft:custom_name")).map(|t| format!("{t:?}")).unwrap_or_default();
+    format!("{}|{name}", stack.item().id(host))
+}
+
+fn frame_in(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<[i32; 3]> {
+    frame_direction(|o| level.block_state(host, add(pos, o, 1)).is_some_and(|s| s.block().id(host) == FRAME))
+}
+
+fn passengers(host: &dyn Host, entity: mod_api::EntityRef) -> usize {
+    entity.passengers(host).map_or(0, |list| list.iter().map(|p| 1 + passengers(host, *p)).sum())
+}
+
+/// Sends what stands in the frame; returns the status.
+fn tick(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], energy: &mut i64, freq: Option<String>) -> Status {
+    let dim = host.dimension().to_owned();
+    let here: Place = (dim.clone(), pos);
+    let now = level.game_time(&*host).unwrap_or(0);
+    let frame = frame_in(&*host, level, pos);
+    let destination = {
+        let mut all = FREQUENCIES.lock().unwrap();
+        for list in all.values_mut() {
+            list.remove(&here);
+        }
+        let Some(freq) = freq else { return Status::NoFrequency };
+        let list = all.entry(freq).or_default();
+        list.insert(here.clone(), now);
+        list.retain(|_, t| now - *t <= 20);
+        closest(&here, list.keys())
+    };
+    let Some(frame) = frame else { return Status::NoFrame };
+    let Some(dest) = destination else { return Status::NoDestination };
+    let mut arrivals = ARRIVALS.lock().unwrap();
+    let mine = arrivals.entry(here.clone()).or_default();
+    // In the frame: the two blocks beside the teleporter.
+    let a = add(pos, frame, 1);
+    let b = add(pos, frame, 2);
+    let min = [0, 1, 2].map(|i| f64::from(a[i].min(b[i])));
+    let max = [0, 1, 2].map(|i| f64::from(a[i].max(b[i]) + 1));
+    let inside = level.entities_in(&*host, min, max).unwrap_or_default();
+    mine.entities.retain(|e| inside.iter().any(|i| i.id() == *e));
+    if mine.delay > 0 {
+        mine.delay -= 1;
+        return Status::Ready;
+    }
+    let mut waiting = Vec::new();
+    for e in inside {
+        if mine.entities.contains(&e.id()) || e.is_passenger(&*host).unwrap_or(false) {
+            continue;
+        }
+        let player = e.uuid(host).and_then(|u| host.player(u));
+        if player.is_some_and(|p| p.is_spectator(&*host).unwrap_or(false)) {
+            continue;
+        }
+        waiting.push(e);
+    }
+    drop(arrivals);
+    let Some(dest_level) = host.level(&dest.0) else { return Status::NoDestination };
+    let scales = (dest.0 != dim).then(|| {
+        let scale = |l: LevelRef| l.dimension_type(&*host).map_or(1.0, |t| t.coordinate_scale);
+        (scale(level), scale(dest_level))
+    });
+    let costs: Vec<i64> = waiting.iter().map(|e| e.position(&*host).map_or(i64::MAX, |p| energy_cost(p, dest.1, scales, passengers(&*host, *e)))).collect();
+    if costs.iter().fold(0i64, |s, c| s.saturating_add(*c)) > *energy {
+        return Status::NeedsEnergy;
+    }
+    let dest_frame = frame_in(&*host, dest_level, dest.1);
+    let to = add(dest.1, target_offset(dest_frame), 1);
+    let at = [f64::from(to[0]) + 0.5, f64::from(to[1]), f64::from(to[2]) + 0.5];
+    for (entity, cost) in waiting.into_iter().zip(costs) {
+        let from = entity.position(&*host);
+        let uuid = entity.uuid(host);
+        let player = uuid.and_then(|u| host.player(u));
+        let rotation = player.and(arrival_yaw(dest_frame)).map(|yaw| [yaw, entity.rotation(&*host).map_or(0.0, |r| r[1])]);
+        let moved = if dest.0 == dim { entity.teleport_to(host, at, rotation) } else { entity.teleport_to_level(host, &dest.0, at, rotation) };
+        if !moved {
+            continue;
+        }
+        *energy -= cost;
+        {
+            let mut arrivals = ARRIVALS.lock().unwrap();
+            let theirs = arrivals.entry(dest.clone()).or_default();
+            theirs.entities.insert(entity.id());
+            theirs.delay = DELAY;
+        }
+        let sound = if player.is_some() { "minecraft:entity.player.teleport" } else { "minecraft:entity.enderman.teleport" };
+        if let Some(from) = from
+            && (dest.0 != dim || (0..3).map(|i| (from[i] - at[i]).powi(2)).sum::<f64>() >= 25.0)
+        {
+            let _ = level.play_sound(host, sound, from, mod_api::SoundSource::Neutral, 1.0, 1.0);
+        }
+        let _ = dest_level.play_sound(host, sound, at, mod_api::SoundSource::Neutral, 1.0, 1.0);
+        if let Some(u) = uuid
+            && player.is_some()
+        {
+            crate::advancements::fire(host, u, "mekanism:teleport");
+        }
+    }
+    Status::Ready
+}
+
+struct Teleporter;
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for Teleporter {}
+
+const DATA: usize = 3;
+
+#[mod_api::horizon_part]
+impl mod_api::BlockEntityPart for Teleporter {
+    fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
+        let mut nbt = Compound::new();
+        nbt.insert("energy".into(), Tag::Long(0));
+        Some(nbt)
+    }
+
+    fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
+    fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        let Some(level) = host.level(host.dimension()) else { return };
+        let before = (*event.entity).clone();
+        let mut fields = before.clone();
+        fields.items.resize(fields.items.len().max(slot::COUNT), None);
+        fields.data.resize(fields.data.len().max(DATA), 0);
+        let mut energy = match fields.nbt.get(&"energy".into()) {
+            Some(Tag::Long(v)) => *v,
+            Some(Tag::Int(v)) => i64::from(*v),
+            _ => 0,
+        }
+        .clamp(0, CAPACITY);
+        crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut energy, CAPACITY);
+        let freq = fields.items[slot::FREQUENCY].as_ref().map(|s| frequency(&*host, s));
+        let status = tick(host, level, event.pos, &mut energy, freq);
+        fields.nbt.insert("energy".into(), Tag::Long(energy));
+        let [e0, e1] = crate::machine::split_data(energy);
+        fields.data[..DATA].copy_from_slice(&[e0, e1, status as i32]);
+        if fields == before {
+            *event.reply = mod_api::BlockEntityTickReply::Unchanged;
+        } else {
+            *event.entity = fields;
+        }
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
+        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(SCREEN_SLOTS.to_vec()), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
+    }
+
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        let d = event.data;
+        if d.len() < DATA {
+            return;
+        }
+        let [ox, oy] = event.origin;
+        let kinds = [crate::gui::SlotKind::Power, crate::gui::SlotKind::Extra];
+        crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &SCREEN_SLOTS, |i| kinds[i], [8.0, 84.0]);
+        let draw = &mut *event.draw;
+        let energy = crate::machine::join_data(d[0], d[1]) as f32;
+        crate::gui::power_bar(draw, [ox + 157.0, oy + 26.0, 6.0, 50.0], energy / CAPACITY as f32);
+        draw.fill([ox + 30.0, oy + 20.0, 118.0, 40.0], 0xFF_1A_2A_1A);
+        let key = match d[2] {
+            1 => "teleporter.mekanism.ready",
+            2 => "teleporter.mekanism.no_frame",
+            3 => "teleporter.mekanism.no_destination",
+            4 => "teleporter.mekanism.needs_energy",
+            _ => "frequency.mekanism.none",
+        };
+        let text = host.translate(key).unwrap_or_else(|| key.to_owned());
+        let color = if d[2] == 1 { 0xFF_3C_FE_9A } else { 0xFF_FF_55_55 };
+        draw.text_scaled(&text, [ox + 54.0, oy + 34.0], color, false, 0.9);
+    }
+}
+
+const SCREEN_SLOTS: [Option<[f32; 2]>; 2] = [Some([153.0, 7.0]), Some([34.0, 31.0])];
+
+pub fn register(r: &mut dyn Registrar) {
+    let block = r.block_key(ID);
+    r.block_container(
+        &block,
+        ModContainer {
+            slots: slot::COUNT,
+            faces: std::array::from_fn(|_| vec![slot::ENERGY]),
+            inputs: vec![slot::ENERGY],
+            outputs: vec![],
+            menu: Some(ID.to_owned()),
+            ..Default::default()
+        },
+    );
+    let cap = CAPACITY as i32;
+    r.block_energy(&block, ModEnergyBuffer { capacity: cap, max_insert: cap, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });
+    let be = r.block_entity_type(ID).blocks(&[ID]).build();
+    r.block_entity_part(&be, Teleporter).expect("mekanism teleporter type");
+    r.block_part(block, Teleporter);
+    r.block_part(block, crate::machines::OpenMenu);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_upright_or_turned_is_found_on_any_side() {
+        // An upright frame to the north: the pairs run along y.
+        let blocks: BTreeSet<[i32; 3]> = frame_blocks([0, 0, -1], false).into_iter().collect();
+        assert_eq!(blocks.len(), 9);
+        assert!(blocks.contains(&[0, -1, 0]) && blocks.contains(&[0, 1, -3]) && blocks.contains(&[0, 0, -3]));
+        assert_eq!(frame_direction(|p| blocks.contains(&p)), Some([0, 0, -1]));
+        // The same frame turned lies flat (pairs along x).
+        let turned: BTreeSet<[i32; 3]> = frame_blocks([0, 0, -1], true).into_iter().collect();
+        assert!(turned.contains(&[-1, 0, -1]));
+        assert_eq!(frame_direction(|p| turned.contains(&p)), Some([0, 0, -1]));
+        // The usual build: frame above the teleporter, 3 wide.
+        let up: BTreeSet<[i32; 3]> = frame_blocks([0, 1, 0], false).into_iter().collect();
+        assert!(up.contains(&[-1, 0, 0]) && up.contains(&[1, 3, 0]) && up.contains(&[0, 3, 0]));
+        assert_eq!(frame_direction(|p| up.contains(&p)), Some([0, 1, 0]));
+        // A missing block breaks it.
+        assert_eq!(frame_direction(|p| up.contains(&p) && p != [1, 2, 0]), None);
+    }
+
+    #[test]
+    fn energy_cost_is_base_plus_distance_times_riders() {
+        assert_eq!(energy_cost([0.0, 64.0, 0.0], [0, 64, 100], None, 0), 300);
+        assert_eq!(energy_cost([0.0, 64.0, 0.0], [0, 64, 100], None, 1), 600);
+        // To the nether (scale 8) from the overworld at x 800: as if at x 100 there.
+        assert_eq!(energy_cost([800.0, 64.0, 0.0], [100, 64, 0], Some((1.0, 8.0)), 0), 1_100);
+        // Back: the nether at x 100 is the overworld's 800.
+        assert_eq!(energy_cost([100.0, 64.0, 0.0], [800, 64, 0], Some((8.0, 1.0)), 0), 1_100);
+    }
+
+    #[test]
+    fn the_nearest_teleporter_here_wins_then_another_dimension() {
+        let here: Place = ("minecraft:overworld".into(), [0, 64, 0]);
+        let far: Place = ("minecraft:overworld".into(), [100, 64, 0]);
+        let near: Place = ("minecraft:overworld".into(), [10, 64, 0]);
+        let nether: Place = ("minecraft:the_nether".into(), [1, 64, 0]);
+        assert_eq!(closest(&here, [here.clone(), far.clone(), near.clone(), nether.clone()].iter()), Some(near));
+        assert_eq!(closest(&here, [here.clone(), nether.clone()].iter()), Some(nether));
+        assert_eq!(closest(&here, [here.clone()].iter()), None);
+    }
+
+    #[test]
+    fn arrivals_land_in_the_frame_facing_out() {
+        assert_eq!(target_offset(None), [0, 1, 0]);
+        assert_eq!(target_offset(Some([0, 1, 0])), [0, 1, 0]);
+        assert_eq!(target_offset(Some([0, -1, 0])), [0, -2, 0]);
+        assert_eq!(target_offset(Some([1, 0, 0])), [1, 0, 0]);
+        assert_eq!(arrival_yaw(Some([0, 0, -1])), Some(180.0));
+        assert_eq!(arrival_yaw(Some([0, 1, 0])), None);
+    }
+}
