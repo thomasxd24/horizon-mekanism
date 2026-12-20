@@ -630,6 +630,37 @@ pub fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, slot: Equipment
     true
 }
 
+/// `ItemMekaSuitArmor`'s laser dissipation and refraction per piece, with the laser dissipation
+/// unit enabled.
+pub fn laser_piece(kind: Kind) -> (f64, f64) {
+    match kind {
+        Kind::Helmet => (0.15, 0.2),
+        Kind::Chest => (0.3, 0.4),
+        Kind::Legs => (0.1875, 0.25),
+        Kind::Feet => (0.1125, 0.15),
+        Kind::Tool => (0.0, 0.0),
+    }
+}
+
+/// What the worn armour dissipates and refracts of a laser beam (`TileEntityBasicLaser`).
+pub fn laser_shares(host: &dyn mod_api::Host, living: mod_api::LivingRef) -> (f64, f64) {
+    let mut out = (0.0, 0.0);
+    for (slot, _) in SLOTS {
+        let Some(stack) = living.equipment(host, slot) else { continue };
+        let Some(kind) = modules::kind_of(&stack) else { continue };
+        if Container::of(&stack).enabled("mekanism:laser_dissipation_unit").is_none() {
+            continue;
+        }
+        let (d, r) = laser_piece(kind);
+        out.0 += d;
+        out.1 += r;
+        if out.0 >= 1.0 {
+            break;
+        }
+    }
+    out
+}
+
 /// The radiation shielding a worn piece gives (`RadiationShieldingHandler` with the radiation
 /// shielding unit: the hazmat piece's).
 pub fn shielding(stack: &ItemStack) -> f64 {
@@ -843,6 +874,12 @@ mod tests {
     fn shielding_needs_the_unit() {
         // Without the registry the kinds aren't known, so only the hazmat table is checked here.
         assert_eq!(crate::radiation::shielding("mekanism:hazmat_gown"), 0.4);
+    }
+
+    #[test]
+    fn a_full_dissipating_suit_stops_three_quarters_of_a_laser() {
+        let total: (f64, f64) = [Kind::Helmet, Kind::Chest, Kind::Legs, Kind::Feet].iter().map(|k| laser_piece(*k)).fold((0.0, 0.0), |a, b| (a.0 + b.0, a.1 + b.1));
+        assert!((total.0 - 0.75).abs() < 1e-9 && (total.1 - 1.0).abs() < 1e-9, "{total:?}");
     }
 
     #[test]

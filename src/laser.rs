@@ -106,15 +106,27 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
         .collect();
     entities.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (_, e) in entities {
+        // Worn MekaSuit pieces with a laser dissipation unit soak up part of the beam and let part
+        // through (`ILaserDissipation`).
+        let living = host.living(e);
+        let (dissipation, refraction) = living.map_or((0.0, 0.0), |l| crate::mekasuit::laser_shares(&*host, l));
+        if dissipation > 0.0 {
+            remaining = (remaining as f64 * (1.0 - dissipation.min(1.0))) as i64;
+            if remaining == 0 {
+                break;
+            }
+        }
         let value = remaining as f64 / ENERGY_PER_DAMAGE;
-        let mut damage = value as f32;
+        let mut damage = (remaining as f64 * (1.0 - refraction.min(1.0)) / ENERGY_PER_DAMAGE) as f32;
         if damage <= 0.0 {
+            if refraction > 0.0 {
+                continue;
+            }
             break;
         }
         if e.fire_immune(&*host) == Some(false) {
             let _ = e.set_remaining_fire_ticks(host, value as i32);
         }
-        let living = host.living(e);
         let health = living.and_then(|l| l.health(&*host));
         if e.hurt(host, "mekanism:laser", damage, None, None) == Some(true) {
             if let (Some(l), Some(before)) = (living, health) {
