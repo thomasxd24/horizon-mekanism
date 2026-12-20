@@ -72,6 +72,7 @@ mod config_card;
 mod cardboard;
 mod dropper;
 mod personal;
+mod plenisher;
 
 use mod_api::{BreakBlockEvent, ServerTickEvent, ServerTickPhase, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
 
@@ -129,6 +130,7 @@ impl Hooks for Mekanism {
         chargepad::register(r);
         waste_barrel::register(r);
         personal::register(r);
+        plenisher::register(r);
         alarm::register(r);
         light::register(r);
         comparator::register(r);
