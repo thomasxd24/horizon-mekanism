@@ -21,6 +21,10 @@
 //! slot that fill or empty fluid containers as the container edit mode tab says (both, fill,
 //! empty; `HybridInventorySlot.handleTank`). The slots and the mode belong to the block clicked
 //! (Mekanism: to the tank).
+//!
+//! The contents are drawn inside the tank (`RenderDynamicTank`) by the corner's block entity: a
+//! fluid at the height its fill reaches (in thousandths of a block per block of height, as
+//! Mekanism's stages), a gaseous chemical filling the whole inside, more opaque as it fills.
 
 use crate::chemical::ChemicalStack;
 use crate::machine::Stack;
@@ -40,6 +44,65 @@ const KEY: &str = "dynamic_tank";
 fn capacity(tank: &Cuboid) -> u64 {
     tank.volume() * PER_BLOCK
 }
+
+/// What the corner sends its clients to draw: the cuboid's size, the fill in thousandths, and
+/// the fluid or chemical.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Render {
+    pub size: [i32; 3],
+    pub fill: i32,
+    pub id: String,
+    pub chemical: bool,
+}
+
+impl Render {
+    pub fn of(tank: &Cuboid, c: &Contents) -> Option<Self> {
+        let id = c.fluid.clone().or_else(|| c.chemical.clone()).filter(|_| c.amount > 0)?;
+        let size = std::array::from_fn(|i| tank.max[i] - tank.min[i] + 1);
+        let fill = (c.amount as f64 / capacity(tank).max(1) as f64 * 1000.0).round().clamp(1.0, 1000.0) as i32;
+        Some(Render { size, fill, id, chemical: c.chemical.is_some() })
+    }
+
+    pub fn write(&self, nbt: &mut Compound) {
+        nbt.insert(RENDER.into(), Tag::IntArray(vec![self.size[0], self.size[1], self.size[2], self.fill, i32::from(self.chemical)]));
+        nbt.insert(RENDER_ID.into(), Tag::String(self.id.as_str().into()));
+    }
+
+    pub fn read(nbt: &Compound) -> Option<Self> {
+        let Some(Tag::IntArray(v)) = nbt.get(&RENDER.into()) else { return None };
+        let Some(Tag::String(id)) = nbt.get(&RENDER_ID.into()) else { return None };
+        let &[sx, sy, sz, fill, chemical] = v.as_slice() else { return None };
+        Some(Render { size: [sx, sy, sz], fill, id: id.to_string_lossy(), chemical: chemical != 0 })
+    }
+
+    /// Whether it fills the whole inside (`MekanismAPITags.Chemicals.GASEOUS`).
+    fn gaseous(&self) -> bool {
+        let tags = crate::chemical::tags();
+        self.chemical && ["mekanism:gaseous", "c:gaseous"].iter().any(|t| tags.get(*t).is_some_and(|s| s.contains(&self.id)))
+    }
+
+    /// The box drawn, in blocks from the corner (`ModelRenderer.getMaxY`, 0.01 in from the walls),
+    /// and its colour for a chemical (`MekanismRenderer.getColorARGB`: gaseous ones fade in).
+    pub fn bounds(&self) -> [f32; 6] {
+        let height = (self.size[1] - 2).max(0);
+        let stages = (height * 1000).max(1);
+        let stage = if height == 0 { 1 } else if self.gaseous() { stages } else { (self.fill * height).min(stages) };
+        let max_y = (height as f32 * stage as f32 / stages as f32 - 0.02).max(0.02);
+        [1.01, 1.01, 1.01, (self.size[0] - 1) as f32 - 0.01, 1.0 + max_y, (self.size[2] - 1) as f32 - 0.01]
+    }
+
+    pub fn argb(&self) -> u32 {
+        let tint = crate::chemical::tint(&self.id) & 0x00FF_FFFF;
+        let alpha = if self.gaseous() { (self.fill as f32 / 1000.0 + 0.2).min(1.0) } else { 1.0 };
+        ((alpha * 255.0).round() as u32) << 24 | tint
+    }
+}
+
+const RENDER: &str = "render";
+const RENDER_ID: &str = "render_id";
+/// The fluid whose plain look (`mekanism:mek_liquid/liquid`) a chemical is drawn with, in its
+/// own colour.
+const CHEMICAL_LOOK: &str = "mekanism:hydrogen";
 
 struct Keys {
     casing: BlockKey,
@@ -423,6 +486,21 @@ impl mod_api::BlockEntityPart for TankBlock {
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut mod_api::BlockEntityTickEvent<'_>) {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         let pos = event.pos;
+        // A corner holding something keeps its clients' picture of it current.
+        if Contents::read(&event.entity.nbt).amount > 0 || event.entity.nbt.contains_key(&RENDER.into()) {
+            let level = host.level(host.dimension());
+            let want = level.and_then(|l| tank_at(&*host, l, pos)).filter(|t| t.min == pos).and_then(|t| Render::of(&t, &Contents::read(&event.entity.nbt)));
+            if want != Render::read(&event.entity.nbt) {
+                match want {
+                    Some(r) => r.write(&mut event.entity.nbt),
+                    None => {
+                        event.entity.nbt.remove(&RENDER.into());
+                        event.entity.nbt.remove(&RENDER_ID.into());
+                    }
+                }
+                *event.reply = mod_api::BlockEntityTickReply::Changed;
+            }
+        }
         let has_items = event.entity.items.iter().any(Option::is_some);
         if !has_items && !crate::mb_screen::viewed(host.dimension(), pos) {
             return;
@@ -465,6 +543,26 @@ impl mod_api::BlockEntityPart for TankBlock {
             *event.entity = fields;
             *event.reply = mod_api::BlockEntityTickReply::Changed;
         }
+    }
+
+    fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
+        let mut tag = Compound::new();
+        if let Some(r) = Render::read(&event.entity.nbt) {
+            r.write(&mut tag);
+        }
+        Some(tag)
+    }
+
+    /// The contents inside the tank (`RenderDynamicTank`), drawn by the corner.
+    fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
+        let Some(r) = Render::read(&event.entity.nbt) else { return };
+        let look = if r.chemical { CHEMICAL_LOOK } else { r.id.as_str() };
+        let Some(key) = host.fluid_key(look) else { return };
+        let mut options = mod_api::FluidBoxOptions::new(true, 0.0);
+        if r.chemical {
+            options = options.with_argb(r.argb());
+        }
+        let _ = event.draw.fluid_box(&FluidStack::new(key, 1), r.bounds(), options);
     }
 
     fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
@@ -582,6 +680,31 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_contents_are_drawn_to_their_fill_inside_the_walls() {
+        let tank = Cuboid { min: [0, 0, 0], max: [4, 5, 3] };
+        let half = Contents { fluid: Some("minecraft:water".into()), chemical: None, amount: capacity(&tank) / 2 };
+        let r = Render::of(&tank, &half).unwrap();
+        assert_eq!((r.size, r.fill, r.chemical), ([5, 6, 4], 500, false));
+        // Four blocks of inside height, half full: two blocks up from the floor, less 0.02.
+        let b = r.bounds();
+        assert_eq!([b[0], b[3], b[5]], [1.01, 3.99, 2.99]);
+        assert!((b[4] - (1.0 + 2.0 - 0.02)).abs() < 1e-5);
+        let mut nbt = Compound::new();
+        r.write(&mut nbt);
+        assert_eq!(Render::read(&nbt), Some(r));
+        assert_eq!(Render::of(&tank, &Contents::default()), None);
+        // A gaseous chemical fills it all, fading in; another chemical fills by level, opaque.
+        let gas = Render { size: [5, 6, 4], fill: 300, id: "mekanismgenerators:deuterium".into(), chemical: true };
+        assert!((gas.bounds()[4] - (1.0 + 4.0 - 0.02)).abs() < 1e-5);
+        assert_eq!(gas.argb() >> 24, 128);
+        let brine = Render { id: "mekanism:sulfuric_acid".into(), ..gas };
+        assert_eq!(brine.argb() >> 24, 255);
+        // A speck shows as the thinnest layer.
+        let speck = Contents { amount: 1, ..half };
+        assert_eq!(Render::of(&tank, &speck).unwrap().fill, 1);
+    }
 
     #[test]
     fn the_edit_mode_picks_which_way_a_container_goes() {

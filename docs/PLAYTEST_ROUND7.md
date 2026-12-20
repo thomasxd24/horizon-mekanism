@@ -39,3 +39,12 @@ waiting too; [PORT_STATUS.md](../PORT_STATUS.md) marks every row that only needs
 3. Hover the right tab: "Visuals: off". Click it: white see-through walls rise round the stabilizer's chunk from bedrock to the sky. Tooltip says "Visuals: on".
 4. Click the centre square (left) to load the 3×3: the walls move out to the 3×3's outline, none between loaded chunks.
 5. Close the screen: the walls stay. Break the stabilizer: they go.
+
+## Dynamic tank contents drawn (~4 min)
+
+1. Build a 5×5×5 dynamic tank with structural glass on one wall so you can look in.
+2. Empty: nothing inside. Pour a water bucket in: a thin water layer on the floor of the inside (1/1000 of its 3 blocks... about a sliver).
+3. Fill it to half with a creative fluid tank on a valve: the water stands 1.5 blocks deep, animated, 0.01 in from the walls.
+4. Fill it: water reaches just under the roof. Drain it with buckets: the level drops.
+5. Empty it and pour in deuterium (creative chemical tank): the whole inside turns its colour, faint at first, more opaque as it fills. Sulfuric acid instead: fills by level, opaque.
+6. Break a wall casing: the contents vanish; replace it: they come back. Look away so the lowest corner is off screen: they may vanish (known).
