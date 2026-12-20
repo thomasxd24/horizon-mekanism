@@ -1,4 +1,40 @@
 {
+  "components": {
+    "minecraft:attribute_modifiers": [
+      {
+        "amount": 3.0,
+        "id": "minecraft:armor.boots",
+        "operation": "add_value",
+        "slot": "feet",
+        "type": "minecraft:armor"
+      },
+      {
+        "amount": 2.0,
+        "id": "minecraft:armor.boots",
+        "operation": "add_value",
+        "slot": "feet",
+        "type": "minecraft:armor_toughness"
+      },
+      {
+        "amount": 1.0,
+        "id": "mekanism:free_runners",
+        "operation": "add_value",
+        "slot": "feet",
+        "type": "minecraft:movement_efficiency"
+      },
+      {
+        "amount": 0.5,
+        "id": "mekanism:step_assist",
+        "operation": "add_value",
+        "slot": "feet",
+        "type": "minecraft:step_height"
+      }
+    ],
+    "minecraft:equippable": {
+      "slot": "feet"
+    }
+  },
   "max_stack_size": 1,
+  "rarity": "rare",
   "template": "minecraft:stick"
 }

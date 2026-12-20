@@ -1,4 +1,10 @@
 {
+  "components": {
+    "minecraft:equippable": {
+      "slot": "chest"
+    }
+  },
   "max_stack_size": 1,
+  "rarity": "rare",
   "template": "minecraft:stick"
 }

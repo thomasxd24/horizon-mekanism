@@ -1,4 +1,26 @@
 {
+  "components": {
+    "minecraft:attribute_modifiers": [
+      {
+        "amount": 8.0,
+        "id": "minecraft:armor.chestplate",
+        "operation": "add_value",
+        "slot": "chest",
+        "type": "minecraft:armor"
+      },
+      {
+        "amount": 2.0,
+        "id": "minecraft:armor.chestplate",
+        "operation": "add_value",
+        "slot": "chest",
+        "type": "minecraft:armor_toughness"
+      }
+    ],
+    "minecraft:equippable": {
+      "slot": "chest"
+    }
+  },
   "max_stack_size": 1,
+  "rarity": "rare",
   "template": "minecraft:stick"
 }

@@ -62,6 +62,54 @@ VANILLA_TOOL_MATERIALS = {
     "diamond": (1561, 8.0),
     "netherite": (2031, 9.0),
 }
+
+
+def _modifier(kind: str, mid: str, amount: float, slot: str) -> dict:
+    return {"type": f"minecraft:{kind}", "id": mid, "amount": amount, "operation": "add_value", "slot": slot}
+
+
+# Free runners in their default mode (`FreeRunnerMode.NORMAL`): ItemFreeRunners' movement efficiency
+# and PlayerState's step assist (`getStepBoost`, 0.5). `src/gear.rs` rewrites them on a mode change.
+FREE_RUNNER_MODIFIERS = [
+    _modifier("movement_efficiency", "mekanism:free_runners", 1.0, "feet"),
+    _modifier("step_height", "mekanism:step_assist", 0.5, "feet"),
+]
+# MekanismArmorMaterials.armoredFreeRunners / armoredJetpack with MekanismStartupConfig's defaults
+# (armor 3 / 8, toughness 2, no knockback resistance), as vanilla's ArmorMaterial names them.
+ARMORED_FREE_RUNNERS = [
+    _modifier("armor", "minecraft:armor.boots", 3.0, "feet"),
+    _modifier("armor_toughness", "minecraft:armor.boots", 2.0, "feet"),
+]
+ARMORED_JETPACK = [
+    _modifier("armor", "minecraft:armor.chestplate", 8.0, "chest"),
+    _modifier("armor_toughness", "minecraft:armor.chestplate", 2.0, "chest"),
+]
+
+
+def _worn(slot: str, asset: str | None = None, rarity: str = "rare", **components) -> dict:
+    equippable = {"slot": slot}
+    if asset:
+        equippable["asset_id"] = asset
+    comps = {"minecraft:equippable": equippable}
+    comps.update({f"minecraft:{k}": v for k, v in components.items()})
+    return {"template": "minecraft:stick", "max_stack_size": 1, "rarity": rarity, "components": comps}
+
+
+# Mekanism's worn gear (MekanismItems, ItemSpecialArmor, ItemHazmatSuitArmor, ItemScubaMask): worn in
+# its slot. Jetpacks, scuba gear and free runners are drawn by Java renderers (marker equipment
+# assets), so here they have no equipment asset and show nothing on the body.
+GEAR = {
+    "mekanism:free_runners": _worn("feet", attribute_modifiers=FREE_RUNNER_MODIFIERS),
+    "mekanism:free_runners_armored": _worn("feet", attribute_modifiers=ARMORED_FREE_RUNNERS + FREE_RUNNER_MODIFIERS),
+    "mekanism:jetpack": _worn("chest"),
+    "mekanism:jetpack_armored": _worn("chest", attribute_modifiers=ARMORED_JETPACK),
+    "mekanism:scuba_tank": _worn("chest"),
+    "mekanism:scuba_mask": _worn("head", enchantable={"value": 9}),
+    "mekanism:hazmat_mask": _worn("head", "mekanism:hazmat", "uncommon"),
+    "mekanism:hazmat_gown": _worn("chest", "mekanism:hazmat", "uncommon"),
+    "mekanism:hazmat_pants": _worn("legs", "mekanism:hazmat", "uncommon"),
+    "mekanism:hazmat_boots": _worn("feet", "mekanism:hazmat", "uncommon"),
+}
 COLORS = [
     "black", "red", "green", "brown", "blue", "purple", "cyan", "light_gray", "gray", "pink",
     "lime", "yellow", "light_blue", "magenta", "orange", "white", "dark_red", "aqua",
@@ -563,6 +611,8 @@ class Converter:
             return copy.deepcopy(s["items"][full])
         if ns == "mekanismtools":
             return self.tool_item(name)
+        if full in GEAR:
+            return copy.deepcopy(GEAR[full])
         if name.endswith("_spawn_egg"):
             vanilla = name[len("baby_"):] if name.startswith("baby_") else name
             if vanilla == "parched_spawn_egg":

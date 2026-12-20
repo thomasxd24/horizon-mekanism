@@ -1,4 +1,11 @@
 {
+  "components": {
+    "minecraft:equippable": {
+      "asset_id": "mekanism:hazmat",
+      "slot": "legs"
+    }
+  },
   "max_stack_size": 1,
+  "rarity": "uncommon",
   "template": "minecraft:stick"
 }

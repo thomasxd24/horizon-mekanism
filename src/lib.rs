@@ -42,6 +42,7 @@ mod dynamic_tank;
 mod evaporation;
 mod fission;
 mod fusion;
+mod gear;
 mod alloys;
 mod gui;
 mod laser;
@@ -89,6 +90,19 @@ impl Hooks for Mekanism {
         heat::register(r);
         transporters::register(r);
         alloys::register(r);
+        gear::register(r);
+    }
+
+    fn player_tick_pre(&self, host: HostSide<'_>, event: &mut mod_api::PlayerTickPreEvent) {
+        gear::player_tick_pre(host, event.player);
+    }
+
+    fn player_tick_post(&self, host: HostSide<'_>, event: &mut mod_api::PlayerTickPostEvent) {
+        gear::player_tick_post(host, event.player);
+    }
+
+    fn living_fall(&self, context: &dyn mod_api::LoopContext, event: &mut mod_api::LivingFallEvent<'_>) -> Flow {
+        gear::living_fall(context, event)
     }
 
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
@@ -98,7 +112,7 @@ impl Hooks for Mekanism {
     }
 
     fn component_types(&self, _: &RegistrationContext, event: &mut ComponentTypesEvent<'_>) {
-        for id in generated::COMPONENT_TYPES.iter().chain(&[energy_items::COMPONENT, bins::CONTENTS, fusion::COMPONENT, keep::COMPONENT]) {
+        for id in generated::COMPONENT_TYPES.iter().chain(&[energy_items::COMPONENT, bins::CONTENTS, fusion::COMPONENT, keep::COMPONENT, gear::JETPACK_MODE, gear::FREE_RUNNER_MODE, gear::SCUBA_TANK_MODE]) {
             if !event.types.iter().any(|t| t == id) {
                 event.types.push(id.to_string());
             }
@@ -139,6 +153,7 @@ impl Hooks for Mekanism {
 
     fn client_tick_post(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::ClientTickPostEvent) {
         configurator::client_tick(host, event);
+        gear::client_tick(host);
     }
 
     fn tags_updated(&self, host: HostSide<'_>, _: &mut TagsUpdatedEvent) {
