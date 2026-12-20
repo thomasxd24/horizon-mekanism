@@ -207,7 +207,7 @@ impl mod_api::BlockPart for OpenMenu {
 /// when there is no block entity or no such player; otherwise the click is spent, whether the
 /// game opened the menu or refused it (another mod cancelled it, a client without the menu
 /// type), as a chest's is.
-fn open_machine_menu(host: &mut dyn ServerHost, pos: [i32; 3], player: u128) -> Option<InteractionResult> {
+pub(crate) fn open_machine_menu(host: &mut dyn ServerHost, pos: [i32; 3], player: u128) -> Option<InteractionResult> {
     let player = host.player(player)?;
     let level = player.level(host)?;
     let entity = host.block_entity(level, pos)?;

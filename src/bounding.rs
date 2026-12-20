@@ -1,0 +1,279 @@
+//! Mekanism's bounding blocks (`BlockBounding`, `AttributeHasBounding`): the blocks a tall or wide
+//! machine fills besides its own, so its model is solid and nothing is built into it.
+//!
+//! - A machine is placed only where all its bounding spots can be replaced (`getStateForPlacement`
+//!   with `isValidReplaceableBlock`), and fills them with `mekanism:bounding_block` once placed
+//!   (`placeBoundingBlocks`).
+//! - Removing the machine removes its bounding blocks: each one whose machine is gone turns to air
+//!   when a neighbour changes, which runs through all of them (`removeBoundingBlocks`).
+//! - Breaking a bounding block breaks the machine, with its drop (`onDestroyedByPlayer`), and using
+//!   one opens the machine's screen (`useWithoutItem`).
+//!
+//! Adapted: Mekanism's bounding block keeps its machine's position in a block entity; here the
+//! machine is found by looking for one whose footprint covers the block, so a bounding block
+//! needs no data. Bounding blocks are full cubes (Mekanism gives each the machine's shape over it),
+//! don't pass on capabilities, redstone or comparator output to the machine, and an explosion
+//! that only hits one doesn't reach the machine.
+
+use mod_api::{BlockState, Flow, InteractionResult, LevelHost, LevelTicksHost, LevelWriteHost, OnPlaceEvent, Registrar, ServerHost, StateForPlacementEvent, UpdateShapeEvent, UseWithoutItemEvent};
+
+pub const BOUNDING: &str = "mekanism:bounding_block";
+
+/// The shapes Mekanism gives `AttributeHasBounding` (`MekanismBlockTypes`, `GeneratorsBlockTypes`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Footprint {
+    /// `ABOVE_ONLY`: the block above.
+    Above,
+    /// Digital miner: 3 × 3 around it, two high.
+    Miner,
+    /// Modification station: above, to its right and above that.
+    Station,
+    /// Wind generator: the four blocks above.
+    Wind,
+    /// Advanced solar generator: above, and the 3 × 3 above that.
+    Solar,
+}
+
+/// The machines with bounding blocks.
+pub const MACHINES: [(&str, Footprint); 9] = [
+    ("mekanism:digital_miner", Footprint::Miner),
+    ("mekanism:modification_station", Footprint::Station),
+    ("mekanism:solar_neutron_activator", Footprint::Above),
+    ("mekanism:seismic_vibrator", Footprint::Above),
+    ("mekanism:security_desk", Footprint::Above),
+    ("mekanism:isotopic_centrifuge", Footprint::Above),
+    ("mekanism:pigment_mixer", Footprint::Above),
+    ("mekanismgenerators:wind_generator", Footprint::Wind),
+    ("mekanismgenerators:advanced_solar_generator", Footprint::Solar),
+];
+
+pub fn footprint_of(block: &str) -> Option<Footprint> {
+    MACHINES.iter().find(|(id, _)| *id == block).map(|(_, f)| *f)
+}
+
+/// `MekanismUtils.getRight`: the facing turned counter-clockwise, as an x/z step.
+fn right_of(facing: &str) -> [i32; 2] {
+    match facing {
+        "north" => [-1, 0],
+        "south" => [1, 0],
+        "east" => [0, -1],
+        _ => [0, 1], // west
+    }
+}
+
+/// The offsets from the machine of its bounding blocks, for a machine facing `facing`.
+pub fn offsets(footprint: Footprint, facing: &str) -> Vec<[i32; 3]> {
+    match footprint {
+        Footprint::Above => vec![[0, 1, 0]],
+        Footprint::Miner => {
+            let mut out = Vec::with_capacity(17);
+            for x in -1..=1 {
+                for y in 0..=1 {
+                    for z in -1..=1 {
+                        if (x, y, z) != (0, 0, 0) {
+                            out.push([x, y, z]);
+                        }
+                    }
+                }
+            }
+            out
+        }
+        Footprint::Station => {
+            let [rx, rz] = right_of(facing);
+            vec![[0, 1, 0], [rx, 0, rz], [rx, 1, rz]]
+        }
+        Footprint::Wind => (1..=4).map(|y| [0, y, 0]).collect(),
+        Footprint::Solar => {
+            let mut out = vec![[0, 1, 0]];
+            for x in -1..=1 {
+                for z in -1..=1 {
+                    out.push([x, 2, z]);
+                }
+            }
+            out
+        }
+    }
+}
+
+fn add(a: [i32; 3], b: [i32; 3]) -> [i32; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+/// The machine a bounding block at `pos` belongs to: one whose footprint covers it, read through
+/// `machine_at` (the footprint and facing of the machine at a position, if one stands there).
+pub fn main_of(pos: [i32; 3], machine_at: impl Fn([i32; 3]) -> Option<(Footprint, String)>) -> Option<[i32; 3]> {
+    // Every footprint reaches at most one block sideways and four up.
+    for dy in 0..=4 {
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                let at = [pos[0] - dx, pos[1] - dy, pos[2] - dz];
+                if let Some((footprint, facing)) = machine_at(at)
+                    && offsets(footprint, &facing).contains(&[dx, dy, dz])
+                {
+                    return Some(at);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn machine_at(level: &dyn LevelHost, pos: [i32; 3]) -> Option<(Footprint, String)> {
+    let state = level.block_state(pos)?;
+    let footprint = footprint_of(level.state_block(state)?)?;
+    Some((footprint, level.state_property(state, "facing").unwrap_or("north").to_owned()))
+}
+
+/// The machine of the bounding block at `pos` in a live level.
+pub fn main_in(level: &dyn LevelHost, pos: [i32; 3]) -> Option<[i32; 3]> {
+    main_of(pos, |at| machine_at(level, at))
+}
+
+fn replaceable(level: &dyn LevelHost, pos: [i32; 3]) -> bool {
+    let Some(state) = level.block_state(pos) else { return false };
+    if let Some(yes) = level.block_states().replaceable(state) {
+        return yes;
+    }
+    matches!(level.state_block(state), Some("minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"))
+}
+
+fn bounding_spots(level: &dyn LevelHost, pos: [i32; 3], state: BlockState) -> Option<Vec<[i32; 3]>> {
+    let footprint = footprint_of(level.state_block(state)?)?;
+    let facing = level.state_property(state, "facing").unwrap_or("north");
+    Some(offsets(footprint, facing).into_iter().map(|o| add(pos, o)).collect())
+}
+
+/// On the machines: room is needed to place one, and it fills its bounding spots.
+struct Machine;
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for Machine {
+    fn state_for_placement(&self, level: &dyn LevelHost, event: &mut StateForPlacementEvent<'_>) -> Option<Option<BlockState>> {
+        let p = event.context.pos;
+        let spots = bounding_spots(level, [p.x, p.y, p.z], event.state)?;
+        if spots.iter().all(|s| replaceable(level, *s)) {
+            return None;
+        }
+        Some(None)
+    }
+
+    fn on_place(&self, level: &mut dyn LevelWriteHost, event: &mut OnPlaceEvent) -> Flow {
+        let p = event.pos;
+        let pos = [p.x, p.y, p.z];
+        let (Some(spots), Some(bounding)) = (bounding_spots(&*level, pos, event.state), level.block_state_id(BOUNDING)) else { return Flow::Continue };
+        for spot in spots {
+            if replaceable(&*level, spot) {
+                level.set_block(spot, bounding, mod_api::BlockUpdateFlags::NEIGHBORS | mod_api::BlockUpdateFlags::CLIENTS);
+            }
+        }
+        Flow::Continue
+    }
+}
+
+/// On the bounding block: gone with its machine, and a click opens the machine.
+struct Bounding;
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for Bounding {
+    fn update_shape(&self, level: &mut dyn LevelTicksHost, event: &mut UpdateShapeEvent) -> Option<BlockState> {
+        let p = event.pos;
+        if main_in(&*level, [p.x, p.y, p.z]).is_some() {
+            return None;
+        }
+        level.block_state_id("minecraft:air")
+    }
+
+    fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
+        let player = host.player(event.click.player)?;
+        let level = player.level(&*host)?;
+        let main = main_of(event.click.pos, |at| machine_in(&*host, level, at))?;
+        crate::machines::open_machine_menu(host, main, event.click.player)
+    }
+}
+
+/// A broken bounding block's machine, to break with it (`BlockBounding.onDestroyedByPlayer`).
+pub fn broken_main(host: &mut dyn ServerHost, pos: [i32; 3]) -> Option<[i32; 3]> {
+    let level = host.level(host.dimension())?;
+    let state = level.block_state(&*host, pos)?;
+    if state.block().id(&*host) != BOUNDING {
+        return None;
+    }
+    main_of(pos, |at| machine_in(&*host, level, at))
+}
+
+fn machine_in(host: &dyn mod_api::Host, level: mod_api::LevelRef, pos: [i32; 3]) -> Option<(Footprint, String)> {
+    let state = level.block_state(host, pos)?;
+    let footprint = footprint_of(&state.block().id(host))?;
+    Some((footprint, level.block_property(host, pos, "facing").unwrap_or_else(|| "north".to_owned())))
+}
+
+/// Breaks the machine at `main` with its drop.
+pub fn destroy_main(host: &mut dyn ServerHost, main: [i32; 3]) {
+    if let Some(level) = host.level(host.dimension()) {
+        let _ = level.destroy_block(host, main, true, None, false);
+    }
+}
+
+pub fn register(r: &mut dyn Registrar) {
+    for (id, _) in MACHINES {
+        let key = r.block_key(id);
+        r.block_part(key, Machine);
+    }
+    let key = r.block_key(BOUNDING);
+    r.block_part(key, Bounding);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn footprints_match_mekanism() {
+        assert_eq!(offsets(Footprint::Above, "north"), vec![[0, 1, 0]]);
+        assert_eq!(offsets(Footprint::Miner, "east").len(), 17);
+        assert!(!offsets(Footprint::Miner, "east").contains(&[0, 0, 0]));
+        assert_eq!(offsets(Footprint::Wind, "south"), vec![[0, 1, 0], [0, 2, 0], [0, 3, 0], [0, 4, 0]]);
+        assert_eq!(offsets(Footprint::Solar, "north").len(), 10);
+        // Facing north, the station's right is west.
+        assert_eq!(offsets(Footprint::Station, "north"), vec![[0, 1, 0], [-1, 0, 0], [-1, 1, 0]]);
+        assert_eq!(offsets(Footprint::Station, "east")[1], [0, 0, -1]);
+    }
+
+    #[test]
+    fn every_bounding_block_finds_its_machine_and_no_other() {
+        for (id, footprint) in MACHINES {
+            for facing in ["north", "south", "east", "west"] {
+                let mut world = BTreeMap::new();
+                world.insert([10, 64, 10], (footprint, facing.to_owned()));
+                for o in offsets(footprint, facing) {
+                    let pos = add([10, 64, 10], o);
+                    assert_eq!(main_of(pos, |at| world.get(&at).cloned()), Some([10, 64, 10]), "{id} {facing} {o:?}");
+                }
+                // A spot beside the footprint has no machine.
+                assert_eq!(main_of([12, 64, 10], |at| world.get(&at).cloned()), None, "{id}");
+            }
+        }
+    }
+
+    #[test]
+    fn footprints_are_connected_so_removal_runs_through_them() {
+        // Each bounding block touches the machine or another bounding block by a face, so the
+        // neighbour updates of one turning to air reach them all.
+        for (id, footprint) in MACHINES {
+            let mut spots = offsets(footprint, "north");
+            let mut reached = vec![[0, 0, 0]];
+            while !spots.is_empty() {
+                let before = spots.len();
+                spots.retain(|s| {
+                    let touches = reached.iter().any(|r| (0..3).map(|a| (s[a] - r[a]).abs()).sum::<i32>() == 1);
+                    if touches {
+                        reached.push(*s);
+                    }
+                    !touches
+                });
+                assert!(spots.len() < before, "{id}: {spots:?} not reached");
+            }
+        }
+    }
+}

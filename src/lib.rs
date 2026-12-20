@@ -43,6 +43,7 @@ mod evaporation;
 mod fission;
 mod fusion;
 mod gear;
+mod bounding;
 mod alloys;
 mod gui;
 mod laser;
@@ -91,6 +92,7 @@ impl Hooks for Mekanism {
         transporters::register(r);
         alloys::register(r);
         gear::register(r);
+        bounding::register(r);
     }
 
     fn player_tick_pre(&self, host: HostSide<'_>, event: &mut mod_api::PlayerTickPreEvent) {
@@ -138,6 +140,12 @@ impl Hooks for Mekanism {
     }
 
     fn break_block(&self, host: &mut dyn ServerHost, event: &mut BreakBlockEvent<'_>) -> Flow {
+        // A broken bounding block breaks its machine, which keeps its contents as if broken itself.
+        if let Some(main) = bounding::broken_main(host, event.pos) {
+            bins::break_block(host, main);
+            keep::break_block(host, main);
+            bounding::destroy_main(host, main);
+        }
         bins::break_block(host, event.pos);
         keep::break_block(host, event.pos);
         transporters::break_block(host, event.pos);
