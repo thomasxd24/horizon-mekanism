@@ -252,10 +252,12 @@ impl Hooks for Mekanism {
 
     fn menu_clicked(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuClickedEvent) {
         portable_qio::clicked(host, event);
+        personal::clicked(host, event);
     }
 
     fn menu_closed(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuClosedEvent) {
         portable_qio::closed(event);
+        personal::closed(event);
     }
 
     fn component_types(&self, _: &RegistrationContext, event: &mut ComponentTypesEvent<'_>) {

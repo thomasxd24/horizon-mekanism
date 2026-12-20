@@ -8,13 +8,24 @@
 //! Mekanism's `canInteract` allows. The owner switches
 //! the mode with the security tab on the screen. The barrel shows itself `open` while someone
 //! looks. Owner and mode stay with the item when broken (`keep.rs`), as Mekanism's components do.
+//!
+//! Used in the air, the item opens its own 54 slots (`ItemBlockPersonalStorage.use`,
+//! `PersonalStorageItemContainer`), for whoever its owner and mode let in; what is in it lives
+//! on the item (`keep.rs`'s saved data), so placing it puts it all back.
+//!
+//! Adapted: the item's screen is the game's six-row chest screen, and a click moves a whole
+//! stack across (a click on the chest's stack gives it to you; one on your inventory puts it
+//! in), as Horizon's mod-opened menus move nothing themselves; a personal chest or barrel can't
+//! go inside one.
 
 use mod_api::{
-    BlockEntityEvent, BlockEntityTickEvent, Compound, Host, InteractionResult, ItemResource, LevelSide, Registrar, ResourceHandler, ServerHost, Tag,
-    Transaction, UseItemOnEvent, ITEMS,
+    BlockEntityEvent, BlockEntityTickEvent, Compound, Hand, Host, HostSide, InteractionResult, ItemResource, ItemStack, LevelSide, MenuReplace, Registrar,
+    ResourceHandler, ServerHost, Tag, Text, Transaction, UseItemOnEvent, ITEMS,
 };
+use crate::machine::Stack;
 use std::cell::Cell;
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 pub const SLOTS: usize = 54;
 /// `SecurityMode`, in Mekanism's order.
@@ -203,6 +214,169 @@ pub fn viewers(host: &mut dyn ServerHost, dimension: &str, pos: [i32; 3], viewer
 
 static BARREL_KEY: OnceLock<mod_api::BlockKey> = OnceLock::new();
 
+/// Who has a personal storage item open: the window and the hand holding it.
+static OPEN: Mutex<Option<HashMap<u128, (i32, Hand)>>> = Mutex::new(None);
+
+/// The saved data a personal storage item carries (`keep.rs`).
+fn saved_of(stack: &ItemStack) -> Compound {
+    match stack.components().and_then(|c| c.as_nbt().get(&crate::keep::COMPONENT.into()).cloned()) {
+        Some(Tag::Compound(c)) => c,
+        _ => Compound::new(),
+    }
+}
+
+fn is_personal(host: &dyn Host, stack: &ItemStack) -> bool {
+    let id = stack.item().id(host);
+    id == CHEST || id == BARREL
+}
+
+/// The item's 54 slots.
+fn slots_of(host: &dyn Host, saved: &Compound) -> Vec<Option<ItemStack>> {
+    let mut out = vec![None; SLOTS];
+    if let Some(Tag::List(list)) = saved.get(&"items".into()) {
+        for entry in list {
+            let Tag::Compound(c) = entry else { continue };
+            if let (Some(Tag::Int(slot)), Some(Tag::Compound(item))) = (c.get(&"slot".into()), c.get(&"item".into()))
+                && let Some(s) = out.get_mut(*slot as usize)
+            {
+                *s = ItemStack::from_nbt(host, item);
+            }
+        }
+    }
+    out
+}
+
+/// The item with `slots` written back.
+fn with_slots(host: &dyn Host, stack: &ItemStack, slots: &[Option<ItemStack>]) -> ItemStack {
+    let mut saved = saved_of(stack);
+    let list: Vec<Tag> = slots
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| {
+            let nbt = s.as_ref()?.to_nbt(host)?;
+            let mut c = Compound::new();
+            c.insert("slot".into(), Tag::Int(i as i32));
+            c.insert("item".into(), Tag::Compound(nbt));
+            Some(Tag::Compound(c))
+        })
+        .collect();
+    if list.is_empty() {
+        saved.remove(&"items".into());
+    } else {
+        saved.insert("items".into(), Tag::List(list));
+    }
+    let mut patch = Compound::new();
+    if saved.is_empty() {
+        patch.insert(format!("!{}", crate::keep::COMPONENT).as_str().into(), Tag::Compound(Compound::new()));
+    } else {
+        patch.insert(crate::keep::COMPONENT.into(), Tag::Compound(saved));
+    }
+    let mut out = stack.clone();
+    let _ = out.apply_components(&patch);
+    out
+}
+
+/// Puts `stack` into `slots`: onto stacks of the same first, then the first empty slot. What
+/// didn't fit.
+pub fn store<S: Stack>(slots: &mut [Option<S>], stack: &S, max: u32) -> u32 {
+    let mut left = stack.count();
+    for s in slots.iter_mut().flatten() {
+        if left == 0 {
+            break;
+        }
+        if s.stacks_with(stack) && s.count() < max {
+            let n = (max - s.count()).min(left);
+            *s = s.with_count(s.count() + n);
+            left -= n;
+        }
+    }
+    for s in slots.iter_mut() {
+        if left == 0 {
+            break;
+        }
+        if s.is_none() {
+            let n = max.min(left);
+            *s = Some(stack.with_count(n));
+            left -= n;
+        }
+    }
+    left
+}
+
+/// The personal storage item the player still holds in `hand`.
+fn held(host: &dyn Host, player: mod_api::PlayerRef, hand: Hand) -> Option<ItemStack> {
+    host.living(player.entity())?.hand_item(host, hand).filter(|s| is_personal(host, s))
+}
+
+/// `menu_clicked`: a click in an open personal storage item.
+pub fn clicked(host: &mut dyn ServerHost, event: &mut mod_api::MenuClickedEvent) {
+    let Some(hand) = OPEN.lock().ok().and_then(|o| o.as_ref()?.get(&event.uuid).filter(|(w, _)| *w == event.window).map(|(_, h)| *h)) else { return };
+    let Some(player) = host.player(event.uuid) else { return };
+    let Some(stack) = held(&*host, player, hand) else {
+        let _ = host.menu_set_items(event.uuid, event.window, vec![None; SLOTS]);
+        return;
+    };
+    let mut slots = slots_of(&*host, &saved_of(&stack));
+    let slot = event.slot;
+    if (0..SLOTS as i32).contains(&slot) {
+        let Some(taken) = slots[slot as usize].take() else { return };
+        if player.give_stack(host, taken).is_err() {
+            return;
+        }
+    } else if let Some(inv) = crate::portable_qio::inventory_slot(slot) {
+        let Some(moving) = player.inventory_slots(&*host).and_then(|all| all.into_iter().find(|(i, _)| *i == inv)).map(|(_, s)| s) else { return };
+        if is_personal(&*host, &moving) {
+            return;
+        }
+        let max = host.max_stack_size(moving.item()).unwrap_or(64);
+        let left = store(&mut slots, &moving, max);
+        if left == moving.count() {
+            return;
+        }
+        let _ = player.set_inventory_slot(host, inv, (left > 0).then(|| moving.with_count(left)));
+    } else {
+        return;
+    }
+    let next = with_slots(&*host, &stack, &slots);
+    if let Some(living) = host.living(player.entity()) {
+        let _ = living.set_hand_item(host, hand, Some(next));
+    }
+    let _ = host.menu_set_items(event.uuid, event.window, slots);
+}
+
+/// `menu_closed`.
+pub fn closed(event: &mod_api::MenuClosedEvent) {
+    if let Ok(mut o) = OPEN.lock()
+        && let Some(m) = o.as_mut()
+        && m.get(&event.uuid).is_some_and(|(w, _)| *w == event.window)
+    {
+        m.remove(&event.uuid);
+    }
+}
+
+struct PersonalItem;
+
+#[mod_api::horizon_part]
+impl mod_api::ItemPart for PersonalItem {
+    /// Opens the item's inventory for whoever may (`ItemBlockPersonalStorage.use`).
+    fn use_item(&self, host: HostSide<'_>, event: &mut mod_api::UseItemEvent<'_>) -> Option<InteractionResult> {
+        let HostSide::Server(host) = host else { return Some(InteractionResult::Consume) };
+        let player = host.player(event.player)?;
+        let saved = saved_of(event.stack);
+        if !crate::security::can_access(host, &Security::read(&saved), event.player) {
+            crate::configurator::actionbar(host, player, "{\"translate\":\"security.mekanism.no_access\",\"color\":\"red\"}");
+            return Some(InteractionResult::Fail);
+        }
+        let items = slots_of(&*host, &saved);
+        let title = Text::translate(format!("container.{}", event.stack.item().id(&*host).replacen(':', ".", 1)), vec![]);
+        let Ok(Some(window)) = host.open_menu(event.player, 6, title, items, MenuReplace::CloseFirst) else { return Some(InteractionResult::Fail) };
+        if let Ok(mut o) = OPEN.lock() {
+            o.get_or_insert_with(HashMap::new).insert(event.player, (window, event.hand));
+        }
+        Some(InteractionResult::SuccessServer)
+    }
+}
+
 thread_local! {
     static INNER: Cell<bool> = const { Cell::new(false) };
 }
@@ -278,6 +452,8 @@ pub fn register(r: &mut dyn Registrar) {
         let kind = r.block_entity_type(name).blocks(&[id]).build();
         r.block_entity_part(&kind, Personal).expect("mekanism personal storage type");
         r.block_part(block, Personal);
+        let item = r.item_key(id);
+        r.item_part(item, PersonalItem);
         // Automation goes through `Reach`, which asks the game while public and refuses otherwise.
         r.block_entity_capability_before_game(&ITEMS, &kind, move |_, _, side, offer| {
             if INNER.with(Cell::get) || side.is_none() {
@@ -316,5 +492,30 @@ mod tests {
         let nobody = Security { owner: None, mode: 1 };
         assert!(crate::security::allows(&nobody, None, 7));
         assert_eq!(slot_positions()[53], Some([152.0, 108.0]));
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct S(&'static str, u32);
+    impl Stack for S {
+        fn count(&self) -> u32 {
+            self.1
+        }
+        fn with_count(&self, count: u32) -> Self {
+            S(self.0, count)
+        }
+        fn stacks_with(&self, other: &Self) -> bool {
+            self.0 == other.0
+        }
+    }
+
+    #[test]
+    fn a_stack_put_in_tops_up_its_kind_then_takes_a_free_slot() {
+        let mut slots = vec![None, Some(S("stone", 60)), Some(S("dirt", 10)), None];
+        assert_eq!(store(&mut slots, &S("stone", 10), 64), 0);
+        assert_eq!(slots, vec![Some(S("stone", 6)), Some(S("stone", 64)), Some(S("dirt", 10)), None]);
+        // Too much for the room left: what's over comes back.
+        let mut full = vec![Some(S("dirt", 60))];
+        assert_eq!(store(&mut full, &S("dirt", 10), 64), 6);
+        assert_eq!(full, vec![Some(S("dirt", 64))]);
     }
 }

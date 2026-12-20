@@ -64,3 +64,11 @@ waiting too; [PORT_STATUS.md](../PORT_STATUS.md) marks every row that only needs
 2. Use it on an empty fluid tank: the water goes in with the empty sound.
 3. Put the filled dropper in an electric pump's or rotary condensentrator's fluid container slot: it empties or fills like a bucket.
 4. Holding water, use it on a chemical tank: nothing. Sneak-use in the air: it empties.
+
+## Personal chest opened in hand (~3 min)
+
+1. Place a personal chest, put a few stacks in, break it (survival): the item keeps them.
+2. Hold it and use it in the air: a six-row chest screen with the same items.
+3. Click a stack in it: the whole stack goes to your inventory. Click a stack in your inventory: it goes in, topping up the same item first. Click the chest item itself in your hotbar: nothing.
+4. Close, place the chest: the items are inside where you left them.
+5. Set it private (security tab), break it; a second player using the item in the air gets "no access".
