@@ -104,6 +104,7 @@ pub fn ids() -> Vec<String> {
         }
     }
     out.push("mekanism:radioactive_waste_barrel".into());
+    out.push("mekanism:dimensional_stabilizer".into());
     out
 }
 
@@ -136,7 +137,7 @@ mod tests {
     fn comparator_blocks_exist() {
         let blocks = include_str!("generated/blocks.json");
         let ids = ids();
-        assert_eq!(ids.len(), 9 + 36 + 20 + 1);
+        assert_eq!(ids.len(), 9 + 36 + 20 + 2);
         for id in ids {
             assert!(blocks.contains(&format!("\"{id}\"")), "{id}");
         }

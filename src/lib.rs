@@ -73,6 +73,7 @@ mod cardboard;
 mod dropper;
 mod personal;
 mod plenisher;
+mod stabilizer;
 
 use mod_api::{BreakBlockEvent, ServerTickEvent, ServerTickPhase, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
 
@@ -131,6 +132,7 @@ impl Hooks for Mekanism {
         waste_barrel::register(r);
         personal::register(r);
         plenisher::register(r);
+        stabilizer::register(r);
         alarm::register(r);
         light::register(r);
         comparator::register(r);
@@ -250,6 +252,7 @@ impl Hooks for Mekanism {
             bounding::destroy_main(host, main);
         }
         bins::break_block(host, event.pos);
+        stabilizer::break_block(host, event.pos);
         keep::break_block(host, event.pos);
         transporters::break_block(host, event.pos);
         cuboid::forget();
