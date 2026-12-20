@@ -270,6 +270,9 @@ impl mod_api::ItemPart for Configurator {
                 if let Some(done) = crate::laser::configure(host, event.pos, event.player) {
                     return Some(done);
                 }
+                if let Some(done) = crate::waste_barrel::configure(host, event.pos, event.player) {
+                    return Some(done);
+                }
                 crate::sides::click(host, event.pos, event.face, event.player, &mode)
             }
         }

@@ -48,6 +48,8 @@ Some of it has been played: see the `played:` proofs in [PORT.md](PORT.md). "Wor
 | Teleporter (`teleporter.rs`) | 🟡 | With a frame of teleporter frames (any side, upright or flat), sends what walks into it to the nearest loaded teleporter on its frequency, here first, then in other dimensions, at Mekanism's cost (100 J + 2 J a block, 1,000 J more across dimensions, times riders); arrivals face out and aren't sent back until they step out; sounds and the `teleport` advancement. The frequency is the item in its frequency slot (same item and name links teleporters) instead of Mekanism's named public or private frequencies. The portable teleporter (1,000 J) takes a teleporter's frequency when used on it, then goes to the nearest one on it when used, at 100 J + 1 J a block. No portal drawn, no chunk loading. Not played. |
 | QIO (`qio.rs`) | 🟡 | Drives (Mekanism's four sizes) hold items wherever they go; drive arrays put 12 on a frequency; the dashboard lists the frequency's items 45 a page, most first, to take out, with a deposit slot; importers pull and exporters push a stack every half second through the block behind them, by item filters; the redstone adapter signals while its target count is stored. The frequency is the item in each block's frequency slot (as the teleporter). No crafting window, search, upgrades, tag or mod filters, or portable dashboard. Not played. |
 | Robit | ⛔ | Item only (needs a mod entity type Horizon can't declare yet, API gap 5). |
+| Chargepad (`chargepad.rs`) | 🟡 | Charges one item a tick in each standing player's inventory, up to 1,024, from a 4,096 buffer; pressure plate clicks. Not played. Takes energy on every face (Mekanism: back and bottom); no lit `active` state or particles (the converted block has no `active` property); Robits aren't ported. |
+| Radioactive waste barrel (`waste_barrel.rs`) | 🟡 | 512,000 mB of one radioactive chemical on top and bottom, overflow into the barrel above, 1 mB decay a second, sneaking configurator click turns pushing down on or off (only what a barrel below has room for). Keeps its contents when broken. Not played. No comparator output (no ported block gives one yet), no fill shown on the model. |
 
 ## Not started
 
@@ -56,10 +58,8 @@ These blocks and items load (model, recipe, loot) but do nothing yet. Found by c
 | Block or item | Status | Notes |
 | --- | --- | --- |
 | Personal chest and personal barrel | ⛔ | No inventory or owner lock. |
-| Chargepad | ⛔ | Doesn't charge what stands on it. |
 | Nutritional liquifier, canteen | ⛔ | No food to nutritional paste; the canteen doesn't drink. |
 | Fluidic plenisher | ⛔ | Doesn't place fluids. |
-| Radioactive waste barrel | ⛔ | Holds nothing. |
 | Industrial alarm | ⛔ | Silent. |
 | Dimensional stabilizer | ⛔ | Loads no chunks. |
 | Laser tractor beam | ⛔ | Not a laser receptor; collects no drops. |

@@ -56,6 +56,8 @@ mod laser;
 mod induction;
 mod keep;
 mod sides;
+mod chargepad;
+mod waste_barrel;
 mod side_screen;
 mod sps;
 mod mekasuit;
@@ -119,6 +121,8 @@ impl Hooks for Mekanism {
         config_card::register(r);
         cardboard::register(r);
         dropper::register(r);
+        chargepad::register(r);
+        waste_barrel::register(r);
     }
 
     fn player_tick_pre(&self, host: HostSide<'_>, event: &mut mod_api::PlayerTickPreEvent) {
