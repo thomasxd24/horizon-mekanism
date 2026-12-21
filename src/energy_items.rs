@@ -65,6 +65,11 @@ pub fn stored(stack: &ItemStack) -> Option<i64> {
 
 /// How much an item of this kind holds when full, if it holds Mekanism energy at all.
 pub fn capacity(_: &dyn Host, stack: &ItemStack) -> Option<i64> {
+    capacity_of(stack)
+}
+
+/// [`capacity`] without a host (crafting assembles without one).
+pub fn capacity_of(stack: &ItemStack) -> Option<i64> {
     if let Some(cap) = crate::modules::capacity_of(stack) {
         return Some(cap);
     }

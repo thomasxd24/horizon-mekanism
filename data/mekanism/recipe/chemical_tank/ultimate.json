@@ -13,5 +13,5 @@
   "result": {
     "id": "mekanism:ultimate_chemical_tank"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

@@ -14,5 +14,5 @@
   "result": {
     "id": "mekanism:ultimate_infusing_factory"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

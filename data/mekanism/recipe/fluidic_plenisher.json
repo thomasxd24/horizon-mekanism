@@ -12,5 +12,5 @@
   "result": {
     "id": "mekanism:fluidic_plenisher"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

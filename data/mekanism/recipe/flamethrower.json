@@ -15,5 +15,5 @@
   "result": {
     "id": "mekanism:flamethrower"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

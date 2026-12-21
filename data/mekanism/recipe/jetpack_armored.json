@@ -13,5 +13,5 @@
   "result": {
     "id": "mekanism:jetpack_armored"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

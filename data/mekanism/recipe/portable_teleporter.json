@@ -12,5 +12,5 @@
   "result": {
     "id": "mekanism:portable_teleporter"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

@@ -13,5 +13,5 @@
   "result": {
     "id": "mekanismgenerators:wind_generator"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

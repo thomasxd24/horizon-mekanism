@@ -403,6 +403,12 @@ pub fn loot_drops(event: &mut mod_api::LootDropsEvent<'_>) {
     }
 }
 
+/// A bin item's capacity (`None` inside: the creative bin), or `None` for an item that is no bin.
+pub fn item_capacity(item: mod_api::ItemKey) -> Option<Option<u64>> {
+    let i = BIN_ITEMS.get()?.iter().position(|k| *k == item)?;
+    Some(BINS[i].1)
+}
+
 /// Placing a bin item that carries contents puts them back in the new bin.
 struct BinItem;
 

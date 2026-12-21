@@ -12,5 +12,5 @@
   "result": {
     "id": "mekanism:laser_amplifier"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

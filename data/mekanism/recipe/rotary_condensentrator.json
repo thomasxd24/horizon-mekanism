@@ -14,5 +14,5 @@
   "result": {
     "id": "mekanism:rotary_condensentrator"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

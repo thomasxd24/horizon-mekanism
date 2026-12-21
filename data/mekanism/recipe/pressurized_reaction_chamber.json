@@ -15,5 +15,5 @@
   "result": {
     "id": "mekanism:pressurized_reaction_chamber"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

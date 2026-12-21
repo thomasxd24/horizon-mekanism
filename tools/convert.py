@@ -15,8 +15,9 @@ What the converter adds or rewrites:
 * Worldgen: Mekanism's configurable ore placements resolved to vanilla ones with its default
   config values; retrogen placed features kept without their biome filter (`src/retrogen.rs`
   places them), retrogen configured features dropped (they equal the normal ones).
-* Recipes: `mekanism:mek_data` and `mekanismtools:paxel` become `minecraft:crafting_shaped`
-  (the data-copying part is the native code's job); Mekanism's machine recipe types are kept
+* Recipes: `mekanism:mek_data`, `mekanismtools:paxel` and the special recipes (bin insert and
+  extract, clear configuration) keep their types, the mod's own crafting kinds
+  (`src/component_recipes.rs`); Mekanism's machine recipe types are kept
   and registered by the native code (`src/generated/recipe_types.rs`).
 * Item model and blockstate nodes of Mekanism's own types (drawn by Java code) fall back to
   their base model; transmitters get generated multipart models.
@@ -52,6 +53,10 @@ MODULES = [
     ("mekanismtools", "tools"),
 ]
 OWN = {ns for ns, _ in MODULES}
+# Mekanism's crafting recipe types the mod registers as its own crafting kinds
+# (src/component_recipes.rs): shaped ones it reads, and special ones with a fixed rule.
+OWN_CRAFTING_SHAPED = ("mekanism:mek_data", "mekanismtools:paxel")
+OWN_CRAFTING_SPECIAL = ("mekanism:bin_insert", "mekanism:bin_extract", "mekanism:clear_configuration")
 TIERS = ["basic", "advanced", "elite", "ultimate", "creative"]
 # Mekanism's transmitter OBJ groups are `<side><STATUS>` (`VisualConnectionStatus.partName`);
 # sides in `Direction` order, as `src/transmitter_model.rs` reads them.
@@ -1203,13 +1208,17 @@ class Converter:
             if c.get("type") == "neoforge:mod_loaded" and c.get("modid") not in OWN:
                 self.report.count("recipes.dropped_other_mod")
                 return None
-        if kind in ("mekanism:mek_data", "mekanismtools:paxel"):
-            self.report.count(f"recipes.rewritten.{kind}")
-            d = dict(d)
-            d["type"] = kind = "minecraft:crafting_shaped"
-        if kind in ("mekanism:clear_configuration", "mekanism:bin_insert", "mekanism:bin_extract"):
-            self.report.note("special crafting recipes not ported yet", rel)
-            return None
+        if kind in OWN_CRAFTING_SHAPED:
+            # Shaped recipes whose result keeps the ingredients' data (mek_data) or durability
+            # (paxel): the mod's own crafting kinds read them (src/component_recipes.rs).
+            self.report.count(f"recipes.own_kind.{kind}")
+            self.add_component_recipe_refs(d)
+            return d
+        if kind in OWN_CRAFTING_SPECIAL:
+            # Mekanism's special recipes (bin insert and extract, clear configuration): fixed
+            # rules the mod's own crafting kinds apply (src/component_recipes.rs).
+            self.report.count(f"recipes.own_kind.{kind}")
+            return d
         if kind.split(":")[0] in OWN:
             self.recipe_types.add(kind)
         result = d.get("result")
@@ -1219,19 +1228,23 @@ class Converter:
             # before it knows the component types native mods register: such a recipe fails and
             # the world won't load. src/component_recipes.rs reads these as its own kind.
             self.report.count("recipes.rewritten.shaped_with_components")
-            for v in d.get("key", {}).values():
-                for i in v if isinstance(v, list) else [v]:
-                    if isinstance(i, str):
-                        self.component_recipe_refs.add(i)
-                    elif isinstance(i, dict) and "item" in i:
-                        self.component_recipe_refs.add(i["item"])
-                    elif isinstance(i, dict) and "tag" in i:
-                        self.component_recipe_refs.add("#" + i["tag"])
-            self.component_recipe_refs.add(result["id"])
+            self.add_component_recipe_refs(d)
             return dict(d, type="mekanism:shaped_with_components")
         if own:
             raise SystemExit(f"{rel}: a {kind} recipe whose result carries a Mekanism component fails to load in Horizon")
         return d
+
+    def add_component_recipe_refs(self, d):
+        """Items and #tags a shaped recipe of the mod's own kinds names, resolved when tags bind."""
+        for v in d.get("key", {}).values():
+            for i in v if isinstance(v, list) else [v]:
+                if isinstance(i, str):
+                    self.component_recipe_refs.add(i)
+                elif isinstance(i, dict) and "item" in i:
+                    self.component_recipe_refs.add(i["item"])
+                elif isinstance(i, dict) and "tag" in i:
+                    self.component_recipe_refs.add("#" + i["tag"])
+        self.component_recipe_refs.add(d["result"]["id"])
 
     def fix_advancement(self, d, rel):
         # Horizon (c666da0) refuses the whole world's data when an advancement names a trigger

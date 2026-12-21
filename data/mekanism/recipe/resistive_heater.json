@@ -13,5 +13,5 @@
   "result": {
     "id": "mekanism:resistive_heater"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

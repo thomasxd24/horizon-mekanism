@@ -14,5 +14,5 @@
   "result": {
     "id": "mekanism:chemical_oxidizer"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

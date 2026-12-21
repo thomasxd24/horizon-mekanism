@@ -14,5 +14,5 @@
   "result": {
     "id": "mekanism:advanced_injecting_factory"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

@@ -12,5 +12,5 @@
   "result": {
     "id": "mekanism:isotopic_centrifuge"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

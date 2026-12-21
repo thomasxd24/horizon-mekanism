@@ -14,5 +14,5 @@
   "result": {
     "id": "mekanismtools:diamond_paxel"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanismtools:paxel"
 }

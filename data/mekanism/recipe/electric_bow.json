@@ -13,5 +13,5 @@
   "result": {
     "id": "mekanism:electric_bow"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

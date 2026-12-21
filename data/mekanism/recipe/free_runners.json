@@ -12,5 +12,5 @@
   "result": {
     "id": "mekanism:free_runners"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

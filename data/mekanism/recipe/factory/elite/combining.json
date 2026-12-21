@@ -14,5 +14,5 @@
   "result": {
     "id": "mekanism:elite_combining_factory"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

@@ -13,5 +13,5 @@
   "result": {
     "id": "mekanism:qio_drive_hyper_dense"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

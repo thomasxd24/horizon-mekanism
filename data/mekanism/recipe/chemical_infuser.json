@@ -13,5 +13,5 @@
   "result": {
     "id": "mekanism:chemical_infuser"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

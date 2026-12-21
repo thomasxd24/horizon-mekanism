@@ -13,5 +13,5 @@
   "result": {
     "id": "mekanism:advanced_fluid_tank"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

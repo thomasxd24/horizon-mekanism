@@ -13,5 +13,5 @@
   "result": {
     "id": "mekanism:elite_fluid_tank"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

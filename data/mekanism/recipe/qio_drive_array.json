@@ -14,5 +14,5 @@
   "result": {
     "id": "mekanism:qio_drive_array"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

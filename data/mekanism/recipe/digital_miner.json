@@ -15,5 +15,5 @@
   "result": {
     "id": "mekanism:digital_miner"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

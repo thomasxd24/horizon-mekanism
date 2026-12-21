@@ -11,6 +11,15 @@
 //!
 //! Matching has no host, so the items and tags the recipes name are resolved into item keys
 //! when tags are (re)bound (`tags_updated`, both sides).
+//!
+//! The same reader serves Mekanism's other crafting types, which this port registers as its own
+//! kinds instead of flattening them into vanilla shaped recipes:
+//! - `mekanism:mek_data` (`MekanismShapedRecipe`): the result keeps what the ingredients held
+//!   (energy, the kept block contents in `mekanism:saved_data`, a bin's items), as tier
+//!   upgrades and factory recipes do in Mekanism.
+//! - `mekanismtools:paxel` (`PaxelRecipe`): the paxel keeps the tools' share of durability.
+//! - `mekanism:bin_insert`, `mekanism:bin_extract`, `mekanism:clear_configuration`: Mekanism's
+//!   special recipes (put items in a bin, take a stack out, reset an item's settings).
 
 use mod_api::serde_json::{self, Value};
 use mod_api::{Compound, CraftingGrid, CraftingRecipeCodec, CraftingRecipeKind, Host, Identifier, ItemKey, ItemStack, Registrar, Tag};
@@ -19,10 +28,26 @@ use std::sync::RwLock;
 
 /// The serializer `tools/convert.py` names in the rewritten recipes.
 pub const KIND: &str = "mekanism:shaped_with_components";
+/// Shaped recipes whose result keeps the ingredients' data.
+pub const MEK_DATA: &str = "mekanism:mek_data";
+/// Shaped paxel recipes keeping the tools' durability.
+pub const PAXEL: &str = "mekanismtools:paxel";
+pub const BIN_INSERT: &str = "mekanism:bin_insert";
+pub const BIN_EXTRACT: &str = "mekanism:bin_extract";
+pub const CLEAR_CONFIGURATION: &str = "mekanism:clear_configuration";
+
+/// What a shaped recipe does to its result beyond the vanilla shaped recipe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    Plain,
+    MekData,
+    Paxel,
+}
 
 /// One decoded recipe.
 #[derive(Clone, Debug, PartialEq)]
 struct Shaped {
+    mode: Mode,
     /// The trimmed pattern: each cell's ingredient (item ids and `#tag`s), `None` for a space.
     cells: Vec<Option<Vec<String>>>,
     width: usize,
@@ -39,6 +64,17 @@ struct Shaped {
 static RECIPES: RwLock<Vec<Shaped>> = RwLock::new(Vec::new());
 /// Item ids and `#tag`s resolved to item keys at the last tag binding.
 static RESOLVED: RwLock<Option<HashMap<String, Vec<ItemKey>>>> = RwLock::new(None);
+
+/// Item metadata crafting needs without a host, read at the last tag binding.
+#[derive(Default)]
+struct ItemInfo {
+    ids: HashMap<ItemKey, String>,
+    keys: HashMap<String, ItemKey>,
+    max_stack: HashMap<ItemKey, u32>,
+    max_damage: HashMap<ItemKey, u32>,
+}
+
+static ITEMS: RwLock<Option<ItemInfo>> = RwLock::new(None);
 
 fn ingredient(v: &Value) -> Result<Vec<String>, String> {
     match v {
@@ -71,7 +107,12 @@ fn trim(rows: &[Vec<char>]) -> Vec<Vec<char>> {
         .collect()
 }
 
+#[cfg(test)]
 fn parse(json: &str) -> Result<Shaped, String> {
+    parse_mode(json, Mode::Plain)
+}
+
+fn parse_mode(json: &str, mode: Mode) -> Result<Shaped, String> {
     let v: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     let rows: Vec<Vec<char>> = v["pattern"]
         .as_array()
@@ -111,7 +152,7 @@ fn parse(json: &str) -> Result<Shaped, String> {
         .flatten()
         .map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned())).ok_or_else(|| format!("component {k}: only string values are supported")))
         .collect::<Result<Vec<_>, String>>()?;
-    Ok(Shaped { cells, width, height, result: id, count, components, json: json.to_owned() })
+    Ok(Shaped { mode, cells, width, height, result: id, count, components, json: json.to_owned() })
 }
 
 /// Whether `grid` holds the recipe, as is or mirrored (`ShapedRecipe.matches`).
@@ -159,7 +200,57 @@ fn assemble(recipe: &Shaped, resolved: &HashMap<String, Vec<ItemKey>>) -> Option
     Some(stack)
 }
 
-struct Kind;
+/// `PaxelRecipe.assemble`: the paxel's damage from the damageable ingredients' `(max, damage)`.
+/// `Some(None)`: no change (undamaged tools); `None`: too worn to make a paxel at all.
+fn paxel_damage(result_max: u32, inputs: &[(u32, u32)]) -> Option<Option<u32>> {
+    let (mut left, mut total) = (0u64, 0u64);
+    for (max, damage) in inputs.iter().filter(|(max, _)| *max > 0) {
+        left += u64::from(max.saturating_sub(*damage));
+        total += u64::from(*max);
+    }
+    if result_max == 0 || left == total {
+        return Some(None);
+    }
+    let target = (f64::from(result_max) * (left as f64 / total as f64)) as u32;
+    match target {
+        0 => None,
+        t if t < result_max => Some(Some(result_max - t)),
+        _ => Some(None),
+    }
+}
+
+/// Data a `mek_data` result takes from its ingredients: summed joules (capped at what the result
+/// holds), the first kept block contents and the first bin contents.
+fn merge_data(result: &mut ItemStack, inputs: &[&ItemStack]) {
+    let comp = |s: &ItemStack, id: &str| s.components().and_then(|c| c.as_nbt().get(&id.into()).cloned());
+    let mut patch = result.components().map(|c| c.as_nbt().clone()).unwrap_or_default();
+    let keeps = crate::keep::item_keeps(result.item());
+    let capacity = crate::energy_items::capacity_of(result);
+    if keeps || capacity.is_some() {
+        let joules: i64 = inputs.iter().filter_map(|s| crate::energy_items::stored(s)).fold(0i64, i64::saturating_add);
+        let joules = capacity.map_or(joules, |c| joules.min(c));
+        if joules > 0 {
+            patch.insert(crate::energy_items::COMPONENT.into(), Tag::Long(joules));
+        }
+    }
+    if keeps && let Some(Tag::Compound(mut saved)) = inputs.iter().find_map(|s| comp(s, crate::keep::COMPONENT)) {
+        // The slots differ between tiers and kinds (a machine and its factory): items stay out.
+        saved.remove(&"items".into());
+        if !saved.is_empty() {
+            patch.insert(crate::keep::COMPONENT.into(), Tag::Compound(saved));
+        }
+    }
+    if crate::bins::item_capacity(result.item()).is_some() && let Some(contents) = inputs.iter().find_map(|s| comp(s, crate::bins::CONTENTS)) {
+        patch.insert(crate::bins::CONTENTS.into(), contents);
+    }
+    let _ = result.set_components(patch);
+}
+
+fn read<T>(lock: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+struct Kind(Mode);
 
 impl CraftingRecipeKind for Kind {
     type Value = u32;
@@ -167,7 +258,7 @@ impl CraftingRecipeKind for Kind {
         Some(CraftingRecipeCodec::wire())
     }
     fn decode(&self, json: &str) -> Result<u32, String> {
-        let recipe = parse(json)?;
+        let recipe = parse_mode(json, self.0)?;
         let mut all = RECIPES.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(i) = all.iter().position(|r| *r == recipe) {
             return Ok(i as u32);
@@ -190,15 +281,274 @@ impl CraftingRecipeKind for Kind {
             _ => false,
         }
     }
-    fn assemble(&self, value: &u32, _: CraftingGrid) -> Option<ItemStack> {
+    fn assemble(&self, value: &u32, grid: CraftingGrid) -> Option<ItemStack> {
         let all = RECIPES.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         let resolved = RESOLVED.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        assemble(all.get(*value as usize)?, resolved.as_ref()?)
+        let recipe = all.get(*value as usize)?;
+        let mut out = assemble(recipe, resolved.as_ref()?)?;
+        let inputs: Vec<&ItemStack> = grid.cells.iter().flatten().collect();
+        match recipe.mode {
+            Mode::Plain => {}
+            Mode::MekData => merge_data(&mut out, &inputs),
+            Mode::Paxel => {
+                let info = read(&ITEMS);
+                let max = |k: ItemKey| info.as_ref().and_then(|i| i.max_damage.get(&k).copied()).unwrap_or(0);
+                let tools: Vec<(u32, u32)> = inputs.iter().map(|s| (max(s.item()), s.damage())).collect();
+                if !out.is_damaged() && let Some(damage) = paxel_damage(max(out.item()), &tools)? {
+                    out.set_damage(damage);
+                }
+            }
+        }
+        Some(out)
+    }
+}
+
+/// A bin's contents as its item carries them (`bins.rs`): the item, how many, whether locked.
+#[derive(Clone, Debug, PartialEq)]
+struct BinContents {
+    item: Option<Compound>,
+    count: u64,
+    locked: bool,
+}
+
+fn bin_contents(bin: &ItemStack) -> BinContents {
+    let c = bin.components().and_then(|c| match c.as_nbt().get(&crate::bins::CONTENTS.into()) {
+        Some(Tag::Compound(c)) => Some(c.clone()),
+        _ => None,
+    });
+    let Some(c) = c else { return BinContents { item: None, count: 0, locked: false } };
+    BinContents {
+        item: match c.get(&"item".into()) {
+            Some(Tag::Compound(i)) => Some(i.clone()),
+            _ => None,
+        },
+        count: match c.get(&"count".into()) {
+            Some(Tag::Long(v)) => (*v).max(0) as u64,
+            Some(Tag::Int(v)) => (*v).max(0) as u64,
+            _ => 0,
+        },
+        locked: matches!(c.get(&"locked".into()), Some(Tag::Byte(1))),
+    }
+}
+
+fn with_bin_contents(bin: &ItemStack, contents: &BinContents) -> ItemStack {
+    let mut out = bin.clone();
+    let mut patch = out.components().map(|c| c.as_nbt().clone()).unwrap_or_default();
+    match &contents.item {
+        Some(item) if contents.count > 0 || contents.locked => {
+            let mut c = Compound::new();
+            c.insert("item".into(), Tag::Compound(item.clone()));
+            c.insert("count".into(), Tag::Long(contents.count as i64));
+            c.insert("locked".into(), Tag::Byte(i8::from(contents.locked)));
+            patch.insert(crate::bins::CONTENTS.into(), Tag::Compound(c));
+        }
+        _ => {
+            patch.remove(&crate::bins::CONTENTS.into());
+        }
+    }
+    let _ = out.set_components(patch);
+    out
+}
+
+/// One item of `stack` as item NBT (`ItemStack::to_nbt`'s form), from the bound item ids.
+fn item_nbt(info: &ItemInfo, stack: &ItemStack) -> Option<Compound> {
+    let mut value = Compound::new();
+    value.insert("id".into(), Tag::String(info.ids.get(&stack.item())?.as_str().into()));
+    let mut patch = stack.components().map(|c| c.as_nbt().clone()).unwrap_or_default();
+    if let Some(damage) = stack.damage_component() {
+        patch.insert("minecraft:damage".into(), Tag::Int(damage as i32));
+    }
+    if !patch.is_empty() {
+        value.insert("components".into(), Tag::Compound(patch));
+    }
+    Some(value)
+}
+
+/// Item NBT back to a stack of `count` (`ItemStack::from_nbt`), from the bound item ids.
+fn stack_of(info: &ItemInfo, nbt: &Compound, count: u32) -> Option<ItemStack> {
+    let Some(Tag::String(id)) = nbt.get(&"id".into()) else { return None };
+    let key = *info.keys.get(&id.to_string_lossy().to_string())?;
+    let mut stack = ItemStack::new(key, count)?;
+    if let Some(Tag::Compound(patch)) = nbt.get(&"components".into()) {
+        stack.set_components(patch.clone()).ok()?;
+    }
+    Some(stack)
+}
+
+/// How many items a bin of `capacity` holding `held` takes in (`None` capacity: creative, which
+/// takes nothing in, as Mekanism's creative bin).
+fn bin_room(capacity: Option<u64>, held: u64, adding: u64) -> u64 {
+    capacity.map_or(0, |c| c.saturating_sub(held).min(adding))
+}
+
+/// `BinInsertRecipe`: one bin (alone in its cell) and items of one kind, one taken from each cell.
+fn bin_insert(grid: &CraftingGrid) -> Option<ItemStack> {
+    let info = read(&ITEMS);
+    let info = info.as_ref()?;
+    let mut bin: Option<&ItemStack> = None;
+    let mut found: Option<&ItemStack> = None;
+    let mut adding = 0u64;
+    for stack in grid.cells.iter().flatten() {
+        if crate::bins::item_capacity(stack.item()).is_some() {
+            if bin.is_some() || stack.count() > 1 {
+                return None;
+            }
+            bin = Some(stack);
+        } else {
+            if found.is_some_and(|f| !crate::machine::Stack::stacks_with(f, stack)) {
+                return None;
+            }
+            found = found.or(Some(stack));
+            adding += 1;
+        }
+    }
+    let (bin, found) = (bin?, found?);
+    let mut contents = bin_contents(bin);
+    let one = item_nbt(info, &crate::machine::Stack::with_count(found, 1))?;
+    if let Some(held) = &contents.item
+        && (contents.count > 0 || contents.locked)
+        && stack_of(info, held, 1).is_none_or(|h| !crate::machine::Stack::stacks_with(&h, found))
+    {
+        return None;
+    }
+    let room = bin_room(crate::bins::item_capacity(bin.item())?, contents.count, adding);
+    if room == 0 {
+        return None;
+    }
+    contents.item = Some(one);
+    contents.count += room;
+    Some(with_bin_contents(bin, &contents))
+}
+
+/// `BinExtractRecipe`: a bin alone in the grid gives up to a stack of what it holds; the bin,
+/// with that much less, stays in the grid.
+fn bin_extract(grid: &CraftingGrid) -> Option<(usize, ItemStack, ItemStack)> {
+    let info = read(&ITEMS);
+    let info = info.as_ref()?;
+    let mut filled = grid.cells.iter().enumerate().filter_map(|(i, c)| c.as_ref().map(|s| (i, s)));
+    let (slot, bin) = filled.next()?;
+    if filled.next().is_some() || bin.count() != 1 {
+        return None;
+    }
+    let capacity = crate::bins::item_capacity(bin.item())?;
+    let mut contents = bin_contents(bin);
+    let held = contents.item.as_ref()?;
+    if contents.count == 0 {
+        return None;
+    }
+    let one = stack_of(info, held, 1)?;
+    let max = info.max_stack.get(&one.item()).copied().unwrap_or(64).clamp(1, 99);
+    let taken = contents.count.min(u64::from(max)) as u32;
+    if capacity.is_some() {
+        contents.count -= u64::from(taken);
+    }
+    Some((slot, crate::machine::Stack::with_count(&one, taken), with_bin_contents(bin, &contents)))
+}
+
+/// `MekanismTags.DataComponents.CLEARABLE_CONFIG`, as this port names those components.
+const CLEARABLE: [&str; 22] = [
+    "mekanism:disassembler_mode",
+    "mekanism:configurator_mode",
+    "mekanism:flamethrower_mode",
+    "mekanism:free_runner_mode",
+    "mekanism:jetpack_mode",
+    "mekanism:scuba_tank_mode",
+    "mekanism:electric_bow_mode",
+    "mekanism:bucket_mode",
+    "mekanism:rotary_mode",
+    "mekanism:dump_mode",
+    "mekanism:secondary_dump_mode",
+    "mekanism:edit_mode",
+    "mekanism:redstone_control",
+    "mekanism:redstone_output",
+    "mekanism:color",
+    "mekanism:configuration_data",
+    "mekanism:ejector",
+    "mekanism:side_config",
+    "mekanismadditions:walkie_data",
+    "mekanismgenerators:fission_logic",
+    "mekanismgenerators:fusion_logic",
+    "mekanismgenerators:active_cooled",
+];
+
+/// The settings a kept block carries in `mekanism:saved_data` (sides, ejecting, redstone mode).
+const CLEARABLE_SAVED: [&str; 5] = ["side_config", "ejector", "eject", "eject_delay", "redstone_control"];
+
+/// `ClearConfigurationRecipe`: one item alone, with settings to clear, comes out without them.
+fn clear_configuration(grid: &CraftingGrid) -> Option<ItemStack> {
+    let mut filled = grid.cells.iter().flatten();
+    let target = filled.next()?;
+    if filled.next().is_some() {
+        return None;
+    }
+    let mut patch = target.components()?.as_nbt().clone();
+    let mut cleared = false;
+    for id in CLEARABLE {
+        cleared |= patch.remove(&id.into()).is_some();
+    }
+    if let Some(Tag::Compound(saved)) = patch.get_mut(&crate::keep::COMPONENT.into()) {
+        for key in CLEARABLE_SAVED {
+            cleared |= saved.remove(&key.into()).is_some();
+        }
+    }
+    if !cleared {
+        return None;
+    }
+    let mut out = crate::machine::Stack::with_count(target, 1);
+    out.set_components(patch).ok()?;
+    Some(out)
+}
+
+/// Mekanism's special recipes: a fixed rule, nothing to read from the file.
+#[derive(Clone, Copy)]
+enum Special {
+    BinInsert,
+    BinExtract,
+    ClearConfiguration,
+}
+
+impl Special {
+    fn result(self, grid: &CraftingGrid) -> Option<ItemStack> {
+        match self {
+            Special::BinInsert => bin_insert(grid),
+            Special::BinExtract => bin_extract(grid).map(|(_, out, _)| out),
+            Special::ClearConfiguration => clear_configuration(grid),
+        }
+    }
+}
+
+impl CraftingRecipeKind for Special {
+    type Value = u32;
+    fn codec(&self) -> Option<CraftingRecipeCodec<u32>> {
+        Some(CraftingRecipeCodec::wire())
+    }
+    fn decode(&self, _: &str) -> Result<u32, String> {
+        Ok(0)
+    }
+    fn write(&self, _: &u32) -> Result<String, String> {
+        Ok(r#"{"category":"misc"}"#.into())
+    }
+    fn matches(&self, _: &u32, grid: CraftingGrid) -> bool {
+        self.result(&grid).is_some()
+    }
+    fn assemble(&self, _: &u32, grid: CraftingGrid) -> Option<ItemStack> {
+        self.result(&grid)
+    }
+    fn remaining_items(&self, _: &u32, grid: CraftingGrid) -> Option<Vec<Option<ItemStack>>> {
+        // Taking a stack out leaves the bin, holding less, where it was.
+        let Special::BinExtract = self else { return None };
+        let (slot, _, bin) = bin_extract(&grid)?;
+        Some((0..grid.cells.len()).map(|i| (i == slot).then(|| bin.clone())).collect())
     }
 }
 
 pub fn register(r: &mut dyn Registrar) {
-    r.register_crafting_recipe_serializer(KIND, Kind);
+    r.register_crafting_recipe_serializer(KIND, Kind(Mode::Plain));
+    r.register_crafting_recipe_serializer(MEK_DATA, Kind(Mode::MekData));
+    r.register_crafting_recipe_serializer(PAXEL, Kind(Mode::Paxel));
+    r.register_crafting_recipe_serializer(BIN_INSERT, Special::BinInsert);
+    r.register_crafting_recipe_serializer(BIN_EXTRACT, Special::BinExtract);
+    r.register_crafting_recipe_serializer(CLEAR_CONFIGURATION, Special::ClearConfiguration);
 }
 
 /// `tags_updated`: resolve every item and tag the recipes name (the converter's list, and any
@@ -223,6 +573,19 @@ pub fn bind(host: &dyn Host) {
         })
         .collect();
     *RESOLVED.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(resolved);
+    let mut info = ItemInfo::default();
+    for id in host.item_ids() {
+        let Some(key) = host.item_key(&id) else { continue };
+        if let Some(n) = host.max_stack_size(key) {
+            info.max_stack.insert(key, n);
+        }
+        if let Some(n) = host.max_damage(key).filter(|n| *n > 0) {
+            info.max_damage.insert(key, n);
+        }
+        info.ids.insert(key, id.to_string());
+        info.keys.insert(id.to_string(), key);
+    }
+    *ITEMS.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(info);
 }
 
 #[cfg(test)]
@@ -265,6 +628,80 @@ mod tests {
         assert!(!grid([None, None, None, Some(1), Some(11), None, None, None, None]));
         // Nothing resolved yet: no match.
         assert!(!matches(&r, &[None, Some(3), None, Some(1), Some(11), None, None, None, None], 3, &HashMap::new()));
+    }
+
+    #[test]
+    fn paxels_keep_the_tools_share_of_durability() {
+        // Undamaged tools (the stick has no durability): the paxel is new.
+        assert_eq!(paxel_damage(1000, &[(250, 0), (250, 0), (250, 0), (0, 0)]), Some(None));
+        // Half the tools' durability left: half the paxel's.
+        assert_eq!(paxel_damage(1000, &[(250, 125), (250, 125), (250, 125)]), Some(Some(500)));
+        assert_eq!(paxel_damage(1000, &[(250, 250), (250, 0), (500, 0)]), Some(Some(250)));
+        // So worn that not one point is left: no paxel.
+        assert_eq!(paxel_damage(10, &[(1000, 999), (1000, 1000)]), None);
+        // A result without durability is left alone.
+        assert_eq!(paxel_damage(0, &[(250, 125)]), Some(None));
+    }
+
+    #[test]
+    fn bins_take_what_fits_and_the_creative_bin_nothing() {
+        assert_eq!(bin_room(Some(4096), 0, 3), 3);
+        assert_eq!(bin_room(Some(4096), 4095, 3), 1);
+        assert_eq!(bin_room(Some(4096), 4096, 3), 0);
+        assert_eq!(bin_room(None, 5, 3), 0);
+    }
+
+    #[test]
+    fn the_data_kinds_read_shaped_files_and_stay_apart() {
+        let json = r#"{"key":{"A":"a:x"},"pattern":["A"],"result":{"id":"a:r"}}"#;
+        let data = parse_mode(json, Mode::MekData).unwrap();
+        let paxel = parse_mode(json, Mode::Paxel).unwrap();
+        assert_eq!((data.mode, paxel.mode), (Mode::MekData, Mode::Paxel));
+        assert_ne!(data, paxel);
+        assert_eq!(parse(json).unwrap().mode, Mode::Plain);
+    }
+
+    /// Every converted recipe of the mod's crafting kinds reads: one that doesn't would stop
+    /// the world's load. The converter keeps Mekanism's types for them (tools/convert.py).
+    #[test]
+    fn every_converted_recipe_of_the_own_kinds_reads() {
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+        let mut dirs = vec![root];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|e| e != "json") || !path.to_string_lossy().contains("/recipe/") {
+                    continue;
+                }
+                let json = std::fs::read_to_string(&path).unwrap();
+                let v: Value = serde_json::from_str(&json).unwrap();
+                let kind = v["type"].as_str().unwrap_or_default().to_owned();
+                let mode = match kind.as_str() {
+                    KIND => Mode::Plain,
+                    MEK_DATA => Mode::MekData,
+                    PAXEL => Mode::Paxel,
+                    BIN_INSERT | BIN_EXTRACT | CLEAR_CONFIGURATION => {
+                        *seen.entry(kind).or_default() += 1;
+                        continue;
+                    }
+                    _ => continue,
+                };
+                if let Err(e) = parse_mode(&json, mode) {
+                    panic!("{}: {e}", path.display());
+                }
+                *seen.entry(kind).or_default() += 1;
+            }
+        }
+        for kind in [KIND, MEK_DATA, PAXEL, BIN_INSERT, BIN_EXTRACT, CLEAR_CONFIGURATION] {
+            assert!(seen.get(kind).is_some_and(|n| *n > 0), "no {kind} recipe converted: {seen:?}");
+        }
+        // Mekanism's tier upgrades and factories, and a paxel per material.
+        assert!(seen[MEK_DATA] > 50 && seen[PAXEL] >= 10, "{seen:?}");
     }
 
     #[test]

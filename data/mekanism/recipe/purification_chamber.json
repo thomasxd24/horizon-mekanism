@@ -14,5 +14,5 @@
   "result": {
     "id": "mekanism:purification_chamber"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

@@ -14,5 +14,5 @@
   "result": {
     "id": "mekanism:atomic_disassembler"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

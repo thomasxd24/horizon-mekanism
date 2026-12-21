@@ -14,5 +14,5 @@
   "result": {
     "id": "mekanism:scuba_tank"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:mek_data"
 }

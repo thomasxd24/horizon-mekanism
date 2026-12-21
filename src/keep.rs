@@ -237,6 +237,11 @@ pub fn register(r: &mut dyn Registrar) {
     let _ = ITEMS.set(items);
 }
 
+/// Whether items of this kind carry their block's contents (`mekanism:saved_data`, energy).
+pub fn item_keeps(item: ItemKey) -> bool {
+    ITEMS.get().is_some_and(|items| items.contains(&item))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
