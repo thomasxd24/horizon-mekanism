@@ -460,19 +460,25 @@ impl mod_api::BlockEntityPart for Machine {
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        crate::machine_screen::click(event.at).or_else(|| crate::side_screen::screen_click(host, event, SIDE_DATA, 176.0))
+        crate::machine_screen::click(&crate::machine_screen::Spec::machine(self.0), event.at).or_else(|| crate::side_screen::screen_click(host, event, SIDE_DATA, 176.0))
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
-        let lines = crate::machine_screen::tooltip(host, self.0, event.data, event.at);
-        event.lines.extend(lines);
+        let d = event.data;
+        if d.len() >= data::COUNT {
+            let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]);
+            let max = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]);
+            let running = u32::from(d[data::PROGRESS] > 0);
+            let lines = crate::machine_screen::tooltip(host, &crate::machine_screen::Spec::machine(self.0), running, energy, max, event.at);
+            event.lines.extend(lines);
+        }
         crate::side_screen::screen_tooltip(host, event, SIDE_DATA, 176.0);
         crate::gui::screen_tooltip(host, event);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
         draw(self.0, event);
-        crate::machine_screen::draw(host, self.0, &mut *event.draw, event.origin);
+        crate::machine_screen::draw(host, crate::machine_screen::Spec::machine(self.0), &mut *event.draw, event.origin);
         crate::side_screen::screen_draw(host, event, SIDE_DATA, 176.0);
     }
 }

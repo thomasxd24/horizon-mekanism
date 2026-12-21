@@ -291,55 +291,105 @@ impl mod_api::BlockEntityPart for Factory {
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
         let n = self.0.layout.processes;
-        crate::side_screen::screen_click(host, event, data::count(n), width(n))
+        crate::machine_screen::click(&spec(self.0), event.at).or_else(|| crate::side_screen::screen_click(host, event, data::count(n), width(self.0)))
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         let n = self.0.layout.processes;
-        crate::side_screen::screen_tooltip(host, event, data::count(n), width(n));
+        let d = event.data;
+        if d.len() >= data::count(n) {
+            let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]);
+            let max = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]);
+            let running = (0..n).filter(|p| d[data::PROGRESS + p] > 0).count() as u32;
+            let lines = crate::machine_screen::tooltip(host, &spec(self.0), running, energy, max, event.at);
+            event.lines.extend(lines);
+        }
+        crate::side_screen::screen_tooltip(host, event, data::count(n), width(self.0));
         crate::gui::screen_tooltip(host, event);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
         draw(self.0, event);
         let n = self.0.layout.processes;
-        crate::side_screen::screen_draw(host, event, data::count(n), width(n));
+        crate::machine_screen::draw(host, spec(self.0), &mut *event.draw, event.origin);
+        crate::side_screen::screen_draw(host, event, data::count(n), width(self.0));
     }
 }
 
-fn width(processes: usize) -> f32 {
-    (30.0 + 19.0 * processes as f32 + 32.0).max(176.0)
+/// `GuiFactory`'s size: 176 × 166, 34 wider for the ultimate tier, 11 taller with the chemical
+/// bar, 21 for the sawmill's second output row.
+fn width(def: &FactoryDef) -> f32 {
+    if def.layout.processes >= 9 { 210.0 } else { 176.0 }
 }
 
+fn height(def: &FactoryDef) -> f32 {
+    match def.machine.layout {
+        Layout::ItemChemical => 177.0,
+        Layout::Sawing => 187.0,
+        _ => 166.0,
+    }
+}
+
+/// Where the inventory goes: 18 further right on the ultimate tier.
+fn inventory_x(def: &FactoryDef) -> f32 {
+    8.0 + (width(def) - 176.0) / 2.0
+}
+
+fn spec(def: &'static FactoryDef) -> crate::machine_screen::Spec {
+    let label_dy = if matches!(def.machine.layout, Layout::ItemChemical | Layout::Sawing) { 2.0 } else { 3.0 };
+    crate::machine_screen::Spec {
+        id: &def.id,
+        machine: def.machine,
+        upgrades: def.layout.upgrades,
+        width: width(def),
+        title_y: 4.0,
+        inventory_label: [8.0 + if def.layout.processes >= 9 { 18.0 } else { 0.0 }, height(def) - 94.0 + label_dy],
+    }
+}
+
+/// The first process's x and the step between processes (`GuiFactory`, `TileEntityFactory`).
+fn columns(processes: usize) -> (f32, f32) {
+    match processes {
+        3 => (55.0, 38.0),
+        5 => (35.0, 26.0),
+        7 => (29.0, 19.0),
+        _ => (27.0, 19.0),
+    }
+}
+
+/// Item positions (a Mekanism slot's frame + 1): inputs at y 13, outputs at 57 (the sawmill's
+/// second row at 77), the energy slot at (7, 13), the extra slot at (7, 57); the upgrade slots
+/// off the screen (`machine_screen.rs`, not hidden: Horizon refuses clicks on hidden slots).
 fn slot_positions(l: &FactoryLayout) -> Vec<Option<[f32; 2]>> {
     let mut out = vec![None; l.count];
+    let (base, step) = columns(l.processes);
     for p in 0..l.processes {
-        let x = 30.0 + 19.0 * p as f32;
+        let x = base + step * p as f32 + 1.0;
         let proc = l.proc(p);
-        out[proc.input] = Some([x, 18.0]);
-        out[proc.outputs[0].unwrap()] = Some([x, 46.0]);
+        out[proc.input] = Some([x, 14.0]);
+        out[proc.outputs[0].unwrap()] = Some([x, 58.0]);
         if let Some(s) = proc.outputs[1] {
-            out[s] = Some([x, 64.0]);
+            out[s] = Some([x, 78.0]);
         }
     }
     if let Some(e) = l.extra {
-        out[e] = Some([8.0, 16.0]);
+        out[e] = Some([8.0, 58.0]);
     }
-    out[l.energy] = Some([8.0, 34.0]);
-    out[l.upgrades[0]] = Some([8.0, 52.0]);
-    out[l.upgrades[1]] = Some([8.0, 70.0]);
+    out[l.energy] = Some([8.0, 14.0]);
+    out[l.upgrades[0]] = Some([-10_000.0, -10_000.0]);
+    out[l.upgrades[1]] = Some([-10_000.0, -10_000.0]);
     out
 }
 
 fn screen_for(def: &FactoryDef) -> Screen {
-    let w = width(def.layout.processes);
     Screen {
-        width: w,
-        height: 184.0,
+        width: width(def),
+        height: height(def),
         slots: crate::machine::screen_slots(slot_positions(&def.layout)),
-        inventory_y: 102.0,
-        inventory_x: ((w - 162.0) / 2.0).floor(),
+        inventory_y: height(def) - 82.0,
+        inventory_x: inventory_x(def),
         own_background: true,
+        own_labels: true,
         ..Default::default()
     }
 }
@@ -351,11 +401,15 @@ fn draw(def: &FactoryDef, event: &mut ScreenDrawEvent<'_>) {
         return;
     }
     let [ox, oy] = event.origin;
-    let w = width(n);
+    let (w, h) = (width(def), height(def));
     let l = &def.layout;
     let inputs: Vec<usize> = (0..n).map(|p| l.proc(p).input).collect();
     let outputs: Vec<usize> = (0..n).flat_map(|p| l.proc(p).outputs.into_iter().flatten()).collect();
-    crate::gui::background(&mut *event.draw, event.origin, [w, 184.0], &slot_positions(l), |i| {
+    let mut shown = slot_positions(l);
+    for i in l.upgrades {
+        shown[i] = None;
+    }
+    crate::gui::background(&mut *event.draw, event.origin, [w, h], &shown, |i| {
         if inputs.contains(&i) {
             crate::gui::SlotKind::Input
         } else if outputs.contains(&i) {
@@ -367,25 +421,36 @@ fn draw(def: &FactoryDef, event: &mut ScreenDrawEvent<'_>) {
         } else {
             crate::gui::SlotKind::Normal
         }
-    }, [((w - 162.0) / 2.0).floor(), 102.0]);
+    }, [inventory_x(def), h - 82.0]);
     let draw = &mut *event.draw;
     let ticks = d[data::TICKS].max(1) as f32;
+    // `ProgressType.DOWN` (8 × 20) under each input.
+    let (base, step) = columns(n);
     for p in 0..n {
-        let x = ox + 30.0 + 19.0 * p as f32;
+        let r = [ox + 4.0 + base + step * p as f32, oy + 33.0, 8.0, 20.0];
         let f = (d[data::PROGRESS + p].max(0) as f32 / ticks).min(1.0);
-        draw.fill([x + 1.0, oy + 37.0, 16.0, 4.0], 0xFF_37_37_37);
-        draw.fill([x + 1.0, oy + 37.0, 16.0 * f, 4.0], 0xFF_3C_D3_3C);
-        crate::gui::hover([x + 1.0, oy + 37.0, 16.0, 4.0], crate::gui::Tip::Progress(f));
+        if !draw.sprite("mekanism:progress/down/empty", [0.0, 0.0, 8.0, 20.0], r, None) {
+            draw.fill(r, 0xFF_37_37_37);
+        }
+        let filled = (20.0 * f).round();
+        if filled > 0.0 {
+            draw.sprite("mekanism:progress/down/full", [0.0, 0.0, 8.0, filled], [r[0], r[1], 8.0, filled], None);
+        }
+        crate::gui::hover(r, crate::gui::Tip::Progress(f));
     }
+    // `GuiVerticalPowerBar` at (imageWidth - 12, 16), 52 tall (73 on the sawmill), framed.
     let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]) as f32;
     let max = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]).max(1) as f32;
-    crate::gui::power_bar(draw, [ox + w - 14.0, oy + 8.0, 8.0, 80.0], energy / max);
+    let bar_h = if def.machine.layout == Layout::Sawing { 75.0 } else { 54.0 };
+    crate::gui::power_bar(draw, [ox + w - 12.0, oy + 16.0, 6.0, bar_h], energy / max);
     crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max as u64));
+    // `GuiChemicalBar` (7, 76), 138 (172) × 4, framed.
     if def.tank_capacity() > 0 {
         let tint = machine::join_data(d[data::TINT], d[data::TINT + 1]) as u32;
-        let frac = d[data::TANK].max(0) as f32 / d[data::TANK_MAX].max(1) as f32;
-        crate::gui::gauge(draw, [ox + w - 26.0, oy + 8.0, 10.0, 80.0], frac, tint);
-        crate::gui::retip(crate::gui::Tip::Amount { key: None, amount: d[data::TANK].max(0) as u64 });
+        let frac = (d[data::TANK].max(0) as f32 / d[data::TANK_MAX].max(1) as f32).min(1.0);
+        let r = [ox + 7.0, oy + 76.0, if n >= 9 { 174.0 } else { 140.0 }, 6.0];
+        crate::gui::horizontal_bar(draw, r, frac, 0xFF00_0000 | (tint & 0x00FF_FFFF));
+        crate::gui::hover(r, crate::gui::Tip::Amount { key: None, amount: d[data::TANK].max(0) as u64 });
     }
 }
 

@@ -167,6 +167,18 @@ pub fn power_bar(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32) {
     }
 }
 
+/// A framed horizontal bar (`GuiBar`, e.g. `GuiChemicalBar`) filling from the left with `argb`.
+pub fn horizontal_bar(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32, argb: u32) {
+    let [x, y, w, h] = rect;
+    if !sliced(draw, "mekanism:bar/base", [5.0, 5.0], 1.0, rect) {
+        draw.fill(rect, 0xFF_37_37_37);
+    }
+    let filled = ((w - 2.0) * fraction.clamp(0.0, 1.0)).round();
+    if filled > 0.0 {
+        draw.fill([x + 1.0, y + 1.0, filled, h - 2.0], argb);
+    }
+}
+
 /// Gauge rectangles drawn this frame, and last frame's.
 type Drawn = (Vec<[f32; 4]>, Vec<[f32; 4]>);
 
