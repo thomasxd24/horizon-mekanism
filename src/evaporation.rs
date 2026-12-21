@@ -497,13 +497,20 @@ impl mod_api::BlockEntityPart for TowerBlock {
     }
 
     fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
-        event.ticks = event.block == "mekanism:thermal_evaporation_controller";
+        event.ticks = matches!(event.block, "mekanism:thermal_evaporation_controller" | "mekanism:thermal_evaporation_valve");
     }
 
     /// The controller runs the tower (`EvaporationMultiblockData.tick`).
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         let Some(level) = host.level(host.dimension()) else { return };
+        // A valve only reports its comparator level: the input tank's fill
+        // (`EvaporationMultiblockData.getMultiblockRedstoneLevel`).
+        if crate::comparator::is_block(&*host, level, event.pos, "mekanism:thermal_evaporation_valve") {
+            let signal = open(host, level, event.pos).map_or(0, |(t, _, s)| crate::comparator::from_contents(u128::from(s.input_amount), u128::from(t.input_capacity())));
+            crate::comparator::report(host, level, event.pos, signal);
+            return;
+        }
         let Some((tower, corner, mut s)) = open(host, level, event.pos) else { return };
         let original = s.clone();
         // `EvaporationMultiblockData.tick`: the output slot pair first, then the input pair.

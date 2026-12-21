@@ -73,6 +73,12 @@ pub fn report(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], signal:
     }
 }
 
+/// Whether the block at `pos` is `id` (a multiblock's port or valve, which alone has comparator
+/// output among its parts).
+pub fn is_block(host: &dyn mod_api::Host, level: LevelRef, pos: [i32; 3], id: &str) -> bool {
+    level.block(host, pos).is_some_and(|b| b.id(host) == id)
+}
+
 /// The level last reported for `pos`.
 pub fn level_at(dimension: &str, pos: [i32; 3]) -> u8 {
     LEVELS.lock().unwrap().as_ref().and_then(|m| m.get(dimension)?.get(&pos).copied()).unwrap_or(0)
@@ -92,11 +98,34 @@ impl mod_api::BlockPart for Comparator {
     }
 }
 
-/// The blocks whose ticks report a comparator level: the nine machines, the factories, energy
-/// cubes, chemical and fluid tanks, bins and the waste barrel (Mekanism's `COMPARATOR`
-/// attribute on each).
+/// Multiblock ports and valves, the fuel generators, pump, plenisher, teleporter and sorter:
+/// blocks with Mekanism's `COMPARATOR` attribute beyond the machines and storage.
+pub const MORE: [&str; 16] = [
+    "mekanism:dynamic_valve",
+    "mekanism:induction_port",
+    "mekanism:thermal_evaporation_valve",
+    "mekanism:boiler_valve",
+    "mekanism:sps_port",
+    "mekanismgenerators:turbine_valve",
+    "mekanismgenerators:fission_reactor_port",
+    "mekanismgenerators:fusion_reactor_port",
+    "mekanismgenerators:heat_generator",
+    "mekanismgenerators:gas_burning_generator",
+    "mekanismgenerators:bio_generator",
+    "mekanism:electric_pump",
+    "mekanism:fluidic_plenisher",
+    "mekanism:teleporter",
+    "mekanism:logistical_sorter",
+    "mekanism:dimensional_stabilizer",
+];
+
+/// The blocks whose ticks report a comparator level: the nine machines, the chemical machines,
+/// the factories, energy cubes, chemical and fluid tanks, bins, the waste barrel and [`MORE`]
+/// (Mekanism's `COMPARATOR` attribute on each).
 pub fn ids() -> Vec<String> {
     let mut out: Vec<String> = crate::machine::MACHINES.iter().map(|m| format!("mekanism:{}", m.id)).collect();
+    out.extend(crate::chem_machines::CHEM_MACHINES.iter().map(|m| m.id.to_owned()));
+    out.extend(MORE.iter().map(|id| (*id).to_owned()));
     out.extend(crate::factories::all().into_iter().map(|f| format!("mekanism:{}", f.id)));
     for tier in ["basic", "advanced", "elite", "ultimate", "creative"] {
         for kind in ["energy_cube", "chemical_tank", "fluid_tank", "bin"] {
@@ -104,7 +133,6 @@ pub fn ids() -> Vec<String> {
         }
     }
     out.push("mekanism:radioactive_waste_barrel".into());
-    out.push("mekanism:dimensional_stabilizer".into());
     out
 }
 
@@ -137,7 +165,7 @@ mod tests {
     fn comparator_blocks_exist() {
         let blocks = include_str!("generated/blocks.json");
         let ids = ids();
-        assert_eq!(ids.len(), 9 + 36 + 20 + 2);
+        assert_eq!(ids.len(), 9 + 14 + 36 + 20 + 1 + MORE.len());
         for id in ids {
             assert!(blocks.contains(&format!("\"{id}\"")), "{id}");
         }

@@ -378,6 +378,8 @@ impl mod_api::BlockEntityPart for Sorter {
         if level.block_property(&*host, pos, "active").is_some_and(|v| v != text) {
             host.set_block_property(pos, "active", text);
         }
+        // `TileEntityLogisticalSorter.getRedstoneLevel`: full while active.
+        crate::comparator::report(host, level, pos, if active { 15 } else { 0 });
         let mut d = s.data();
         for v in pos {
             d.push(v >> 16);

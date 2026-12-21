@@ -139,7 +139,8 @@ impl mod_api::BlockEntityPart for Generator {
         let cap = kind.capacity();
         let mut energy = int(&fields.nbt, "energy").clamp(0, cap);
         let mut active = false;
-        let fuel_fill = match kind {
+        // `getRedstoneLevel` of the heat, gas-burning and bio generators: their fuel tank.
+        let (fuel_fill, signal) = match kind {
             Kind::Heat => {
                 let mut tank = tanks::read_fluids(&fields.nbt, &[LAVA_TANK]).remove(0);
                 // Furnace fuel becomes lava when all of it fits.
@@ -166,8 +167,9 @@ impl mod_api::BlockEntityPart for Generator {
                 }
                 energy = (energy + made.min(HEAT_MAX)).min(cap);
                 let fill = (u64::from(tank.amount) * 1000 / u64::from(LAVA_TANK)) as i32;
+                let signal = crate::comparator::from_contents(u128::from(tank.amount), u128::from(LAVA_TANK));
                 tanks::write_fluids(&mut fields.nbt, &[tank]);
-                fill
+                (fill, signal)
             }
             Kind::Gas => {
                 let mut tank = tanks::read_chemicals(&fields.nbt, &[GAS_TANK]).remove(0);
@@ -180,8 +182,9 @@ impl mod_api::BlockEntityPart for Generator {
                     }
                 }
                 let fill = (tank.amount * 1000 / GAS_TANK) as i32;
+                let signal = crate::comparator::from_contents(u128::from(tank.amount), u128::from(GAS_TANK));
                 tanks::write_chemicals(&mut fields.nbt, &[tank]);
-                fill
+                (fill, signal)
             }
             Kind::Bio => {
                 let mut tank = tanks::read_fluids(&fields.nbt, &[BIO_TANK]).remove(0);
@@ -196,10 +199,12 @@ impl mod_api::BlockEntityPart for Generator {
                     active = true;
                 }
                 let fill = (u64::from(tank.amount) * 1000 / u64::from(BIO_TANK)) as i32;
+                let signal = crate::comparator::from_contents(u128::from(tank.amount), u128::from(BIO_TANK));
                 tanks::write_fluids(&mut fields.nbt, &[tank]);
-                fill
+                (fill, signal)
             }
         };
+        crate::comparator::report(host, level, pos, signal);
         // Charge an item in the charge slot.
         if kind.slots() > 1
             && let Some(stack) = fields.items[1].clone()

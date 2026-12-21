@@ -567,6 +567,11 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         if crate::mb_screen::viewed(host.dimension(), pos) {
             show(host, level, pos, event);
         }
+        if KEYS.get().is_some_and(|k| level.block(&*host, pos) == Some(k.port)) {
+            // `FissionReactorMultiblockData.getMultiblockRedstoneLevel`: the fuel tank's fill.
+            let signal = open(host, level, pos).map_or(0, |(r, _, s)| crate::comparator::from_contents(u128::from(s.fuel), u128::from(r.fuel_capacity())));
+            crate::comparator::report(host, level, pos, signal);
+        }
         if KEYS.get().is_none_or(|k| level.block(&*host, pos) != Some(k.casing)) {
             return;
         }

@@ -309,6 +309,8 @@ impl mod_api::BlockEntityPart for Pump {
         }
         state.write(&mut fields.nbt);
         let fill = (u64::from(tank.amount) * 1000 / u64::from(TANK)) as i32;
+        // `TileEntityElectricPump.getRedstoneLevel`: its fluid tank.
+        crate::comparator::report(host, level, pos, crate::comparator::from_contents(u128::from(tank.amount), u128::from(TANK)));
         tanks::write_fluids(&mut fields.nbt, &[tank]);
         let [e0, e1] = machine::split_data(state.energy);
         let [m0, m1] = machine::split_data(cap);

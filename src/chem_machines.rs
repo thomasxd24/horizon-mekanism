@@ -515,6 +515,27 @@ impl mod_api::BlockEntityPart for ChemMachine {
     }
 }
 
+/// What a chemical machine's comparator reads (`getRedstoneLevel`): the input tank of the solar
+/// neutron activator, isotopic centrifuge and washer (its slurry), the separator's fluid, the
+/// rotary condensentrator's fluid while decondensentrating and its chemical otherwise; every
+/// other one its item slots (`TileEntityMekanism.getRedstoneLevel`), upgrades left out.
+fn comparator_level(def: &ChemDef, inv: &Inv<ItemStack>, rotary: Rotary, host: &dyn Host) -> u8 {
+    use crate::comparator::{from_contents, from_items};
+    let l = &def.layout;
+    let chem = |i: Option<&usize>| i.and_then(|&i| inv.chems.get(i)).map_or(0, |t| from_contents(u128::from(t.amount), u128::from(t.capacity)));
+    let fluid = || inv.fluids.first().map_or(0, |t| from_contents(u128::from(t.amount), u128::from(t.capacity)));
+    match def.id {
+        "mekanism:solar_neutron_activator" | "mekanism:isotopic_centrifuge" | "mekanism:chemical_washer" => chem(l.chem_in.first()),
+        "mekanism:electrolytic_separator" => fluid(),
+        "mekanism:rotary_condensentrator" if rotary == Rotary::Decondensentrate => fluid(),
+        "mekanism:rotary_condensentrator" => chem(Some(&0)),
+        _ => {
+            let items: Vec<Option<ItemStack>> = inv.items.iter().enumerate().filter(|(i, _)| !l.upgrades.contains(i)).map(|(_, s)| s.clone()).collect();
+            from_items(host, &items)
+        }
+    }
+}
+
 fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
     let l = &def.layout;
     let before = (*event.entity).clone();
@@ -648,6 +669,10 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
         }
     }
 
+    if let Some(level) = level {
+        let signal = comparator_level(def, &inv, rotary, &*server);
+        crate::comparator::report(server, level, pos, signal);
+    }
     fields.items = inv.items;
     state.write(&mut fields.nbt);
     tanks::write_chemicals(&mut fields.nbt, &inv.chems);

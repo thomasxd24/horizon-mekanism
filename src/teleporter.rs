@@ -432,6 +432,8 @@ impl mod_api::BlockEntityPart for Teleporter {
             Some(Tag::IntArray(v)) => Some(v.clone()),
             _ => None,
         };
+        // `TileEntityTeleporter.getRedstoneLevel`: full while its portal shows.
+        crate::comparator::report(host, level, event.pos, if portal.is_some() { 15 } else { 0 });
         if had != portal {
             match &portal {
                 Some(v) => fields.nbt.insert(PORTAL.into(), Tag::IntArray(v.clone())),

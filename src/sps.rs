@@ -475,7 +475,11 @@ impl mod_api::BlockEntityPart for SpsBlock {
             }
             return;
         }
-        let Some((sps, keeper, mut s)) = open(host, level, pos) else { return };
+        let opened = open(host, level, pos);
+        // `SPSMultiblockData.getMultiblockRedstoneLevel`: the polonium tank's fill.
+        let signal = opened.as_ref().map_or(0, |(_, _, s)| crate::comparator::from_contents(u128::from(s.input), u128::from(INPUT_CAPACITY)));
+        crate::comparator::report(host, level, pos, signal);
+        let Some((sps, keeper, mut s)) = opened else { return };
         let before = s.clone();
         let index = sps.ports.iter().position(|(p, _)| *p == pos);
         let coiled = find_coiled(&sps, host, level);

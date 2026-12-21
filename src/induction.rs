@@ -279,6 +279,11 @@ impl mod_api::BlockEntityPart for MatrixBlock {
         if is_output(&*host, level, pos) {
             push_out(host, level, pos);
         }
+        // A port's comparator reads the matrix's energy (`MatrixMultiblockData.getMultiblockRedstoneLevel`).
+        if crate::comparator::is_block(&*host, level, pos, "mekanism:induction_port") {
+            let signal = matrix_at(&*host, level, pos).map_or(0, |m| crate::comparator::from_contents(u128::from(stored(&*host, level, &m)), u128::from(m.capacity)));
+            crate::comparator::report(host, level, pos, signal);
+        }
         if !has_items && !viewed {
             return;
         }

@@ -501,6 +501,19 @@ impl mod_api::BlockEntityPart for TankBlock {
                 *event.reply = mod_api::BlockEntityTickReply::Changed;
             }
         }
+        // A valve's comparator reads the tank's fill (`TankMultiblockData.getMultiblockRedstoneLevel`).
+        if let Some(level) = host.level(host.dimension())
+            && KEYS.get().is_some_and(|k| level.block(&*host, pos) == Some(k.valve))
+        {
+            let signal = match tank_at(&*host, level, pos) {
+                Some(tank) => {
+                    let data = if pos == tank.min { event.entity.nbt.clone() } else { host.block_entity(level, tank.min).and_then(|e| e.data(&*host)).unwrap_or_default() };
+                    crate::comparator::from_contents(u128::from(Contents::read(&data).amount), u128::from(capacity(&tank)))
+                }
+                None => 0,
+            };
+            crate::comparator::report(host, level, pos, signal);
+        }
         let has_items = event.entity.items.iter().any(Option::is_some);
         if !has_items && !crate::mb_screen::viewed(host.dimension(), pos) {
             return;

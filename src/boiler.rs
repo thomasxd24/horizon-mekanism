@@ -464,6 +464,11 @@ impl mod_api::BlockEntityPart for BoilerBlock {
             show(host, level, pos, event);
         }
         let is_valve = level.block(&*host, pos) == Some(keys.valve);
+        if is_valve {
+            // `BoilerMultiblockData.getMultiblockRedstoneLevel`: the water tank's fill.
+            let signal = open(host, level, pos).map_or(0, |(b, _, s)| crate::comparator::from_contents(u128::from(s.water), u128::from(b.water_capacity())));
+            crate::comparator::report(host, level, pos, signal);
+        }
         let valve_mode = if is_valve { mode(&*host, level, pos) } else { String::new() };
         if is_valve && valve_mode == "input" {
             return;
