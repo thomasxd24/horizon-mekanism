@@ -21,7 +21,7 @@
       "trigger": "minecraft:inventory_changed"
     },
     "view_vibrations": {
-      "trigger": "mekanism:view_vibrations"
+      "trigger": "minecraft:impossible"
     }
   },
   "display": {

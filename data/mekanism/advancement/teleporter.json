@@ -1,7 +1,7 @@
 {
   "criteria": {
     "teleport": {
-      "trigger": "mekanism:teleport"
+      "trigger": "minecraft:impossible"
     },
     "teleporter": {
       "conditions": {

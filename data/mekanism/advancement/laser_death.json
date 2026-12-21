@@ -1,11 +1,7 @@
 {
   "criteria": {
     "death": {
-      "conditions": {
-        "damage": "mekanism:laser",
-        "killed": true
-      },
-      "trigger": "mekanism:damage"
+      "trigger": "minecraft:impossible"
     }
   },
   "display": {

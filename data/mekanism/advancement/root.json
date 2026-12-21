@@ -1,7 +1,7 @@
 {
   "criteria": {
     "automatic": {
-      "trigger": "mekanism:logged_in"
+      "trigger": "minecraft:impossible"
     }
   },
   "display": {

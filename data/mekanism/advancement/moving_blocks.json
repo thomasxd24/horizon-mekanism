@@ -11,7 +11,7 @@
       "trigger": "minecraft:inventory_changed"
     },
     "unbox": {
-      "trigger": "mekanism:unbox_cardboard_box"
+      "trigger": "minecraft:impossible"
     }
   },
   "display": {

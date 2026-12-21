@@ -11,10 +11,7 @@
       "trigger": "minecraft:inventory_changed"
     },
     "tier_installer": {
-      "conditions": {
-        "action": "any"
-      },
-      "trigger": "mekanism:use_tier_installer"
+      "trigger": "minecraft:impossible"
     }
   },
   "display": {

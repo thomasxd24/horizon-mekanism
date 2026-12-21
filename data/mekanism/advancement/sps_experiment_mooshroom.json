@@ -1,10 +1,7 @@
 {
   "criteria": {
     "experiment": {
-      "conditions": {
-        "type": "minecraft:mooshroom"
-      },
-      "trigger": "mekanism:sps_experiment"
+      "trigger": "minecraft:impossible"
     }
   },
   "display": {

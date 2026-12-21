@@ -1,16 +1,10 @@
 {
   "criteria": {
     "copy": {
-      "conditions": {
-        "copy": true
-      },
-      "trigger": "mekanism:configuration_card"
+      "trigger": "minecraft:impossible"
     },
     "paste": {
-      "conditions": {
-        "copy": false
-      },
-      "trigger": "mekanism:configuration_card"
+      "trigger": "minecraft:impossible"
     }
   },
   "display": {

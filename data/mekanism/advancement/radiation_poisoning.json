@@ -1,11 +1,7 @@
 {
   "criteria": {
     "poisoned": {
-      "conditions": {
-        "damage": "mekanism:radiation",
-        "killed": false
-      },
-      "trigger": "mekanism:damage"
+      "trigger": "minecraft:impossible"
     }
   },
   "display": {

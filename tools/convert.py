@@ -332,6 +332,9 @@ class Converter:
         self.models_cache: dict[str, dict | None] = {}
         self.extra_models: dict[str, dict] = {}  # generated assets path -> model
         self.recipe_types: set[str] = set()
+        # Criteria of Mekanism's own triggers, rewritten to `minecraft:impossible` and granted by
+        # src/advancements.rs: (advancement, criterion, trigger, conditions JSON).
+        self.mod_criteria: list[tuple[str, str, str, str]] = []
         # Items and #tags named by `mekanism:shaped_with_components` recipes (src/component_recipes.rs).
         self.component_recipe_refs: set[str] = set()
         self.component_types: set[str] = set()
@@ -1179,6 +1182,8 @@ class Converter:
                 d = self.fix_recipe(d, rel)
             elif parts[1] == "advancement":
                 d = self.fix_advancement(d, rel)
+            elif parts[1] == "loot_table":
+                d = self.fix_loot_table(d, rel)
             elif parts[1] == "worldgen":
                 d = self.fix_worldgen(d, rel)
             elif parts[1] == "neoforge":
@@ -1229,11 +1234,56 @@ class Converter:
         return d
 
     def fix_advancement(self, d, rel):
-        # Mekanism's own triggers are fired by src/advancements.rs (Horizon's trigger_criterion).
-        triggers = {c.get("trigger", "") for c in d.get("criteria", {}).values()}
-        if any(not t.startswith("minecraft:") for t in triggers):
-            self.report.count("advancement.mekanism_trigger")
+        # Horizon (c666da0) refuses the whole world's data when an advancement names a trigger
+        # type vanilla doesn't have, though a mod fires its own with `trigger_criterion`. So a
+        # criterion of Mekanism's own trigger becomes `minecraft:impossible`, and
+        # src/advancements.rs grants it (`award_advancement`) when its trigger and conditions pass.
+        criteria = d.get("criteria", {})
+        if not any(not str(c.get("trigger", "")).startswith("minecraft:") for c in criteria.values()):
+            return d
+        self.report.count("advancement.mekanism_trigger")
+        ns, path = rel.split("/", 1)
+        adv = f"{ns}:{path.removeprefix('advancement/').removesuffix('.json')}"
+        d = dict(d, criteria=dict(criteria))
+        for name, c in criteria.items():
+            trigger = str(c.get("trigger", ""))
+            if trigger.startswith("minecraft:"):
+                continue
+            if trigger.split(":")[0] not in OWN:
+                raise SystemExit(f"{rel}: criterion {name} names another mod's trigger {trigger}")
+            self.mod_criteria.append((adv, name, trigger, json.dumps(c.get("conditions", {}), sort_keys=True, separators=(",", ":"))))
+            d["criteria"][name] = {"trigger": "minecraft:impossible"}
         return d
+
+    # Loot functions of Mekanism's that the port does another way (`keep.rs` puts a personal
+    # chest's or barrel's contents on its drop). Horizon refuses a loot table naming a function
+    # type it doesn't know, and the world with it.
+    DROPPED_LOOT_FUNCTIONS = {"mekanism:personal_storage_contents"}
+
+    def fix_loot_table(self, d, rel):
+        def walk(node):
+            if isinstance(node, dict):
+                out = {}
+                for k, v in node.items():
+                    if k in ("functions", "modifier") and isinstance(v, list):
+                        kept = []
+                        for f in v:
+                            kind = f.get("function", f.get("type")) if isinstance(f, dict) else None
+                            if kind in self.DROPPED_LOOT_FUNCTIONS:
+                                self.report.count(f"loot.dropped_function.{kind}")
+                                continue
+                            if isinstance(kind, str) and kind.split(":")[0] in OWN:
+                                raise SystemExit(f"{rel}: loot function {kind} isn't ported (Horizon refuses unknown loot function types)")
+                            kept.append(walk(f))
+                        out[k] = kept
+                    else:
+                        out[k] = walk(v)
+                return out
+            if isinstance(node, list):
+                return [walk(v) for v in node]
+            return node
+
+        return walk(d)
 
     def ore_config(self, ore: dict):
         ores = self.stats["ores"]
@@ -1581,6 +1631,12 @@ class Converter:
             "/// Item component types Mekanism's data uses, registered so items, recipes and models load.",
             f"pub const COMPONENT_TYPES: [&str; {len(ct)}] = [",
             *[f"    \"{t}\"," for t in ct],
+            "];",
+            "",
+            "/// Criteria of Mekanism's own triggers: (advancement, criterion, trigger, conditions JSON). The files",
+            "/// say `minecraft:impossible`; `src/advancements.rs` grants them when their trigger fires and passes.",
+            f"pub const MOD_CRITERIA: [(&str, &str, &str, &str); {len(self.mod_criteria)}] = [",
+            *[f'    ("{a}", "{n}", "{t}", r##"{c}"##),' for a, n, t, c in sorted(self.mod_criteria)],
             "];",
             "",
             "/// Items and `#tags` the `mekanism:shaped_with_components` recipes name, resolved when tags bind.",

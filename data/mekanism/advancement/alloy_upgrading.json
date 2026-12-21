@@ -1,7 +1,7 @@
 {
   "criteria": {
     "upgrade": {
-      "trigger": "mekanism:alloy_upgrade"
+      "trigger": "minecraft:impossible"
     }
   },
   "display": {

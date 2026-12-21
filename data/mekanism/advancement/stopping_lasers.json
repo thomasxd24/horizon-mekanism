@@ -1,7 +1,7 @@
 {
   "criteria": {
     "block": {
-      "trigger": "mekanism:block_laser"
+      "trigger": "minecraft:impossible"
     }
   },
   "display": {

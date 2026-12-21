@@ -1,53 +1,31 @@
 //! Mekanism's own advancement triggers (`mekanism:logged_in`, `mekanism:use_tier_installer`...).
 //!
-//! Horizon fires a mod's trigger with `PlayerRef::trigger_criterion`; the advancement files in
-//! `data/mekanism/advancement/` name the triggers and their conditions. Each feature fires its
-//! trigger where it happens; the ones whose feature isn't ported yet never fire (PORT.md B6).
+//! Horizon (c666da0) refuses the world's data when an advancement file names a trigger type
+//! vanilla doesn't have, so `PlayerRef::trigger_criterion` can't be used: the converter turns
+//! each criterion of a Mekanism trigger into `minecraft:impossible` and lists it, with its
+//! trigger and conditions, in `generated::MOD_CRITERIA`. Each feature fires its trigger where it
+//! happens and the criteria whose conditions pass are granted (`award_advancement`), as the
+//! game grants a trigger's; the ones whose feature isn't ported yet never fire (PORT.md B6).
 
-use mod_api::{CriterionContext, CriterionTest, CriterionTestError, Identifier, ServerHost};
-use std::sync::Arc;
+use crate::generated::MOD_CRITERIA;
+use mod_api::{Identifier, PlayerRef, ServerHost};
 
-/// Passes every criterion: for triggers whose conditions the port doesn't read (none, or
-/// `"action": "any"`).
-struct Any;
-
-impl CriterionTest for Any {
-    fn test(&self, _: &dyn CriterionContext) -> Result<bool, CriterionTestError> {
-        Ok(true)
+/// Grants `player` every criterion of `trigger` whose conditions JSON `pass`es.
+pub fn award(host: &mut dyn ServerHost, player: PlayerRef, trigger: &str, pass: impl Fn(&str) -> bool) {
+    for (advancement, criterion, t, conditions) in MOD_CRITERIA {
+        if t != trigger || !pass(conditions) {
+            continue;
+        }
+        if let Ok(id) = Identifier::parse(advancement) {
+            let _ = player.award_advancement(host, &id, Some(criterion));
+        }
     }
 }
 
 /// Fires `trigger` for `player`, every listening criterion passing.
 pub fn fire(host: &mut dyn ServerHost, player: u128, trigger: &str) {
     let Some(player) = host.player(player) else { return };
-    let Ok(id) = Identifier::parse(trigger) else { return };
-    let _ = player.trigger_criterion(host, &id, Arc::new(Any));
-}
-
-/// `mekanism:damage`'s test (`MekanismDamageTrigger`): the damage type matches, and the
-/// criterion either doesn't ask for a kill or the player died.
-struct Damage {
-    damage: &'static str,
-    killed: bool,
-}
-
-impl CriterionTest for Damage {
-    fn test(&self, criterion: &dyn CriterionContext) -> Result<bool, CriterionTestError> {
-        Ok(damage_matches(&criterion.conditions_json(), self.damage, self.killed))
-    }
-}
-
-/// `mekanism:sps_experiment`'s test (`SPSExperimentTrigger`): the criterion's `type` names the
-/// entity's type or a tag holding it.
-struct EntityType {
-    kind: String,
-    in_tag: Vec<String>,
-}
-
-impl CriterionTest for EntityType {
-    fn test(&self, criterion: &dyn CriterionContext) -> Result<bool, CriterionTestError> {
-        Ok(type_matches(&criterion.conditions_json(), &self.kind, &self.in_tag))
-    }
+    award(host, player, trigger, |_| true);
 }
 
 /// Whether conditions `{"type": "<id>" | "#<tag>"}` pass for an entity of `kind` in the tags
@@ -63,13 +41,13 @@ pub fn type_matches(conditions: &str, kind: &str, in_tag: &[String]) -> bool {
     }
 }
 
-/// Fires `trigger` with an entity-type test for an entity of `kind` (the tags its criteria
+/// Fires `trigger` with an entity-type test for an entity of `kind` (`SPSExperimentTrigger`:
+/// the criterion's `type` names the entity's type or a tag holding it; the tags its criteria
 /// name are looked up here, where the host is at hand).
 pub fn fire_entity(host: &mut dyn ServerHost, player: u128, trigger: &str, kind: &str) {
     let in_tag: Vec<String> = ["c:creepers"].into_iter().filter(|t| host.entity_type_in_tag(kind, t)).map(str::to_owned).collect();
     let Some(player) = host.player(player) else { return };
-    let Ok(id) = Identifier::parse(trigger) else { return };
-    let _ = player.trigger_criterion(host, &id, Arc::new(EntityType { kind: kind.to_owned(), in_tag }));
+    award(host, player, trigger, |c| type_matches(c, kind, &in_tag));
 }
 
 /// Whether a `mekanism:damage` criterion's `conditions` pass for `damage`, the player dead or not.
@@ -79,11 +57,11 @@ pub fn damage_matches(conditions: &str, damage: &str, killed: bool) -> bool {
     (!wants_kill || killed) && c["damage"].as_str() == Some(damage)
 }
 
-/// Fires `mekanism:damage` for a player hurt by Mekanism's `damage` type; `killed` when it died.
+/// Fires `mekanism:damage` (`MekanismDamageTrigger`) for a player hurt by Mekanism's `damage`
+/// type; `killed` when it died.
 pub fn fire_damage(host: &mut dyn ServerHost, player: u128, damage: &'static str, killed: bool) {
     let Some(player) = host.player(player) else { return };
-    let Ok(id) = Identifier::parse("mekanism:damage") else { return };
-    let _ = player.trigger_criterion(host, &id, Arc::new(Damage { damage, killed }));
+    award(host, player, "mekanism:damage", |c| damage_matches(c, damage, killed));
 }
 
 /// The triggers Mekanism's advancements use, and whether the port fires them yet.
@@ -125,7 +103,7 @@ mod tests {
     }
 
     #[test]
-    fn every_trigger_the_advancements_name_is_known() {
+    fn advancement_files_name_only_vanilla_triggers_and_every_mod_criterion_is_known() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/mekanism/advancement");
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -135,12 +113,16 @@ mod tests {
             let json: Value = mod_api::serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
             for criterion in json["criteria"].as_object().unwrap().values() {
                 let trigger = criterion["trigger"].as_str().unwrap();
-                assert!(
-                    trigger.starts_with("minecraft:") || TRIGGERS.iter().any(|t| t.0 == trigger),
-                    "{}: {trigger}",
-                    path.display()
-                );
+                assert!(trigger.starts_with("minecraft:"), "{}: {trigger}", path.display());
             }
+        }
+        for (advancement, criterion, trigger, conditions) in MOD_CRITERIA {
+            assert!(TRIGGERS.iter().any(|t| t.0 == trigger), "{advancement} {criterion}: {trigger}");
+            assert!(mod_api::serde_json::from_str::<Value>(conditions).is_ok(), "{advancement} {criterion}");
+            let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("data/mekanism/advancement/{}.json", advancement.trim_start_matches("mekanism:")));
+            let json: Value = mod_api::serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+            assert_eq!(json["criteria"][criterion]["trigger"], "minecraft:impossible", "{advancement} {criterion}");
         }
     }
 }

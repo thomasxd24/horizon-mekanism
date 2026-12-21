@@ -1,10 +1,7 @@
 {
   "criteria": {
     "use_dropper": {
-      "conditions": {
-        "action": "any"
-      },
-      "trigger": "mekanism:use_gauge_dropper"
+      "trigger": "minecraft:impossible"
     }
   },
   "display": {

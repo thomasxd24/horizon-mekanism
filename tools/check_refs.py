@@ -26,6 +26,9 @@ or blockstate naming something it can't load. The rules mirror Horizon at the pi
   advancements...) is vanilla's or one the mod registers (`component_types` in src/lib.rs), and no
   vanilla-typed recipe or loot table carries a mod component: Horizon checks those when the world's
   data loads, before it knows the types native mods register, and a failed recipe stops the load.
+* advancements and loot tables: only vanilla trigger types (Horizon refuses a mod's own, though a mod
+  can fire one) and only vanilla loot function and condition types (the mod listens to neither loot
+  hook); either refusal stops the world's load.
 """
 from __future__ import annotations
 
@@ -394,6 +397,41 @@ def check_data_components(ids: Ids, errors: list[str]) -> None:
                 errors.append(f"data {where}: carries {', '.join(own)}, which Horizon checks in vanilla recipes and loot tables before it knows mod component types (the load fails)")
 
 
+# Loot condition types Horizon reads besides vanilla's (registry_graph/fields.rs `loot_extension`).
+LOOT_CONDITIONS_READ = {"neoforge:loot_table_id", "neoforge:can_item_perform_ability"}
+
+
+def check_data_types(ids: Ids, errors: list[str]) -> None:
+    data = ids.root / "data"
+
+    def loot(node, where):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if k in ("functions", "modifier") and isinstance(v, list):
+                    for f in v:
+                        kind = qualify(str(f.get("function", f.get("type", "")))) if isinstance(f, dict) else ""
+                        if kind and not kind.startswith("minecraft:"):
+                            errors.append(f"loot table {where}: loot function type {kind} isn't vanilla's")
+                if k in ("conditions", "terms") and isinstance(v, list):
+                    for c in v:
+                        kind = qualify(str(c.get("condition", ""))) if isinstance(c, dict) else ""
+                        if kind and not kind.startswith("minecraft:") and kind not in LOOT_CONDITIONS_READ:
+                            errors.append(f"loot table {where}: loot condition type {kind} isn't vanilla's")
+                loot(v, where)
+        elif isinstance(node, list):
+            for v in node:
+                loot(v, where)
+
+    for ns_dir in sorted(p for p in data.iterdir() if p.is_dir()):
+        for name, p in files(ns_dir / "advancement"):
+            for crit, c in load(p).get("criteria", {}).items():
+                trigger = qualify(str(c.get("trigger", "")))
+                if not trigger.startswith("minecraft:"):
+                    errors.append(f"advancement {ns_dir.name}:{name}: criterion {crit} names trigger type {trigger}, which Horizon refuses")
+        for name, p in files(ns_dir / "loot_table"):
+            loot(load(p), f"{ns_dir.name}:{name}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--root", default=Path(__file__).resolve().parent.parent, type=Path)
@@ -404,7 +442,7 @@ def main() -> None:
         return
     ids = Ids(args.root)
     errors: list[str] = []
-    for check in (check_tags, check_item_definitions, check_blockstates, check_models, check_biome_modifiers, check_data_components):
+    for check in (check_tags, check_item_definitions, check_blockstates, check_models, check_biome_modifiers, check_data_components, check_data_types):
         check(ids, errors)
     for e in errors:
         print(e)

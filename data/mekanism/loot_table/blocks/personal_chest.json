@@ -15,9 +15,6 @@
               ],
               "source": "block_entity",
               "type": "minecraft:copy_components"
-            },
-            {
-              "type": "mekanism:personal_storage_contents"
             }
           ],
           "name": "mekanism:personal_chest",

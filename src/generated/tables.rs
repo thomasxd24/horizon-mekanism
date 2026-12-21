@@ -39,6 +39,29 @@ pub const COMPONENT_TYPES: [&str; 6] = [
     "mekanismadditions:walkie_data",
 ];
 
+/// Criteria of Mekanism's own triggers: (advancement, criterion, trigger, conditions JSON). The files
+/// say `minecraft:impossible`; `src/advancements.rs` grants them when their trigger fires and passes.
+pub const MOD_CRITERIA: [(&str, &str, &str, &str); 18] = [
+    ("mekanism:alloy_upgrading", "upgrade", "mekanism:alloy_upgrade", r##"{}"##),
+    ("mekanism:cleaning_gauges", "use_dropper", "mekanism:use_gauge_dropper", r##"{"action":"any"}"##),
+    ("mekanism:configuration_copying", "copy", "mekanism:configuration_card", r##"{"copy":true}"##),
+    ("mekanism:configuration_copying", "paste", "mekanism:configuration_card", r##"{"copy":false}"##),
+    ("mekanism:factory", "tier_installer", "mekanism:use_tier_installer", r##"{"action":"any"}"##),
+    ("mekanism:laser_death", "death", "mekanism:damage", r##"{"damage":"mekanism:laser","killed":true}"##),
+    ("mekanism:moving_blocks", "unbox", "mekanism:unbox_cardboard_box", r##"{}"##),
+    ("mekanism:radiation_poisoning", "poisoned", "mekanism:damage", r##"{"damage":"mekanism:radiation","killed":false}"##),
+    ("mekanism:radiation_poisoning_death", "death", "mekanism:damage", r##"{"damage":"mekanism:radiation","killed":true}"##),
+    ("mekanism:robit_aesthetics", "change_skin", "mekanism:change_robit_skin", r##"{}"##),
+    ("mekanism:root", "automatic", "mekanism:logged_in", r##"{}"##),
+    ("mekanism:seismic_vibrations", "view_vibrations", "mekanism:view_vibrations", r##"{}"##),
+    ("mekanism:sps_experiment_creeper", "experiment", "mekanism:sps_experiment", r##"{"type":"#c:creepers"}"##),
+    ("mekanism:sps_experiment_mooshroom", "experiment", "mekanism:sps_experiment", r##"{"type":"minecraft:mooshroom"}"##),
+    ("mekanism:sps_experiment_pig", "experiment", "mekanism:sps_experiment", r##"{"type":"minecraft:pig"}"##),
+    ("mekanism:sps_experiment_villager", "experiment", "mekanism:sps_experiment", r##"{"type":"minecraft:villager"}"##),
+    ("mekanism:stopping_lasers", "block", "mekanism:block_laser", r##"{}"##),
+    ("mekanism:teleporter", "teleport", "mekanism:teleport", r##"{}"##),
+];
+
 /// Items and `#tags` the `mekanism:shaped_with_components` recipes name, resolved when tags bind.
 pub const COMPONENT_RECIPE_REFS: [&str; 65] = [
     "#c:alloys/advanced",

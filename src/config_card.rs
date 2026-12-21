@@ -9,8 +9,7 @@
 //! Adapted: data is compatible only between blocks of the same id (Mekanism also lets some
 //! related blocks share it); the miner's filters and settings aren't copied.
 
-use mod_api::{Compound, CriterionContext, CriterionTest, CriterionTestError, Hand, HostSide, Identifier, InteractionResult, ItemStack, ServerHost, Tag};
-use std::sync::Arc;
+use mod_api::{Compound, Hand, HostSide, InteractionResult, ItemStack, ServerHost, Tag};
 
 /// The card's data component: `{name, type, config}` (`ConfigurationData`).
 pub const COMPONENT: &str = "mekanism:configuration_data";
@@ -85,22 +84,13 @@ pub fn copy(data: &Compound) -> Compound {
 }
 
 /// `mekanism:configuration_card`'s test: the criterion's `copy` matches (any when absent).
-struct Copied(bool);
-
-impl CriterionTest for Copied {
-    fn test(&self, criterion: &dyn CriterionContext) -> Result<bool, CriterionTestError> {
-        Ok(copy_matches(&criterion.conditions_json(), self.0))
-    }
-}
-
 pub fn copy_matches(conditions: &str, copied: bool) -> bool {
     let Ok(c) = mod_api::serde_json::from_str::<mod_api::serde_json::Value>(conditions) else { return true };
     c["copy"].as_bool().is_none_or(|want| want == copied)
 }
 
 fn fire(host: &mut dyn ServerHost, player: mod_api::PlayerRef, copied: bool) {
-    let Ok(id) = Identifier::parse("mekanism:configuration_card") else { return };
-    let _ = player.trigger_criterion(host, &id, Arc::new(Copied(copied)));
+    crate::advancements::award(host, player, "mekanism:configuration_card", |c| copy_matches(c, copied));
 }
 
 fn set_hand(host: &mut dyn ServerHost, player: mod_api::PlayerRef, hand: Hand, stack: ItemStack) {

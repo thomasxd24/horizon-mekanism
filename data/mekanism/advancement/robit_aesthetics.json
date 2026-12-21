@@ -1,7 +1,7 @@
 {
   "criteria": {
     "change_skin": {
-      "trigger": "mekanism:change_robit_skin"
+      "trigger": "minecraft:impossible"
     }
   },
   "display": {
