@@ -400,7 +400,7 @@ fn join(d: &[i32], i: usize) -> u64 {
     crate::machine::join_data(d[i], d[i + 1]).max(0) as u64
 }
 
-fn grid(x: f32, y: f32, cols: usize, n: usize) -> Vec<Option<[f32; 2]>> {
+pub(crate) fn grid(x: f32, y: f32, cols: usize, n: usize) -> Vec<Option<[f32; 2]>> {
     (0..n).map(|i| Some([x + (i % cols) as f32 * 18.0, y + (i / cols) as f32 * 18.0])).collect()
 }
 
@@ -541,7 +541,7 @@ thread_local! {
 }
 
 /// What the grid makes now: the output and what stays behind (`QIOCraftingWindow.updateOutputSlot`).
-fn craft_output(host: &dyn Host, level: LevelRef, grid: &[Option<ItemStack>]) -> Option<(ItemStack, Vec<Option<ItemStack>>)> {
+pub(crate) fn craft_output(host: &dyn Host, level: LevelRef, grid: &[Option<ItemStack>]) -> Option<(ItemStack, Vec<Option<ItemStack>>)> {
     let slots: Vec<Option<ItemStack>> = grid.iter().map(|s| s.as_ref().map(|s| s.with_count(1))).collect();
     if slots.iter().all(Option::is_none) {
         return None;

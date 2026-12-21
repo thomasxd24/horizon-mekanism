@@ -106,3 +106,12 @@ Until this build, 25 blocks' screens could not open at all (no declared menu typ
 2. With the formula in, try to shift-click dirt into the inputs: refused. A hopper above can't push dirt either.
 3. Click "S" (Stock Control, green when on): the inputs sort, planks first in their slots, other items to the end.
 4. Put 8 speed upgrades in the upgrade slot right of the Auto button: a craft takes a fraction of 2 s and the power bar's maximum grows.
+
+## Portable QIO dashboard screen (~6 min)
+
+1. Link a portable dashboard to a frequency holding planks, cobblestone and a few other items (sneak-use on a drive array). Use it: a Mekanism-style screen opens (search field, Size button, arrow, page arrows, crafting grid bottom left). If nothing opens, note it: the screen is a new blockless menu.
+2. Click a cobblestone stack: it lands on the cursor. Click the list again: it goes back in. Shift-click: into the inventory.
+3. Type "plank" in the search field, Enter: only planks. Empty + Enter: all again. Try "@minecraft" and "#minecraft:logs".
+4. Click Size → Name → Mod; the arrow flips the order.
+5. Put a plank into each of the top two grid slots of a column (click planks onto the cursor, right-click into grid slots): sticks show in the result. Click it: sticks on the cursor, the grid refills from the frequency. Shift-click the result: many sticks into the inventory.
+6. Close with items in the grid: they go back into the frequency.

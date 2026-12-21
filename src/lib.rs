@@ -178,6 +178,7 @@ impl Hooks for Mekanism {
                 (entangloporter::ID, entangloporter::set_frequency),
                 (oredictionificator::ID, oredictionificator::add_filter),
                 (miner::ID, miner::set_filter_text),
+                (portable_qio::ID, portable_qio::set_search),
                 (sorter::ID, sorter::set_filter_text),
                 (teleporter::ID, teleporter::set_frequency),
                 (qio::DRIVE_ARRAY, qio::set_frequency),
@@ -263,8 +264,8 @@ impl Hooks for Mekanism {
         personal::clicked(host, event);
     }
 
-    fn menu_closed(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuClosedEvent) {
-        portable_qio::closed(event);
+    fn menu_closed(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuClosedEvent) {
+        portable_qio::closed(host, event);
         personal::closed(event);
     }
 
