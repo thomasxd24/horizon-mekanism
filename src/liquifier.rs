@@ -231,6 +231,7 @@ impl mod_api::BlockEntityPart for Liquifier {
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         crate::side_screen::screen_tooltip(host, event, SIDE_DATA, 176.0);
+        crate::gui::screen_tooltip(host, event);
     }
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
@@ -257,6 +258,7 @@ impl mod_api::BlockEntityPart for Liquifier {
         let energy = machine::join_data(d[0], d[1]) as f32;
         let max = machine::join_data(d[2], d[3]).max(1) as f32;
         crate::gui::power_bar(draw, [ox + 164.0, oy + 75.0, 6.0, 4.0], energy / max);
+        crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max as u64));
         crate::gui::gauge(draw, [ox + 131.0, oy + 13.0, 18.0, 60.0], d[4].clamp(0, 1000) as f32 / 1000.0, 0xFF_F0_C0_60);
         let p = (d[5].max(0) as f32 / d[6].max(1) as f32).min(1.0);
         crate::gui::progress(draw, [ox + 64.0, oy + 40.0], p);

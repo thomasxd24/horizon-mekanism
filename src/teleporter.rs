@@ -538,6 +538,7 @@ impl mod_api::BlockEntityPart for Teleporter {
             };
             event.lines.push(line);
         }
+        crate::gui::screen_tooltip(host, event);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {

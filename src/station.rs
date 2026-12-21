@@ -267,6 +267,10 @@ impl mod_api::BlockEntityPart for Station {
         button_at(rows, event.at, event.right)
     }
 
+    fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        crate::gui::screen_tooltip(host, event);
+    }
+
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
         let d = event.data;
         if d.len() < data::COUNT {

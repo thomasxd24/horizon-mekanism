@@ -946,6 +946,7 @@ impl mod_api::BlockEntityPart for Miner {
             event.lines.push(tr("tab.mekanism.xp_containment", ""));
         }
         WINDOW.tooltip(host, &d[data::FILTER_FLAGS..], event.at, event.lines);
+        crate::gui::screen_tooltip(host, event);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
@@ -984,6 +985,7 @@ impl mod_api::BlockEntityPart for Miner {
         let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]) as f32;
         let cap = machine::join_data(d[data::CAPACITY], d[data::CAPACITY + 1]).max(1) as f32;
         crate::gui::power_bar(draw, [ox + 157.0, oy + 58.0, 6.0, 28.0], energy / cap);
+        crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, cap as u64));
         // The inner screen (`GuiInnerScreen`).
         draw.fill([ox + 7.0, oy + 19.0, 77.0, 69.0], 0xFF_1A_2A_1A);
         let green = 0xFF_3C_FE_9A;

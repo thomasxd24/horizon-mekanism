@@ -381,6 +381,7 @@ impl mod_api::BlockEntityPart for MatrixBlock {
             event.lines.push(tr("matrix.mekanism.input_rate", &[&j(v.input)]));
             event.lines.push(tr("matrix.mekanism.output_rate", &[&j(v.output)]));
         }
+        crate::gui::screen_tooltip(host, event);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {

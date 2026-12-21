@@ -529,6 +529,7 @@ impl mod_api::BlockEntityPart for SpsBlock {
         if crate::mb_screen::inside(event.at, PROGRESS_BAR) {
             event.lines.push(crate::mb_screen::tr(host, "gui.mekanism.progress", &[&format!("{:.0}%", v.progress * 100.0)]));
         }
+        crate::gui::screen_tooltip(host, event);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {

@@ -326,6 +326,10 @@ impl mod_api::BlockEntityPart for Pump {
         Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(SCREEN_SLOTS.to_vec()), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
     }
 
+    fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        crate::gui::screen_tooltip(host, event);
+    }
+
     fn screen_draw(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
         let d = event.data;
         if d.len() < DATA {
@@ -338,6 +342,7 @@ impl mod_api::BlockEntityPart for Pump {
         let energy = machine::join_data(d[0], d[1]) as f32;
         let max = machine::join_data(d[2], d[3]).max(1) as f32;
         crate::gui::power_bar(draw, [ox + 163.0, oy + 14.0, 6.0, 56.0], energy / max);
+        crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max as u64));
         crate::gui::gauge(draw, [ox + 54.0, oy + 14.0, 16.0, 56.0], d[4].clamp(0, 1000) as f32 / 1000.0, 0xFF_30_60_E0);
         let p = (d[5].max(0) as f32 / d[6].max(1) as f32).min(1.0);
         crate::gui::progress(draw, [ox + 80.0, oy + 38.0], p);

@@ -541,6 +541,7 @@ impl mod_api::BlockEntityPart for BoilerBlock {
         if crate::mb_screen::inside(event.at, MAX_BAR) {
             event.lines.push(tr("boiler.mekanism.max_boil", &[&f(v.max_boil)]));
         }
+        crate::gui::screen_tooltip(host, event);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {

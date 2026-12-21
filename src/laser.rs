@@ -523,7 +523,7 @@ impl mod_api::BlockEntityPart for Laser {
         })
     }
 
-    fn screen_tooltip(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+    fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         if crate::mb_screen::inside(event.at, [165.0, 16.0, 6.0, 52.0]) && event.data.len() >= 4 {
             let e = crate::mb_screen::join64(&event.data[..4]);
             event.lines.push(format!("{} / {}", crate::mb_screen::joules(e), crate::mb_screen::joules(TRACTOR_STORAGE as u64)));
@@ -532,6 +532,7 @@ impl mod_api::BlockEntityPart for Laser {
             let xp = event.data.get(5..7).map_or(0, |d| crate::machine::join_data(d[0], d[1]));
             event.lines.push(format!("{xp} XP"));
         }
+        crate::gui::screen_tooltip(host, event);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {

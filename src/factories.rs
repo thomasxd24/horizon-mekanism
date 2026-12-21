@@ -297,6 +297,7 @@ impl mod_api::BlockEntityPart for Factory {
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         let n = self.0.layout.processes;
         crate::side_screen::screen_tooltip(host, event, data::count(n), width(n));
+        crate::gui::screen_tooltip(host, event);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
@@ -374,14 +375,17 @@ fn draw(def: &FactoryDef, event: &mut ScreenDrawEvent<'_>) {
         let f = (d[data::PROGRESS + p].max(0) as f32 / ticks).min(1.0);
         draw.fill([x + 1.0, oy + 37.0, 16.0, 4.0], 0xFF_37_37_37);
         draw.fill([x + 1.0, oy + 37.0, 16.0 * f, 4.0], 0xFF_3C_D3_3C);
+        crate::gui::hover([x + 1.0, oy + 37.0, 16.0, 4.0], crate::gui::Tip::Progress(f));
     }
     let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]) as f32;
     let max = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]).max(1) as f32;
     crate::gui::power_bar(draw, [ox + w - 14.0, oy + 8.0, 8.0, 80.0], energy / max);
+    crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max as u64));
     if def.tank_capacity() > 0 {
         let tint = machine::join_data(d[data::TINT], d[data::TINT + 1]) as u32;
         let frac = d[data::TANK].max(0) as f32 / d[data::TANK_MAX].max(1) as f32;
         crate::gui::gauge(draw, [ox + w - 26.0, oy + 8.0, 10.0, 80.0], frac, tint);
+        crate::gui::retip(crate::gui::Tip::Amount { key: None, amount: d[data::TANK].max(0) as u64 });
     }
 }
 

@@ -507,6 +507,7 @@ impl mod_api::BlockEntityPart for ChemMachine {
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         crate::side_screen::screen_tooltip(host, event, data_count(self.0), 176.0);
+        crate::gui::screen_tooltip(host, event);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
@@ -878,6 +879,7 @@ fn draw(def: &ChemDef, event: &mut ScreenDrawEvent<'_>) {
         let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]) as f32;
         let max = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]).max(1) as f32;
         crate::gui::power_bar(draw, [ox + 160.0, oy + 8.0, 8.0, 50.0], energy / max);
+        crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max as u64));
     }
 }
 

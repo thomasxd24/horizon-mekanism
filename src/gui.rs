@@ -153,7 +153,9 @@ pub fn background(draw: &mut dyn DrawContext, origin: [f32; 2], size: [f32; 2], 
 }
 
 /// Mekanism's vertical power bar (`GuiVerticalPowerBar`): a framed bar filling from the bottom.
+/// Its tooltip is the fill as a percentage until the screen gives the joules with [`retip`].
 pub fn power_bar(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32) {
+    hover(rect, Tip::EnergyPercent(fraction));
     let [x, y, w, h] = rect;
     if !sliced(draw, "mekanism:bar/base", [5.0, 5.0], 1.0, rect) {
         draw.fill(rect, 0xFF_37_37_37);
@@ -168,17 +170,96 @@ pub fn power_bar(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32) {
 /// Gauge rectangles drawn this frame, and last frame's.
 type Drawn = (Vec<[f32; 4]>, Vec<[f32; 4]>);
 
+/// What a hovered gauge, bar or progress arrow says (`getTooltip` of Mekanism's widgets),
+/// worked out when the tooltip shows, where the host translates.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tip {
+    /// `GuiVerticalPowerBar` / `GuiEnergyGauge`: stored / capacity in joules (`EnergyDisplay`).
+    Energy(u64, u64),
+    /// A power bar whose screen gave only its fill.
+    EnergyPercent(f32),
+    /// A gauge whose screen gave only its fill.
+    Fill(f32),
+    /// `GuiFluidGauge` / `GuiChemicalGauge`: the amount in mB, with the contents' lang key
+    /// when the screen knows it.
+    Amount { key: Option<String>, amount: u64 },
+    /// `GuiProgress`: how far the recipe is.
+    Progress(f32),
+}
+
+/// Hover areas drawn this frame (absolute) and last frame's (from the screen's top left).
+type Hovers = (Vec<([f32; 4], Tip)>, Vec<([f32; 4], Tip)>);
+
 thread_local! {
     /// The gauges drawn this frame, and last frame's (what a click finds).
     static GAUGES: std::cell::RefCell<Drawn> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+    /// What the gauges, bars and progress arrows drawn this frame say when hovered.
+    static HOVERS: std::cell::RefCell<Hovers> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
 }
 
-/// The frame is drawn: its gauges are the ones clicks find until the next.
-pub fn frame_done() {
+/// Adds a hover area at `rect` (absolute, as drawn) for this frame.
+pub fn hover(rect: [f32; 4], tip: Tip) {
+    HOVERS.with(|h| h.borrow_mut().0.push((rect, tip)));
+}
+
+/// Gives the element drawn last its real tooltip (e.g. the amount after [`gauge`]).
+pub fn retip(tip: Tip) {
+    HOVERS.with(|h| {
+        if let Some(last) = h.borrow_mut().0.last_mut() {
+            last.1 = tip;
+        }
+    });
+}
+
+/// The frame is drawn, on a screen whose top left is `origin`: its gauges are the ones clicks
+/// find, and its hover areas the ones tooltips find, until the next.
+pub fn frame_done(origin: [f32; 2]) {
     GAUGES.with(|g| {
         let mut g = g.borrow_mut();
         g.1 = std::mem::take(&mut g.0);
     });
+    HOVERS.with(|h| {
+        let mut h = h.borrow_mut();
+        let drawn = std::mem::take(&mut h.0);
+        h.1 = drawn.into_iter().map(|(r, t)| ([r[0] - origin[0], r[1] - origin[1], r[2], r[3]], t)).collect();
+    });
+}
+
+/// The tip under `at` (from the screen's top left) on the last frame, the topmost first.
+pub fn tip_at(at: [f32; 2]) -> Option<Tip> {
+    HOVERS.with(|h| h.borrow().1.iter().rev().find(|(r, _)| at[0] >= r[0] && at[0] < r[0] + r[2] && at[1] >= r[1] && at[1] < r[1] + r[3]).map(|(_, t)| t.clone()))
+}
+
+/// A tip's lines, in Mekanism's words.
+pub fn tip_lines(host: &dyn mod_api::ClientHost, tip: &Tip) -> Vec<String> {
+    let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+    let percent = |f: f32| tr("generic.mekanism.percent", &[&format!("{}", (f.clamp(0.0, 1.0) * 100.0).round() as u32)]);
+    match tip {
+        Tip::Energy(0, _) | Tip::Amount { amount: 0, .. } => vec![tr("gui.mekanism.empty", &[])],
+        Tip::Fill(f) if *f <= 0.0 => vec![tr("gui.mekanism.empty", &[])],
+        Tip::Energy(stored, capacity) => vec![tr("generic.mekanism.fraction", &[&crate::mb_screen::joules(*stored), &crate::mb_screen::joules(*capacity)])],
+        Tip::EnergyPercent(f) => vec![tr("gui.mekanism.energy", &[&percent(*f)])],
+        Tip::Fill(f) => vec![tr("gui.mekanism.storing", &[&percent(*f)])],
+        Tip::Amount { key, amount } => {
+            let n = crate::mb_screen::format(*amount);
+            vec![match key {
+                Some(k) => tr("generic.mekanism.stored.mb", &[&tr(k, &[]), &n]),
+                None => tr("generic.mekanism.mb", &[&n]),
+            }]
+        }
+        Tip::Progress(f) => vec![tr("gui.mekanism.progress", &[&percent(*f)])],
+    }
+}
+
+/// For a screen's `screen_tooltip`: the hovered gauge's, bar's or progress arrow's lines, when
+/// nothing else (a tab, a button) gave lines first.
+pub fn screen_tooltip(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+    if !event.lines.is_empty() {
+        return;
+    }
+    if let Some(tip) = tip_at(event.at) {
+        event.lines.extend(tip_lines(host, &tip));
+    }
 }
 
 /// Whether `at` is on a gauge the last frame drew.
@@ -187,8 +268,10 @@ pub fn gauge_at(at: [f32; 2]) -> bool {
 }
 
 /// A Mekanism gauge (`GuiGauge`) filling from the bottom with `argb`, its scale lines over it.
+/// Its tooltip is the fill until the screen gives the amount with [`retip`].
 pub fn gauge(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32, argb: u32) {
     GAUGES.with(|g| g.borrow_mut().0.push(rect));
+    hover(rect, Tip::Fill(fraction));
     let [x, y, w, h] = rect;
     if !sliced(draw, "mekanism:gauge/normal", [5.0, 5.0], 2.0, rect) {
         draw.fill(rect, 0xFF_37_37_37);
@@ -206,6 +289,7 @@ pub fn gauge(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32, argb: u3
 pub fn progress(draw: &mut dyn DrawContext, at: [f32; 2], fraction: f32) {
     let [x, y] = at;
     let f = fraction.clamp(0.0, 1.0);
+    hover([x, y, 25.0, 9.0], Tip::Progress(f));
     if !draw.sprite("mekanism:progress/bar/empty", [0.0, 0.0, 25.0, 9.0], [x, y, 25.0, 9.0], None) {
         draw.fill([x, y, 25.0, 9.0], 0xFF_37_37_37);
         draw.fill([x, y, 25.0 * f, 9.0], 0xFF_3C_D3_3C);
@@ -225,12 +309,28 @@ mod tests {
     fn clicks_find_the_gauges_of_the_last_frame() {
         GAUGES.with(|g| g.borrow_mut().0.push([100.0, 50.0, 16.0, 58.0]));
         assert!(!gauge_at([105.0, 60.0]), "not until the frame is done");
-        frame_done();
+        frame_done([0.0, 0.0]);
         assert!(gauge_at([105.0, 60.0]));
         assert!(!gauge_at([99.0, 60.0]));
         assert!(!gauge_at([105.0, 108.0]));
-        frame_done();
+        frame_done([0.0, 0.0]);
         assert!(!gauge_at([105.0, 60.0]), "a frame without it forgets it");
+    }
+
+    #[test]
+    fn tooltips_find_what_the_last_frame_drew_from_the_screens_top_left() {
+        // The power bar at (164, 16) of a screen drawn at (100, 40), then given its joules.
+        hover([264.0, 56.0, 6.0, 54.0], Tip::EnergyPercent(0.5));
+        retip(Tip::Energy(1000, 2000));
+        hover([186.0, 78.0, 25.0, 9.0], Tip::Progress(0.25));
+        assert_eq!(tip_at([166.0, 30.0]), None, "not until the frame is done");
+        frame_done([100.0, 40.0]);
+        assert_eq!(tip_at([166.0, 30.0]), Some(Tip::Energy(1000, 2000)));
+        assert_eq!(tip_at([90.0, 42.0]), Some(Tip::Progress(0.25)));
+        assert_eq!(tip_at([163.0, 30.0]), None);
+        assert_eq!(tip_at([166.0, 70.0]), None);
+        frame_done([100.0, 40.0]);
+        assert_eq!(tip_at([166.0, 30.0]), None, "a frame without it forgets it");
     }
 
     #[test]

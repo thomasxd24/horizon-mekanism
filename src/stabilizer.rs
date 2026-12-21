@@ -446,6 +446,7 @@ impl mod_api::BlockEntityPart for Stabilizer {
             let state = tr(if d[i] != 0 { "boolean.mekanism.off" } else { "boolean.mekanism.on" }, &[]);
             event.lines.push(tr("gui.mekanism.stabilizer.toggle_loading", &[&state, &x, &z]));
         }
+        crate::gui::screen_tooltip(host, event);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {

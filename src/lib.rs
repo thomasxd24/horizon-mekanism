@@ -470,7 +470,7 @@ impl Hooks for Mekanism {
         radial::render(host, event);
         security_tab::render(host, event);
         machine_screen::render(host, event);
-        gui::frame_done();
+        gui::frame_done([event.screen.rect[0], event.screen.rect[1]]);
     }
 
     fn screen_mouse_button_pressed_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) -> Flow {

@@ -102,12 +102,13 @@ impl mod_api::BlockEntityPart for Vibrator {
         })
     }
 
-    fn screen_tooltip(&self, _: &dyn ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+    fn screen_tooltip(&self, host: &dyn ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         let d = event.data;
         if d.len() >= DATA && crate::mb_screen::inside(event.at, POWER_BAR) {
             let cap = (USAGE * energy::STORAGE_MULTIPLIER) as u64;
             event.lines.push(format!("{} / {}", crate::mb_screen::joules(crate::mb_screen::join64(&d[1..5])), crate::mb_screen::joules(cap)));
         }
+        crate::gui::screen_tooltip(host, event);
     }
 
     fn screen_draw(&self, host: &dyn ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {

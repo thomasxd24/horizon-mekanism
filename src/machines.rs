@@ -467,6 +467,7 @@ impl mod_api::BlockEntityPart for Machine {
         let lines = crate::machine_screen::tooltip(host, self.0, event.data, event.at);
         event.lines.extend(lines);
         crate::side_screen::screen_tooltip(host, event, SIDE_DATA, 176.0);
+        crate::gui::screen_tooltip(host, event);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
@@ -633,12 +634,14 @@ fn draw(def: &MachineDef, event: &mut ScreenDrawEvent<'_>) {
     }
     crate::gui::progress(draw, [ox + 86.0, oy + 38.0], progress / ticks);
     crate::gui::power_bar(draw, [ox + 164.0, oy + 16.0, 6.0, 54.0], energy / max_energy);
+    crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max_energy as u64));
     // Chemical gauge.
     if def.chemical_capacity > 0 {
         let amount = d[data::CHEMICAL].max(0) as f32;
         let max = d[data::CHEMICAL_MAX].max(1) as f32;
         let tint = machine::join_data(d[data::CHEMICAL_TINT], d[data::CHEMICAL_TINT + 1]) as u32;
         crate::gui::gauge(draw, [ox + 30.0, oy + 8.0, 16.0, 42.0], amount / max, tint);
+        crate::gui::retip(crate::gui::Tip::Amount { key: None, amount: amount as u64 });
     }
 }
 

@@ -629,6 +629,7 @@ impl mod_api::BlockEntityPart for Assemblicator {
             event.lines.push(l);
         }
         crate::side_screen::screen_tooltip(host, event, SIDE_DATA, 176.0);
+        crate::gui::screen_tooltip(host, event);
     }
 
     fn screen_draw(&self, host: &dyn ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {

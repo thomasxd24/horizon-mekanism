@@ -547,6 +547,7 @@ impl mod_api::BlockEntityPart for TurbineBlock {
         } else if crate::mb_screen::inside(event.at, RATE_BAR) {
             event.lines.push(tr("turbine.mekanismgenerators.flow_rate", &[&crate::mb_screen::format(v.flow), &format!("{:.0}", v.ratio * 100.0)]));
         }
+        crate::gui::screen_tooltip(host, event);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {

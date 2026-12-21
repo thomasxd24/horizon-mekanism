@@ -734,6 +734,7 @@ impl mod_api::BlockEntityPart for ReactorBlock {
                 event.lines.push(tr("reactor.mekanismgenerators.stats.max_plasma", &[&kelvin(max_plasma(v.rate, v.last_burned, active))]));
             }
         }
+        crate::gui::screen_tooltip(host, event);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
