@@ -186,6 +186,16 @@ VANILLA_SPECIAL_TYPES = {
     "minecraft:trident",
 }
 SUPPORTED_LOADERS = {"neoforge:composite", "neoforge:obj"}
+# Mekanism's special item model types this port draws natively (`src/visuals.rs` registers a
+# special model renderer for each), kept as they are.
+NATIVE_SPECIAL_TYPES = {"mekanism:energy_cube", "mekanism:fluid_tank"}
+# Mekanism's blockstate model types whose Java-drawn parts this port's block entity renderers
+# draw (energy cube sides in `src/visuals.rs`, transmitter arms in `src/transmitter_model.rs`).
+NATIVE_BLOCKSTATE_TYPES = {"mekanism:energy_cube_sided", "mekanism:special/transmitter"}
+# Mekanism's energy cube sides (`RelativeSide`), as its base model names them.
+CUBE_SIDES = ["front", "left", "right", "back", "top", "bottom"]
+# Fill levels of the fluid tank item's contents (`RenderFluidTankItem`), one model each.
+TANK_FILL_LEVELS = 16
 # Biome modifier types Horizon reads (others are skipped with a warning).
 SUPPORTED_BIOME_MODIFIERS = {
     "neoforge:add_features", "neoforge:remove_features", "neoforge:add_spawns", "neoforge:remove_spawns",
@@ -854,6 +864,7 @@ class Converter:
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, dst)
             self.report.count("assets.files")
+        self.fluid_tank_fill_models()
         for rel, model in sorted(self.extra_models.items()):
             dump(self.out / "assets" / rel, model)
             self.report.count("assets.generated_models")
@@ -867,6 +878,9 @@ class Converter:
         node = dict(node)
         if kind == "minecraft:special":
             special = node.get("model", {}).get("type")
+            if special in NATIVE_SPECIAL_TYPES:
+                self.report.count("item_models.native_special")
+                return node
             if special not in VANILLA_SPECIAL_TYPES:
                 self.report.note("item models drawn by Java renderers (static base model for now)", f"{rel} ({special})")
                 return {"type": "minecraft:model", "model": node["base"]}
@@ -986,7 +1000,10 @@ class Converter:
                         model = self.typed_variant_model(var)
                         if model:
                             inner["model"] = model
-                    self.report.note("blockstate variants drawn by Java code (plain model for now)", f"{rel} ({var['type']})")
+                    if var["type"] in NATIVE_BLOCKSTATE_TYPES:
+                        self.report.count("blockstates.native_drawn")
+                    else:
+                        self.report.note("blockstate variants drawn by Java code (plain model for now)", f"{rel} ({var['type']})")
                     var = inner
                 fixed.append(var)
             d["variants"][key] = fixed if isinstance(v, list) else fixed[0]
@@ -994,12 +1011,67 @@ class Converter:
 
     def fix_model(self, d, rel):
         loader = d.get("loader")
+        if loader == "mekanism:energy_cube":
+            return self.energy_cube_model(d, rel)
         if loader and loader not in SUPPORTED_LOADERS:
             self.report.note("models with a Java loader (loader dropped)", f"{rel} ({loader})")
             d = {k: v for k, v in d.items() if k != "loader"}
             if "parent" not in d and "elements" not in d:
                 d["parent"] = "minecraft:block/cube_all"
         return d
+
+    def energy_cube_model(self, d, rel):
+        """Mekanism's energy cube base (`EnergyCubeBaseGeometry`): the frame is the block's own
+        model; each side's LEDs (unlit, or lit with Mekanism's UV shift and full emission) and
+        port become models under `block/energy_cube/side/`, drawn by `src/visuals.rs` by the
+        cube's energy configuration (`CubeSideState`)."""
+        ns = rel.split("/")[0]
+        textures = d.get("textures", {})
+        shift_u, shift_v = d["leds"]["lit_uv_shift"]
+
+        def lit(element):
+            e = dict(element, light_emission=15)
+            faces = {}
+            for face, f in element["faces"].items():
+                f = dict(f)
+                if "uv" in f:
+                    u0, v0, u1, v1 = f["uv"]
+                    f["uv"] = [u0 + shift_u, v0 + shift_v, u1 + shift_u, v1 + shift_v]
+                faces[face] = f
+            e["faces"] = faces
+            return e
+
+        for side in CUBE_SIDES:
+            parts = {
+                "led": d["leds"][side],
+                "led_lit": [lit(e) for e in d["leds"][side]],
+                "port": d["ports"][side],
+            }
+            for part, elements in parts.items():
+                self.extra_models[f"{ns}/models/block/energy_cube/side/{part}_{side}.json"] = {"textures": textures, "elements": elements}
+        self.report.count("energy_cube_side_models", 3 * len(CUBE_SIDES))
+        return {"parent": d.get("parent", "block/block"), "textures": textures, "elements": d["frame"]}
+
+    def fluid_tank_fill_models(self) -> None:
+        """The fluid tank item's contents (`RenderFluidTankItem`, `RenderFluidTank`'s box from
+        0.135 to 0.865 across, rising from 0.12375 by 0.75225 at full): one model per fill
+        level, water's still sprite tinted with the fluid's colour by `src/visuals.rs` (lava's
+        own sprite for lava, `lava_<level>`)."""
+        lo, hi, y0, height = 0.135 * 16, 0.865 * 16, 0.12375 * 16, 0.75225 * 16
+        for prefix, sprite in (("", "minecraft:block/water_still"), ("lava_", "minecraft:block/lava_still")):
+            for level in range(1, TANK_FILL_LEVELS + 1):
+                top = round(y0 + height * level / TANK_FILL_LEVELS, 4)
+                face = {"texture": "#fluid", "tintindex": 0}
+                self.extra_models[f"mekanism/models/block/fluid_tank_fill/{prefix}{level}.json"] = {
+                    "textures": {"fluid": sprite, "particle": sprite},
+                    "elements": [{
+                        "from": [lo, y0, lo],
+                        "to": [hi, top, hi],
+                        "shade": False,
+                        "faces": {f: dict(face) for f in ("up", "down", "north", "south", "west", "east")},
+                    }],
+                }
+                self.report.count("fluid_tank_fill_models")
 
     def collect_components(self, node):
         if isinstance(node, dict):

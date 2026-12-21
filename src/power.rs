@@ -149,12 +149,18 @@ impl mod_api::BlockEntityPart for Holder {
     }
 
     fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
-        matches!(self.kind, HolderKind::Cable { .. }).then(|| crate::transmitter_model::update_tag(&event.entity.nbt))
+        match self.kind {
+            HolderKind::Cable { .. } => Some(crate::transmitter_model::update_tag(&event.entity.nbt)),
+            HolderKind::Cube { creative, .. } => Some(crate::visuals::cube_update_tag(&event.entity.nbt, self.capacity, creative)),
+            _ => None,
+        }
     }
 
     fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
-        if matches!(self.kind, HolderKind::Cable { .. }) {
-            crate::transmitter_model::submit_kept(host, event);
+        match self.kind {
+            HolderKind::Cable { .. } => crate::transmitter_model::submit_kept(host, event),
+            HolderKind::Cube { creative, .. } => crate::visuals::cube_submit(host, event, creative),
+            _ => {}
         }
     }
 

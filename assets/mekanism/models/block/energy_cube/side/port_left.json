@@ -1,0 +1,160 @@
+{
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "texture": "#1",
+          "uv": [
+            10,
+            5,
+            0,
+            6
+          ]
+        },
+        "east": {
+          "texture": "#1",
+          "uv": [
+            0,
+            0,
+            10,
+            6
+          ]
+        },
+        "up": {
+          "texture": "#1",
+          "uv": [
+            10,
+            1,
+            0,
+            0
+          ]
+        },
+        "west": {
+          "texture": "#1",
+          "uv": [
+            0,
+            0,
+            10,
+            6
+          ]
+        }
+      },
+      "from": [
+        14,
+        5,
+        3
+      ],
+      "name": "connectorLeft",
+      "to": [
+        15,
+        11,
+        13
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "rotation": 90,
+          "texture": "#2",
+          "uv": [
+            0,
+            7,
+            8,
+            8
+          ]
+        },
+        "east": {
+          "cullface": "east",
+          "texture": "#2",
+          "uv": [
+            0,
+            0,
+            8,
+            8
+          ]
+        },
+        "north": {
+          "texture": "#2",
+          "uv": [
+            0,
+            0,
+            1,
+            8
+          ]
+        },
+        "south": {
+          "texture": "#2",
+          "uv": [
+            7,
+            0,
+            8,
+            8
+          ]
+        },
+        "up": {
+          "rotation": 90,
+          "texture": "#2",
+          "uv": [
+            0,
+            0,
+            8,
+            1
+          ]
+        },
+        "west": {
+          "texture": "#2",
+          "uv": [
+            8,
+            0,
+            16,
+            8
+          ]
+        }
+      },
+      "from": [
+        15,
+        4,
+        4
+      ],
+      "name": "portLeft",
+      "to": [
+        16,
+        12,
+        12
+      ]
+    },
+    {
+      "faces": {
+        "east": {
+          "cullface": "east",
+          "texture": "#3",
+          "uv": [
+            8,
+            8,
+            16,
+            16
+          ]
+        }
+      },
+      "from": [
+        16,
+        4,
+        4
+      ],
+      "light_emission": 15,
+      "name": "portLeftLED",
+      "to": [
+        16,
+        12,
+        12
+      ]
+    }
+  ],
+  "textures": {
+    "1": "mekanism:block/models/energy_cube",
+    "2": "mekanism:block/models/ports",
+    "3": "mekanism:block/models/ports_led",
+    "4": "mekanism:block/models/leds",
+    "particle": "mekanism:block/energy_cube_particle"
+  }
+}

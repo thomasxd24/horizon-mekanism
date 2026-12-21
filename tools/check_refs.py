@@ -31,6 +31,8 @@ import sys
 from pathlib import Path
 
 OWN = {"mekanism", "mekanismgenerators", "mekanismadditions", "mekanismtools"}
+_VISUALS = Path(__file__).resolve().parent.parent / "src" / "visuals.rs"
+VISUALS_SOURCE = _VISUALS.read_text(encoding="utf-8") if _VISUALS.exists() else ""
 VANILLA_FLUIDS = ["empty", "water", "flowing_water", "lava", "flowing_lava"]
 ITEM_MODEL_TYPES = {
     "minecraft:empty", "minecraft:model", "minecraft:composite", "minecraft:condition", "minecraft:select",
@@ -42,6 +44,9 @@ SPECIAL_TYPES = {
     "minecraft:player_head", "minecraft:shield", "minecraft:shulker_box", "minecraft:standing_sign",
     "minecraft:hanging_sign", "minecraft:trident",
 }
+# Special model types the mod registers itself (`register_special_model_renderer` in
+# `src/visuals.rs`); each must appear there.
+NATIVE_SPECIAL_TYPES = {"mekanism:energy_cube", "mekanism:fluid_tank"}
 BIOME_MODIFIER_TYPES = {
     "neoforge:add_features", "neoforge:remove_features", "neoforge:add_spawns", "neoforge:remove_spawns",
     "neoforge:add_carvers", "neoforge:remove_carvers", "neoforge:add_spawn_costs", "neoforge:remove_spawn_costs",
@@ -271,7 +276,8 @@ def check_item_definitions(ids: Ids, errors: list[str]) -> None:
                 errors.append(f"item definition {where}: model {n.get('model')} doesn't exist")
         elif kind == "minecraft:special":
             special = qualify(str(n.get("model", {}).get("type", "")))
-            if special not in SPECIAL_TYPES:
+            native = special in NATIVE_SPECIAL_TYPES and f'"{special}"' in VISUALS_SOURCE
+            if special not in SPECIAL_TYPES and not native:
                 errors.append(f"item definition {where}: unknown special model type {special}")
             if qualify(str(n.get("base", ""))) not in ids.models:
                 errors.append(f"item definition {where}: base {n.get('base')} doesn't exist")

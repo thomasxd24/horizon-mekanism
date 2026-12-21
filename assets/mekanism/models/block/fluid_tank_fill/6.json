@@ -1,0 +1,47 @@
+{
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "texture": "#fluid",
+          "tintindex": 0
+        },
+        "east": {
+          "texture": "#fluid",
+          "tintindex": 0
+        },
+        "north": {
+          "texture": "#fluid",
+          "tintindex": 0
+        },
+        "south": {
+          "texture": "#fluid",
+          "tintindex": 0
+        },
+        "up": {
+          "texture": "#fluid",
+          "tintindex": 0
+        },
+        "west": {
+          "texture": "#fluid",
+          "tintindex": 0
+        }
+      },
+      "from": [
+        2.16,
+        1.98,
+        2.16
+      ],
+      "shade": false,
+      "to": [
+        13.84,
+        6.4935,
+        13.84
+      ]
+    }
+  ],
+  "textures": {
+    "fluid": "minecraft:block/water_still",
+    "particle": "minecraft:block/water_still"
+  }
+}

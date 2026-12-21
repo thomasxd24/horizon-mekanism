@@ -1,0 +1,135 @@
+{
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "texture": "#4",
+          "uv": [
+            0,
+            0,
+            0.5,
+            1
+          ]
+        },
+        "east": {
+          "texture": "#4",
+          "uv": [
+            0,
+            0,
+            0.8999999999999999,
+            1
+          ]
+        },
+        "north": {
+          "texture": "#4",
+          "uv": [
+            0,
+            0,
+            0.5,
+            0.9
+          ]
+        },
+        "south": {
+          "texture": "#4",
+          "uv": [
+            0,
+            0,
+            0.5,
+            0.9
+          ]
+        },
+        "up": {
+          "texture": "#4",
+          "uv": [
+            0,
+            0,
+            0.5,
+            1
+          ]
+        }
+      },
+      "from": [
+        3,
+        15,
+        7.5
+      ],
+      "light_emission": 15,
+      "name": "ledTop1",
+      "shade_direction_override": "up",
+      "to": [
+        3.5,
+        15.9,
+        8.5
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#4",
+          "uv": [
+            0,
+            0,
+            0.5,
+            1
+          ]
+        },
+        "north": {
+          "texture": "#4",
+          "uv": [
+            0,
+            0,
+            0.5,
+            0.9
+          ]
+        },
+        "south": {
+          "texture": "#4",
+          "uv": [
+            0,
+            0,
+            0.5,
+            0.9
+          ]
+        },
+        "up": {
+          "texture": "#4",
+          "uv": [
+            0,
+            0,
+            0.5,
+            1
+          ]
+        },
+        "west": {
+          "texture": "#4",
+          "uv": [
+            0,
+            0,
+            0.8999999999999999,
+            1
+          ]
+        }
+      },
+      "from": [
+        12.5,
+        15,
+        7.5
+      ],
+      "light_emission": 15,
+      "name": "ledTop2",
+      "shade_direction_override": "up",
+      "to": [
+        13,
+        15.9,
+        8.5
+      ]
+    }
+  ],
+  "textures": {
+    "1": "mekanism:block/models/energy_cube",
+    "2": "mekanism:block/models/ports",
+    "3": "mekanism:block/models/ports_led",
+    "4": "mekanism:block/models/leds",
+    "particle": "mekanism:block/energy_cube_particle"
+  }
+}

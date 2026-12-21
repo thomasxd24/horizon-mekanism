@@ -1,0 +1,158 @@
+{
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "texture": "#1",
+          "uv": [
+            10,
+            5,
+            0,
+            6
+          ]
+        },
+        "north": {
+          "texture": "#1",
+          "uv": [
+            0,
+            0,
+            10,
+            6
+          ]
+        },
+        "south": {
+          "texture": "#1",
+          "uv": [
+            0,
+            0,
+            10,
+            6
+          ]
+        },
+        "up": {
+          "texture": "#1",
+          "uv": [
+            10,
+            1,
+            0,
+            0
+          ]
+        }
+      },
+      "from": [
+        3,
+        5,
+        14
+      ],
+      "name": "connectorBack",
+      "to": [
+        13,
+        11,
+        15
+      ]
+    },
+    {
+      "faces": {
+        "down": {
+          "texture": "#2",
+          "uv": [
+            8,
+            8,
+            0,
+            7
+          ]
+        },
+        "east": {
+          "texture": "#2",
+          "uv": [
+            7,
+            0,
+            8,
+            8
+          ]
+        },
+        "north": {
+          "texture": "#2",
+          "uv": [
+            8,
+            0,
+            16,
+            8
+          ]
+        },
+        "south": {
+          "cullface": "south",
+          "texture": "#2",
+          "uv": [
+            0,
+            0,
+            8,
+            8
+          ]
+        },
+        "up": {
+          "texture": "#2",
+          "uv": [
+            8,
+            1,
+            0,
+            0
+          ]
+        },
+        "west": {
+          "texture": "#2",
+          "uv": [
+            0,
+            0,
+            1,
+            8
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        15
+      ],
+      "name": "portBack",
+      "to": [
+        12,
+        12,
+        16
+      ]
+    },
+    {
+      "faces": {
+        "south": {
+          "cullface": "south",
+          "texture": "#3",
+          "uv": [
+            8,
+            8,
+            16,
+            16
+          ]
+        }
+      },
+      "from": [
+        4,
+        4,
+        16
+      ],
+      "light_emission": 15,
+      "name": "portBackLED",
+      "to": [
+        12,
+        12,
+        16
+      ]
+    }
+  ],
+  "textures": {
+    "1": "mekanism:block/models/energy_cube",
+    "2": "mekanism:block/models/ports",
+    "3": "mekanism:block/models/ports_led",
+    "4": "mekanism:block/models/leds",
+    "particle": "mekanism:block/energy_cube_particle"
+  }
+}
