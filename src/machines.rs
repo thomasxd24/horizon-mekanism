@@ -622,9 +622,13 @@ fn draw(def: &MachineDef, event: &mut ScreenDrawEvent<'_>) {
     let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]) as f32;
     let max_energy = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]).max(1) as f32;
     let draw = &mut *event.draw;
-    // Progress between input and output.
-    crate::gui::progress(draw, [ox + 79.0, oy + 38.0], progress / ticks);
-    crate::gui::power_bar(draw, [ox + 160.0, oy + 8.0, 8.0, 68.0], energy / max_energy);
+    // `GuiElectricMachine`: the up arrow from the energy slot to the input, the progress bar
+    // between input and output, and the vertical power bar on the right.
+    if matches!(def.layout, Layout::ItemToItem) && !draw.sprite("mekanism:arrow/up", [0.0, 0.0, 8.0, 10.0], [ox + 68.0, oy + 38.0, 8.0, 10.0], None) {
+        draw.fill([ox + 71.0, oy + 39.0, 2.0, 8.0], 0xFF_37_37_37);
+    }
+    crate::gui::progress(draw, [ox + 86.0, oy + 38.0], progress / ticks);
+    crate::gui::power_bar(draw, [ox + 164.0, oy + 16.0, 6.0, 54.0], energy / max_energy);
     // Chemical gauge.
     if def.chemical_capacity > 0 {
         let amount = d[data::CHEMICAL].max(0) as f32;

@@ -67,6 +67,10 @@ pub fn background(draw: &mut dyn DrawContext, origin: [f32; 2], size: [f32; 2], 
         if !draw.sprite(kind.sprite(), [0.0, 0.0, 18.0, 18.0], dst, None) {
             draw.fill(dst, 0xFF_8B_8B_8B);
         }
+        // `EnergyInventorySlot`'s `SlotOverlay.POWER`: the bolt over an energy slot.
+        if kind == SlotKind::Power {
+            draw.sprite("mekanism:slot/overlay/power", [0.0, 0.0, 18.0, 18.0], dst, None);
+        }
     };
     for (i, at) in slots.iter().enumerate() {
         if let Some(at) = at {
