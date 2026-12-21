@@ -393,6 +393,11 @@ impl Hooks for Mekanism {
         balloons::register_modifiers(event);
     }
 
+    fn render_arm(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderArmEvent<'_>) -> Flow {
+        mekasuit_model::render_arm(host, event);
+        Flow::Continue
+    }
+
     fn register_entity_renderers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterEntityRenderersEvent<'_>) {
         balloons::register_renderers(event);
     }

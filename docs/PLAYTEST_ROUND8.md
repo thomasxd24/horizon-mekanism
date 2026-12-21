@@ -122,3 +122,12 @@ Until this build, 25 blocks' screens could not open at all (no declared menu typ
 2. Sneak-use a blue balloon on the top of a block with air above: it stays tied over the block. Break the block: it floats away.
 3. Sneak-use a balloon on a pig: it rides over the pig's head and lifts it about one block over the ground. Walk the pig off a ledge: it drifts down slowly.
 4. Punch a balloon: it pops with Mekanism's pop sound. (If a punch passes through it, note it: the hit box is Horizon's.)
+
+## MekaSuit module models, colour, glint, first-person arm (~6 min)
+
+1. Wear the full MekaSuit; install a jetpack unit in the body armour (modification station). Press F5: a jetpack pack on the back replaces the back brace.
+2. Install a gravitational modulating unit: its tank and arms show on the back too.
+3. Swap for an elytra unit: folded wing parts on the arms; glide (jump off a height, press jump): wings open on the back.
+4. Install a colour modulation unit in the helmet and set a colour: the helmet's plates take that colour (the lit visor doesn't).
+5. Enchant a piece (anvil + book): it shimmers with the armour glint.
+6. In first person with an empty main hand: your arm shows the suit's arm.
