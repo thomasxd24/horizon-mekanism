@@ -87,3 +87,11 @@ The dashboard is taller: a 3×3 crafting grid with a result slot sits under the 
 4. Trusted: add the second player at your security desk's trusted list; they can open it now.
 5. Desk override on (public): they can open the private one too.
 6. As an operator the second player always gets in.
+
+## Gauge dropper on screen gauges (~4 min)
+
+1. Chemical infuser or electrolytic separator with hydrogen in a tank; open its screen; pick up an empty gauge dropper onto the cursor.
+2. Left-click the hydrogen gauge: the dropper fills (tooltip shows hydrogen), the gauge drops.
+3. Right-click the gauge with it: it empties back.
+4. A fluid machine (the electrolytic separator's water gauge): same with water. Multiblock screens (dynamic tank, boiler...) don't take gauge clicks yet.
+5. Clicking a gauge with any other item on the cursor does what it did before.

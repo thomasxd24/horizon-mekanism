@@ -5,8 +5,13 @@
 //! fires `mekanism:use_gauge_dropper`. Its fluid is an item fluid tank too, so machines' fluid
 //! container slots fill and empty it.
 //!
-//! Adapted: Mekanism's dropper fills and empties a screen's gauges (this port's screens have no
-//! clickable gauges, so it works on the block instead).
+//! On a screen, the dropper on the cursor clicked on a tank gauge (`GuiTankGauge`) fills from
+//! the machine (left click, `FILL_DROPPER`: what it already holds, or anything when empty) or
+//! empties into it (right click, `DRAIN_DROPPER`).
+//!
+//! Adapted: a gauge click reaches the machine's tanks through its capabilities, not the
+//! clicked gauge's own tank (a machine with two tanks of one kind fills or drains the first that
+//! takes or gives it); shift-click (`DUMP_TANK`) isn't there.
 
 use crate::chemical::ChemicalStack;
 use crate::gear::{chemical_list, CHEMICALS};
@@ -148,6 +153,132 @@ fn put_back(host: &mut dyn ServerHost, player: PlayerRef, hand: Hand, stack: Ite
     }
 }
 
+/// Draws from the block at `pos` into a dropper `stack` holding `chem` or `fluid` (or empty):
+/// more of what it holds, else anything, chemicals first. The new dropper, or `None`.
+fn fill_from(host: &mut dyn ServerHost, level: mod_api::LevelRef, pos: [i32; 3], side: Option<Direction>, stack: &ItemStack) -> Option<ItemStack> {
+    let chem = held(stack);
+    let fluid = fluid_held(stack);
+    if fluid.is_none() {
+        let room = CAPACITY - chem.as_ref().map_or(0, |(_, n)| *n);
+        if let Some(cap) = level.capability(host, &CHEMICAL, pos, side)
+            && room > 0
+        {
+            let want = chem.as_ref().map(|(id, _)| id.clone());
+            let got: Result<Option<ChemicalStack>, ()> = host.transaction(|h, tx| Ok(cap.extract(h, tx, want.as_deref(), room)));
+            if let Some(came) = got.ok().flatten().filter(|c| c.amount > 0) {
+                return Some(with(stack, &came.id, chem.map_or(0, |(_, n)| n) + came.amount));
+            }
+        }
+        if chem.is_some() {
+            return None;
+        }
+    }
+    let have = fluid.as_ref().map_or(0, |(_, n)| *n);
+    let room = CAPACITY as u32 - have;
+    let cap = level.capability(host, &FLUIDS, pos, side)?;
+    let got: Result<Option<(FluidResource, u32)>, ()> = host.transaction(|h, tx: &Transaction| {
+        for i in 0..cap.size(h) {
+            let Some(r) = cap.resource(h, i) else { continue };
+            if cap.amount(h, i) == 0 || fluid.as_ref().is_some_and(|(id, _)| r.fluid().key().map(|k| k.id(&*h)).as_deref() != Some(id.as_str())) {
+                continue;
+            }
+            let came = cap.extract(h, tx, i, &r, room);
+            if came > 0 {
+                return Ok(Some((r, came)));
+            }
+        }
+        Ok(None)
+    });
+    let (r, came) = got.ok().flatten()?;
+    let id = r.fluid().key()?.id(&*host);
+    Some(with_fluid(stack, &id, have + came))
+}
+
+/// Empties a dropper `stack` into the block at `pos`: the new dropper, or `None`.
+fn empty_into(host: &mut dyn ServerHost, level: mod_api::LevelRef, pos: [i32; 3], side: Option<Direction>, stack: &ItemStack) -> Option<ItemStack> {
+    if let Some((chemical, amount)) = held(stack) {
+        let cap = level.capability(host, &CHEMICAL, pos, side)?;
+        let went: Result<u64, ()> = host.transaction(|h, tx| Ok(cap.insert(h, tx, &chemical, amount)));
+        let went = went.ok().filter(|w| *w > 0)?;
+        return Some(with(stack, &chemical, amount - went.min(amount)));
+    }
+    let (id, amount) = fluid_held(stack)?;
+    let cap = level.capability(host, &FLUIDS, pos, side)?;
+    let r = FluidResource::of(&FluidStack::new(host.fluid_key(&id)?, 1));
+    let went = fill(host, &*cap, &r, amount);
+    (went > 0).then(|| with_fluid(stack, &id, amount - went.min(amount)))
+}
+
+/// A gauge click on the screen of the block at `pos` with a dropper on `player`'s cursor
+/// (`PacketDropperUse`): `fill` draws into the dropper, else it empties.
+pub fn gauge_click(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], fill: bool) -> Option<()> {
+    let p = host.player(player)?;
+    let level = p.level(&*host)?;
+    let here = p.entity().position(&*host)?;
+    if (0..3).any(|i| (here[i] - f64::from(pos[i]) - 0.5).abs() > 10.0) {
+        return None;
+    }
+    let menu = p.container_menu(&*host)?;
+    let stack = menu.carried(&*host)??;
+    if stack.item().id(&*host) != "mekanism:gauge_dropper" {
+        return None;
+    }
+    // The machine's own side first (`null`), then each face.
+    let sides = std::iter::once(None).chain(Direction::ALL.into_iter().map(Some));
+    let mut next = None;
+    for side in sides {
+        next = if fill { fill_from(host, level, pos, side, &stack) } else { empty_into(host, level, pos, side, &stack) };
+        if next.is_some() {
+            break;
+        }
+    }
+    let next = next?;
+    let place = menu.cursor();
+    let done: Result<bool, ()> = host.transaction(|h, tx| Ok(place.edit(h, tx, |s| *s = next.clone())));
+    if done != Ok(true) {
+        return None;
+    }
+    crate::advancements::fire(host, player, "mekanism:use_gauge_dropper");
+    Some(())
+}
+
+/// A gauge click waiting for the client tick (button: fill or empty).
+static PENDING: std::sync::Mutex<Option<([i32; 3], bool)>> = std::sync::Mutex::new(None);
+
+/// A dropper use on a screen gauge (`PacketDropperUse`).
+#[derive(mod_api::PayloadCodec)]
+pub struct DropperUse {
+    pos: Vec<i32>,
+    fill: bool,
+}
+
+static TOKEN: std::sync::OnceLock<mod_api::ToServer<DropperUse>> = std::sync::OnceLock::new();
+
+/// The client's half: a click on a gauge (`crate::gui::gauge_at`) of a Mekanism screen with a
+/// gauge dropper on the cursor goes to the server instead of the slot under it.
+pub fn clicked(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) -> mod_api::Flow {
+    if !event.screen.menu.is_some_and(|m| m.starts_with("mekanism")) || !matches!(event.button, 0 | 1) {
+        return mod_api::Flow::Continue;
+    }
+    if !crate::gui::gauge_at(event.screen.mouse) {
+        return mod_api::Flow::Continue;
+    }
+    let carried = host.screen_menu().and_then(|m| m.carried(host)).flatten();
+    if !carried.is_some_and(|s| s.item().id(host) == "mekanism:gauge_dropper") {
+        return mod_api::Flow::Continue;
+    }
+    let Some(pos) = crate::security_tab::shown_pos() else { return mod_api::Flow::Continue };
+    *PENDING.lock().unwrap() = Some((pos, event.button == 0));
+    mod_api::Flow::Cancel
+}
+
+pub fn client_tick(host: &mut dyn mod_api::ClientHost) {
+    let pending = PENDING.lock().unwrap().take();
+    if let (Some((pos, fill)), Some(token)) = (pending, TOKEN.get()) {
+        let _ = token.send(host, &DropperUse { pos: pos.to_vec(), fill });
+    }
+}
+
 struct GaugeDropper;
 
 #[mod_api::horizon_part]
@@ -250,6 +381,15 @@ impl ResourceHandler<FluidResource> for DropperTank {
 }
 
 pub fn register(r: &mut dyn mod_api::Registrar) {
+    let token = r.payload_handlers().registrar("1").play_to_server_typed::<DropperUse>(mod_api::PayloadId("mekanism:dropper_use".into()), |value, cx| {
+        let player = cx.player().map_err(|e| format!("{e:?}"))?;
+        let host = cx.server_host().map_err(|e| format!("{e:?}"))?;
+        if let &[x, y, z] = &value.pos[..] {
+            let _ = gauge_click(host, player.uuid(), [x, y, z], value.fill);
+        }
+        Ok(())
+    });
+    let _ = TOKEN.set(token);
     let key = r.item_key("mekanism:gauge_dropper");
     r.item_part(key, GaugeDropper);
     crate::chem_items::add(key, None, CAPACITY);

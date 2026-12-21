@@ -75,9 +75,10 @@ pub fn may_open(host: &mut dyn ServerHost, nbt: &Compound, player: u128) -> bool
 /// Tells `player`'s screen the security of the machine at `pos`.
 pub fn send_info(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], nbt: &Compound) {
     let security = Security::read(nbt);
-    let Some(owner) = security.owner else { return };
-    let name = host.profile_by_uuid(owner).map(|p| p.name).unwrap_or_default();
-    let info = Info { pos: pos.to_vec(), mode: security.mode as i32, owner: name, mine: owner == player };
+    // A machine without an owner still tells its position (gauge clicks need it); no tab shows.
+    let name = security.owner.and_then(|o| host.profile_by_uuid(o)).map(|p| p.name).unwrap_or_default();
+    let mode = if security.owner.is_some() { security.mode as i32 } else { -1 };
+    let info = Info { pos: pos.to_vec(), mode, owner: name, mine: security.owner == Some(player) };
     if let (Some(token), Some(p)) = (INFO_TOKEN.get(), host.player(player)) {
         let _ = token.send(host, p, &info);
     }
@@ -117,7 +118,7 @@ fn shown_for(screen: &mod_api::ScreenView<'_>) -> Option<Info> {
 
 /// Draws the tab, and its tooltip under the pointer.
 pub fn render(host: &dyn ClientHost, event: &mut mod_api::ScreenRenderPostEvent<'_>) {
-    let Some(info) = shown_for(event.screen) else { return };
+    let Some(info) = shown_for(event.screen).filter(|i| i.mode >= 0) else { return };
     let r = tab_rect(event.screen);
     let draw = &mut *event.draw;
     crate::mb_screen::panel(draw, r);
@@ -140,7 +141,7 @@ pub fn render(host: &dyn ClientHost, event: &mut mod_api::ScreenRenderPostEvent<
 
 /// A click on the tab: the owner steps the mode.
 pub fn clicked(_: &dyn ClientHost, event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
-    let Some(info) = shown_for(event.screen) else { return Flow::Continue };
+    let Some(info) = shown_for(event.screen).filter(|i| i.mode >= 0) else { return Flow::Continue };
     if event.button != 0 || !crate::mb_screen::inside(event.screen.mouse, tab_rect(event.screen)) {
         return Flow::Continue;
     }
@@ -157,6 +158,15 @@ pub fn client_tick(host: &mut dyn ClientHost) {
     let pending = PENDING.lock().unwrap().take();
     if let (Some(pos), Some(token)) = (pending, CYCLE_TOKEN.get()) {
         let _ = token.send(host, &Cycle { pos: pos.to_vec() });
+    }
+}
+
+/// The open machine screen's block (client side).
+pub fn shown_pos() -> Option<[i32; 3]> {
+    let info = SHOWN.lock().unwrap();
+    match info.as_ref()?.pos[..] {
+        [x, y, z] => Some([x, y, z]),
+        _ => None,
     }
 }
 

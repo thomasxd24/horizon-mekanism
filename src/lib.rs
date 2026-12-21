@@ -365,6 +365,7 @@ impl Hooks for Mekanism {
         gear::client_tick(host);
         text_input::client_tick(host);
         security_tab::client_tick(host);
+        dropper::client_tick(host);
     }
 
     fn standalone_models(&self, _: &RegistrationContext, event: &mut mod_api::StandaloneModelsEvent<'_>) {
@@ -395,10 +396,11 @@ impl Hooks for Mekanism {
         seismic::render(host, event);
         radial::render(host, event);
         security_tab::render(host, event);
+        gui::frame_done();
     }
 
     fn screen_mouse_button_pressed_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
-        if radial::clicked(host, event) == Flow::Cancel || security_tab::clicked(host, event) == Flow::Cancel {
+        if radial::clicked(host, event) == Flow::Cancel || security_tab::clicked(host, event) == Flow::Cancel || dropper::clicked(host, event) == Flow::Cancel {
             return Flow::Cancel;
         }
         seismic::clicked(host, event)

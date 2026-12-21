@@ -97,8 +97,30 @@ pub fn power_bar(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32) {
     }
 }
 
+/// Gauge rectangles drawn this frame, and last frame's.
+type Drawn = (Vec<[f32; 4]>, Vec<[f32; 4]>);
+
+thread_local! {
+    /// The gauges drawn this frame, and last frame's (what a click finds).
+    static GAUGES: std::cell::RefCell<Drawn> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+}
+
+/// The frame is drawn: its gauges are the ones clicks find until the next.
+pub fn frame_done() {
+    GAUGES.with(|g| {
+        let mut g = g.borrow_mut();
+        g.1 = std::mem::take(&mut g.0);
+    });
+}
+
+/// Whether `at` is on a gauge the last frame drew.
+pub fn gauge_at(at: [f32; 2]) -> bool {
+    GAUGES.with(|g| g.borrow().1.iter().any(|r| at[0] >= r[0] && at[0] < r[0] + r[2] && at[1] >= r[1] && at[1] < r[1] + r[3]))
+}
+
 /// A Mekanism gauge (`GuiGauge`) filling from the bottom with `argb`, its scale lines over it.
 pub fn gauge(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32, argb: u32) {
+    GAUGES.with(|g| g.borrow_mut().0.push(rect));
     let [x, y, w, h] = rect;
     if !sliced(draw, "mekanism:gauge/normal", [5.0, 5.0], 2.0, rect) {
         draw.fill(rect, 0xFF_37_37_37);
@@ -130,6 +152,18 @@ pub fn progress(draw: &mut dyn DrawContext, at: [f32; 2], fraction: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clicks_find_the_gauges_of_the_last_frame() {
+        GAUGES.with(|g| g.borrow_mut().0.push([100.0, 50.0, 16.0, 58.0]));
+        assert!(!gauge_at([105.0, 60.0]), "not until the frame is done");
+        frame_done();
+        assert!(gauge_at([105.0, 60.0]));
+        assert!(!gauge_at([99.0, 60.0]));
+        assert!(!gauge_at([105.0, 108.0]));
+        frame_done();
+        assert!(!gauge_at([105.0, 60.0]), "a frame without it forgets it");
+    }
 
     #[test]
     fn nine_slices_keep_corners_and_stretch_the_rest() {
