@@ -271,6 +271,8 @@ def check_item_definitions(ids: Ids, errors: list[str]) -> None:
             comp = qualify(str(n.get("component", "")))
             if not comp.startswith("minecraft:"):
                 errors.append(f"item definition {where}: unknown data component type {comp}")
+        elif isinstance(prop, str) and prop.split(":")[0] in OWN and f'"{prop}"' not in VISUALS_SOURCE:
+            errors.append(f"item definition {where}: property {prop} isn't registered in src/visuals.rs")
         if kind == "minecraft:model":
             if qualify(str(n.get("model", ""))) not in ids.models:
                 errors.append(f"item definition {where}: model {n.get('model')} doesn't exist")

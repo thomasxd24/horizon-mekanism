@@ -1,0 +1,7 @@
+{
+  "parent": "mekanism:item/upgrade",
+  "textures": {
+    "layer0": "mekanism:item/upgrade/muffling",
+    "upgrade": "mekanism:item/upgrade/muffling"
+  }
+}

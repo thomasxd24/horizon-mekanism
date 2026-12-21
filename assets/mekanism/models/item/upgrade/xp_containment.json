@@ -1,0 +1,7 @@
+{
+  "parent": "mekanism:item/upgrade",
+  "textures": {
+    "layer0": "mekanism:item/upgrade/xp_containment",
+    "upgrade": "mekanism:item/upgrade/xp_containment"
+  }
+}

@@ -1,6 +1,33 @@
 {
   "model": {
-    "model": "mekanism:item/configurator",
-    "type": "minecraft:model"
+    "cases": [
+      {
+        "model": {
+          "model": "mekanism:item/configurator_empty",
+          "type": "minecraft:model"
+        },
+        "when": "empty"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/configurator_rotate",
+          "type": "minecraft:model"
+        },
+        "when": "rotate"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/configurator_wrench",
+          "type": "minecraft:model"
+        },
+        "when": "wrench"
+      }
+    ],
+    "fallback": {
+      "model": "mekanism:item/configurator",
+      "type": "minecraft:model"
+    },
+    "property": "mekanism:configurator_mode",
+    "type": "minecraft:select"
   }
 }

@@ -1,0 +1,7 @@
+{
+  "parent": "mekanism:item/module",
+  "textures": {
+    "layer0": "mekanism:item/module/color_modulation_unit",
+    "module": "mekanism:item/module/color_modulation_unit"
+  }
+}

@@ -429,6 +429,14 @@ impl mod_api::BlockEntityPart for DriveArray {
         event.ticks = true;
     }
 
+    fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
+        Some(crate::visuals::drives_update_tag(&event.entity.nbt))
+    }
+
+    fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
+        crate::visuals::drives_submit(host, event);
+    }
+
     fn can_place_item(&self, event: &mut mod_api::CanPlaceItemEvent<'_>) -> Option<bool> {
         if (event.slot as usize) < DRIVE_SLOTS {
             return Some(DRIVE_KEYS.get().is_some_and(|k| k.contains(&event.stack.item())));
@@ -456,15 +464,21 @@ impl mod_api::BlockEntityPart for DriveArray {
         }
         // What its own drives hold, for the screen.
         let (mut items, mut cap, mut types, mut cap_types) = (0, 0, 0, 0);
-        for stack in fields.items[..DRIVE_SLOTS].iter().flatten() {
+        let mut statuses = vec![0u8; DRIVE_SLOTS];
+        for (slot, stack) in fields.items[..DRIVE_SLOTS].iter().enumerate() {
+            let Some(stack) = stack else { continue };
             if let Some((c, t)) = drive_of(&*host, stack) {
                 let held = contents(stack);
-                items += held.total();
-                types += held.0.len() as u64;
+                let (count, kinds) = (held.total(), held.0.len() as u64);
+                statuses[slot] = crate::visuals::drive_status(Some((count, c, kinds, t as u64)), freq.is_some());
+                items += count;
+                types += kinds;
                 cap += c;
                 cap_types += t as u64;
             }
         }
+        // `DriveStatus` per slot, for the drives drawn on the face.
+        fields.nbt.insert("drives".into(), Tag::ByteArray(statuses));
         let [a, b] = split(items);
         let [c, d] = split(cap);
         let [e, f] = split(types);

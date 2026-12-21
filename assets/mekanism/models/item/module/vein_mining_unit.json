@@ -1,0 +1,7 @@
+{
+  "parent": "mekanism:item/module",
+  "textures": {
+    "layer0": "mekanism:item/module/vein_mining_unit",
+    "module": "mekanism:item/module/vein_mining_unit"
+  }
+}

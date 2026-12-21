@@ -1,0 +1,7 @@
+{
+  "parent": "mekanism:item/module",
+  "textures": {
+    "layer0": "mekanism:item/module/excavation_escalation_unit",
+    "module": "mekanism:item/module/excavation_escalation_unit"
+  }
+}

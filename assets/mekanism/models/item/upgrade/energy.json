@@ -1,0 +1,7 @@
+{
+  "parent": "mekanism:item/upgrade",
+  "textures": {
+    "layer0": "mekanism:item/upgrade/energy",
+    "upgrade": "mekanism:item/upgrade/energy"
+  }
+}

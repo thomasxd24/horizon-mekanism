@@ -108,8 +108,72 @@ pub fn fill_level(amount: u32, capacity: u32) -> Option<u32> {
     Some((level as u32).clamp(1, FILL_LEVELS))
 }
 
+/// Mekanism's `DriveStatus` of one drive slot (`TileEntityQIODriveArray.onUpdateServer`): 0 no
+/// drive, 1 offline (no frequency), 2 ready, 3 near full (every type used, or 75% of its
+/// count), 4 full.
+pub fn drive_status(drive: Option<(u64, u64, u64, u64)>, online: bool) -> u8 {
+    let Some((count, count_cap, types, type_cap)) = drive else { return 0 };
+    if !online {
+        1
+    } else if count >= count_cap {
+        4
+    } else if types >= type_cap || count as f64 >= count_cap as f64 * 0.75 {
+        3
+    } else {
+        2
+    }
+}
+
+/// The model of a drive status (`DriveStatus.getModel`).
+fn drive_model(status: u8) -> Option<&'static str> {
+    Some(match status {
+        1 => "mekanism:block/qio_drive/qio_drive_offline",
+        2 => "mekanism:block/qio_drive/qio_drive_empty",
+        3 => "mekanism:block/qio_drive/qio_drive_partial",
+        4 => "mekanism:block/qio_drive/qio_drive_full",
+        _ => return None,
+    })
+}
+
+/// Where each of the 12 drives sits on the array's face, in texels (`DRIVE_PLACEMENTS`).
+const DRIVE_PLACEMENTS: [[f32; 2]; 12] =
+    [[0.0, 6.0], [-2.0, 6.0], [-4.0, 6.0], [-7.0, 6.0], [-9.0, 6.0], [-11.0, 6.0], [0.0, 0.0], [-2.0, 0.0], [-4.0, 0.0], [-7.0, 0.0], [-9.0, 0.0], [-11.0, 0.0]];
+
+/// What clients need of a drive array: its drives' statuses.
+pub fn drives_update_tag(nbt: &Compound) -> Compound {
+    let mut tag = Compound::new();
+    if let Some(d) = nbt.get(&"drives".into()) {
+        tag.insert("drives".into(), d.clone());
+    }
+    tag
+}
+
+/// The drive array's drives (`QIODriveArrayBlockStateModel`): each slot's status model, placed
+/// on the face and turned with the array.
+pub fn drives_submit(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
+    let Some(Tag::ByteArray(drives)) = event.entity.nbt.get(&"drives".into()) else { return };
+    let guard = MODELS.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(models) = guard.as_ref() else { return };
+    let states = mod_api::HostBlockStates::block_states(host);
+    let (_, y) = facing_turn(event.state.property(&states, "facing").ok().flatten());
+    let draw = &mut *event.draw;
+    draw.push();
+    draw.rotate_about([0.0, 1.0, 0.0], -y, [0.5; 3]);
+    for (slot, status) in drives.iter().take(12).enumerate() {
+        let Some(model) = drive_model(*status).and_then(|id| models.get(id)) else { continue };
+        let [x, y] = DRIVE_PLACEMENTS[slot];
+        draw.push();
+        draw.translate([x / 16.0, y / 16.0, 0.0]);
+        let _ = draw.terrain_model(*model, TerrainModelOptions::default());
+        draw.pop();
+    }
+    draw.pop();
+    draw.keep();
+}
+
 fn all_model_ids() -> Vec<String> {
     let mut out = vec![CORE.to_owned()];
+    out.extend((1..=4).filter_map(drive_model).map(str::to_owned));
     for side in CUBE_SIDE_NAMES {
         for part in ["led", "led_lit", "port"] {
             out.push(format!("mekanism:block/energy_cube/side/{part}_{side}"));
@@ -299,6 +363,40 @@ impl SpecialModelRenderer for TankItem {
     }
 }
 
+/// Item model select properties (`ComponentItemModel` and the selects on Mekanism components):
+/// each answers the component of the same name, except the formula's.
+pub const SELECT_PROPERTIES: [&str; 4] = ["mekanism:upgrade_type", "mekanism:module_type", "mekanism:configurator_mode", "mekanism:crafting_formula"];
+
+/// What a select property answers for a stack's components: the component's string, and
+/// `encoded` for a formula holding a recipe (`CraftingFormulaStatus`; "invalid" isn't told).
+pub fn select_value(property: &str, components: Option<&Compound>) -> Option<String> {
+    let components = components?;
+    if property == "mekanism:crafting_formula" {
+        return match components.get(&crate::assemblicator::COMPONENT.into()) {
+            Some(Tag::List(l)) if l.is_empty() => None,
+            Some(Tag::Compound(c)) if c.is_empty() => None,
+            Some(_) => Some("encoded".into()),
+            None => None,
+        };
+    }
+    match components.get(&property.into()) {
+        Some(Tag::String(s)) => Some(s.to_string_lossy()),
+        _ => None,
+    }
+}
+
+/// `register_select_item_model_property`.
+pub fn register_select(event: &mut mod_api::RegisterSelectItemModelPropertyEvent<'_>) {
+    event.properties.extend(SELECT_PROPERTIES.iter().map(|p| (*p).to_owned()));
+}
+
+/// `item_model_select_property`.
+pub fn select(event: &mut mod_api::ItemModelSelectPropertyEvent<'_>) {
+    if SELECT_PROPERTIES.contains(&event.property) {
+        *event.value = select_value(event.property, event.stack.components().map(|c| c.as_nbt()));
+    }
+}
+
 /// `register_special_model_renderer`: the energy cube's and fluid tank's items.
 pub fn register_special(event: &mut mod_api::RegisterSpecialModelRendererEvent<'_>) {
     event.renderers.register("mekanism:energy_cube".into(), Arc::new(CubeItem));
@@ -362,6 +460,29 @@ mod tests {
         assert_eq!(fill_level(32_000, 32_000), Some(16));
         assert_eq!(tier_of("mekanism:ultimate_fluid_tank", "fluid_tank"), Some("ultimate"));
         assert_eq!(tier_of("mekanism:creative_energy_cube", "energy_cube"), Some("creative"));
+    }
+
+    #[test]
+    fn selects_answer_their_component() {
+        let mut c = Compound::new();
+        c.insert("mekanism:upgrade_type".into(), Tag::String("mekanism:speed".into()));
+        assert_eq!(select_value("mekanism:upgrade_type", Some(&c)).as_deref(), Some("mekanism:speed"));
+        assert_eq!(select_value("mekanism:module_type", Some(&c)), None);
+        assert_eq!(select_value("mekanism:crafting_formula", Some(&c)), None);
+        let mut f = Compound::new();
+        f.insert(crate::assemblicator::COMPONENT.into(), Tag::List(vec![Tag::Int(1)]));
+        assert_eq!(select_value("mekanism:crafting_formula", Some(&f)).as_deref(), Some("encoded"));
+        assert_eq!(select_value("mekanism:upgrade_type", None), None);
+    }
+
+    #[test]
+    fn drives_show_mekanisms_status() {
+        assert_eq!(drive_status(None, true), 0);
+        assert_eq!(drive_status(Some((0, 16_000, 0, 128)), false), 1);
+        assert_eq!(drive_status(Some((10, 16_000, 1, 128)), true), 2);
+        assert_eq!(drive_status(Some((12_000, 16_000, 1, 128)), true), 3);
+        assert_eq!(drive_status(Some((10, 16_000, 128, 128)), true), 3);
+        assert_eq!(drive_status(Some((16_000, 16_000, 1, 128)), true), 4);
     }
 
     #[test]

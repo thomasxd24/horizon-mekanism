@@ -1,6 +1,68 @@
 {
   "model": {
-    "model": "mekanism:item/upgrade",
-    "type": "minecraft:model"
+    "cases": [
+      {
+        "model": {
+          "model": "mekanism:item/upgrade/anchor",
+          "type": "minecraft:model"
+        },
+        "when": "mekanism:anchor"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/upgrade/chemical",
+          "type": "minecraft:model"
+        },
+        "when": "mekanism:chemical"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/upgrade/energy",
+          "type": "minecraft:model"
+        },
+        "when": "mekanism:energy"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/upgrade/filter",
+          "type": "minecraft:model"
+        },
+        "when": "mekanism:filter"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/upgrade/muffling",
+          "type": "minecraft:model"
+        },
+        "when": "mekanism:muffling"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/upgrade/speed",
+          "type": "minecraft:model"
+        },
+        "when": "mekanism:speed"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/upgrade/stone_generator",
+          "type": "minecraft:model"
+        },
+        "when": "mekanism:stone_generator"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/upgrade/xp_containment",
+          "type": "minecraft:model"
+        },
+        "when": "mekanism:xp_containment"
+      }
+    ],
+    "fallback": {
+      "model": "mekanism:item/upgrade/anchor",
+      "type": "minecraft:model"
+    },
+    "property": "mekanism:upgrade_type",
+    "type": "minecraft:select"
   }
 }

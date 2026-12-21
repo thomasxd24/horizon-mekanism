@@ -387,6 +387,14 @@ impl Hooks for Mekanism {
         visuals::register_special(event);
     }
 
+    fn register_select_item_model_property(&self, _: &RegistrationContext, event: &mut mod_api::RegisterSelectItemModelPropertyEvent<'_>) {
+        visuals::register_select(event);
+    }
+
+    fn item_model_select_property(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ItemModelSelectPropertyEvent<'_>) {
+        visuals::select(event);
+    }
+
     fn register_gui_layers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterGuiLayersEvent<'_>) {
         event.layers.extend(hud::layers());
     }

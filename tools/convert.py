@@ -190,8 +190,12 @@ SUPPORTED_LOADERS = {"neoforge:composite", "neoforge:obj"}
 # special model renderer for each), kept as they are.
 NATIVE_SPECIAL_TYPES = {"mekanism:energy_cube", "mekanism:fluid_tank"}
 # Mekanism's blockstate model types whose Java-drawn parts this port's block entity renderers
-# draw (energy cube sides in `src/visuals.rs`, transmitter arms in `src/transmitter_model.rs`).
-NATIVE_BLOCKSTATE_TYPES = {"mekanism:energy_cube_sided", "mekanism:special/transmitter"}
+# draw (energy cube sides and QIO drives in `src/visuals.rs`, transmitter arms in `src/transmitter_model.rs`).
+NATIVE_BLOCKSTATE_TYPES = {"mekanism:energy_cube_sided", "mekanism:special/transmitter", "mekanism:qio_drive"}
+# Item model select properties this port answers (`register_select_item_model_property` in
+# `src/visuals.rs`); a select on one of these Mekanism components becomes a select on the
+# property of the same name.
+NATIVE_SELECT_PROPERTIES = {"mekanism:configurator_mode", "mekanism:crafting_formula", "mekanism:upgrade_type", "mekanism:module_type"}
 # Mekanism's energy cube sides (`RelativeSide`), as its base model names them.
 CUBE_SIDES = ["front", "left", "right", "back", "top", "bottom"]
 # Fill levels of the fluid tank item's contents (`RenderFluidTankItem`), one model each.
@@ -887,8 +891,21 @@ class Converter:
             return node
         if kind == "neoforge:trimmed_armor":
             return self.trimmed_armor(node, rel)
+        if kind == "mekanism:component_item":
+            return self.component_item(node, rel)
         prop = node.get("property")
         component = node.get("component")
+        if prop == "minecraft:component" and component in NATIVE_SELECT_PROPERTIES:
+            # A select on a Mekanism component the port answers itself (`src/visuals.rs`).
+            node = {k: v for k, v in node.items() if k != "component"}
+            node["property"] = component
+            prop, component = component, None
+            self.report.count("item_models.native_select")
+        if prop in NATIVE_SELECT_PROPERTIES:
+            node["cases"] = [dict(c, model=self.fix_item_model(c["model"], rel)) for c in node.get("cases", [])]
+            if "fallback" in node:
+                node["fallback"] = self.fix_item_model(node["fallback"], rel)
+            return node
         if prop in ("minecraft:component", "minecraft:has_component") and isinstance(component, str) and component.split(":")[0] in OWN:
             # Horizon reads only vanilla component types here: show the default branch.
             self.report.note("item models reading Mekanism data components (default branch shown)", f"{rel} ({component})")
@@ -930,6 +947,27 @@ class Converter:
             self.report.note("item models drawn by Java renderers (static base model for now)", f"{rel} ({kind})")
             return {"type": "minecraft:model", "model": model}
         return node
+
+    def component_item(self, node, rel):
+        """Mekanism's `component_item` model (`ComponentItemModel`): the base model with its
+        texture `<ns>:item/<registry>/<key>` by the stack's upgrade or module type. Here a select
+        on `mekanism:<registry>_type` (answered by `src/visuals.rs`) over one generated model per
+        texture; the fallback is the first one."""
+        reg_ns, reg = node["mek_data"].split(":")
+        prefix = f"{reg_ns}/textures/item/{reg}/"
+        names = sorted(r[len(prefix):-4] for r in self.assets if r.startswith(prefix) and r.endswith(".png"))
+        if not names:
+            die(f"{rel}: no textures under {prefix}")
+        cases = []
+        for name in names:
+            model = f"{reg_ns}:item/{reg}/{name}"
+            self.extra_models[f"{reg_ns}/models/item/{reg}/{name}.json"] = {
+                "parent": node["model"],
+                "textures": {"layer0": f"{reg_ns}:item/{reg}/{name}", reg: f"{reg_ns}:item/{reg}/{name}"},
+            }
+            cases.append({"when": f"{reg_ns}:{name}", "model": {"type": "minecraft:model", "model": model}})
+        self.report.count("item_models.component_item")
+        return {"type": "minecraft:select", "property": f"{reg_ns}:{reg}_type", "cases": cases, "fallback": cases[0]["model"]}
 
     def trimmed_armor(self, node, rel):
         """NeoForge's `trimmed_armor` as vanilla writes trimmed armour: a `trim_material` select

@@ -1,0 +1,7 @@
+{
+  "parent": "mekanism:item/upgrade",
+  "textures": {
+    "layer0": "mekanism:item/upgrade/anchor",
+    "upgrade": "mekanism:item/upgrade/anchor"
+  }
+}

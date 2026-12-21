@@ -1,0 +1,7 @@
+{
+  "parent": "mekanism:item/upgrade",
+  "textures": {
+    "layer0": "mekanism:item/upgrade/filter",
+    "upgrade": "mekanism:item/upgrade/filter"
+  }
+}
