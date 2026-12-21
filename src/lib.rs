@@ -80,6 +80,7 @@ mod security;
 mod sorter;
 mod walkie;
 mod portable_qio;
+mod balloons;
 mod readers;
 mod weapons;
 mod assemblicator;
@@ -169,6 +170,7 @@ impl Hooks for Mekanism {
         weapons::register(r);
         readers::register(r);
         portable_qio::register(r);
+        balloons::register(r);
         walkie::register(r);
         oredictionificator::register(r);
         text_input::register(
@@ -388,6 +390,19 @@ impl Hooks for Mekanism {
 
     fn register_entity_render_state_modifiers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterEntityRenderStateModifiersEvent<'_>) {
         mekasuit_model::register_modifiers(event);
+        balloons::register_modifiers(event);
+    }
+
+    fn register_entity_renderers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterEntityRenderersEvent<'_>) {
+        balloons::register_renderers(event);
+    }
+
+    fn entity_interact(&self, host: HostSide<'_>, event: &mut mod_api::EntityInteractEvent<'_>) -> Option<mod_api::InteractionResult> {
+        balloons::interact(host, event)
+    }
+
+    fn attack_entity(&self, host: &mut dyn ServerHost, event: &mut mod_api::AttackEntityEvent<'_>) -> Flow {
+        if balloons::attacked(host, event) { Flow::Cancel } else { Flow::Continue }
     }
 
     fn gui_layer_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::GuiLayerDrawEvent<'_>) {

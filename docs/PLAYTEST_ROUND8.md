@@ -115,3 +115,10 @@ Until this build, 25 blocks' screens could not open at all (no declared menu typ
 4. Click Size → Name → Mod; the arrow flips the order.
 5. Put a plank into each of the top two grid slots of a column (click planks onto the cursor, right-click into grid slots): sticks show in the result. Click it: sticks on the cursor, the grid refills from the frequency. Shift-click the result: many sticks into the inventory.
 6. Close with items in the grid: they go back into the frequency.
+
+## Additions balloons (~5 min)
+
+1. Use a red balloon in the air: a red balloon appears beside you and floats up. If nothing shows, note whether it exists at all (`/kill @e[type=mekanismadditions:balloon]` reports a count).
+2. Sneak-use a blue balloon on the top of a block with air above: it stays tied over the block. Break the block: it floats away.
+3. Sneak-use a balloon on a pig: it rides over the pig's head and lifts it about one block over the ground. Walk the pig off a ledge: it drifts down slowly.
+4. Punch a balloon: it pops with Mekanism's pop sound. (If a punch passes through it, note it: the hit box is Horizon's.)
