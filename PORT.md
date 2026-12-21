@@ -22,7 +22,7 @@ rows without `played:` are delivered as never seen in the game.
 |---|---|---|---|---|---|
 | B1 | Blocks, items, block states, loot tables, tags and creative tabs of all four modules under their own namespaces | data: Mekanism's generated resources, converted by `tools/convert.py` | `data/`, `assets/` | played:7ec3f5b blocks placed by command render Mekanism's models and textures; zero load errors in latest.log | done |
 | B2 | Crafting, smelting and every machine recipe type load from data | data: `data/mekanism/recipe/` | `src/recipe.rs`, `src/chem_recipe.rs` | rule:every_recipe_of_the_basic_machines_parses rule:every_chemical_machine_recipe_parses played:7ec3f5b recipes load with no errors once B54's tags ship; enriching and crushing recipes ran | done |
-| B3 | `mek_data` and `paxel` recipes become plain shaped recipes; contents of the ingredient are not copied | data: recipe files with type `mekanism:mek_data` | `tools/convert.py` | | adapted |
+| B3 | `mek_data` and `paxel` recipes become plain shaped recipes; contents of the ingredient are not copied and a paxel doesn't keep its tools' wear; `bin_insert`, `bin_extract` and `clear_configuration` are left out | data: recipe files with type `mekanism:mek_data`; docs: Mekanism source, common/recipe/upgrade/MekanismShapedRecipe.java, tools common/recipe/PaxelRecipe.java | `tools/convert.py` | | blocked (API gap 9) |
 | B4 | Ores (tin, osmium, uranium, fluorite, lead) and salt disks generate with Mekanism's default config | data: Mekanism's worldgen features and default config | `data/mekanism/worldgen/` | | adapted |
 | B5 | Retrogen of ores in old chunks | docs: Mekanism config option `retrogen` | | | dropped |
 | B6 | Mekanism's 17 advancements on its own triggers load; `logged_in`, `use_tier_installer`, `alloy_upgrade` and `damage` (a player hurt or killed by a laser, tested on the criterion's `damage` and `killed` as `MekanismDamageTrigger`) fire, as do `sps_experiment` (tested on the criterion's entity `type` or tag) and `block_laser`; `change_robit_skin` waits for the Robit (gap 5) | docs: Mekanism source, advancements/MekanismCriteriaTriggers.java, advancements/triggers/SPSExperimentTrigger.java, CommonPlayerTracker.java (docs/SOURCE_FACTS.md) | `src/advancements.rs`, `data/mekanism/advancement/` | rule:every_trigger_the_advancements_name_is_known played:7ec3f5b `mekanism:root` was granted at login and `mekanism:factory`'s tier installer criterion after an install | adapted |
@@ -183,6 +183,7 @@ rows without `played:` are delivered as never seen in the game.
 | B49 | Variable-size cuboid multiblock matching | Mekanism's own `CuboidStructureValidator` | horizon#25224, fixed by PR #25343 after Nightly 2026-12-20; adopt at the next Nightly |
 | B53 | Menu data slots wider than 16 bits | Mekanism's own menu sync payloads | horizon#25226 (open) |
 | B26 | Block entity data in the testing host | GameTest levels | horizon#25227, fixed by PR #25233, in use since pin c666da0 |
+| B3 | A crafting result computed from the grid (`assemble`), and special crafting recipe types | `CraftingRecipe.assemble`, `CustomRecipe`, recipe serializer registration | docs/issues/crafting-result-from-grid.md (not posted) |
 
 ## Compatibility
 
@@ -198,6 +199,7 @@ Only builds that were checked.
 | What | What goes wrong if nobody returns to it |
 |---|---|
 | Values marked `assumed:` (B9, B10, B15, B16, B38, B40, B43, B46) | Machines run at speeds or costs that may differ from the Java game |
+| B3 tier-up crafting (`mek_data`) loses the ingredient's energy and contents, paxels from worn tools come out new, and bins can't be filled or emptied in the grid nor configured blocks cleared (API gap 9) | Players lose what a block held when crafting it a tier up |
 | B146 the item's core doesn't spin (special model renderers answer models, not frames); fluid tank contents rise smoothly rather than in Mekanism's stages, gases don't fill the whole tank fading in, and the valve's flowing fluid isn't drawn; the item's fluid is water's sprite tinted with the fluid's colour (lava excepted), not the fluid's own sprite; a crafting formula never shows Mekanism's `invalid` look; the QIO redstone adapter's lit look, shields, the QIO drive array item, the wind generator item's blades, the geiger counter's level, the configuration card's and cardboard box's filled looks and the walkie-talkie's channel keep their base model | Small look differences from the Java game |
 | B20 heat generator turns heat into energy 1:1 instead of through its temperature | Output ramps differently from the Java game's |
 | B27 oxidizer energy (wiki contradicts itself) | Oxidizer may cost four times what the Java game charges |
