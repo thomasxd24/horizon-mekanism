@@ -2,6 +2,8 @@
 
 Mekanism 10.8.0 (branch 26.3, commit in `tools/MEKANISM_COMMIT`) on Horizon SDK c666da0 (Nightly 2026-12-20; play-tests so far on 7ec3f5b). ✅ works · 🟡 partial · ⛔ stubbed or missing. A 🟡 row starts with **Needs play-test.** when its code is complete (what differs from Mekanism is small and listed in PORT.md's Debt) and it only waits to be played, with **Code complete except API gap N** when all that is left needs a Horizon API listed in [docs/API_GAPS.md](docs/API_GAPS.md), or with **Missing:** and the behaviour still to write.
 
+**Code complete (round 8, 21 Dec 2026):** no row is **Missing** any more. 40 rows need play-test, 4 are complete except an API gap, 34 work, and the Robit is blocked by API gap 5.
+
 **Round 8 fix:** 25 block screens had no declared menu type, so Horizon never opened them: the digital miner, formulaic assemblicator, oredictionificator, QIO drive array, dashboard, importer, exporter and redstone adapter, logistical sorter, security desk, seismic vibrator, modification station, teleporter, quantum entangloporter, fuelwood heater, the five energy cubes and five chemical tanks; the dimensional stabilizer declared the wrong slot count. Their earlier "screen" notes describe code that couldn't be seen in game. All are declared now (PORT.md B142) and a test keeps them in step.
 
 Some of it has been played: see the `played:` proofs in [PORT.md](PORT.md). "Works" means the code is written, unit-tested, and passes `cargo horizon-mod check` and Horizon's own content loader (`horizon-mod-package`'s `Content::read`). It has not been tried in a world.
