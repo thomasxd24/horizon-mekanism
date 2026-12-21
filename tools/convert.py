@@ -56,6 +56,17 @@ TIERS = ["basic", "advanced", "elite", "ultimate", "creative"]
 # sides in `Direction` order, as `src/transmitter_model.rs` reads them.
 TRANSMITTER_SIDES = ["down", "up", "north", "south", "west", "east"]
 TRANSMITTER_STATUSES = ["none", "normal", "push", "pull"]
+# The sides beside each side whose joins make its cap contiguous (`TransmitterModelData.getVisualStatus`):
+# both of the first pair joined and neither of the second (`NONE_CONTIGUOUS`), or the reverse
+# (`NONE_CONTIGUOUS_ROTATED`).
+TRANSMITTER_PERPENDICULAR = {
+    "down": (("north", "south"), ("east", "west")),
+    "up": (("north", "south"), ("east", "west")),
+    "north": (("up", "down"), ("east", "west")),
+    "south": (("up", "down"), ("east", "west")),
+    "west": (("up", "down"), ("north", "south")),
+    "east": (("up", "down"), ("north", "south")),
+}
 # Vanilla 26.3 ToolMaterial durability and speed, which Mekanism's vanilla-material paxels use.
 VANILLA_TOOL_MATERIALS = {
     "wood": (59, 2.0),
@@ -1457,11 +1468,31 @@ class Converter:
                     for s in TRANSMITTER_STATUSES:
                         shown = f"{d}{s.upper()}"
                         dump(gen / f"{prefix}{d}_{s}.json", {"parent": model, "visibility": {g: g == shown for g in groups}})
+            # The contiguous cap (`NoneSegmentRemap`): the side's cap with its directional
+            # textures swapped for the side's, drawn (turned for `NONE_CONTIGUOUS_ROTATED`) by the
+            # block entity renderer.
+            contiguous = variant.get("hideContiguousJoin", True)
+            if contiguous:
+                remap = {f"center_{x}": "#side" for x in TRANSMITTER_SIDES} | {f"center_glass_{x}": "#side_glass" for x in TRANSMITTER_SIDES}
+                for prefix, model in sources:
+                    for d in TRANSMITTER_SIDES:
+                        dump(gen / f"{prefix}{d}_contig.json", {"parent": model, "textures": remap, "visibility": {g: g == f"{d}NONE" for g in groups}})
             # Nothing drawn, but the particle (`#center_down`) for breaking, when every side is joined.
             dump(gen / "particle.json", {"parent": variant["model"], "visibility": {g: False for g in groups}})
             parts = [{"apply": {"model": f"{ns}:block/transmitter_gen/{name}/particle"}}]
             for d in TRANSMITTER_SIDES:
-                parts.append({"when": {d: "false"}, "apply": {"model": f"{ns}:block/transmitter_gen/{name}/{d}_none"}})
+                cap = {"model": f"{ns}:block/transmitter_gen/{name}/{d}_none"}
+                if not contiguous:
+                    parts.append({"when": {d: "false"}, "apply": cap})
+                    continue
+                (a1, a2), (c1, c2) = TRANSMITTER_PERPENDICULAR[d]
+                cases = []
+                for bits in range(16):
+                    a, b, c, e = (bool(bits & 1), bool(bits & 2), bool(bits & 4), bool(bits & 8))
+                    if (a and b and not c and not e) or (c and e and not a and not b):
+                        continue  # contiguous: the block entity renderer draws it
+                    cases.append({d: "false", a1: str(a).lower(), a2: str(b).lower(), c1: str(c).lower(), c2: str(e).lower()})
+                parts.append({"when": {"OR": cases}, "apply": cap})
             dump(self.out / "assets" / ns / "blockstates" / f"{name}.json", {"multipart": parts})
             self.report.count("transmitter_models")
 

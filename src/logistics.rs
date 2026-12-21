@@ -87,7 +87,18 @@ impl mod_api::BlockEntityPart for Holder {
 
     fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
         match self.0 {
-            Kind::Tube { .. } | Kind::Pipe { .. } => Some(crate::transmitter_model::update_tag(&event.entity.nbt)),
+            Kind::Tube { capacity, .. } => {
+                let mut tag = crate::transmitter_model::update_tag(&event.entity.nbt);
+                let t = tanks::read_chemicals(&event.entity.nbt, &[capacity]).remove(0);
+                crate::transmitter_model::contents_tag(&mut tag, t.chemical.as_deref(), t.amount, t.capacity, true);
+                Some(tag)
+            }
+            Kind::Pipe { capacity, .. } => {
+                let mut tag = crate::transmitter_model::update_tag(&event.entity.nbt);
+                let t = tanks::read_fluids(&event.entity.nbt, &[capacity]).remove(0);
+                crate::transmitter_model::contents_tag(&mut tag, t.fluid.as_deref(), u64::from(t.amount), u64::from(t.capacity), false);
+                Some(tag)
+            }
             Kind::FluidTank { .. } => Some(crate::visuals::tank_update_tag(&event.entity.nbt)),
             Kind::ChemicalTank { .. } => None,
         }
@@ -95,7 +106,7 @@ impl mod_api::BlockEntityPart for Holder {
 
     fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
         match self.0 {
-            Kind::Tube { .. } | Kind::Pipe { .. } => crate::transmitter_model::submit_kept(host, event),
+            Kind::Tube { .. } | Kind::Pipe { .. } => crate::transmitter_model::submit_with_contents(host, event),
             Kind::FluidTank { capacity, .. } => crate::visuals::tank_submit(host, event, capacity),
             Kind::ChemicalTank { .. } => {}
         }

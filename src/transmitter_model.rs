@@ -68,6 +68,37 @@ pub fn model_id(block: &str, side: usize, status: Status, glass: bool) -> String
     format!("{ns}:block/transmitter_gen/{name}/{prefix}{}_{}", SIDE_NAMES[side], status.name())
 }
 
+/// Whether `block` shows contiguous caps (every transmitter but the diversion transporter,
+/// whose blockstate sets `hideContiguousJoin` to false).
+pub fn has_contiguous(block: &str) -> bool {
+    block != "mekanism:diversion_transporter"
+}
+
+/// The contiguous cap model of `block`'s `side`.
+pub fn contig_id(block: &str, side: usize, glass: bool) -> String {
+    let (ns, name) = block.split_once(':').unwrap_or(("mekanism", block));
+    let prefix = if glass { "glass_" } else { "" };
+    format!("{ns}:block/transmitter_gen/{name}/{prefix}{}_contig", SIDE_NAMES[side])
+}
+
+/// Whether an unjoined `side`'s cap is contiguous (`TransmitterModelData.getVisualStatus`):
+/// `Some(false)` for `NONE_CONTIGUOUS` (both of the first perpendicular pair joined, neither of
+/// the second), `Some(true)` for `NONE_CONTIGUOUS_ROTATED` (the reverse), else `None`. Sides in
+/// `Direction::ALL` order: down, up, north, south, west, east.
+pub fn contiguous(side: usize, joined: [bool; 6]) -> Option<bool> {
+    let ((a, b), (c, d)) = match side {
+        0 | 1 => ((2, 3), (5, 4)),
+        2 | 3 => ((1, 0), (5, 4)),
+        _ => ((1, 0), (2, 3)),
+    };
+    let (first, second) = ((joined[a], joined[b]), (joined[c], joined[d]));
+    match (first, second) {
+        ((true, true), (false, false)) => Some(false),
+        ((false, false), (true, true)) => Some(true),
+        _ => None,
+    }
+}
+
 fn all_model_ids() -> Vec<String> {
     let mut out = Vec::new();
     for (block, glass) in transmitters() {
@@ -76,6 +107,12 @@ fn all_model_ids() -> Vec<String> {
                 out.push(model_id(&block, side, status, false));
                 if glass {
                     out.push(model_id(&block, side, status, true));
+                }
+            }
+            if has_contiguous(&block) {
+                out.push(contig_id(&block, side, false));
+                if glass {
+                    out.push(contig_id(&block, side, true));
                 }
             }
         }
@@ -127,8 +164,35 @@ pub fn submit(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>, col
     let level = host.client_session().client_level();
     let glass = color.filter(|_| transmitters().iter().any(|(b, g)| *g && b == event.block));
     let mut complete = true;
+    let all_joined: [bool; 6] = std::array::from_fn(|i| event.state.property(&states, SIDE_NAMES[i]).ok().flatten() == Some("true"));
     for (i, side) in Direction::ALL.into_iter().enumerate() {
-        let joined = event.state.property(&states, SIDE_NAMES[i]).ok().flatten() == Some("true");
+        let joined = all_joined[i];
+        // An unjoined side in a straight run: the contiguous cap, turned 270° about the side for
+        // the rotated one (`makeIconStatusTransform`); the blockstate leaves its plain cap out.
+        if !joined
+            && has_contiguous(event.block)
+            && let Some(rotated) = contiguous(i, all_joined)
+        {
+            let n = side.normal();
+            let axis = [-n[0] as f32, -n[1] as f32, -n[2] as f32];
+            event.draw.push();
+            if rotated {
+                event.draw.rotate_about(axis, 270.0, [0.5; 3]);
+            }
+            match models.get(&contig_id(event.block, i, false)) {
+                Some(model) => complete &= event.draw.terrain_model(*model, TerrainModelOptions::default()).is_ok(),
+                None => complete = false,
+            }
+            if let Some(c) = glass {
+                let argb = 0xFE00_0000 | COLORS[usize::from(c)].1;
+                match models.get(&contig_id(event.block, i, true)) {
+                    Some(model) => complete &= event.draw.terrain_model_colored(*model, TerrainModelOptions::default(), argb).is_ok(),
+                    None => complete = false,
+                }
+            }
+            event.draw.pop();
+            continue;
+        }
         let near = side.normal();
         let at = [event.pos[0] + near[0], event.pos[1] + near[1], event.pos[2] + near[2]];
         let toward = joined && level.and_then(|l| l.block(host, at)).is_some_and(|b| is_transmitter(&b.id(host)));
@@ -150,6 +214,103 @@ pub fn submit(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>, col
     complete
 }
 
+/// Fill stages of a pipe's contents (`RenderMechanicalPipe.STAGES`).
+pub const STAGES: u32 = 100;
+const OFFSET: f32 = 0.02;
+const HEIGHT: f32 = 0.45;
+/// The fluid the game draws a chemical with, tinted (as the dynamic tank does).
+const CHEMICAL_LOOK: &str = "mekanism:hydrogen";
+
+/// The stage a pipe holding `amount` of `capacity` shows (`ModelRenderer.getStage`, at least 3),
+/// 0 when empty; a tube always shows full (`RenderPressurizedTube` draws the whole contents
+/// model).
+pub fn stage(amount: u64, capacity: u64, chemical: bool) -> u32 {
+    if amount == 0 || capacity == 0 {
+        return 0;
+    }
+    if chemical {
+        return STAGES - 1;
+    }
+    let scale = amount.min(capacity) as f64 / capacity as f64;
+    ((scale * f64::from(STAGES - 1)) as u32).clamp(3, STAGES - 1)
+}
+
+/// The boxes of a pipe's contents (`RenderMechanicalPipe.submit`), in block space, for the
+/// joined sides (in `Direction::ALL` order: down, up, north, south, west, east) at `stage`:
+/// the core, wide when any horizontal side or fewer than two vertical sides are joined, and an
+/// arm to each joined side.
+pub fn contents_boxes(joined: [bool; 6], stage: u32) -> Vec<[f32; 6]> {
+    let r = stage as f32 / STAGES as f32 * HEIGHT;
+    let (lo, hi) = (0.25 + OFFSET, 0.75 - OFFSET);
+    let top = lo + r;
+    let horizontal = joined[2..].iter().any(|&j| j);
+    let vertical = joined[..2].iter().filter(|&&j| j).count();
+    let (min, max) = if horizontal || vertical < 2 { (lo, hi) } else { (0.5 - r / 2.0, 0.5 + r / 2.0) };
+    let mut out = vec![[min, lo, min, max, top, max]];
+    let (c0, c1) = (0.5 - r / 2.0, 0.5 + r / 2.0);
+    for (i, j) in joined.into_iter().enumerate() {
+        if !j {
+            continue;
+        }
+        out.push(match i {
+            0 => [c0, 0.0, c0, c1, lo, c1],
+            1 => [c0, top, c0, c1, 1.0, c1],
+            2 => [lo, lo, 0.0, hi, top, lo],
+            3 => [lo, lo, hi, hi, top, 1.0],
+            4 => [0.0, lo, lo, lo, top, hi],
+            _ => [hi, lo, lo, 1.0, top, hi],
+        });
+    }
+    out
+}
+
+/// What clients need of a pipe's or tube's contents: what it holds and its stage, changing
+/// only when the stage does.
+pub fn contents_tag(tag: &mut Compound, id: Option<&str>, amount: u64, capacity: u64, chemical: bool) {
+    let stage = stage(amount, capacity, chemical);
+    if let (Some(id), true) = (id, stage > 0) {
+        tag.insert("contents".into(), mod_api::Tag::String(id.into()));
+        tag.insert("stage".into(), mod_api::Tag::Int(stage as i32));
+        if chemical {
+            // `RenderPressurizedTube`: the chemical's tint, as opaque as the tube is full (at least 0.2).
+            let scale = (amount.min(capacity) as f32 / capacity.max(1) as f32).max(0.2);
+            let argb = ((scale * 255.0) as u32) << 24 | (crate::chemical::tint(id) & 0x00FF_FFFF);
+            tag.insert("argb".into(), mod_api::Tag::Int(argb as i32));
+        }
+    }
+}
+
+/// Draws the contents [`contents_tag`] describes.
+fn submit_contents(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
+    let nbt = &event.entity.nbt;
+    let (Some(mod_api::Tag::String(id)), Some(mod_api::Tag::Int(stage))) = (nbt.get(&"contents".into()), nbt.get(&"stage".into())) else { return };
+    let argb = match nbt.get(&"argb".into()) {
+        Some(mod_api::Tag::Int(v)) => Some(*v as u32),
+        _ => None,
+    };
+    let look = if argb.is_some() { CHEMICAL_LOOK.to_owned() } else { id.to_string_lossy() };
+    let Some(key) = host.fluid_key(&look) else { return };
+    let states = mod_api::HostBlockStates::block_states(host);
+    let joined: [bool; 6] = std::array::from_fn(|i| event.state.property(&states, SIDE_NAMES[i]).ok().flatten() == Some("true"));
+    let mut options = mod_api::FluidBoxOptions::new(true, 0.0);
+    if let Some(argb) = argb {
+        options = options.with_argb(argb);
+    }
+    for b in contents_boxes(joined, (*stage).max(0) as u32) {
+        let _ = event.draw.fluid_box(&mod_api::FluidStack::new(key, 1), b, options);
+    }
+}
+
+/// The `block_entity_update_tag` and `block_entity_submit` of a pipe or tube: its arms and
+/// what it holds.
+pub fn submit_with_contents(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
+    let complete = submit(host, event, None);
+    submit_contents(host, event);
+    if complete {
+        event.draw.keep();
+    }
+}
+
 /// The `block_entity_update_tag` and `block_entity_submit` of a transmitter that draws nothing
 /// else (cables, pipes, tubes, conductors).
 pub fn submit_kept(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
@@ -162,6 +323,52 @@ pub fn submit_kept(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>
 mod tests {
     use super::*;
     use mod_api::Tag;
+
+    #[test]
+    fn straight_runs_get_contiguous_caps() {
+        // A north-south run: the up and down caps are contiguous, the east and west ones rotated.
+        let run = [false, false, true, true, false, false];
+        assert_eq!(contiguous(1, run), Some(false));
+        assert_eq!(contiguous(0, run), Some(false));
+        assert_eq!(contiguous(5, run), Some(true));
+        // A corner isn't a run.
+        assert_eq!(contiguous(1, [false, false, true, false, true, false]), None);
+        // A vertical run: every horizontal cap is contiguous.
+        let up = [true, true, false, false, false, false];
+        assert!((2..6).all(|s| contiguous(s, up) == Some(false)));
+        assert!(!has_contiguous("mekanism:diversion_transporter"));
+        let root = env!("CARGO_MANIFEST_DIR");
+        for (block, glass) in transmitters() {
+            for side in 0..6 {
+                for g in [false, glass] {
+                    let id = contig_id(&block, side, g);
+                    let path = format!("{root}/assets/mekanism/models/{}.json", id.split_once(':').unwrap().1);
+                    assert_eq!(std::path::Path::new(&path).exists(), has_contiguous(&block), "{path}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pipe_contents_follow_mekanisms_boxes() {
+        assert_eq!(stage(0, 1_000, false), 0);
+        assert_eq!(stage(1, 1_000, false), 3);
+        assert_eq!(stage(500, 1_000, false), 49);
+        assert_eq!(stage(1_000, 1_000, false), 99);
+        assert_eq!(stage(1, 1_000, true), 99);
+        // Alone: the wide core only.
+        let b = contents_boxes([false; 6], 50);
+        assert_eq!(b.len(), 1);
+        assert!((b[0][0] - 0.27).abs() < 1e-6 && (b[0][4] - (0.27 + 0.225)).abs() < 1e-6);
+        // A vertical run: a narrow core and two arms.
+        let b = contents_boxes([true, true, false, false, false, false], 50);
+        assert_eq!(b.len(), 3);
+        assert!((b[0][0] - (0.5 - 0.1125)).abs() < 1e-6);
+        assert_eq!((b[1][1], b[2][4]), (0.0, 1.0));
+        // East arm runs to the block's edge.
+        let b = contents_boxes([false, false, false, false, false, true], 99);
+        assert_eq!(b[1][3], 1.0);
+    }
 
     fn connections_tag(modes: &[Connection; 6]) -> Tag {
         Tag::ByteArray(modes.iter().map(|c| *c as u8).collect())
@@ -188,8 +395,9 @@ mod tests {
         let all = transmitters();
         assert_eq!(all.len(), 22);
         assert_eq!(all.iter().filter(|(_, g)| *g).count(), 4);
-        // 22 × 6 × 4 parts plus the glass of 4 × 6 × 4.
-        assert_eq!(all_model_ids().len(), 22 * 24 + 4 * 24);
+        // 22 × 6 × 4 parts plus the glass of 4 × 6 × 4, and the contiguous caps of all but the
+        // diversion transporter (21 × 6, glass 4 × 6).
+        assert_eq!(all_model_ids().len(), 22 * 24 + 4 * 24 + 21 * 6 + 4 * 6);
     }
 
     #[test]
