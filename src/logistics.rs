@@ -44,6 +44,36 @@ pub const FLUID_TANKS: [(&str, u32, u32); 5] = [
 static TUBE_BLOCKS: OnceLock<Vec<BlockKey>> = OnceLock::new();
 static PIPE_BLOCKS: OnceLock<Vec<BlockKey>> = OnceLock::new();
 
+/// What clients draw of a holder, to tell when it changed: a pipe's or tube's arms and
+/// contents, a fluid tank's fluid in hundredths of its capacity.
+fn client_tag(kind: Kind, nbt: &Compound) -> Option<Compound> {
+    match kind {
+        Kind::Tube { capacity, .. } => {
+            let mut tag = crate::transmitter_model::update_tag(nbt);
+            let t = tanks::read_chemicals(nbt, &[capacity]).remove(0);
+            crate::transmitter_model::contents_tag(&mut tag, t.chemical.as_deref(), t.amount, t.capacity, true);
+            Some(tag)
+        }
+        Kind::Pipe { capacity, .. } => {
+            let mut tag = crate::transmitter_model::update_tag(nbt);
+            let t = tanks::read_fluids(nbt, &[capacity]).remove(0);
+            crate::transmitter_model::contents_tag(&mut tag, t.fluid.as_deref(), u64::from(t.amount), u64::from(t.capacity), false);
+            Some(tag)
+        }
+        Kind::FluidTank { capacity, .. } => {
+            let t = tanks::read_fluids(nbt, &[capacity]).remove(0);
+            let mut tag = Compound::new();
+            if let Some(f) = t.fluid.filter(|_| t.amount > 0) {
+                tag.insert("fluid".into(), mod_api::Tag::String(f.as_str().into()));
+                let step = (u64::from(t.amount) * 100).div_ceil(u64::from(capacity.max(1)));
+                tag.insert("step".into(), mod_api::Tag::Long(step as i64));
+            }
+            Some(tag)
+        }
+        Kind::ChemicalTank { .. } => None,
+    }
+}
+
 /// How much each receiver may take from a holder with `mine`: one of the same kind takes half
 /// the difference so two settle, others what fits (as `power::plan_push`).
 pub fn plan(budget: u64, mine: u64, receivers: &[(bool, u64, u64)]) -> Vec<u64> {
@@ -87,20 +117,8 @@ impl mod_api::BlockEntityPart for Holder {
 
     fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
         match self.0 {
-            Kind::Tube { capacity, .. } => {
-                let mut tag = crate::transmitter_model::update_tag(&event.entity.nbt);
-                let t = tanks::read_chemicals(&event.entity.nbt, &[capacity]).remove(0);
-                crate::transmitter_model::contents_tag(&mut tag, t.chemical.as_deref(), t.amount, t.capacity, true);
-                Some(tag)
-            }
-            Kind::Pipe { capacity, .. } => {
-                let mut tag = crate::transmitter_model::update_tag(&event.entity.nbt);
-                let t = tanks::read_fluids(&event.entity.nbt, &[capacity]).remove(0);
-                crate::transmitter_model::contents_tag(&mut tag, t.fluid.as_deref(), u64::from(t.amount), u64::from(t.capacity), false);
-                Some(tag)
-            }
             Kind::FluidTank { .. } => Some(crate::visuals::tank_update_tag(&event.entity.nbt)),
-            Kind::ChemicalTank { .. } => None,
+            kind => client_tag(kind, &event.entity.nbt),
         }
     }
 
@@ -150,6 +168,12 @@ impl mod_api::BlockEntityPart for Holder {
         if nbt == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {
+            // Clients draw a pipe's or tube's contents and a tank's fluid: tell them when that
+            // visibly changed (`FluidNetwork`/`ChemicalNetwork` send a scale that moved a step).
+            let (seen, now) = (client_tag(self.0, &before), client_tag(self.0, &nbt));
+            if let (Some(seen), Some(now)) = (seen, now) {
+                crate::transmitter_model::sync_if_changed(host, pos, &seen, &now);
+            }
             event.entity.nbt = nbt;
         }
     }

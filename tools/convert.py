@@ -890,6 +890,14 @@ class Converter:
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, dst)
             self.report.count("assets.files")
+        # The universal cable's energy (`MekanismRenderer.ENERGY_ICON_LOCATION`) is drawn by its
+        # block entity, which takes sprites from the folders Horizon packs: a copy under `block/`.
+        for ext in (".png", ".png.mcmeta"):
+            src = self.assets.get(f"mekanism/textures/mek_liquid/energy{ext}")
+            if src:
+                dst = self.out / "assets/mekanism/textures/block/transmitter_energy" f"{ext}"
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, dst)
         self.fluid_tank_fill_models()
         for rel, model in sorted(self.extra_models.items()):
             dump(self.out / "assets" / rel, model)

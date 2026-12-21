@@ -274,6 +274,7 @@ pub fn contents_tag(tag: &mut Compound, id: Option<&str>, amount: u64, capacity:
         if chemical {
             // `RenderPressurizedTube`: the chemical's tint, as opaque as the tube is full (at least 0.2).
             let scale = (amount.min(capacity) as f32 / capacity.max(1) as f32).max(0.2);
+            let scale = (scale * ALPHA_STEPS).ceil() / ALPHA_STEPS;
             let argb = ((scale * 255.0) as u32) << 24 | (crate::chemical::tint(id) & 0x00FF_FFFF);
             tag.insert("argb".into(), mod_api::Tag::Int(argb as i32));
         }
@@ -298,6 +299,107 @@ fn submit_contents(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>
     }
     for b in contents_boxes(joined, (*stage).max(0) as u32) {
         let _ = event.draw.fluid_box(&mod_api::FluidStack::new(key, 1), b, options);
+    }
+}
+
+/// Tells clients a transmitter's look changed when what they draw of it does (`before` and
+/// `after` are its update tags): the stage of a pipe's fill moves in whole hundredths, as
+/// Mekanism's networks only send a scale that moved by a visible step.
+pub fn sync_if_changed(host: &mut dyn mod_api::ServerHost, pos: [i32; 3], before: &Compound, after: &Compound) {
+    if before != after {
+        host.block_entity_sync(pos);
+    }
+}
+
+/// A tube's chemical opacity steps (`RenderPressurizedTube`'s alpha, in twentieths so clients
+/// hear of it only when it visibly changes).
+const ALPHA_STEPS: f32 = 20.0;
+
+/// The universal cable's energy texture (`MekanismRenderer.ENERGY_ICON_LOCATION`, copied under
+/// `block/` by the converter so the block entity can draw it).
+const ENERGY_SPRITE: &str = "mekanism:block/transmitter_energy";
+/// Steps of a cable's glow (`EnergyNetwork.computeContentScale` moves by 0.02 a tick).
+pub const GLOW_STEPS: i64 = 50;
+/// Brightness levels clients get of a cable's glow.
+const GLOW_LEVELS: i64 = 5;
+
+/// A cable's glow after a tick (`EnergyNetwork.computeContentScale`): at least its fill, rising
+/// a step while energy passes through it, else falling a step toward its fill.
+pub fn cable_glow(prev: i64, stored: i64, capacity: i64, moved: bool) -> i64 {
+    let fill = if capacity <= 0 || stored <= 0 { 0 } else { (stored.min(capacity).saturating_mul(GLOW_STEPS) + capacity - 1) / capacity };
+    let glow = prev.clamp(0, GLOW_STEPS).max(fill);
+    if moved { (glow + 1).min(GLOW_STEPS) } else { (glow - 1).max(fill) }
+}
+
+/// The level clients draw a cable's `glow` at, 0 for none.
+pub fn glow_level(glow: i64) -> i64 {
+    (glow.clamp(0, GLOW_STEPS) * GLOW_LEVELS + GLOW_STEPS - 1) / GLOW_STEPS
+}
+
+/// What clients need of a cable: its side modes and how bright its energy shows.
+pub fn cable_update_tag(nbt: &Compound) -> Compound {
+    let mut tag = update_tag(nbt);
+    let glow = match nbt.get(&"glow".into()) {
+        Some(mod_api::Tag::Long(v)) => *v,
+        _ => 0,
+    };
+    let level = glow_level(glow);
+    if level > 0 {
+        tag.insert("energy".into(), mod_api::Tag::Int(level as i32));
+    }
+    tag
+}
+
+/// The boxes of a transmitter's contents model (`transmitter_contents.obj`): a core of
+/// ±0.16875 about the centre and an arm of the same section to each joined side.
+pub fn energy_boxes(joined: [bool; 6]) -> Vec<[f32; 6]> {
+    let (lo, hi) = (0.5 - 0.16875, 0.5 + 0.16875);
+    let mut out = vec![[lo, lo, lo, hi, hi, hi]];
+    for (i, j) in joined.into_iter().enumerate() {
+        if j {
+            out.push(match i {
+                0 => [lo, 0.0, lo, hi, lo, hi],
+                1 => [lo, hi, lo, hi, 1.0, hi],
+                2 => [lo, lo, 0.0, hi, hi, lo],
+                3 => [lo, lo, hi, hi, hi, 1.0],
+                4 => [0.0, lo, lo, lo, hi, hi],
+                _ => [hi, lo, lo, 1.0, hi, hi],
+            });
+        }
+    }
+    out
+}
+
+/// Draws a cable's energy (`RenderUniversalCable`): the energy texture over the contents
+/// model, full bright, dimmer the less it holds (the game has no alpha for sprites here).
+/// Returns whether all of it was drawn.
+fn submit_energy(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) -> bool {
+    let Some(mod_api::Tag::Int(level)) = event.entity.nbt.get(&"energy".into()).cloned() else { return true };
+    let level = i64::from(level).clamp(0, GLOW_LEVELS);
+    if level == 0 {
+        return true;
+    }
+    let states = mod_api::HostBlockStates::block_states(host);
+    let joined: [bool; 6] = std::array::from_fn(|i| event.state.property(&states, SIDE_NAMES[i]).ok().flatten() == Some("true"));
+    let v = (0x60 + (0xFF - 0x60) * level / GLOW_LEVELS) as u32;
+    let tint = v << 16 | v << 8 | v;
+    let face = mod_api::CubeFace::new(ENERGY_SPRITE);
+    let mut complete = true;
+    event.draw.unlit(true);
+    for b in energy_boxes(joined) {
+        let from = [b[0] * 16.0, b[1] * 16.0, b[2] * 16.0];
+        let to = [b[3] * 16.0, b[4] * 16.0, b[5] * 16.0];
+        complete &= event.draw.cube(from, to, [Some(face); 6], tint);
+    }
+    event.draw.unlit(false);
+    complete
+}
+
+/// The `block_entity_submit` of a universal cable: its arms and its energy.
+pub fn submit_cable(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
+    let complete = submit(host, event, None);
+    if submit_energy(host, event) && complete {
+        event.draw.keep();
     }
 }
 
@@ -347,6 +449,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn cables_glow_while_energy_passes() {
+        // Passing energy brightens a step a tick, an idle empty cable dims back to nothing.
+        assert_eq!(cable_glow(0, 0, 1_000, true), 1);
+        assert_eq!(cable_glow(GLOW_STEPS, 0, 1_000, true), GLOW_STEPS);
+        assert_eq!(cable_glow(3, 0, 1_000, false), 2);
+        assert_eq!(cable_glow(0, 500, 1_000, false), 25);
+        assert_eq!(glow_level(0), 0);
+        assert_eq!(glow_level(1), 1);
+        assert_eq!(glow_level(GLOW_STEPS), GLOW_LEVELS);
+        let mut nbt = Compound::new();
+        assert!(!cable_update_tag(&nbt).contains_key(&"energy".into()));
+        nbt.insert("glow".into(), Tag::Long(GLOW_STEPS));
+        assert_eq!(cable_update_tag(&nbt).get(&"energy".into()), Some(&Tag::Int(GLOW_LEVELS as i32)));
+        assert_eq!(energy_boxes([false; 6]).len(), 1);
+        assert_eq!(energy_boxes([true, false, false, false, false, true]).len(), 3);
     }
 
     #[test]

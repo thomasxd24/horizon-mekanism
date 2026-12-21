@@ -150,7 +150,7 @@ impl mod_api::BlockEntityPart for Holder {
 
     fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
         match self.kind {
-            HolderKind::Cable { .. } => Some(crate::transmitter_model::update_tag(&event.entity.nbt)),
+            HolderKind::Cable { .. } => Some(crate::transmitter_model::cable_update_tag(&event.entity.nbt)),
             HolderKind::Cube { creative, .. } => Some(crate::visuals::cube_update_tag(&event.entity.nbt, self.capacity, creative)),
             _ => None,
         }
@@ -158,7 +158,7 @@ impl mod_api::BlockEntityPart for Holder {
 
     fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
         match self.kind {
-            HolderKind::Cable { .. } => crate::transmitter_model::submit_kept(host, event),
+            HolderKind::Cable { .. } => crate::transmitter_model::submit_cable(host, event),
             HolderKind::Cube { creative, .. } => crate::visuals::cube_submit(host, event, creative),
             _ => {}
         }
@@ -191,6 +191,22 @@ impl mod_api::BlockEntityPart for Holder {
         stored = stored.min(self.capacity);
         let moved = push(host, level, pos, &sides, stored, rate);
         stored -= moved;
+        if let HolderKind::Cable { .. } = self.kind {
+            // The energy clients see (`RenderUniversalCable`), synced only when its level changes.
+            let glow_before = match event.entity.nbt.get(&"glow".into()) {
+                Some(Tag::Long(v)) => *v,
+                _ => 0,
+            };
+            let glow = crate::transmitter_model::cable_glow(glow_before, stored, self.capacity, moved > 0);
+            if glow != glow_before {
+                let seen = crate::transmitter_model::cable_update_tag(&event.entity.nbt);
+                event.entity.nbt.insert("glow".into(), Tag::Long(glow));
+                set_energy(&mut event.entity.nbt, stored);
+                let now = crate::transmitter_model::cable_update_tag(&event.entity.nbt);
+                crate::transmitter_model::sync_if_changed(host, pos, &seen, &now);
+                return;
+            }
+        }
         if stored == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {
