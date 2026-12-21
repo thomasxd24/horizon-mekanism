@@ -21,12 +21,17 @@ or blockstate naming something it can't load. The rules mirror Horizon at the pi
   that exist;
 * blockstates: every variant and multipart part names a model that exists;
 * models: parents and textures exist (a texture may be an atlas sprite, e.g. armour trims);
-* biome modifiers: only the types Horizon reads.
+* biome modifiers: only the types Horizon reads;
+* data components: every component id in data/ (`components` maps of recipes, loot tables,
+  advancements...) is vanilla's or one the mod registers (`component_types` in src/lib.rs), and no
+  vanilla-typed recipe or loot table carries a mod component: Horizon checks those when the world's
+  data loads, before it knows the types native mods register, and a failed recipe stops the load.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -124,6 +129,10 @@ def snapshot(vanilla: Path, out: Path) -> None:
         "models": sorted(models),
         "textures": sorted(textures),
     }
+    # The client jar lists no data component types: keep the ones taken from Horizon's pinned
+    # registry table (horizon-protocol `adapter/pinned_ids.rs`, `data_component_type::NAMES`).
+    if out.exists() and "components" in load(out):
+        result["components"] = load(out)["components"]
     with open(out, "w", encoding="utf-8", newline="\n") as f:
         json.dump(result, f, indent=0, sort_keys=True)
         f.write("\n")
@@ -142,6 +151,8 @@ class Ids:
         self.vanilla_tags: dict[str, set[str]] = {k: {f"minecraft:{v}" for v in vs} for k, vs in snap["tags"].items()}
         self.models = {f"minecraft:{m}" for m in snap["models"]}
         self.textures = {f"minecraft:{t}" for t in snap["textures"]}
+        self.vanilla_components = {f"minecraft:{c}" for c in snap.get("components", [])}
+        self.mod_components = registered_components(root)
         data, assets = root / "data", root / "assets"
 
         def add(reg: str, ident: str) -> None:
@@ -330,6 +341,59 @@ def check_biome_modifiers(ids: Ids, errors: list[str]) -> None:
                 errors.append(f"biome modifier {ns_dir.name}:{name}: type {kind} isn't read")
 
 
+def registered_components(root: Path) -> set[str]:
+    """The component types the mod registers: `generated::COMPONENT_TYPES` and the constants
+    `component_types` in src/lib.rs chains after it."""
+    src = root / "src"
+    out: set[str] = set()
+    tables = (src / "generated" / "tables.rs").read_text(encoding="utf-8") if (src / "generated" / "tables.rs").exists() else ""
+    m = re.search(r"pub const COMPONENT_TYPES: \[&str; \d+\] = \[(.*?)\];", tables, re.S)
+    if m:
+        out |= set(re.findall(r'"([^"]+)"', m.group(1)))
+    lib = (src / "lib.rs").read_text(encoding="utf-8") if (src / "lib.rs").exists() else ""
+    m = re.search(r"fn component_types\(.*?\.chain\(&\[(.*?)\]\)", lib, re.S)
+    for module, const in re.findall(r"(\w+)::(\w+)", m.group(1) if m else ""):
+        path = src / f"{module}.rs"
+        text = path.read_text(encoding="utf-8") if path.exists() else ""
+        found = re.search(rf'const {const}: &str = "([^"]+)"', text)
+        if not found:
+            raise SystemExit(f"check_refs: can't read {module}::{const} (src/lib.rs component_types)")
+        out.add(found.group(1))
+    return out
+
+
+def check_data_components(ids: Ids, errors: list[str]) -> None:
+    data = ids.root / "data"
+
+    def walk(node, found: set[str]):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if k == "components" and isinstance(v, dict):
+                    found |= {qualify(c.lstrip("!")) for c in v}
+                walk(v, found)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v, found)
+
+    for ns_dir in sorted(p for p in data.iterdir() if p.is_dir()):
+        for rel, p in files(ns_dir):
+            if rel.startswith("horizon/"):
+                continue
+            d = load(p)
+            found: set[str] = set()
+            walk(d, found)
+            where = f"{ns_dir.name}/{rel}"
+            for c in sorted(found):
+                if c not in ids.vanilla_components and c not in ids.mod_components:
+                    errors.append(f"data {where}: data component type {c} is neither vanilla's nor registered by the mod")
+            vanilla_typed = rel.startswith("loot_table/") or (
+                rel.startswith("recipe/") and isinstance(d, dict) and qualify(str(d.get("type", ""))).startswith("minecraft:")
+            )
+            own = sorted(c for c in found if c.split(":")[0] in OWN)
+            if vanilla_typed and own:
+                errors.append(f"data {where}: carries {', '.join(own)}, which Horizon checks in vanilla recipes and loot tables before it knows mod component types (the load fails)")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--root", default=Path(__file__).resolve().parent.parent, type=Path)
@@ -340,14 +404,14 @@ def main() -> None:
         return
     ids = Ids(args.root)
     errors: list[str] = []
-    for check in (check_tags, check_item_definitions, check_blockstates, check_models, check_biome_modifiers):
+    for check in (check_tags, check_item_definitions, check_blockstates, check_models, check_biome_modifiers, check_data_components):
         check(ids, errors)
     for e in errors:
         print(e)
     if errors:
         print(f"check_refs: {len(errors)} problem(s)", file=sys.stderr)
         sys.exit(1)
-    print("check_refs: every tag, model, blockstate and item definition names ids that exist")
+    print("check_refs: every tag, model, blockstate, item definition and data component names ids that exist")
 
 
 if __name__ == "__main__":

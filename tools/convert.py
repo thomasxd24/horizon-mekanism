@@ -332,6 +332,8 @@ class Converter:
         self.models_cache: dict[str, dict | None] = {}
         self.extra_models: dict[str, dict] = {}  # generated assets path -> model
         self.recipe_types: set[str] = set()
+        # Items and #tags named by `mekanism:shaped_with_components` recipes (src/component_recipes.rs).
+        self.component_recipe_refs: set[str] = set()
         self.component_types: set[str] = set()
         self.lang_order: dict[str, list[str]] = {}
 
@@ -1199,13 +1201,31 @@ class Converter:
         if kind in ("mekanism:mek_data", "mekanismtools:paxel"):
             self.report.count(f"recipes.rewritten.{kind}")
             d = dict(d)
-            d["type"] = "minecraft:crafting_shaped"
-            return d
+            d["type"] = kind = "minecraft:crafting_shaped"
         if kind in ("mekanism:clear_configuration", "mekanism:bin_insert", "mekanism:bin_extract"):
             self.report.note("special crafting recipes not ported yet", rel)
             return None
         if kind.split(":")[0] in OWN:
             self.recipe_types.add(kind)
+        result = d.get("result")
+        own = isinstance(result, dict) and any(c.lstrip("!").split(":")[0] in OWN for c in result.get("components", {}))
+        if kind == "minecraft:crafting_shaped" and own:
+            # The game checks a vanilla recipe's result components when the world's recipes load,
+            # before it knows the component types native mods register: such a recipe fails and
+            # the world won't load. src/component_recipes.rs reads these as its own kind.
+            self.report.count("recipes.rewritten.shaped_with_components")
+            for v in d.get("key", {}).values():
+                for i in v if isinstance(v, list) else [v]:
+                    if isinstance(i, str):
+                        self.component_recipe_refs.add(i)
+                    elif isinstance(i, dict) and "item" in i:
+                        self.component_recipe_refs.add(i["item"])
+                    elif isinstance(i, dict) and "tag" in i:
+                        self.component_recipe_refs.add("#" + i["tag"])
+            self.component_recipe_refs.add(result["id"])
+            return dict(d, type="mekanism:shaped_with_components")
+        if own:
+            raise SystemExit(f"{rel}: a {kind} recipe whose result carries a Mekanism component fails to load in Horizon")
         return d
 
     def fix_advancement(self, d, rel):
@@ -1561,6 +1581,11 @@ class Converter:
             "/// Item component types Mekanism's data uses, registered so items, recipes and models load.",
             f"pub const COMPONENT_TYPES: [&str; {len(ct)}] = [",
             *[f"    \"{t}\"," for t in ct],
+            "];",
+            "",
+            "/// Items and `#tags` the `mekanism:shaped_with_components` recipes name, resolved when tags bind.",
+            f"pub const COMPONENT_RECIPE_REFS: [&str; {len(self.component_recipe_refs)}] = [",
+            *[f"    \"{t}\"," for t in sorted(self.component_recipe_refs)],
             "];",
             "",
             "/// Blocks that face one of four ways, toward whoever placed them.",

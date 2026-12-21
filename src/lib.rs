@@ -43,6 +43,7 @@ mod generated {
 }
 mod advancements;
 mod bins;
+mod component_recipes;
 mod facing;
 mod factories;
 mod fuel_generators;
@@ -131,6 +132,7 @@ impl Hooks for Mekanism {
             r.register_recipe_type(kind);
             r.register_raw_recipe_serializer(kind, kind);
         }
+        component_recipes::register(r);
         facing::register(r);
         machines::register(r);
         chem_machines::register(r);
@@ -491,6 +493,10 @@ impl Hooks for Mekanism {
     }
 
     fn tags_updated(&self, host: HostSide<'_>, _: &mut TagsUpdatedEvent) {
+        match &host {
+            HostSide::Server(h) => component_recipes::bind(&**h),
+            HostSide::Client(h) => component_recipes::bind(&**h),
+        }
         if let HostSide::Server(host) = host {
             machines::load_recipes(host);
             chem_machines::load_recipes(host);

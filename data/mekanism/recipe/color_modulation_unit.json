@@ -18,5 +18,5 @@
     },
     "id": "mekanism:module"
   },
-  "type": "minecraft:crafting_shaped"
+  "type": "mekanism:shaped_with_components"
 }
