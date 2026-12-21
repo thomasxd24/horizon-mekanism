@@ -13,7 +13,8 @@ What the converter adds or rewrites:
 * `data/<ns>/horizon/fluid/*.json`: Mekanism's liquids, with their bucket and block.
 * `data/<ns>/horizon/creative_tab/*.json`: one creative tab per module.
 * Worldgen: Mekanism's configurable ore placements resolved to vanilla ones with its default
-  config values; retrogen variants dropped.
+  config values; retrogen placed features kept without their biome filter (`src/retrogen.rs`
+  places them), retrogen configured features dropped (they equal the normal ones).
 * Recipes: `mekanism:mek_data` and `mekanismtools:paxel` become `minecraft:crafting_shaped`
   (the data-copying part is the native code's job); Mekanism's machine recipe types are kept
   and registered by the native code (`src/generated/recipe_types.rs`).
@@ -1227,8 +1228,16 @@ class Converter:
     def fix_worldgen(self, d, rel):
         name = rel.rsplit("/", 1)[1][:-5]
         if name.endswith("_retrogen"):
-            self.report.count("worldgen.retrogen_dropped")
-            return None
+            if "placed_feature" not in rel:
+                # Retrogen's configured features equal the normal ones: the placed one points there.
+                self.report.count("worldgen.retrogen_features_shared")
+                return None
+            # `src/retrogen.rs` places these: the normal feature's placement without the biome
+            # filter, which a direct placement can't run (it checks the biome itself).
+            placed = self.fix_worldgen(dict(d, feature=d["feature"].removesuffix("_retrogen")), rel.replace("_retrogen", ""))
+            placed["placement"] = [p for p in placed["placement"] if p.get("type") != "minecraft:biome"]
+            self.report.count("worldgen.retrogen_placed")
+            return placed
         kind = d.get("type") or ("placed" if "feature" in d and "placement" in d else None)
         if d.get("type") == "mekanism:ore":
             cfg = self.ore_config(d["ore_type"])
@@ -1336,7 +1345,7 @@ class Converter:
             parts = rel[: -len(".json")].split("/")
             if parts[0] not in OWN or not rel.endswith(".json") or len(parts) < 3:
                 continue
-            if parts[1] == "worldgen" and len(parts) > 3 and not parts[-1].endswith("_retrogen"):
+            if parts[1] == "worldgen" and len(parts) > 3 and (not parts[-1].endswith("_retrogen") or parts[2] == "placed_feature"):
                 hard.setdefault(f"worldgen/{parts[2]}", set()).add(f"{parts[0]}:{'/'.join(parts[3:])}")
             elif parts[1] == "trim_material":
                 hard.setdefault("trim_material", set()).add(f"{parts[0]}:{'/'.join(parts[2:])}")

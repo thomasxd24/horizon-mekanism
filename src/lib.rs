@@ -100,6 +100,7 @@ mod radial;
 mod paxel;
 mod transmitter_model;
 mod visuals;
+mod retrogen;
 
 use mod_api::{BreakBlockEvent, ServerTickEvent, ServerTickPhase, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
 
@@ -195,6 +196,7 @@ impl Hooks for Mekanism {
         security_tab::register(r);
         light::register(r);
         comparator::register(r);
+        retrogen::register(r);
     }
 
     fn living_entity_use_item_finish(&self, host: HostSide<'_>, event: &mut mod_api::LivingEntityUseItemFinishEvent<'_>) {
@@ -251,6 +253,16 @@ impl Hooks for Mekanism {
 
     fn server_stopped(&self, _: &mut dyn ServerHost, _: &mut mod_api::ServerStoppedEvent) {
         world_data::clear();
+    }
+
+    fn chunk_load(&self, _: &mut dyn ServerHost, event: &mut mod_api::ChunkLoadEvent<'_>) {
+        retrogen::chunk_load(event);
+    }
+
+    fn level_tick_post(&self, host: mod_api::HostSide, event: &mut mod_api::LevelTickPostEvent) {
+        if let mod_api::HostSide::Server(host) = host {
+            retrogen::tick(host, event.level);
+        }
     }
 
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
