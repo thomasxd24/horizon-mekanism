@@ -32,6 +32,7 @@ pub mod energy_items;
 mod boiler;
 mod chem_machines;
 pub mod machine;
+mod machine_screen;
 pub mod recipe;
 pub mod tanks;
 pub mod transfer;
@@ -404,6 +405,7 @@ impl Hooks for Mekanism {
         gear::client_tick(host);
         text_input::client_tick(host);
         security_tab::client_tick(host);
+        machine_screen::client_tick(host);
         dropper::client_tick(host);
     }
 
@@ -467,11 +469,16 @@ impl Hooks for Mekanism {
         seismic::render(host, event);
         radial::render(host, event);
         security_tab::render(host, event);
+        machine_screen::render(host, event);
         gui::frame_done();
     }
 
     fn screen_mouse_button_pressed_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
-        if radial::clicked(host, event) == Flow::Cancel || security_tab::clicked(host, event) == Flow::Cancel || dropper::clicked(host, event) == Flow::Cancel {
+        if machine_screen::clicked(host, event) == Flow::Cancel
+            || radial::clicked(host, event) == Flow::Cancel
+            || security_tab::clicked(host, event) == Flow::Cancel
+            || dropper::clicked(host, event) == Flow::Cancel
+        {
             return Flow::Cancel;
         }
         seismic::clicked(host, event)

@@ -1,7 +1,8 @@
 //! The side configuration window (`GuiSideConfiguration`, opened from `GuiSideConfigurationTab`)
 //! that machine, factory and chemical machine screens share.
 //!
-//! A tab on the screen's right edge opens it; it sits left of the screen (Mekanism draws it over
+//! A tab on the screen's left edge opens it (`GuiSideConfigurationTab` at -26, 6, the
+//! transporter tab under it at -26, 34); the window sits left of the tabs (Mekanism draws it over
 //! the screen, but Horizon would hand clicks there to the slots underneath). It shows the
 //! transmissions the block configures as icons to pick from, the picked one's six faces in
 //! Mekanism's cross (top; left, front, right; back, bottom), coloured by data type, its eject
@@ -30,10 +31,8 @@ thread_local! {
     static PICKED: Cell<usize> = const { Cell::new(0) };
 }
 
-/// The window's top left and size, relative to the screen's top left.
-const WINDOW: [f32; 4] = [-160.0, 0.0, 156.0, 134.0];
-/// The tab's size; it sits on the screen's right edge.
-const TAB: [f32; 2] = [24.0, 24.0];
+/// The window's top left and size, relative to the screen's top left: left of the tabs.
+const WINDOW: [f32; 4] = [-186.0, 0.0, 156.0, 134.0];
 const FACE: f32 = 22.0;
 /// Face buttons by relative side (front, left, right, back, top, bottom), from the window's top
 /// left: Mekanism's cross, 14 lower for the transmission icons.
@@ -46,12 +45,13 @@ fn inside(at: [f32; 2], r: [f32; 4]) -> bool {
     at[0] >= r[0] && at[0] < r[0] + r[2] && at[1] >= r[1] && at[1] < r[1] + r[3]
 }
 
-fn tab(width: f32) -> [f32; 4] {
-    [width, 6.0, TAB[0], TAB[1]]
+/// The side configuration tab, on the left edge whatever the screen's width.
+fn tab(_width: f32) -> [f32; 4] {
+    [-26.0, 6.0, 26.0, 26.0]
 }
 
-fn transporter_tab(width: f32) -> [f32; 4] {
-    [width, 6.0 + TAB[1] + 2.0, TAB[0], TAB[1]]
+fn transporter_tab(_width: f32) -> [f32; 4] {
+    [-26.0, 34.0, 26.0, 26.0]
 }
 
 /// The transporter window's strict input button and output colour button (`GuiTransporterConfig`).
@@ -245,15 +245,9 @@ pub fn draw(host: &dyn ClientHost, draw: &mut dyn DrawContext, origin: [f32; 2],
     }
     let [ox, oy] = origin;
     let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
-    let t = tab(width);
-    panel(draw, at(t));
-    draw.sprite("mekanism:button/configuration", [0.0, 0.0, 18.0, 18.0], at([t[0] + 3.0, t[1] + 3.0, 18.0, 18.0]), None);
+    crate::gui::side_tab(draw, at(tab(width)), true, crate::gui::tab_color::PLAIN, "mekanism:button/configuration");
     if has_items(d) {
-        let t = transporter_tab(width);
-        panel(draw, at(t));
-        if !draw.sprite("mekanism:button/transporter_config", [0.0, 0.0, 18.0, 18.0], at([t[0] + 3.0, t[1] + 3.0, 18.0, 18.0]), None) {
-            draw.text_scaled("T", [ox + t[0] + 9.0, oy + t[1] + 8.0], 0xFF_40_40_40, false, 0.9);
-        }
+        crate::gui::side_tab(draw, at(transporter_tab(width)), true, crate::gui::tab_color::PLAIN, "mekanism:button/transporter_config");
     }
     if !OPEN.with(Cell::get) {
         return;
@@ -423,7 +417,7 @@ mod tests {
         let d = menu_data(&Compound::new(), &machine());
         OPEN.with(|o| o.set(false));
         assert_eq!(click(&d, [80.0, 80.0], false, false, 176.0), None, "a closed window takes nothing");
-        assert_eq!(click(&d, [180.0, 10.0], false, false, 176.0), Some(button::NOTHING));
+        assert_eq!(click(&d, [-20.0, 10.0], false, false, 176.0), Some(button::NOTHING));
         assert!(OPEN.with(Cell::get));
         // The second icon is chemicals.
         assert_eq!(click(&d, [WINDOW[0] + 30.0, 25.0], false, false, 176.0), Some(button::NOTHING));
@@ -433,7 +427,7 @@ mod tests {
         assert_eq!(click(&d, [WINDOW[0] + fx + 3.0, fy + 3.0], true, false, 176.0), Some(chem + 41));
         assert_eq!(click(&d, [WINDOW[0] + CLEAR[0] + 1.0, CLEAR[1] + 1.0], false, true, 176.0), Some(chem + button::CLEAR_ALL));
         assert_eq!(click(&d, [WINDOW[0] + 2.0, 2.0], false, false, 176.0), Some(button::NOTHING), "the window swallows its clicks");
-        assert_eq!(click(&d, [180.0, 10.0], false, false, 176.0), Some(button::NOTHING));
+        assert_eq!(click(&d, [-20.0, 10.0], false, false, 176.0), Some(button::NOTHING));
         assert!(!OPEN.with(Cell::get));
     }
 
@@ -459,7 +453,7 @@ mod tests {
         let d = menu_data(&data, &sides);
         assert_eq!(click(&d, [WINDOW[0] + fx + 3.0, fy + 3.0], false, false, 176.0), Some(button::NOTHING));
         // The side tab switches back to the side window, still open.
-        assert_eq!(click(&d, [180.0, 10.0], false, false, 176.0), Some(button::NOTHING));
+        assert_eq!(click(&d, [-20.0, 10.0], false, false, 176.0), Some(button::NOTHING));
         assert!(OPEN.with(Cell::get) && !TRANSPORTER.with(Cell::get));
         OPEN.with(|o| o.set(false));
     }

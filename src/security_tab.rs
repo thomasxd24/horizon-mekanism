@@ -39,7 +39,22 @@ static SHOWN: Mutex<Option<Info>> = Mutex::new(None);
 static PENDING: Mutex<Option<[i32; 3]>> = Mutex::new(None);
 
 /// The tab, from the screen panel's top right corner (below the side and frequency tabs).
-pub const TAB: [f32; 4] = [0.0, 62.0, 24.0, 24.0];
+pub const TAB: [f32; 4] = [0.0, 62.0, 26.0, 26.0];
+/// Where `GuiSecurityTab` sits on a configurable machine's screen (`GuiMekanismTile`: right
+/// edge, y 34, under the upgrade tab).
+pub const MACHINE_TAB_Y: f32 = 34.0;
+
+thread_local! {
+    /// A machine screen drew this frame and wants Mekanism's place for the tab.
+    static MACHINE_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The tab's y the last frame drew it at (what a click finds).
+    static DRAWN_Y: std::cell::Cell<f32> = const { std::cell::Cell::new(TAB[1]) };
+}
+
+/// Called from a machine screen's draw each frame: the tab goes to [`MACHINE_TAB_Y`].
+pub fn machine_screen() {
+    MACHINE_FRAME.with(|m| m.set(true));
+}
 
 /// The mode after `mode` (`SecurityMode.getNext`).
 pub fn next_mode(mode: usize) -> usize {
@@ -108,7 +123,7 @@ fn cycle(host: &mut dyn ServerHost, player: u128, pos: [i32; 3]) -> Option<()> {
 
 fn tab_rect(screen: &mod_api::ScreenView<'_>) -> [f32; 4] {
     let [x, y, w, _] = screen.rect;
-    [x + w + TAB[0], y + TAB[1], TAB[2], TAB[3]]
+    [x + w + TAB[0], y + DRAWN_Y.with(std::cell::Cell::get), TAB[2], TAB[3]]
 }
 
 fn shown_for(screen: &mod_api::ScreenView<'_>) -> Option<Info> {
@@ -118,15 +133,14 @@ fn shown_for(screen: &mod_api::ScreenView<'_>) -> Option<Info> {
 
 /// Draws the tab, and its tooltip under the pointer.
 pub fn render(host: &dyn ClientHost, event: &mut mod_api::ScreenRenderPostEvent<'_>) {
+    let y = if MACHINE_FRAME.with(|m| m.replace(false)) { MACHINE_TAB_Y } else { TAB[1] };
+    DRAWN_Y.with(|d| d.set(y));
     let Some(info) = shown_for(event.screen).filter(|i| i.mode >= 0) else { return };
     let r = tab_rect(event.screen);
     let draw = &mut *event.draw;
-    crate::mb_screen::panel(draw, r);
     let mode = (info.mode.clamp(0, 2)) as usize;
     let icon = ["mekanism:security/public", "mekanism:security/private", "mekanism:security/protected"][mode];
-    if !draw.sprite(icon, [0.0, 0.0, 18.0, 18.0], [r[0] + 3.0, r[1] + 3.0, 18.0, 18.0], None) {
-        draw.text(["P", "X", "T"][mode], [r[0] + 9.0, r[1] + 8.0], 0xFF_40_40_40, false);
-    }
+    crate::gui::side_tab(draw, r, false, crate::gui::tab_color::SECURITY, icon);
     if crate::mb_screen::inside(event.screen.mouse, r) {
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         let lines = [tr(&format!("security.mekanism.{}.mode", MODES[mode]), &[]), tr("robit.mekanism.owner", &[&info.owner])];

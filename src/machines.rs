@@ -460,15 +460,18 @@ impl mod_api::BlockEntityPart for Machine {
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        crate::side_screen::screen_click(host, event, SIDE_DATA, 176.0)
+        crate::machine_screen::click(event.at).or_else(|| crate::side_screen::screen_click(host, event, SIDE_DATA, 176.0))
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        let lines = crate::machine_screen::tooltip(host, self.0, event.data, event.at);
+        event.lines.extend(lines);
         crate::side_screen::screen_tooltip(host, event, SIDE_DATA, 176.0);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
         draw(self.0, event);
+        crate::machine_screen::draw(host, self.0, &mut *event.draw, event.origin);
         crate::side_screen::screen_draw(host, event, SIDE_DATA, 176.0);
     }
 }
@@ -570,15 +573,15 @@ pub(crate) fn finish(recipe: &Recipe, items: &mut [Option<ItemStack>], tank: &mu
 /// Slot positions on the machine screen, in GUI pixels from its top left.
 fn slot_positions(layout: Layout) -> Vec<Option<[f32; 2]>> {
     match layout {
-        Layout::ItemToItem => vec![Some([56.0, 17.0]), Some([116.0, 35.0]), Some([56.0, 53.0]), Some([8.0, 26.0]), Some([8.0, 44.0])],
+        Layout::ItemToItem => vec![Some([56.0, 17.0]), Some([116.0, 35.0]), Some([56.0, 53.0]), None, None],
         Layout::ItemChemical => {
-            vec![Some([56.0, 17.0]), Some([30.0, 53.0]), Some([116.0, 35.0]), Some([56.0, 53.0]), Some([8.0, 26.0]), Some([8.0, 44.0])]
+            vec![Some([56.0, 17.0]), Some([30.0, 53.0]), Some([116.0, 35.0]), Some([56.0, 53.0]), None, None]
         }
         Layout::Combining => {
-            vec![Some([56.0, 17.0]), Some([30.0, 35.0]), Some([116.0, 35.0]), Some([56.0, 53.0]), Some([8.0, 26.0]), Some([8.0, 44.0])]
+            vec![Some([56.0, 17.0]), Some([30.0, 35.0]), Some([116.0, 35.0]), Some([56.0, 53.0]), None, None]
         }
         Layout::Sawing => {
-            vec![Some([56.0, 17.0]), Some([116.0, 35.0]), Some([134.0, 35.0]), Some([56.0, 53.0]), Some([8.0, 26.0]), Some([8.0, 44.0])]
+            vec![Some([56.0, 17.0]), Some([116.0, 35.0]), Some([134.0, 35.0]), Some([56.0, 53.0]), None, None]
         }
     }
 }
@@ -591,6 +594,7 @@ fn screen_for(layout: Layout) -> Screen {
         inventory_y: 84.0,
         inventory_x: 8.0,
         own_background: true,
+        own_labels: true,
         ..Default::default()
     }
 }

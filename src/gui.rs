@@ -48,12 +48,76 @@ pub fn nine_slice(size: [f32; 2], border: f32, dst: [f32; 4]) -> Vec<([f32; 4], 
 }
 
 fn sliced(draw: &mut dyn DrawContext, name: &str, size: [f32; 2], border: f32, dst: [f32; 4]) -> bool {
+    sliced_tinted(draw, name, size, border, dst, None)
+}
+
+fn sliced_tinted(draw: &mut dyn DrawContext, name: &str, size: [f32; 2], border: f32, dst: [f32; 4], tint: Option<u32>) -> bool {
     let mut ok = true;
     for (src, to) in nine_slice(size, border, dst) {
-        ok &= draw.sprite(name, src, to, None);
+        ok &= draw.sprite(name, src, to, tint);
     }
     ok
 }
+
+/// Mekanism's tab colours (`SpecialColors`, from `colormap/gui_objects.png`).
+pub mod tab_color {
+    pub const PLAIN: u32 = 0xFF_FF_FF_FF;
+    pub const REDSTONE: u32 = 0xFF_C9_07_1F;
+    pub const SECURITY: u32 = 0xFF_FF_A1_60;
+}
+
+/// A side tab (`GuiInsetElement` on a `GuiSideHolder`): the 26-wide holder tinted `tint`, on the
+/// screen's left edge (`left`, x = -26) or right edge, with an 18 × 18 button showing `overlay`.
+/// `rect` is the holder's, in screen pixels.
+pub fn side_tab(draw: &mut dyn DrawContext, rect: [f32; 4], left: bool, tint: u32, overlay: &str) {
+    let holder = if left { "mekanism:holder_left" } else { "mekanism:holder_right" };
+    if !sliced_tinted(draw, holder, [26.0, 9.0], 4.0, rect, Some(tint)) {
+        draw.fill(rect, 0xFF_C6_C6_C6);
+    }
+    let button = tab_button(rect, left);
+    if !sliced(draw, "mekanism:button", [200.0, 20.0], 2.0, button) {
+        draw.fill(button, 0xFF_8B_8B_8B);
+    }
+    draw.sprite(overlay, [0.0, 0.0, 18.0, 18.0], button, None);
+}
+
+/// The button inside a side tab's holder (`GuiInsetElement.getButtonX`): 4 in, one pixel
+/// further out.
+pub fn tab_button(rect: [f32; 4], left: bool) -> [f32; 4] {
+    [rect[0] + 4.0 + if left { 1.0 } else { -1.0 }, rect[1] + 4.0, 18.0, 18.0]
+}
+
+/// The energy info tab (`GuiEnergyTab`), 26 × 26 at `rect`.
+pub fn energy_tab(draw: &mut dyn DrawContext, rect: [f32; 4]) {
+    if !draw.sprite("mekanism:tab/energy_info", [0.0, 0.0, 26.0, 26.0], rect, None) {
+        draw.fill(rect, 0xFF_59_C1_5F);
+    }
+}
+
+/// A Mekanism window's panel (`GuiWindow`): the base nine-slice.
+pub fn window(draw: &mut dyn DrawContext, rect: [f32; 4]) {
+    if !sliced(draw, "mekanism:base", [16.0, 16.0], 4.0, rect) {
+        draw.fill(rect, 0xFF_C6_C6_C6);
+    }
+}
+
+/// A slot frame (`GuiSlot`) whose item is drawn at `at` (its top left).
+pub fn slot_frame(draw: &mut dyn DrawContext, at: [f32; 2], kind: SlotKind) {
+    let dst = [at[0] - 1.0, at[1] - 1.0, 18.0, 18.0];
+    if !draw.sprite(kind.sprite(), [0.0, 0.0, 18.0, 18.0], dst, None) {
+        draw.fill(dst, 0xFF_8B_8B_8B);
+    }
+}
+
+/// A nine-sliced holder for lists (`element_holder`).
+pub fn holder(draw: &mut dyn DrawContext, rect: [f32; 4]) {
+    if !sliced(draw, "mekanism:element_holder", [16.0, 16.0], 2.0, rect) {
+        draw.fill(rect, 0xFF_8B_8B_8B);
+    }
+}
+
+/// Mekanism's title colour (`titleTextColor`).
+pub const TEXT: u32 = 0xFF_40_40_40;
 
 /// Mekanism's panel `w` × `h` at `origin`, with a slot sprite under each visible slot (top
 /// left at its item position) and the player inventory's 36 slots from `inventory`.
