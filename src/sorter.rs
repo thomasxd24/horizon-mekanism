@@ -594,7 +594,7 @@ pub fn register(r: &mut dyn Registrar) {
     let be = r.block_entity_type("logistical_sorter").blocks(&[ID]).build();
     r.block_entity_part(&be, Sorter).expect("mekanism logistical sorter type");
     crate::own_block_part(r, block, Sorter);
-    r.block_part(block, crate::machines::OpenMenu);
+    crate::use_prediction::open_menu(r, block);
 }
 
 #[cfg(test)]

@@ -911,7 +911,7 @@ pub fn register(r: &mut dyn Registrar) {
     let be = r.block_entity_type("quantum_entangloporter").blocks(&[ID]).build();
     r.block_entity_part(&be, Qe).expect("mekanism quantum entangloporter type");
     crate::own_block_part(r, block, Qe);
-    r.block_part(block, crate::machines::OpenMenu);
+    crate::use_prediction::open_menu(r, block);
     sides::register_qe(block);
     let _ = SIDES.set(Arc::new(BlockSides { qe: true, ..Default::default() }));
     r.block_entity_capability(&ITEMS, &be, transfer::always(|at| Box::new(Items(at)) as Box<dyn ResourceHandler<ItemResource>>));

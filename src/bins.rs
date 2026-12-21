@@ -111,7 +111,7 @@ fn locked_of(nbt: &Compound) -> bool {
 struct Bin(Option<u64>);
 
 /// Whether `face` (a unit normal) is the front of the bin at `pos`.
-fn is_front(host: &dyn Host, pos: [i32; 3], face: [i32; 3]) -> bool {
+pub(crate) fn is_front(host: &dyn Host, pos: [i32; 3], face: [i32; 3]) -> bool {
     let Some(level) = host.level(host.dimension()) else { return false };
     let front = level.block_property(host, pos, "facing").and_then(|f| crate::transfer::direction(&f));
     front.is_some_and(|d| crate::transfer::offset([0, 0, 0], d) == face)
@@ -440,6 +440,7 @@ pub fn register(r: &mut dyn Registrar) {
     for (id, capacity) in BINS {
         let block = r.block_key(id);
         keys.push((block, capacity));
+        crate::use_prediction::bin(block);
         r.block_container(
             &block,
             ModContainer {

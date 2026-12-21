@@ -548,6 +548,7 @@ pub fn register(r: &mut dyn Registrar) {
         let kind = r.block_entity_type(name).blocks(&[id]).build();
         r.block_entity_part(&kind, Personal).expect("mekanism personal storage type");
         crate::own_block_part(r, block, Personal);
+        crate::use_prediction::opens_on_use(block);
         let item = r.item_key(id);
         r.item_part(item, PersonalItem);
         // Automation goes through `Reach`, which asks the game while public and refuses otherwise.

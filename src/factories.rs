@@ -452,7 +452,7 @@ pub fn register(r: &mut dyn Registrar) {
             );
         }
         r.menu_part(&id, FactorySlots(def));
-        r.block_part(block, machines::OpenMenu);
+        crate::use_prediction::open_menu(r, block);
     }
 }
 

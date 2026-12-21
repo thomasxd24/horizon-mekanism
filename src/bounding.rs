@@ -221,6 +221,8 @@ pub fn register(r: &mut dyn Registrar) {
     }
     let key = r.block_key(BOUNDING);
     r.block_part(key, Bounding);
+    // Its use opens the menu of the machine it belongs to.
+    crate::use_prediction::opens_on_use(key);
 }
 
 #[cfg(test)]

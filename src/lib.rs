@@ -35,6 +35,7 @@ pub mod machine;
 pub mod recipe;
 pub mod tanks;
 pub mod transfer;
+pub mod use_prediction;
 pub mod heat;
 pub mod transporters;
 mod turbine;
@@ -237,6 +238,10 @@ impl Hooks for Mekanism {
 
     fn living_jump_velocity(&self, context: &dyn mod_api::LoopContext, event: &mut mod_api::LivingJumpVelocityEvent<'_>) {
         mekasuit::jump_velocity(context, event);
+    }
+
+    fn use_item_on_block(&self, host: HostSide<'_>, event: &mut mod_api::UseItemOnBlockEvent<'_>) -> Flow {
+        use_prediction::use_item_on_block(host, event)
     }
 
     fn living_incoming_damage(&self, level: &mut dyn mod_api::LevelRandomHost, event: &mut mod_api::LivingIncomingDamageEvent<'_>) -> Flow {

@@ -528,7 +528,7 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_energy(&block, ModEnergyBuffer { capacity: most, max_insert: most, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });
     let be = r.block_entity_type(ID).blocks(&[ID]).build();
     r.block_entity_part(&be, Stabilizer).expect("mekanism dimensional stabilizer type");
-    r.block_part(block, crate::machines::OpenMenu);
+    crate::use_prediction::open_menu(r, block);
     r.menu_part(ID, StabilizerSlots);
 }
 

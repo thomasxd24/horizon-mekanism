@@ -179,7 +179,7 @@ pub fn register(r: &mut dyn Registrar) {
         // Horizon opens a container's menu on right-click only for blocks whose vanilla template
         // is a container (chest, barrel, furnace...). The machines copy `minecraft:iron_block`,
         // so their use has to open the menu itself, as Mekanism's `BlockMekanism.useWithoutItem`.
-        r.block_part(block, OpenMenu);
+        crate::use_prediction::open_menu(r, block);
     }
 }
 

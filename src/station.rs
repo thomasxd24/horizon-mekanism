@@ -356,7 +356,7 @@ pub fn register(r: &mut dyn Registrar) {
     let be = r.block_entity_type(ID).blocks(&[ID]).build();
     r.block_entity_part(&be, Station).expect("mekanism modification station type");
     crate::own_block_part(r, block, Station);
-    r.block_part(block, crate::machines::OpenMenu);
+    crate::use_prediction::open_menu(r, block);
 }
 
 #[cfg(test)]

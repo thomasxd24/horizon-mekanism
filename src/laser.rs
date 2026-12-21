@@ -666,7 +666,7 @@ pub fn register(r: &mut dyn Registrar) {
             ..Default::default()
         },
     );
-    r.block_part(keys.tractor, crate::machines::OpenMenu);
+    crate::use_prediction::open_menu(r, keys.tractor);
     r.menu_part("mekanism:laser_tractor_beam", TractorSlots);
     let _ = KEYS.set(keys);
     for name in ["laser", "laser_amplifier", "laser_tractor_beam"] {

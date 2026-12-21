@@ -323,7 +323,7 @@ pub fn register(r: &mut dyn Registrar) {
             transfer::provide(r, &be, ChemicalPorts { capacities: vec![GAS_TANK], inputs: vec![0], outputs: vec![], accepts: Box::new(gas_fuel) });
         }
         r.block_entity_part(&be, Generator(kind)).expect("mekanism generator type");
-        r.block_part(block, crate::machines::OpenMenu);
+        crate::use_prediction::open_menu(r, block);
     }
 }
 

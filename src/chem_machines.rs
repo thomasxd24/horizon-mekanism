@@ -790,7 +790,7 @@ pub fn register(r: &mut dyn Registrar) {
             chem_sides,
         );
         r.menu_part(def.id, ChemSlots(def));
-        r.block_part(block, machines::OpenMenu);
+        crate::use_prediction::open_menu(r, block);
     }
 }
 

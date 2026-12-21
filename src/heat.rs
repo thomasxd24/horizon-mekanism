@@ -443,7 +443,7 @@ pub fn register(r: &mut dyn Registrar) {
                     &block,
                     ModContainer { slots: 1, faces: std::array::from_fn(|_| vec![0]), inputs: vec![0], outputs: vec![], menu: Some(id.clone()), ..Default::default() },
                 );
-                r.block_part(block, crate::machines::OpenMenu);
+                crate::use_prediction::open_menu(r, block);
             }
             Kind::Conductor(_) => {}
         }

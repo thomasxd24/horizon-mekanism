@@ -722,7 +722,7 @@ pub fn register(r: &mut dyn Registrar) {
     let be = r.block_entity_type(ID).blocks(&[ID]).build();
     r.block_entity_part(&be, Teleporter).expect("mekanism teleporter type");
     crate::own_block_part(r, block, Teleporter);
-    r.block_part(block, crate::machines::OpenMenu);
+    crate::use_prediction::open_menu(r, block);
     r.menu_part(ID, TeleporterSlots);
     let portable = r.item_key("mekanism:portable_teleporter");
     r.item_part(portable, Portable);
