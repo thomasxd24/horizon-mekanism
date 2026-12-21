@@ -177,7 +177,10 @@ impl mod_api::BlockEntityPart for Holder {
             HolderKind::Cable { rate } => (Direction::ALL.to_vec(), rate),
             HolderKind::Cube { .. } => return,
             HolderKind::Solar { max } => {
-                stored += solar_production(host, level, pos, max);
+                // The advanced panel sits on a pole: its 3×3 panel is two blocks up, so the
+                // sky is checked above the panel, not above the pole's bounding block.
+                let sky_at = if max > 2 { 3 } else { 1 };
+                stored += solar_production(host, level, pos, max, sky_at);
                 (generator_sides(host, level, pos), self.capacity)
             }
             HolderKind::Wind => {
@@ -348,10 +351,11 @@ fn generator_sides(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Vec<Direc
     }
 }
 
-/// Whether a solar panel at `pos` sees the sun: open sky above it in the day
-/// (`WorldUtils.canSeeSun`, here by the time of day rather than the sky's darkness).
+/// Whether an advanced solar generator at `pos` sees the sun: open sky above its panel
+/// (two blocks up) in the day (`WorldUtils.canSeeSun`, here by the time of day rather
+/// than the sky's darkness).
 pub(crate) fn sees_sun(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> bool {
-    level.can_see_sky(host, [pos[0], pos[1] + 1, pos[2]]) == Some(true) && level.day_time(host).is_some_and(|t| sun_brightness(t) > 0.0)
+    level.can_see_sky(host, [pos[0], pos[1] + 3, pos[2]]) == Some(true) && level.day_time(host).is_some_and(|t| sun_brightness(t) > 0.0)
 }
 
 /// `LightLevelUtils.getSunBrightness`, from the time of day: 1 at noon, 0 at night.
@@ -365,8 +369,8 @@ pub fn sun_brightness(day_time: i64) -> f64 {
     brightness.clamp(0.0, 1.0)
 }
 
-fn solar_production(host: &dyn Host, level: LevelRef, pos: [i32; 3], max: i64) -> i64 {
-    let above = [pos[0], pos[1] + 1, pos[2]];
+fn solar_production(host: &dyn Host, level: LevelRef, pos: [i32; 3], max: i64, sky_at: i32) -> i64 {
+    let above = [pos[0], pos[1] + sky_at, pos[2]];
     if level.can_see_sky(host, above) != Some(true) {
         return 0;
     }
@@ -401,8 +405,9 @@ pub fn wind_at(y: i32) -> i64 {
 }
 
 fn wind_production(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> i64 {
-    // The wind generator is two blocks tall; it needs open sky above it.
-    let top = [pos[0], pos[1] + 2, pos[2]];
+    // The wind generator is five blocks tall (bounding blocks up to y+4); it needs open
+    // sky above its top.
+    let top = [pos[0], pos[1] + 5, pos[2]];
     if level.can_see_sky(host, top) != Some(true) {
         return 0;
     }
