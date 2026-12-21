@@ -174,6 +174,7 @@ impl Hooks for Mekanism {
                 (security::ID, security::add_trusted),
                 (entangloporter::ID, entangloporter::set_frequency),
                 (oredictionificator::ID, oredictionificator::add_filter),
+                (miner::ID, miner::set_filter_text),
                 (teleporter::ID, teleporter::set_frequency),
                 (qio::DRIVE_ARRAY, qio::set_frequency),
                 (qio::DASHBOARD, qio::set_frequency),

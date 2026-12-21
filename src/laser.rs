@@ -555,7 +555,14 @@ impl mod_api::BlockEntityPart for Laser {
 /// Experience of removed tractor beams to drop: where, and how much.
 static DROP_XP: std::sync::Mutex<Vec<([i32; 3], i64)>> = std::sync::Mutex::new(Vec::new());
 
-/// Drops the experience of tractor beams removed since the last tick (`ExperienceOrb.award`),
+/// Drops `xp` at `pos` as orbs on the next server tick (a removed block's stored experience).
+pub fn drop_experience_later(pos: [i32; 3], xp: i64) {
+    if xp > 0 {
+        DROP_XP.lock().unwrap().push((pos, xp));
+    }
+}
+
+/// Drops the experience of tractor beams (and digital miners) removed since the last tick (`ExperienceOrb.award`),
 /// in the overworld: the removal names no dimension.
 pub fn tick(host: &mut dyn ServerHost) {
     let pending = std::mem::take(&mut *DROP_XP.lock().unwrap());

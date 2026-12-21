@@ -43,3 +43,16 @@ marks every row that only needs playing with "needs play-test".
 1. Chest A full of cobblestone (27 stacks) → a basic logistical transporter set to pull → a 20-block line of basic transporters → a hopper (5 slots) at the end, with nothing under the hopper.
 2. Watch the line: about 5 stacks set off for the hopper and the rest wait in chest A (before round 8, stack after stack left and bounced back home from the full hopper).
 3. Put a chest under the hopper: as it drains, new stacks leave A.
+
+## Digital miner filters and XP (~8 min)
+
+The miner's screen is taller now: a second row of slots under the seven filter slots (one replacement block per filter), the main grid lower down.
+
+1. Place a digital miner over a stone area with iron and coal ore, power it (an energy cube), radius 10.
+2. Click the F tab on the screen's right edge: a "Digital Miner Config" window opens left of the screen with seven rows (Item / text / R) and an inverse row.
+3. Row 1: click "Item" until it says "Tag"; click the black text box, type `c:ores/*` (or `minecraft:iron_ores`) and press Enter: the row shows it. Start: "To mine" counts only ores.
+4. Row 2: switch to "Mod", type `mekanism`: Mekanism's ores (osmium, tin...) count too after a reset.
+5. Put cobblestone in the slot under filter 1 (its replacement), click its "R" (turns green). With no cobblestone in the miner's slots and no stone generator, mining stops ("Missing block" behaviour: it waits). Put a stack of cobblestone in its main slots: it goes on, and each mined ore is replaced by cobblestone.
+6. Put an experience containment upgrade in an upgrade slot: an "XP" button appears top right. Mine some coal ore (coal drops XP): hover the button, the XP count grows; click it: you get the experience.
+7. Take the upgrade out, mine more coal: no orbs appear on the ground (Mekanism loses it).
+8. Break the miner holding stored XP: orbs pop out where it stood.
