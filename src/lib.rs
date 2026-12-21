@@ -86,6 +86,7 @@ mod assemblicator;
 mod seismic;
 mod entangloporter;
 mod filters;
+mod security_tab;
 mod text_input;
 mod world_data;
 mod oredictionificator;
@@ -186,6 +187,7 @@ impl Hooks for Mekanism {
             ],
         );
         alarm::register(r);
+        security_tab::register(r);
         light::register(r);
         comparator::register(r);
     }
@@ -362,6 +364,7 @@ impl Hooks for Mekanism {
         configurator::client_tick(host, event);
         gear::client_tick(host);
         text_input::client_tick(host);
+        security_tab::client_tick(host);
     }
 
     fn standalone_models(&self, _: &RegistrationContext, event: &mut mod_api::StandaloneModelsEvent<'_>) {
@@ -391,13 +394,18 @@ impl Hooks for Mekanism {
     fn screen_render_post(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenRenderPostEvent<'_>) {
         seismic::render(host, event);
         radial::render(host, event);
+        security_tab::render(host, event);
     }
 
     fn screen_mouse_button_pressed_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
-        if radial::clicked(host, event) == Flow::Cancel {
+        if radial::clicked(host, event) == Flow::Cancel || security_tab::clicked(host, event) == Flow::Cancel {
             return Flow::Cancel;
         }
         seismic::clicked(host, event)
+    }
+
+    fn screen_closing(&self, _: &dyn mod_api::ClientHost, _: &mut mod_api::ScreenClosingEvent<'_>) {
+        security_tab::closed();
     }
 
     fn screen_key_released_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenKeyReleasedPreEvent<'_>) -> Flow {

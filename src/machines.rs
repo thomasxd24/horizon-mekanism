@@ -208,6 +208,11 @@ impl mod_api::BlockPart for OpenMenu {
     fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
         open_machine_menu(host, event.click.pos, event.click.player)
     }
+
+    /// The placer owns the machine (`ISecurityTile`, `security_tab.rs`).
+    fn set_placed_by(&self, host: &mut dyn ServerHost, event: &mut mod_api::SetPlacedByEvent<'_>) {
+        crate::security_tab::own(host, event);
+    }
 }
 
 /// Opens the menu of the machine at `pos` for player `player`. `None` (the click passes on)
@@ -215,10 +220,16 @@ impl mod_api::BlockPart for OpenMenu {
 /// game opened the menu or refused it (another mod cancelled it, a client without the menu
 /// type), as a chest's is.
 pub(crate) fn open_machine_menu(host: &mut dyn ServerHost, pos: [i32; 3], player: u128) -> Option<InteractionResult> {
+    let uuid = player;
     let player = host.player(player)?;
     let level = player.level(host)?;
     let entity = host.block_entity(level, pos)?;
+    let data = entity.data(&*host).unwrap_or_default();
+    if !crate::security_tab::may_open(host, &data, uuid) {
+        return Some(InteractionResult::Success);
+    }
     let _ = player.open_menu(host, entity);
+    crate::security_tab::send_info(host, uuid, pos, &data);
     Some(InteractionResult::Success)
 }
 

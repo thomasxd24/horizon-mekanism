@@ -78,3 +78,12 @@ The dashboard is taller: a 3×3 crafting grid with a result slot sits under the 
 5. Size: back to the tag filter; left-click its max cell up to 16 and min to 8: it waits until 8 ingots of one kind are there and sends 16 at most at a time. Right-click lowers. Switch "Single" on: size no longer applies.
 6. Auto-eject ("Eject") on with the tag filter: cobblestone goes out (default colour) but ingots don't by default; click the row's "D" green: ingots may also go by default when the filter can't send them.
 7. "RR" on: stacks alternate between chest A and chest B instead of all to the nearest.
+
+## Security tab on every machine (~6 min, needs a second player)
+
+1. Place a new enrichment chamber (machines placed before this build have no owner). Open it: a padlock tab sits on the right edge, under the side configuration tab. Hover: "Public Mode", "Owner: <you>".
+2. Click the tab: Private Mode; again: Trusted Mode; again: Public.
+3. Set Private. A second (non-operator) player right-clicks the chamber: "You don't have access." on the action bar, no screen.
+4. Trusted: add the second player at your security desk's trusted list; they can open it now.
+5. Desk override on (public): they can open the private one too.
+6. As an operator the second player always gets in.
