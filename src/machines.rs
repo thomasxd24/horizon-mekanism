@@ -571,18 +571,22 @@ pub(crate) fn finish(recipe: &Recipe, items: &mut [Option<ItemStack>], tank: &mu
     }
 }
 
+/// Where the upgrade slots sit: off the screen, as Mekanism keeps them in the upgrade window
+/// (`machine_screen.rs`). Not `None`: Horizon refuses every click on a slot a screen hides.
+const OFF_SCREEN: Option<[f32; 2]> = Some([-10_000.0, -10_000.0]);
+
 /// Slot positions on the machine screen, in GUI pixels from its top left.
 fn slot_positions(layout: Layout) -> Vec<Option<[f32; 2]>> {
     match layout {
-        Layout::ItemToItem => vec![Some([56.0, 17.0]), Some([116.0, 35.0]), Some([56.0, 53.0]), None, None],
+        Layout::ItemToItem => vec![Some([56.0, 17.0]), Some([116.0, 35.0]), Some([56.0, 53.0]), OFF_SCREEN, OFF_SCREEN],
         Layout::ItemChemical => {
-            vec![Some([56.0, 17.0]), Some([30.0, 53.0]), Some([116.0, 35.0]), Some([56.0, 53.0]), None, None]
+            vec![Some([56.0, 17.0]), Some([30.0, 53.0]), Some([116.0, 35.0]), Some([56.0, 53.0]), OFF_SCREEN, OFF_SCREEN]
         }
         Layout::Combining => {
-            vec![Some([56.0, 17.0]), Some([30.0, 35.0]), Some([116.0, 35.0]), Some([56.0, 53.0]), None, None]
+            vec![Some([56.0, 17.0]), Some([30.0, 35.0]), Some([116.0, 35.0]), Some([56.0, 53.0]), OFF_SCREEN, OFF_SCREEN]
         }
         Layout::Sawing => {
-            vec![Some([56.0, 17.0]), Some([116.0, 35.0]), Some([134.0, 35.0]), Some([56.0, 53.0]), None, None]
+            vec![Some([56.0, 17.0]), Some([116.0, 35.0]), Some([134.0, 35.0]), Some([56.0, 53.0]), OFF_SCREEN, OFF_SCREEN]
         }
     }
 }
@@ -609,7 +613,11 @@ fn draw(def: &MachineDef, event: &mut ScreenDrawEvent<'_>) {
     }
     let [ox, oy] = event.origin;
     let slots = def.layout.slots();
-    crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &slot_positions(def.layout), |i| {
+    let mut shown = slot_positions(def.layout);
+    for i in slots.upgrades {
+        shown[i] = None;
+    }
+    crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &shown, |i| {
         if i == slots.input {
             crate::gui::SlotKind::Input
         } else if slots.outputs.contains(&i) {

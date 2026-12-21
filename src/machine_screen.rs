@@ -8,9 +8,10 @@
 //! The upgrade slots are not on the screen, as in Mekanism: the upgrade tab opens the upgrade
 //! window (`GuiUpgradeWindow`) over the screen, with the installed upgrades, the selected one's
 //! amount, the supported ones, and the two upgrade slots as virtual slots (`GuiVirtualSlot`): a
-//! click there is a click on the hidden menu slot, sent from the next client tick. Horizon lays a
-//! block's screen out once when it opens, so the real slots stay hidden and the window draws over
-//! everything from `screen_render_post`, swallowing the clicks that land on it.
+//! click there is a click on the real menu slot, sent from the next client tick. Horizon lays a
+//! block's screen out once when it opens, so the real slots sit far off the screen (not hidden:
+//! Horizon refuses clicks on hidden slots) and the window draws over everything from
+//! `screen_render_post`, swallowing the clicks that land on it.
 //!
 //! Adapted: Mekanism installs an upgrade over time from its one input slot and uninstalls into an
 //! output slot; here both slots hold installed upgrades, and Uninstall moves the selected kind's
@@ -261,6 +262,13 @@ pub fn clicked(host: &dyn ClientHost, event: &mut mod_api::ScreenMouseButtonPres
         }
     }
     Flow::Cancel
+}
+
+/// The screen closed: the next one opens without the window, as in Mekanism.
+pub fn closed() {
+    OPEN.with(|o| o.set(false));
+    SELECTED.with(|s| s.set(0));
+    SHOWN.with(|s| s.set(None));
 }
 
 /// Sends the clicks the window took.
