@@ -49,6 +49,27 @@ pub fn set_prefix(menu: &'static str, prefix: &str) {
     });
 }
 
+/// What the field takes from now on (one screen may have several fields: a frequency name, a
+/// filter's tag, a search).
+pub fn set_rules(menu: &'static str, max: usize, allowed: fn(char) -> bool) {
+    with(|f| {
+        if f.menu == Some(menu) {
+            f.max = max;
+            f.allowed = Some(allowed);
+        }
+    });
+}
+
+/// Sets the prefix unless another field of the screen claimed it (a prefix other than the
+/// frequency window's `public:` / `private:`).
+pub fn set_default_prefix(menu: &'static str, prefix: &str) {
+    with(|f| {
+        if f.menu == Some(menu) && (f.prefix.is_empty() || f.prefix == "public:" || f.prefix == "private:") {
+            f.prefix = prefix.to_owned();
+        }
+    });
+}
+
 /// What the field shows: the text, with a cursor while focused.
 pub fn shown(menu: &'static str) -> (String, bool) {
     with(|f| if f.menu == Some(menu) { (if f.focused { format!("{}_", f.typed) } else { f.typed.clone() }, f.focused) } else { (String::new(), false) })
@@ -75,7 +96,9 @@ pub fn key_pressed(event: &mut mod_api::ScreenKeyPressedPreEvent<'_>) -> Flow {
         }
         "key.keyboard.enter" | "key.keyboard.keypad.enter" => {
             let text = std::mem::take(&mut f.typed);
-            if let (Some(menu), Some(pos), false) = (f.menu, f.pos, text.is_empty()) {
+            // An empty text clears a search or filter; a frequency needs a name.
+            let empty_ok = !f.prefix.is_empty() && f.prefix != "public:" && f.prefix != "private:";
+            if let (Some(menu), Some(pos), false) = (f.menu, f.pos, text.is_empty() && !empty_ok) {
                 f.pending = Some((menu.to_owned(), pos, format!("{}{text}", f.prefix)));
             }
             Flow::Cancel

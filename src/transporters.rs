@@ -560,14 +560,40 @@ fn would_take(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], face: D
 /// The cheapest inventory next to the line at `start` that takes some of the stack (not its
 /// home face), and how much it takes.
 fn find_destination(host: &mut dyn ServerHost, level: LevelRef, start: [i32; 3], resource: &ItemResource, count: u32, home: Option<([i32; 3], Direction)>, color: Option<u8>) -> Option<(Route, u32)> {
+    destinations(host, level, start, resource, count, home, color, 1, false).into_iter().next()
+}
+
+/// The inventories next to the line that take at least `min` of the stack, cheapest first: the
+/// first only, or (`all`) every one of the first [`TRIES`] (`TransporterPathfinder.getPaths`).
+#[allow(clippy::too_many_arguments)]
+fn destinations(host: &mut dyn ServerHost, level: LevelRef, start: [i32; 3], resource: &ItemResource, count: u32, home: Option<([i32; 3], Direction)>, color: Option<u8>, min: u32, all: bool) -> Vec<(Route, u32)> {
     let found = routes(start, SEARCH_LIMIT, color, |p| node_at(host, level, p));
+    let mut out = Vec::new();
     for route in found.into_iter().filter(|r| r.side.can_send() && Some((r.dest, r.face)) != home).take(TRIES) {
         let took = would_take(host, level, route.dest, route.face, resource, count, Some(color));
-        if took > 0 {
-            return Some((route, took));
+        if took >= min.max(1) {
+            out.push((route, took));
+            if !all {
+                break;
+            }
         }
     }
-    None
+    out
+}
+
+/// A round-robin outputter's pick among `dests` (`getNewRRPath`): the stored target when it is
+/// among them, else the first; and the target to store for next time (the one after it).
+pub fn pick_round_robin<T: PartialEq + Copy>(dests: &[T], target: Option<T>) -> Option<(usize, T)> {
+    let n = dests.len();
+    if n == 0 {
+        return None;
+    }
+    if n > 1
+        && let Some(i) = target.and_then(|t| dests.iter().position(|d| *d == t))
+    {
+        return Some((i, dests[(i + 1) % n]));
+    }
+    Some((0, if n > 1 { dests[1] } else { dests[0] }))
 }
 
 /// A way back to `home` that takes the stack, through any side not set to `none`.
@@ -1037,6 +1063,23 @@ impl ResourceHandler<ItemResource> for Input {
 /// (`LogisticalTransporterBase.insert`), painted `color`, or the transporter's own paint when
 /// `None`: what some inventory on the line takes. Returns how much went in.
 pub fn insert(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], side: Direction, resource: &ItemResource, amount: u32, color: Option<u8>) -> u32 {
+    insert_with(host, level, pos, side, resource, amount, color, 1, None)
+}
+
+/// [`insert`] for an outputter that needs at least `min` to go (a sorter filter's size range) and
+/// may send round robin (`rr`: the target it stored, updated here).
+#[allow(clippy::too_many_arguments)]
+pub fn insert_with(
+    host: &mut dyn ServerHost,
+    level: LevelRef,
+    pos: [i32; 3],
+    side: Direction,
+    resource: &ItemResource,
+    amount: u32,
+    color: Option<u8>,
+    min: u32,
+    rr: Option<&mut Option<([i32; 3], Direction)>>,
+) -> u32 {
     if tier_of(&*host, level, pos).is_none() {
         return 0;
     }
@@ -1051,7 +1094,20 @@ pub fn insert(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], side: D
     }
     let source = offset(pos, side);
     let home = Some((source, side.opposite()));
-    let Some((route, took)) = find_destination(host, level, pos, resource, amount, home, color) else { return 0 };
+    let mut found = destinations(host, level, pos, resource, amount, home, color, min, rr.is_some());
+    let pick = match rr {
+        Some(target) => {
+            let keys: Vec<([i32; 3], Direction)> = found.iter().map(|(r, _)| (r.dest, r.face)).collect();
+            let Some((i, next)) = pick_round_robin(&keys, *target) else { return 0 };
+            *target = Some(next);
+            i
+        }
+        None => 0,
+    };
+    if pick >= found.len() {
+        return 0;
+    }
+    let (route, took) = found.swap_remove(pick);
     let Some(item) = resource.to_stack(1).and_then(|s| s.to_nbt(&*host)) else { return 0 };
     let mut path = route.path;
     path.push(route.dest);

@@ -56,3 +56,25 @@ The miner's screen is taller now: a second row of slots under the seven filter s
 6. Put an experience containment upgrade in an upgrade slot: an "XP" button appears top right. Mine some coal ore (coal drops XP): hover the button, the XP count grows; click it: you get the experience.
 7. Take the upgrade out, mine more coal: no orbs appear on the ground (Mekanism loses it).
 8. Break the miner holding stored XP: orbs pop out where it stood.
+
+## QIO: search, crafting, filters, upgrades (~10 min)
+
+The dashboard is taller: a 3×3 crafting grid with a result slot sits under the item view.
+
+1. Set up a drive array with a drive and a dashboard on one frequency; deposit iron ingots, sticks, oak planks and cobblestone.
+2. Dashboard search: click the black field at the top (left of the page arrows), type `iron`, Enter: only iron items show. Type `@minecraft`, then `#planks`: only matching items. Click the field and press Enter with it empty: everything shows again.
+3. Crafting: put 3 cobblestone in the top row and sticks in the middle column (a stone pickaxe): the result slot shows it. Take it: the grid uses one of each, and slots that emptied refill from the frequency while it has more.
+4. Importer: put a chest behind it with iron ore, coal and dirt. Open it: a "Filters:" tab top right opens the filter window on the left. Row 1: click "Item" to "Tag", type `c:ores*`, Enter: only the iron ore goes in. Row 2: "Mod", `minecraft`: everything from vanilla goes in. Clicking a row's text and pressing Enter with it empty clears that filter.
+5. Clear the rows (switch back to Item with no item), click "Import Without Filter: On" to Off: nothing moves.
+6. Exporter: same window; with no filters, switch "Export Without Filter" On: it empties the frequency into the chest behind it.
+7. Put 8 speed upgrades in the importer's upgrade slot (bottom right of its filter row): it moves 5 types / 320 items each half second.
+
+## Logistical sorter: tag / mod filters, size, allow default, round robin (~10 min)
+
+1. Chest with iron ingots, gold ingots, cobblestone and Mekanism osmium ingots behind a sorter; transporters out of its front to two chests (A and B) side by side.
+2. Open the sorter: a new "Filters:" tab at the top right opens a window on the left with 12 rows: mode button, text, "D" (allow default), min, max.
+3. Row 1: "Item" → "Tag", type `c:ingots/*`, Enter. All ingots leave, cobblestone stays.
+4. Row 1 → "Mod" (click twice more until "Mod"), type `mekanism`: only osmium leaves.
+5. Size: back to the tag filter; left-click its max cell up to 16 and min to 8: it waits until 8 ingots of one kind are there and sends 16 at most at a time. Right-click lowers. Switch "Single" on: size no longer applies.
+6. Auto-eject ("Eject") on with the tag filter: cobblestone goes out (default colour) but ingots don't by default; click the row's "D" green: ingots may also go by default when the filter can't send them.
+7. "RR" on: stacks alternate between chest A and chest B instead of all to the nearest.

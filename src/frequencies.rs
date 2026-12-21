@@ -137,10 +137,13 @@ impl Panel {
     /// A click: focuses the field, flips public and private, or a button (199, 200 + i).
     pub fn click(&self, menu: &'static str, public: &Mutex<bool>, at: [f32; 2], d: &[i32]) -> Option<i32> {
         let focused = mb_screen::inside(at, self.field());
-        crate::text_input::set_focus(menu, focused);
         if focused {
+            crate::text_input::set_prefix(menu, if *public.lock().unwrap() { "public:" } else { "private:" });
+            crate::text_input::set_rules(menu, 16, valid_char);
+            crate::text_input::set_focus(menu, true);
             return None;
         }
+        crate::text_input::set_focus(menu, false);
         if mb_screen::inside(at, self.mode()) {
             let mut p = public.lock().unwrap();
             *p = !*p;
@@ -163,7 +166,7 @@ impl Panel {
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
         let tr = |k: &str| mb_screen::tr(host, k, &[]);
         let public_now = *public.lock().unwrap();
-        crate::text_input::set_prefix(menu, if public_now { "public:" } else { "private:" });
+        crate::text_input::set_default_prefix(menu, if public_now { "public:" } else { "private:" });
         let list = at([self.at[0], self.at[1], 160.0, 52.0]);
         draw.fill(list, 0xFF_00_00_00);
         draw.fill([list[0] + 1.0, list[1] + 1.0, list[2] - 2.0, list[3] - 2.0], 0xFF_8B_8B_8B);

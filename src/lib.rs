@@ -85,6 +85,7 @@ mod weapons;
 mod assemblicator;
 mod seismic;
 mod entangloporter;
+mod filters;
 mod text_input;
 mod world_data;
 mod oredictionificator;
@@ -175,6 +176,7 @@ impl Hooks for Mekanism {
                 (entangloporter::ID, entangloporter::set_frequency),
                 (oredictionificator::ID, oredictionificator::add_filter),
                 (miner::ID, miner::set_filter_text),
+                (sorter::ID, sorter::set_filter_text),
                 (teleporter::ID, teleporter::set_frequency),
                 (qio::DRIVE_ARRAY, qio::set_frequency),
                 (qio::DASHBOARD, qio::set_frequency),

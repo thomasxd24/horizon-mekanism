@@ -87,112 +87,34 @@ mod data {
     pub const FILTER_FLAGS: usize = 27;
     /// Per filter: its text (the item id of an item filter), [`super::TEXT_SLOTS`] slots each.
     pub const FILTER_TEXT: usize = 34;
-    pub const COUNT: usize = FILTER_TEXT + super::FILTER_COUNT * super::TEXT_SLOTS;
+    pub const COUNT: usize = FILTER_TEXT + super::FILTER_COUNT * crate::filters::TEXT_SLOTS;
 }
 
 /// Filters, as Mekanism's screen shows them (it keeps any number).
 pub const FILTER_COUNT: usize = 7;
-/// Menu data slots a filter's text takes: up to 32 characters.
-pub const TEXT_SLOTS: usize = 16;
-
-/// What a filter matches (`MinerItemStackFilter`, `MinerTagFilter`, `MinerModIDFilter`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Mode {
-    #[default]
-    Item,
-    Tag,
-    Mod,
-}
-
-impl Mode {
-    fn of(b: i32) -> Self {
-        match b {
-            1 => Mode::Tag,
-            2 => Mode::Mod,
-            _ => Mode::Item,
-        }
-    }
-    pub fn next(self) -> Self {
-        match self {
-            Mode::Item => Mode::Tag,
-            Mode::Tag => Mode::Mod,
-            Mode::Mod => Mode::Item,
-        }
-    }
-}
-
-/// A filter's settings; an item filter's item is its filter slot.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Filter {
-    pub mode: Mode,
-    pub text: String,
-    pub requires: bool,
-}
+use crate::filters::{Filter, Mode};
 
 pub fn read_filters(nbt: &Compound) -> [Filter; FILTER_COUNT] {
-    let mut out: [Filter; FILTER_COUNT] = Default::default();
-    if let Some(Tag::List(list)) = nbt.get(&"filter_config".into()) {
-        for (f, t) in out.iter_mut().zip(list) {
-            let Tag::Compound(c) = t else { continue };
-            f.mode = Mode::of(int(c, "mode").unwrap_or(0));
-            f.requires = int(c, "requires").unwrap_or(0) != 0;
-            if let Some(Tag::String(text)) = c.get(&"text".into()) {
-                f.text = text.to_string_lossy();
-            }
-        }
-    }
-    out
+    let v = crate::filters::read(nbt, FILTER_COUNT);
+    std::array::from_fn(|i| v[i].clone())
 }
 
 pub fn write_filters(nbt: &mut Compound, filters: &[Filter; FILTER_COUNT]) {
-    let list = filters
-        .iter()
-        .map(|f| {
-            let mut c = Compound::new();
-            c.insert("mode".into(), Tag::Byte(f.mode as i8));
-            c.insert("requires".into(), Tag::Byte(i8::from(f.requires)));
-            c.insert("text".into(), Tag::String(f.text.as_str().into()));
-            Tag::Compound(c)
-        })
-        .collect();
-    nbt.insert("filter_config".into(), Tag::List(list));
+    crate::filters::write(nbt, filters);
 }
 
-/// `WildcardMatcher.matches`: `*` any run of characters, `?` any one.
-pub fn glob(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.chars().collect();
-    let t: Vec<char> = text.chars().collect();
-    let (mut pi, mut ti) = (0, 0);
-    let (mut star, mut mark) = (None, 0);
-    while ti < t.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == '*' {
-            star = Some(pi);
-            mark = ti;
-            pi += 1;
-        } else if let Some(sp) = star {
-            pi = sp + 1;
-            mark += 1;
-            ti = mark;
-        } else {
-            return false;
-        }
-    }
-    p[pi..].iter().all(|c| *c == '*')
-}
-
-/// Whether filter `f` matches a block (`canFilter`): an item filter by its item's block
-/// (`item_block`), a tag filter by one of the block's tags, a mod id filter by its namespace.
-pub fn filter_matches(f: &Filter, item_block: Option<&str>, block: &str, block_tags: &[String]) -> bool {
-    match f.mode {
-        Mode::Item => item_block == Some(block),
-        Mode::Tag => !f.text.is_empty() && block_tags.iter().any(|t| glob(&f.text, t)),
-        Mode::Mod => !f.text.is_empty() && glob(&f.text, block.split_once(':').map_or("minecraft", |(ns, _)| ns)),
-    }
-}
-
+/// The filter window (`GuiDigitalMinerConfig`'s filter list).
+const WINDOW: crate::filters::Window = crate::filters::Window {
+    menu: ID,
+    rows: FILTER_COUNT,
+    requires: true,
+    flag: ("R", "miner.mekanism.require_replace"),
+    extra: 0.0,
+    width: SCREEN_W,
+    mode_button: button::MODE,
+    requires_button: button::REQUIRES,
+    nothing: NOTHING,
+};
 /// Menu buttons.
 mod button {
     pub const START: i32 = 0;
@@ -457,7 +379,7 @@ impl Active {
     /// The first filter that matches the block, by index (`getEnabledFilters` order).
     pub fn matching(&self, host: &dyn Host, block_key: Option<mod_api::BlockKey>, block: &str) -> Option<usize> {
         let tags = if self.tags { block_key.map(|k| block_tags(host, k, block)).unwrap_or_default() } else { Vec::new() };
-        self.filters.iter().find(|(_, f, item)| filter_matches(f, item.as_deref(), block, &tags)).map(|(i, _, _)| *i)
+        self.filters.iter().find(|(_, f, item)| crate::filters::matches(f, item.as_deref(), block, &tags)).map(|(i, _, _)| *i)
     }
 }
 
@@ -805,24 +727,10 @@ impl mod_api::BlockPart for Miner {}
 const SCREEN_W: f32 = 176.0;
 const SCREEN_H: f32 = 294.0;
 const INVENTORY_Y: f32 = 212.0;
-/// The filter window, left of the screen, and the tab on the screen's right edge that opens it.
-const WINDOW: [f32; 4] = [-164.0, 0.0, 160.0, 194.0];
-const TAB: [f32; 4] = [SCREEN_W, 6.0, 24.0, 24.0];
 /// The experience button (`GuiXpContainmentTab`), shown with the upgrade in.
 const XP_BUTTON: [f32; 4] = [146.0, 3.0, 22.0, 11.0];
 /// The button that does nothing on the server (the window's own clicks).
 const NOTHING: i32 = 9_999;
-
-/// Filter `i`'s row in the window: mode button, text, "requires replacement" toggle.
-fn filter_row(i: usize) -> [[f32; 4]; 3] {
-    let y = WINDOW[1] + 18.0 + 22.0 * i as f32;
-    let x = WINDOW[0];
-    [[x + 6.0, y, 28.0, 14.0], [x + 36.0, y, 98.0, 14.0], [x + 138.0, y, 16.0, 14.0]]
-}
-
-fn inverse_requires_button() -> [f32; 4] {
-    [WINDOW[0] + 6.0, WINDOW[1] + 18.0 + 22.0 * FILTER_COUNT as f32, 148.0, 14.0]
-}
 
 fn screen_slots() -> Vec<Option<[f32; 2]>> {
     let mut out = Vec::with_capacity(slot::COUNT);
@@ -844,54 +752,8 @@ fn screen_slots() -> Vec<Option<[f32; 2]>> {
     out
 }
 
-thread_local! {
-    static OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The filter whose text the field edits.
-    static FOCUS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-}
-
 fn inside(at: [f32; 2], r: [f32; 4]) -> bool {
     crate::mb_screen::inside(at, r)
-}
-
-/// Characters of a tag or mod id filter, with Mekanism's wildcards.
-pub fn valid_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '/' | '.' | '-' | '*' | '?')
-}
-
-/// A click in the filter window (open) or on its tab: a menu button, or `None` when the click
-/// isn't there.
-fn window_click(d: &[i32], at: [f32; 2]) -> Option<i32> {
-    if inside(at, TAB) {
-        OPEN.with(|o| o.set(!o.get()));
-        FOCUS.with(|f| f.set(None));
-        crate::text_input::set_focus(ID, false);
-        return Some(NOTHING);
-    }
-    if !OPEN.with(std::cell::Cell::get) || !inside(at, WINDOW) {
-        return None;
-    }
-    FOCUS.with(|f| f.set(None));
-    crate::text_input::set_focus(ID, false);
-    for i in 0..FILTER_COUNT {
-        let [mode, text, requires] = filter_row(i);
-        if inside(at, mode) {
-            return Some(button::MODE + i as i32);
-        }
-        if inside(at, requires) {
-            return Some(button::REQUIRES + i as i32);
-        }
-        if inside(at, text) && Mode::of(d.get(data::FILTER_FLAGS + i).copied().unwrap_or(0) & 3) != Mode::Item {
-            FOCUS.with(|f| f.set(Some(i)));
-            crate::text_input::set_prefix(ID, &format!("{i}:"));
-            crate::text_input::set_focus(ID, true);
-            return Some(NOTHING);
-        }
-    }
-    if inside(at, inverse_requires_button()) {
-        return Some(button::INVERSE_REQUIRES);
-    }
-    Some(NOTHING)
 }
 
 /// Button rectangles (x, y, w, h) on the screen, by id.
@@ -997,15 +859,8 @@ impl mod_api::BlockEntityPart for Miner {
         d[data::XP..data::XP + 2].copy_from_slice(&machine::split_data(s.experience));
         d[data::XP_UPGRADE] = i32::from(contain);
         d[data::INVERSE_REQUIRES] = i32::from(s.inverse_requires);
-        for (i, f) in config.iter().enumerate() {
-            d[data::FILTER_FLAGS + i] = f.mode as i32 | (i32::from(f.requires) << 2);
-            let text = match f.mode {
-                Mode::Item => fields.items[slot::FILTERS.start + i].as_ref().map(|st| st.item().id(&*host)).unwrap_or_default(),
-                _ => f.text.clone(),
-            };
-            let at = data::FILTER_TEXT + i * TEXT_SLOTS;
-            d[at..at + TEXT_SLOTS].copy_from_slice(&crate::mb_screen::pack_text(&text)[..TEXT_SLOTS]);
-        }
+        let item_ids: Vec<String> = slot::FILTERS.map(|i| fields.items[i].as_ref().map(|st| st.item().id(&*host)).unwrap_or_default()).collect();
+        d[data::FILTER_FLAGS..data::COUNT].copy_from_slice(&crate::filters::menu_data(&config, &item_ids));
         fields.data[..data::COUNT].copy_from_slice(&d);
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
@@ -1070,11 +925,10 @@ impl mod_api::BlockEntityPart for Miner {
         if event.right {
             return None;
         }
-        if let Some(b) = window_click(event.data, event.at) {
+        let flags = event.data.get(data::FILTER_FLAGS..data::FILTER_FLAGS + FILTER_COUNT).unwrap_or_default();
+        if let Some(b) = WINDOW.click(flags, event.at, Some(button::INVERSE_REQUIRES)) {
             return Some(b);
         }
-        FOCUS.with(|f| f.set(None));
-        crate::text_input::set_focus(ID, false);
         if event.data.get(data::XP_UPGRADE) == Some(&1) && inside(event.at, XP_BUTTON) {
             return Some(button::XP);
         }
@@ -1087,27 +941,11 @@ impl mod_api::BlockEntityPart for Miner {
             return;
         }
         let tr = |key: &str, arg: &str| host.translate(key).map_or_else(|| arg.to_owned(), |t| t.replace("%1$s", arg).replace("%s", arg));
-        let on = |b: bool| if b { tr("boolean.mekanism.on", "on") } else { tr("boolean.mekanism.off", "off") };
-        if inside(event.at, TAB) {
-            event.lines.push(tr("miner.mekanism.config", "Digital Miner Config"));
-        }
         if d[data::XP_UPGRADE] == 1 && inside(event.at, XP_BUTTON) {
             event.lines.push(format!("{} XP", machine::join_data(d[data::XP], d[data::XP + 1])));
             event.lines.push(tr("tab.mekanism.xp_containment", ""));
         }
-        if !OPEN.with(std::cell::Cell::get) {
-            return;
-        }
-        for i in 0..FILTER_COUNT {
-            let [mode, _, requires] = filter_row(i);
-            let flags = d[data::FILTER_FLAGS + i];
-            if inside(event.at, mode) {
-                event.lines.push(tr(["filter.mekanism.item", "filter.mekanism.tag", "filter.mekanism.modid"][(flags & 3).clamp(0, 2) as usize], ""));
-            }
-            if inside(event.at, requires) {
-                event.lines.push(tr("miner.mekanism.require_replace", &on(flags & 4 != 0)));
-            }
-        }
+        WINDOW.tooltip(host, &d[data::FILTER_FLAGS..], event.at, event.lines);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
@@ -1124,7 +962,7 @@ impl mod_api::BlockEntityPart for Miner {
             &slots,
             |i| match i {
                 slot::ENERGY => crate::gui::SlotKind::Power,
-                i if slot::FILTERS.contains(&i) || i == slot::REPLACE => crate::gui::SlotKind::Extra,
+                i if slot::FILTERS.contains(&i) || slot::FILTER_REPLACE.contains(&i) || i == slot::REPLACE => crate::gui::SlotKind::Extra,
                 _ => crate::gui::SlotKind::Normal,
             },
             [8.0, INVENTORY_Y],
@@ -1132,8 +970,12 @@ impl mod_api::BlockEntityPart for Miner {
         let draw = &mut *event.draw;
         let tr = |key: &str, arg: &str| host.translate(key).map_or_else(|| arg.to_owned(), |t| t.replace("%1$s", arg).replace("%s", arg));
         let pos: [i32; 3] = std::array::from_fn(|i| machine::join_data(d[data::POS + 2 * i], d[data::POS + 2 * i + 1]) as i32);
-        crate::text_input::attach(ID, pos, 32, valid_char);
-        draw_window(host, draw, [ox, oy], d);
+        WINDOW.draw(host, draw, [ox, oy], &d[data::FILTER_FLAGS..], pos);
+        if WINDOW.is_open() {
+            let inv = d[data::INVERSE_REQUIRES] != 0;
+            let on = if inv { tr("boolean.mekanism.on", "on") } else { tr("boolean.mekanism.off", "off") };
+            crate::mb_screen::button(draw, [ox + WINDOW.footer()[0], oy + WINDOW.footer()[1], WINDOW.footer()[2], WINDOW.footer()[3]], &tr("miner.mekanism.require_replace.inverse", &on), true, if inv { 0xFF_00_80_00 } else { 0xFF_40_40_40 });
+        }
         if d[data::XP_UPGRADE] == 1 {
             let [x, y, w, h] = XP_BUTTON;
             draw.fill([ox + x, oy + y, w, h], 0xFF_3A_8F_2E);
@@ -1185,67 +1027,10 @@ impl mod_api::BlockEntityPart for Miner {
     }
 }
 
-/// The tab, and the filter window when open.
-fn draw_window(host: &dyn mod_api::ClientHost, draw: &mut dyn mod_api::DrawContext, [ox, oy]: [f32; 2], d: &[i32]) {
-    let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
-    let tr = |key: &str, arg: &str| host.translate(key).map_or_else(|| arg.to_owned(), |t| t.replace("%1$s", arg).replace("%s", arg));
-    let panel = |draw: &mut dyn mod_api::DrawContext, r: [f32; 4]| {
-        draw.fill(r, 0xFF_55_55_55);
-        draw.fill([r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], 0xFF_C6_C6_C6);
-    };
-    panel(draw, at(TAB));
-    if !draw.sprite("mekanism:button/filter", [0.0, 0.0, 18.0, 18.0], at([TAB[0] + 3.0, TAB[1] + 3.0, 18.0, 18.0]), None) {
-        draw.text_scaled("F", [ox + TAB[0] + 9.0, oy + TAB[1] + 8.0], 0xFF_40_40_40, false, 0.9);
-    }
-    if !OPEN.with(std::cell::Cell::get) {
-        return;
-    }
-    panel(draw, at(WINDOW));
-    draw.text_scaled(&tr("miner.mekanism.config", "Digital Miner Config"), [ox + WINDOW[0] + 6.0, oy + WINDOW[1] + 5.0], 0xFF_40_40_40, false, 0.8);
-    let focus = FOCUS.with(std::cell::Cell::get);
-    let on = |b: bool| if b { tr("boolean.mekanism.on", "on") } else { tr("boolean.mekanism.off", "off") };
-    for i in 0..FILTER_COUNT {
-        let [mode_r, text_r, req_r] = filter_row(i);
-        let flags = d[data::FILTER_FLAGS + i];
-        let mode = Mode::of(flags & 3);
-        let label = match mode {
-            Mode::Item => "Item",
-            Mode::Tag => "Tag",
-            Mode::Mod => "Mod",
-        };
-        crate::mb_screen::button(draw, at(mode_r), label, true, 0xFF_40_40_40);
-        let t = at(text_r);
-        draw.fill(t, if focus == Some(i) { 0xFF_FF_FF_FF } else { 0xFF_A0_A0_A0 });
-        draw.fill([t[0] + 1.0, t[1] + 1.0, t[2] - 2.0, t[3] - 2.0], 0xFF_00_00_00);
-        let at_text = data::FILTER_TEXT + i * TEXT_SLOTS;
-        let saved = crate::mb_screen::unpack_text(&d[at_text..at_text + TEXT_SLOTS]);
-        let shown = if focus == Some(i) {
-            crate::text_input::shown(ID).0
-        } else if saved.is_empty() {
-            match mode {
-                Mode::Item => tr("filter.mekanism.item.no_item", "No item"),
-                Mode::Tag => tr("filter.mekanism.tag.no_key", "No tag"),
-                Mode::Mod => tr("filter.mekanism.modid.no_id", "No ID"),
-            }
-        } else {
-            saved
-        };
-        draw.text_scaled(&shown, [t[0] + 3.0, t[1] + 4.0], 0xFF_E0_E0_E0, false, 0.6);
-        let requires = flags & 4 != 0;
-        crate::mb_screen::button(draw, at(req_r), "R", true, if requires { 0xFF_00_80_00 } else { 0xFF_60_60_60 });
-    }
-    let inv = d[data::INVERSE_REQUIRES] != 0;
-    crate::mb_screen::button(draw, at(inverse_requires_button()), &tr("miner.mekanism.require_replace.inverse", &on(inv)), true, if inv { 0xFF_00_80_00 } else { 0xFF_40_40_40 });
-}
-
-/// A tag or mod id typed for filter `n` (`n:text`) in the screen of the miner at `pos`: the
-/// filter takes it and a running search starts again.
+/// A tag or mod id typed for filter `n` (`filter:n:text`) in the screen of the miner at `pos`:
+/// the filter takes it and a running search starts again.
 pub fn set_filter_text(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text: &str) {
-    let Some((n, rest)) = text.split_once(':') else { return };
-    let Some(n) = n.parse::<usize>().ok().filter(|n| *n < FILTER_COUNT) else { return };
-    if rest.chars().count() > 2 * TEXT_SLOTS || !rest.chars().all(valid_char) {
-        return;
-    }
+    let Some((n, rest)) = crate::filters::parse_typed(text, FILTER_COUNT) else { return };
     let Some(level) = crate::text_input::near(host, player, pos, ID) else { return };
     let Some(be) = host.block_entity(level, pos) else { return };
     let data = be.data(&*host).unwrap_or_default();
@@ -1253,7 +1038,7 @@ pub fn set_filter_text(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], t
     if config[n].mode == Mode::Item {
         return;
     }
-    config[n].text = rest.to_lowercase();
+    config[n].text = rest;
     let mut patch = Compound::new();
     write_filters(&mut patch, &config);
     let mut s = State::read(&data);
@@ -1405,27 +1190,6 @@ mod tests {
     }
 
     #[test]
-    fn tag_and_mod_filters_match_with_wildcards() {
-        assert!(glob("c:ores/*", "c:ores/iron"));
-        assert!(glob("*:ores/?ron", "c:ores/iron"));
-        assert!(!glob("c:ores/*", "c:ingots/iron"));
-        assert!(glob("*", ""));
-        assert!(!glob("mekanism", "mekanismgenerators"));
-        let tags = vec!["c:ores".to_owned(), "c:ores/iron".to_owned(), "minecraft:mineable/pickaxe".to_owned()];
-        let tag = Filter { mode: Mode::Tag, text: "c:ores/*".into(), requires: false };
-        assert!(filter_matches(&tag, None, "minecraft:iron_ore", &tags));
-        assert!(!filter_matches(&tag, None, "minecraft:stone", &[]));
-        let empty = Filter { mode: Mode::Tag, ..Default::default() };
-        assert!(!filter_matches(&empty, None, "minecraft:iron_ore", &tags), "no text: off");
-        let m = Filter { mode: Mode::Mod, text: "mek*".into(), requires: false };
-        assert!(filter_matches(&m, None, "mekanism:osmium_ore", &[]));
-        assert!(!filter_matches(&m, None, "minecraft:iron_ore", &[]));
-        let item = Filter::default();
-        assert!(filter_matches(&item, Some("minecraft:iron_ore"), "minecraft:iron_ore", &[]));
-        assert!(!filter_matches(&item, None, "minecraft:iron_ore", &[]));
-    }
-
-    #[test]
     fn filter_settings_round_trip_and_fit_the_menu_data() {
         let mut config: [Filter; FILTER_COUNT] = Default::default();
         config[2] = Filter { mode: Mode::Tag, text: "c:ores/*".into(), requires: true };
@@ -1437,8 +1201,7 @@ mod tests {
         assert_eq!(Mode::Item.next().next().next(), Mode::Item);
         const { assert!(data::COUNT <= 256, "the game's data slot limit") };
         let packed = crate::mb_screen::pack_text("minecraft:mineable/pickaxe");
-        assert_eq!(crate::mb_screen::unpack_text(&packed[..TEXT_SLOTS]), "minecraft:mineable/pickaxe");
-        assert!(valid_char('*') && valid_char('?') && !valid_char(' '));
+        assert_eq!(crate::mb_screen::unpack_text(&packed[..crate::filters::TEXT_SLOTS]), "minecraft:mineable/pickaxe");
         // Replacement slots sit under their filters, and no slot overlaps another.
         let at = screen_slots();
         assert_eq!(at.len(), slot::COUNT);
@@ -1455,25 +1218,19 @@ mod tests {
     }
 
     #[test]
-    fn the_filter_window_rows_send_their_buttons() {
-        let mut d = vec![0; data::COUNT];
-        d[data::FILTER_FLAGS + 3] = Mode::Tag as i32;
-        OPEN.with(|o| o.set(false));
-        assert_eq!(window_click(&d, [TAB[0] + 2.0, TAB[1] + 2.0]), Some(NOTHING));
-        assert!(OPEN.with(std::cell::Cell::get));
-        let [mode, text, requires] = filter_row(3);
-        assert_eq!(window_click(&d, [mode[0] + 1.0, mode[1] + 1.0]), Some(button::MODE + 3));
-        assert_eq!(window_click(&d, [requires[0] + 1.0, requires[1] + 1.0]), Some(button::REQUIRES + 3));
-        assert_eq!(window_click(&d, [text[0] + 1.0, text[1] + 1.0]), Some(NOTHING));
-        assert_eq!(FOCUS.with(std::cell::Cell::get), Some(3));
-        // An item filter's text isn't typed.
-        let [_, text0, _] = filter_row(0);
-        window_click(&d, [text0[0] + 1.0, text0[1] + 1.0]);
-        assert_eq!(FOCUS.with(std::cell::Cell::get), None);
-        let inv = inverse_requires_button();
-        assert_eq!(window_click(&d, [inv[0] + 1.0, inv[1] + 1.0]), Some(button::INVERSE_REQUIRES));
-        assert_eq!(window_click(&d, [50.0, 50.0]), None, "the screen's own clicks pass");
-        OPEN.with(|o| o.set(false));
+    fn the_filter_window_rows_send_the_miners_buttons() {
+        let mut flags = [0; FILTER_COUNT];
+        flags[3] = Mode::Tag as i32;
+        let tab = WINDOW.tab();
+        assert_eq!(WINDOW.click(&flags, [tab[0] + 2.0, tab[1] + 2.0], Some(button::INVERSE_REQUIRES)), Some(NOTHING));
+        let [mode, _, requires] = WINDOW.row(3);
+        assert_eq!(WINDOW.click(&flags, [mode[0] + 1.0, mode[1] + 1.0], None), Some(button::MODE + 3));
+        assert_eq!(WINDOW.click(&flags, [requires[0] + 1.0, requires[1] + 1.0], None), Some(button::REQUIRES + 3));
+        let foot = WINDOW.footer();
+        assert_eq!(WINDOW.click(&flags, [foot[0] + 1.0, foot[1] + 1.0], Some(button::INVERSE_REQUIRES)), Some(button::INVERSE_REQUIRES));
+        // The window stays clear of the screen's buttons.
+        assert!(WINDOW.frame()[0] + WINDOW.frame()[2] <= 0.0);
+        assert_eq!(WINDOW.click(&flags, [tab[0] + 2.0, tab[1] + 2.0], None), Some(NOTHING));
         let mut s = State::default();
         s.press(button::INVERSE_REQUIRES, (-64, 319));
         assert!(s.inverse_requires);
