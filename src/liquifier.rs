@@ -49,7 +49,7 @@ pub mod slot {
 /// Menu data: energy (2), max energy (2), tank fill in thousandths, progress, ticks, then the
 /// side configuration.
 const SIDE_DATA: usize = 7;
-const DATA: usize = SIDE_DATA + crate::sides::MENU_SLOTS;
+pub(crate) const DATA: usize = SIDE_DATA + crate::sides::MENU_SLOTS;
 const SCREEN_SLOTS: [Option<[f32; 2]>; 7] =
     [Some([26.0, 36.0]), Some([110.0, 36.0]), Some([155.0, 25.0]), Some([155.0, 56.0]), Some([155.0, 5.0]), Some([4.0, 26.0]), Some([4.0, 44.0])];
 

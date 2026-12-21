@@ -87,6 +87,7 @@ mod seismic;
 mod entangloporter;
 mod filters;
 mod security_tab;
+mod menu_types;
 mod text_input;
 mod world_data;
 mod oredictionificator;

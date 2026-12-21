@@ -35,7 +35,7 @@ const D_POS: usize = 3;
 const D_COUNT: usize = 9;
 const D_OWNER: usize = 10;
 const D_TRUSTED: usize = D_OWNER + NAME;
-const DATA: usize = D_TRUSTED + NAME * MAX_TRUSTED;
+pub(crate) const DATA: usize = D_TRUSTED + NAME * MAX_TRUSTED;
 
 const LIST: [f32; 4] = [13.0, 13.0, 122.0, 42.0];
 const ROWS: usize = 4;

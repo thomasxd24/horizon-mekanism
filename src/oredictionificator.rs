@@ -27,7 +27,7 @@ use std::sync::OnceLock;
 pub const ID: &str = "mekanism:oredictionificator";
 pub const INPUT: usize = 0;
 pub const OUTPUT: usize = 1;
-const SLOTS: usize = 2;
+pub(crate) const SLOTS: usize = 2;
 /// Mekanism keeps any number; the screen pages through these.
 pub const MAX_FILTERS: usize = 32;
 /// Rows the screen shows (`FILTER_COUNT`).
@@ -175,7 +175,7 @@ const D_POS: usize = 4;
 const D_ROWS: usize = 10;
 const ROW: usize = 1 + 2 * TEXT;
 const SIDE_DATA: usize = D_ROWS + ROWS * ROW;
-const DATA: usize = SIDE_DATA + crate::sides::MENU_SLOTS;
+pub(crate) const DATA: usize = SIDE_DATA + crate::sides::MENU_SLOTS;
 
 const W: f32 = 176.0;
 const H: f32 = 204.0;

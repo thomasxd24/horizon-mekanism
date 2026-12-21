@@ -24,7 +24,7 @@ pub const READER: &str = "mekanism:seismic_reader";
 pub const USAGE: i64 = 5;
 const ENERGY_SLOT: usize = 0;
 /// Menu data: active, energy (4).
-const DATA: usize = 5;
+pub(crate) const DATA: usize = 5;
 const POWER_BAR: [f32; 4] = [164.0, 15.0, 6.0, 54.0];
 const MOD_ID: &str = "mekanism";
 

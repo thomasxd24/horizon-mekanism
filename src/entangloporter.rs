@@ -648,7 +648,7 @@ const D_ENERGY: usize = D_CHEM + mb_screen::TANK;
 const D_TEMP: usize = D_ENERGY + 4;
 const D_POS: usize = D_TEMP + 2;
 const SIDE_DATA: usize = D_POS + 6;
-const DATA: usize = SIDE_DATA + sides::MENU_SLOTS;
+pub(crate) const DATA: usize = SIDE_DATA + sides::MENU_SLOTS;
 
 fn pack_name(name: &str) -> Vec<i32> {
     mb_screen::pack_text(name)[..NAME].to_vec()
@@ -768,7 +768,7 @@ impl mod_api::BlockEntityPart for Qe {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
-        Some(mod_api::Screen { width: 176.0, height: 220.0, slots: Vec::new(), inventory_x: 8.0, inventory_y: 138.0, own_background: true, ..Default::default() })
+        Some(mod_api::Screen { width: 176.0, height: 220.0, slots: vec![None], inventory_x: 8.0, inventory_y: 138.0, own_background: true, ..Default::default() })
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
@@ -906,7 +906,8 @@ pub fn set_frequency(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], tex
 
 pub fn register(r: &mut dyn Registrar) {
     let block = r.block_key(ID);
-    r.block_container(&block, ModContainer { slots: 0, faces: std::array::from_fn(|_| vec![]), menu: Some(ID.to_owned()), ..Default::default() });
+    // One unused, hidden slot: a menu type has at least one (`data/.../menu/*.json`).
+    r.block_container(&block, ModContainer { slots: 1, faces: std::array::from_fn(|_| vec![]), menu: Some(ID.to_owned()), ..Default::default() });
     let be = r.block_entity_type("quantum_entangloporter").blocks(&[ID]).build();
     r.block_entity_part(&be, Qe).expect("mekanism quantum entangloporter type");
     r.block_part(block, Qe);

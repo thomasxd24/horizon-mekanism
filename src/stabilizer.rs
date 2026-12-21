@@ -28,7 +28,7 @@ const ENERGY_SLOT: usize = 0;
 const UPGRADE_SLOT: usize = 1;
 /// Menu data: the 25 chunks (x * 5 + z), energy (4), chunk x and z (two halves each), capacity (4),
 /// the block's x (two halves), y and z (two halves).
-const DATA: usize = 25 + 4 + 4 + 4 + 5;
+pub(crate) const DATA: usize = 25 + 4 + 4 + 4 + 5;
 const GRID: [f32; 2] = [63.0, 19.0];
 const POWER_BAR: [f32; 4] = [164.0, 15.0, 6.0, 54.0];
 const UPGRADE_AT: [f32; 2] = [4.0, 26.0];

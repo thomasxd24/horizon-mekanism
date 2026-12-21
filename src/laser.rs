@@ -30,12 +30,12 @@ pub const AMPLIFIER_STORAGE: i64 = 5_000_000;
 /// `storage.laserTractorBeam`.
 pub const TRACTOR_STORAGE: i64 = 5_000_000;
 /// The tractor beam's slots: three rows of nine from 8,16.
-pub const TRACTOR_SLOTS: usize = 27;
+pub(crate) const TRACTOR_SLOTS: usize = 27;
 /// The tractor beam's upgrade slot (`AttributeUpgradeSupport.XP_CONTAINMENT_ONLY`).
 pub const UPGRADE_SLOT: usize = TRACTOR_SLOTS;
 const XP_UPGRADE: &str = "mekanism:xp_containment";
 /// The tractor beam's menu data: energy (4), whether the upgrade is in, stored experience (2).
-const TRACTOR_DATA: usize = 7;
+pub(crate) const TRACTOR_DATA: usize = 7;
 /// The screen's button that gives the stored experience (`GuiXpContainmentTab`).
 const XP_BUTTON: [f32; 4] = [146.0, 3.0, 22.0, 11.0];
 /// `general.laserRange`.

@@ -27,14 +27,14 @@ pub const CAPACITY: i64 = USAGE * TICKS as i64;
 /// The most modules one item takes (a chestplate: ten kinds).
 pub const ROWS: usize = 10;
 
-mod slot {
+pub(crate) mod slot {
     pub const MODULE: usize = 0;
     pub const CONTAINER: usize = 1;
     pub const ENERGY: usize = 2;
     pub const COUNT: usize = 3;
 }
 
-mod data {
+pub(crate) mod data {
     pub const ENERGY: usize = 0;
     pub const PROGRESS: usize = 2;
     pub const SELECTED: usize = 3;

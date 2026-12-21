@@ -95,3 +95,14 @@ The dashboard is taller: a 3×3 crafting grid with a result slot sits under the 
 3. Right-click the gauge with it: it empties back.
 4. A fluid machine (the electrolytic separator's water gauge): same with water. Multiblock screens (dynamic tank, boiler...) don't take gauge clicks yet.
 5. Clicking a gauge with any other item on the cursor does what it did before.
+
+## Screens that never opened before (~5 min, do this first)
+
+Until this build, 25 blocks' screens could not open at all (no declared menu type). Right-click each once and check a screen appears with its slots: digital miner, formulaic assemblicator, oredictionificator, QIO drive array / dashboard / importer / exporter / redstone adapter, logistical sorter, security desk, seismic vibrator, modification station, teleporter, quantum entangloporter, fuelwood heater, an energy cube, a chemical tank, the dimensional stabilizer. Note any that still don't open.
+
+## Formulaic assemblicator: recipe matching, stock control, upgrades (~8 min)
+
+1. Encode a formula for a chest from 8 oak planks. Put it in, then put birch planks in the inputs: Fill Grid uses them; Auto-Mode crafts chests.
+2. With the formula in, try to shift-click dirt into the inputs: refused. A hopper above can't push dirt either.
+3. Click "S" (Stock Control, green when on): the inputs sort, planks first in their slots, other items to the end.
+4. Put 8 speed upgrades in the upgrade slot right of the Auto button: a craft takes a fraction of 2 s and the power bar's maximum grows.

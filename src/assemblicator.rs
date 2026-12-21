@@ -9,7 +9,19 @@
 //! clears it.
 //!
 //! Matching goes through the game's crafting matcher (`level.recipe_for`), so every crafting
-//! recipe works, data-pack ones included.
+//! recipe works, data-pack ones included. A formula position takes any item the recipe takes
+//! there (`RecipeFormula.isValidFormulaSlot`): the formula's own item, or one sharing a tag with
+//! it that still makes the same output. With a formula, the inputs take only such ingredients
+//! (`isValidIngredient`), from automation and by hand.
+//!
+//! Stock Control (`stockControl`) keeps two input slots per ingredient the formula uses, in
+//! order, and sorts the inputs into them (`buildStockControlMap`, `organizeStock`). Speed and
+//! energy upgrades go in two upgrade slots (`recalculateUpgrades`: fewer ticks, more or less
+//! energy).
+//!
+//! Adapted: alternative ingredients are looked for among the members of the formula items' own
+//! tags (Mekanism asks the recipe's ingredient directly); upgrades go in two slots on the
+//! screen, not an upgrade tab.
 
 use crate::machine::{self, Stack};
 use crate::sides::{self, BlockSides, ItemSlots};
@@ -34,7 +46,9 @@ pub const INPUTS: std::ops::Range<usize> = 1..19;
 pub const GRID: std::ops::Range<usize> = 19..28;
 pub const OUTPUTS: std::ops::Range<usize> = 28..34;
 pub const ENERGY_SLOT: usize = 34;
-pub const SLOTS: usize = 35;
+/// Upgrades (speed, energy).
+pub const UPGRADES: [usize; 2] = [35, 36];
+pub const SLOTS: usize = 37;
 
 /// Menu buttons.
 const ENCODE: i32 = 0;
@@ -42,10 +56,15 @@ const CRAFT_ONE: i32 = 1;
 const CRAFT_ALL: i32 = 2;
 const FILL_EMPTY: i32 = 3;
 const AUTO: i32 = 4;
+const STOCK: i32 = 5;
 
-/// Menu data: auto, has a recipe, operating ticks, has a formula, energy (4), side config.
-const SIDE_DATA: usize = 8;
-const DATA: usize = SIDE_DATA + sides::MENU_SLOTS;
+/// Menu data: auto, has a recipe, operating ticks, has a formula, energy (4), ticks required,
+/// capacity (2), stock control, then the side config.
+const D_TICKS: usize = 8;
+const D_CAPACITY: usize = 9;
+const D_STOCK: usize = 11;
+const SIDE_DATA: usize = 12;
+pub(crate) const DATA: usize = SIDE_DATA + sides::MENU_SLOTS;
 
 struct FormulaComponent;
 impl mod_api::Component for FormulaComponent {
@@ -90,9 +109,195 @@ fn grid_ids(host: &dyn Host, items: &[Option<ItemStack>]) -> Formula {
     std::array::from_fn(|i| id_of(host, &items[GRID.start + i]))
 }
 
-/// Whether the grid holds the formula's items in place (`RecipeFormula.matches`, by item).
-pub fn grid_matches(grid: &Formula, f: &Formula) -> bool {
-    grid == f
+/// The items each formula position takes ("" for an empty one): its own, then alternatives.
+pub type Accepted = [Vec<String>; 9];
+
+/// Whether the grid holds, at each position, an item the formula takes there
+/// (`RecipeFormula.matches`).
+pub fn grid_matches(grid: &Formula, ok: &Accepted) -> bool {
+    grid.iter().zip(ok).all(|(id, take)| if take.is_empty() { id.is_empty() } else { take.contains(id) })
+}
+
+/// Every item some position takes (`isValidIngredient`).
+pub fn ingredient_ok(ok: &Accepted, id: &str) -> bool {
+    ok.iter().any(|t| t.iter().any(|x| x == id))
+}
+
+/// `buildStockControlMap`: two input slots per use of each ingredient, in the formula's order of
+/// first appearance; the rest uncontrolled ("").
+pub fn stock_map(f: &Formula) -> Vec<String> {
+    let mut order: Vec<(&str, usize)> = Vec::new();
+    for id in f.iter().filter(|s| !s.is_empty()) {
+        match order.iter_mut().find(|(x, _)| x == id) {
+            Some((_, n)) => *n += 1,
+            None => order.push((id, 1)),
+        }
+    }
+    let mut map: Vec<String> = order.into_iter().flat_map(|(id, n)| std::iter::repeat_n(id.to_owned(), 2 * n)).collect();
+    map.resize(INPUTS.len(), String::new());
+    map
+}
+
+/// `organizeStock`: what each input slot holds after sorting `held` (item, count, stack size)
+/// into the controlled slots, then the uncontrolled ones (as the input slot index, count).
+/// `None` when something wouldn't fit.
+pub fn organize(map: &[String], held: &[(String, u32, u32)]) -> Option<Vec<Option<(usize, u32)>>> {
+    // Totals by item, in order of appearance.
+    let mut totals: Vec<(String, u32, u32, usize)> = Vec::new();
+    for (k, (id, n, max)) in held.iter().enumerate() {
+        if id.is_empty() || *n == 0 {
+            continue;
+        }
+        match totals.iter_mut().find(|t| t.0 == *id) {
+            Some(t) => t.1 += n,
+            None => totals.push((id.clone(), *n, *max, k)),
+        }
+    }
+    let mut out: Vec<Option<(usize, u32)>> = vec![None; map.len()];
+    let mut empty: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+    for (i, want) in map.iter().enumerate() {
+        if want.is_empty() {
+            empty.push_front(i);
+            continue;
+        }
+        match totals.iter_mut().find(|t| t.0 == *want && t.1 > 0) {
+            Some(t) => {
+                let n = t.1.min(t.2);
+                t.1 -= n;
+                out[i] = Some((t.3, n));
+            }
+            None => empty.push_back(i),
+        }
+    }
+    for t in totals.iter_mut() {
+        while t.1 > 0 {
+            let i = empty.pop_front()?;
+            let n = t.1.min(t.2);
+            t.1 -= n;
+            out[i] = Some((t.3, n));
+        }
+    }
+    Some(out)
+}
+
+thread_local! {
+    /// What each formula's positions take, by formula (worked out once: it asks the recipe).
+    static ACCEPTED: std::cell::RefCell<std::collections::HashMap<Formula, Accepted>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// What the assemblicator at a position takes in its inputs: its formula's ingredients and its
+/// stock control map (read by the insert and menu rules, which can't see the level).
+static RULES: std::sync::Mutex<Vec<([i32; 3], Option<Rules>)>> = std::sync::Mutex::new(Vec::new());
+
+/// A formula's accepted items and the stock control map, if on.
+type Rules = (Accepted, Option<Vec<String>>);
+
+fn set_rules(pos: [i32; 3], rules: Option<Rules>) {
+    let mut all = RULES.lock().unwrap();
+    match all.iter_mut().find(|(p, _)| *p == pos) {
+        Some(e) => e.1 = rules,
+        None => all.push((pos, rules)),
+    }
+}
+
+/// Whether input slot `slot` of the assemblicator at `pos` takes item `id`.
+fn input_takes(pos: [i32; 3], slot: usize, id: &str) -> bool {
+    let all = RULES.lock().unwrap();
+    let Some((_, Some((ok, stock)))) = all.iter().find(|(p, _)| *p == pos) else { return true };
+    if let Some(map) = stock
+        && let Some(want) = map.get(slot - INPUTS.start).filter(|w| !w.is_empty())
+    {
+        return want == id;
+    }
+    ingredient_ok(ok, id)
+}
+
+fn stack_of_id(host: &dyn Host, id: &str) -> Option<ItemStack> {
+    let key = host.item_key(&Identifier::parse(id).ok()?)?;
+    Some(ItemStack::of(key))
+}
+
+fn formula_output(host: &dyn Host, level: LevelRef, stacks: &[Option<ItemStack>]) -> Option<String> {
+    let id = Identifier::parse("minecraft:crafting").ok()?;
+    let found = level.recipe_for(host, &id, &RecipeInput::Crafting { width: 3, height: 3, slots: stacks.to_vec() }).ok()??;
+    Some(found.output.item().id(host))
+}
+
+/// What formula `f`'s positions take: each its own item and the members of its item's tags with
+/// which the recipe still makes the same output.
+fn accepted(host: &dyn Host, level: LevelRef, f: &Formula) -> Accepted {
+    if let Some(a) = ACCEPTED.with(|m| m.borrow().get(f).cloned()) {
+        return a;
+    }
+    let stacks: Vec<Option<ItemStack>> = f.iter().map(|id| if id.is_empty() { None } else { stack_of_id(host, id) }).collect();
+    let out = formula_output(host, level, &stacks);
+    let mut a: Accepted = std::array::from_fn(|k| if f[k].is_empty() { Vec::new() } else { vec![f[k].clone()] });
+    if let Some(out) = out {
+        for k in 0..9 {
+            let Some(own) = stacks[k].as_ref() else { continue };
+            let mut tried: Vec<String> = vec![f[k].clone()];
+            for tag in host.tags().item_tags(own.item()).unwrap_or_default() {
+                for item in host.tags().items(tag).unwrap_or_default().into_iter().take(64) {
+                    let id = item.id(host);
+                    if tried.contains(&id) || tried.len() > 256 {
+                        continue;
+                    }
+                    tried.push(id.clone());
+                    let mut with = stacks.clone();
+                    with[k] = Some(ItemStack::of(item));
+                    if formula_output(host, level, &with).as_deref() == Some(out.as_str()) {
+                        a[k].push(id);
+                    }
+                }
+            }
+        }
+    }
+    ACCEPTED.with(|m| m.borrow_mut().insert(f.clone(), a.clone()));
+    a
+}
+
+/// The insert rule for automation (`InputInventorySlot`'s validator).
+fn accepts(host: &mut dyn ServerHost, at: mod_api::BlockSide, slot: usize, resource: &mod_api::ItemResource) -> bool {
+    if !INPUTS.contains(&slot) {
+        return slot != FORMULA || resource.to_stack(1).is_some_and(|s| s.item().id(&*host) == FORMULA_ITEM);
+    }
+    resource.to_stack(1).is_some_and(|s| input_takes(at.pos, slot, &s.item().id(&*host)))
+}
+
+/// The same rules in the screen, and only upgrades in the upgrade slots.
+struct AsmSlots;
+
+#[mod_api::horizon_part]
+impl mod_api::MenuPart for AsmSlots {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
+        if event.container != mod_api::MenuContainer::Main {
+            return;
+        }
+        let id = event.stack.item().id(host);
+        match event.slot {
+            FORMULA => event.may_place &= id == FORMULA_ITEM,
+            i if UPGRADES.contains(&i) => {
+                let kind = crate::machines::upgrade_type(host, event.stack);
+                event.may_place &= matches!(kind.as_deref(), Some("mekanism:speed" | "mekanism:energy"));
+            }
+            i if INPUTS.contains(&i) => {
+                if let Some(pos) = event.context.pos {
+                    event.may_place &= input_takes(pos, i, &id);
+                }
+            }
+            i if OUTPUTS.contains(&i) => event.may_place = false,
+            _ => {}
+        }
+    }
+}
+
+/// The most any upgrades make the buffer hold.
+fn max_capacity() -> i64 {
+    (0..=crate::energy::MAX_UPGRADES)
+        .flat_map(|speed| (0..=crate::energy::MAX_UPGRADES).map(move |energy| crate::energy::Upgrades { speed, energy, ..Default::default() }))
+        .map(|u| crate::energy::max_energy(USAGE as u32, TICKS as u32, 1, &u))
+        .max()
+        .unwrap_or(CAPACITY)
 }
 
 /// What the grid crafts now: the output and what stays behind.
@@ -165,13 +370,14 @@ fn clear_slot(host: &dyn Host, items: &mut [Option<ItemStack>], i: usize) -> boo
     true
 }
 
-/// `moveItemsToGrid`: every grid slot not holding its formula item is emptied into the inputs
-/// and refilled with one from them. False when some position couldn't be filled.
-pub fn fill_grid(host: &dyn Host, items: &mut [Option<ItemStack>], f: &Formula) -> bool {
+/// `moveItemsToGrid`: every grid slot not holding an item its position takes is emptied into
+/// the inputs and refilled with one from them. False when some position couldn't be filled.
+pub fn fill_grid(host: &dyn Host, items: &mut [Option<ItemStack>], take: &Accepted) -> bool {
     let mut ok = true;
-    for (k, want) in f.iter().enumerate() {
+    for (k, want) in take.iter().enumerate() {
         let i = GRID.start + k;
-        if id_of(host, &items[i]) == *want {
+        let here = id_of(host, &items[i]);
+        if (want.is_empty() && here.is_empty()) || want.contains(&here) {
             continue;
         }
         if !clear_slot(host, items, i) {
@@ -181,7 +387,7 @@ pub fn fill_grid(host: &dyn Host, items: &mut [Option<ItemStack>], f: &Formula) 
         if want.is_empty() {
             continue;
         }
-        let Some(from) = INPUTS.clone().find(|j| id_of(host, &items[*j]) == *want) else {
+        let Some(from) = INPUTS.clone().find(|j| want.contains(&id_of(host, &items[*j]))) else {
             ok = false;
             continue;
         };
@@ -196,6 +402,22 @@ pub fn fill_grid(host: &dyn Host, items: &mut [Option<ItemStack>], f: &Formula) 
 fn empty_grid(host: &dyn Host, items: &mut [Option<ItemStack>]) {
     for i in GRID {
         clear_slot(host, items, i);
+    }
+}
+
+/// Sorts the inputs into the stock control map's slots.
+fn organize_inputs(host: &dyn Host, items: &mut [Option<ItemStack>], map: &[String]) {
+    let held: Vec<(String, u32, u32)> = INPUTS.map(|i| items[i].as_ref().map_or((String::new(), 0, 0), |s| (s.item().id(host), s.count(), max_of(host, s)))).collect();
+    let Some(plan) = organize(map, &held) else { return };
+    let before: Vec<Option<ItemStack>> = items[INPUTS].to_vec();
+    let after: Vec<Option<ItemStack>> = plan.iter().map(|p| p.and_then(|(from, n)| before[from].as_ref().map(|s| s.with_count(n)))).collect();
+    let same = before.iter().zip(&after).all(|(a, b)| match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.stacks_with(b) && a.count() == b.count(),
+        _ => false,
+    });
+    if !same {
+        items[INPUTS].clone_from_slice(&after);
     }
 }
 
@@ -238,9 +460,21 @@ impl mod_api::BlockEntityPart for Assemblicator {
         let mut fields = before.clone();
         fields.items.resize(fields.items.len().max(SLOTS), None);
         fields.data.resize(fields.data.len().max(DATA), 0);
-        let mut stored = crate::power::energy_of(&fields.nbt).clamp(0, CAPACITY);
-        crate::machines::charge_from_slot(&*host, &mut fields.items, ENERGY_SLOT, &mut stored, CAPACITY);
+        let upgrades = crate::machines::upgrades_in(&fields.items, UPGRADES, &*host);
+        let upgrades = crate::energy::Upgrades { chemical: 0, muffling: 0, ..upgrades };
+        let ticks_required = crate::energy::ticks_required(TICKS as u32, &upgrades) as i32;
+        let usage = crate::energy::energy_per_tick(USAGE as u32, &upgrades);
+        let capacity = crate::energy::max_energy(USAGE as u32, TICKS as u32, 1, &upgrades);
+        let mut stored = crate::power::energy_of(&fields.nbt).clamp(0, capacity);
+        crate::machines::charge_from_slot(&*host, &mut fields.items, ENERGY_SLOT, &mut stored, capacity);
         let formula = fields.items[FORMULA].as_ref().and_then(formula_of);
+        let take = formula.as_ref().map(|f| accepted(&*host, level, f));
+        let stock = flag(&fields.nbt, "stock");
+        let map = formula.as_ref().filter(|_| stock).map(stock_map);
+        if let Some(map) = &map {
+            organize_inputs(&*host, &mut fields.items, map);
+        }
+        set_rules(pos, take.clone().map(|t| (t, map.clone())));
         let mut auto = flag(&fields.nbt, "auto");
         if auto && formula.is_none() {
             auto = false;
@@ -248,18 +482,18 @@ impl mod_api::BlockEntityPart for Assemblicator {
         let mut ticks = int(&fields.nbt, "operating");
         let mut has_recipe = false;
         let running = auto && !level.has_neighbor_signal(&*host, pos);
-        if let (true, Some(f)) = (running, &formula) {
+        if let (true, Some(f)) = (running, &take) {
             let in_place = grid_matches(&grid_ids(&*host, &fields.items), f) || fill_grid(&*host, &mut fields.items, f);
             has_recipe = in_place && craft_result(&*host, level, &fields.items).is_some();
             if !has_recipe {
                 ticks = 0;
-            } else if ticks >= TICKS {
+            } else if ticks >= ticks_required {
                 if craft_once(&*host, level, &mut fields.items) {
                     ticks = 0;
                     fill_grid(&*host, &mut fields.items, f);
                 }
-            } else if stored >= USAGE {
-                stored -= USAGE;
+            } else if stored >= usage {
+                stored -= usage;
                 ticks += 1;
             }
         } else {
@@ -275,6 +509,9 @@ impl mod_api::BlockEntityPart for Assemblicator {
         fields.nbt.insert("operating".into(), Tag::Int(ticks));
         let mut d = vec![i32::from(auto), i32::from(has_recipe), ticks, i32::from(formula.is_some())];
         d.extend(crate::mb_screen::split64(stored as u64));
+        d.push(ticks_required);
+        d.extend(machine::split_data(capacity));
+        d.push(i32::from(stock));
         fields.data[..SIDE_DATA].copy_from_slice(&d);
         if let Some(s) = SIDES.get() {
             fields.data[SIDE_DATA..DATA].copy_from_slice(&sides::menu_data(&fields.nbt, s));
@@ -291,8 +528,13 @@ impl mod_api::BlockEntityPart for Assemblicator {
         let mut fields = (*event.entity).clone();
         fields.items.resize(fields.items.len().max(SLOTS), None);
         let formula = fields.items[FORMULA].as_ref().and_then(formula_of);
+        let take = formula.as_ref().map(|f| accepted(&*host, level, f));
         let auto = flag(&fields.nbt, "auto");
         match event.context.id {
+            STOCK => {
+                let on = !flag(&fields.nbt, "stock");
+                set_flag(&mut fields.nbt, "stock", on);
+            }
             ENCODE => {
                 // `encodeFormula`: a blank formula and a grid that crafts something.
                 let Some(stack) = fields.items[FORMULA].clone() else { return };
@@ -308,7 +550,7 @@ impl mod_api::BlockEntityPart for Assemblicator {
             CRAFT_ONE | CRAFT_ALL if !auto => {
                 let times = if event.context.id == CRAFT_ONE { 1 } else { 64 * 9 };
                 for _ in 0..times {
-                    if let Some(f) = &formula
+                    if let Some(f) = &take
                         && !grid_matches(&grid_ids(&*host, &fields.items), f)
                         && !fill_grid(&*host, &mut fields.items, f)
                     {
@@ -319,7 +561,7 @@ impl mod_api::BlockEntityPart for Assemblicator {
                     }
                 }
             }
-            FILL_EMPTY if !auto => match &formula {
+            FILL_EMPTY if !auto => match &take {
                 Some(f) => {
                     fill_grid(&*host, &mut fields.items, f);
                 }
@@ -329,11 +571,12 @@ impl mod_api::BlockEntityPart for Assemblicator {
                 if auto {
                     set_flag(&mut fields.nbt, "auto", false);
                     fields.nbt.insert("operating".into(), Tag::Int(0));
-                } else if let Some(f) = &formula {
+                } else if let Some(f) = &take {
                     // Items not in the formula's places go back to the inputs first.
                     for (k, want) in f.iter().enumerate() {
                         let i = GRID.start + k;
-                        if id_of(&*host, &fields.items[i]) != *want {
+                        let here = id_of(&*host, &fields.items[i]);
+                        if !(want.contains(&here) || want.is_empty() && here.is_empty()) {
                             clear_slot(&*host, &mut fields.items, i);
                         }
                     }
@@ -374,9 +617,12 @@ impl mod_api::BlockEntityPart for Assemblicator {
             Some(CRAFT_ALL) => Some(tr("assemblicator.mekanism.craft_available", &[])),
             Some(FILL_EMPTY) => Some(tr(if d[3] != 0 { "assemblicator.mekanism.fill" } else { "assemblicator.mekanism.empty" }, &[])),
             Some(AUTO) => Some(tr("assemblicator.mekanism.auto_mode_toggle", &[&on_off(d[0])])),
-            _ if crate::mb_screen::inside(event.at, POWER_BAR) => {
-                Some(format!("{} / {}", crate::mb_screen::joules(crate::mb_screen::join64(&d[4..8])), crate::mb_screen::joules(CAPACITY as u64)))
-            }
+            Some(STOCK) => Some(tr("assemblicator.mekanism.stock_control", &[&on_off(d[D_STOCK])])),
+            _ if crate::mb_screen::inside(event.at, POWER_BAR) => Some(format!(
+                "{} / {}",
+                crate::mb_screen::joules(crate::mb_screen::join64(&d[4..8])),
+                crate::mb_screen::joules(machine::join_data(d[D_CAPACITY], d[D_CAPACITY + 1]).max(0) as u64)
+            )),
             _ => None,
         };
         if let Some(l) = line {
@@ -395,8 +641,9 @@ impl mod_api::BlockEntityPart for Assemblicator {
         crate::gui::background(&mut *event.draw, event.origin, [176.0, 230.0], &positions, slot_kind, [8.0, 148.0]);
         let draw = &mut *event.draw;
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
-        crate::gui::power_bar(draw, at(POWER_BAR), (crate::mb_screen::join64(&d[4..8]) as f64 / CAPACITY as f64) as f32);
-        crate::gui::progress(draw, [ox + 86.0, oy + 43.0], d[2] as f32 / TICKS as f32);
+        let capacity = machine::join_data(d[D_CAPACITY], d[D_CAPACITY + 1]).max(1);
+        crate::gui::power_bar(draw, at(POWER_BAR), (crate::mb_screen::join64(&d[4..8]) as f64 / capacity as f64) as f32);
+        crate::gui::progress(draw, [ox + 86.0, oy + 43.0], d[2] as f32 / d[D_TICKS].max(1) as f32);
         // The recipe check (`SlotOverlay.CHECK` / `X`).
         let mark = at([88.0, 22.0, 18.0, 18.0]);
         draw.fill(mark, 0xFF_37_37_37);
@@ -410,9 +657,11 @@ impl mod_api::BlockEntityPart for Assemblicator {
                 CRAFT_ONE => ("1", !auto),
                 CRAFT_ALL => ("∞", !auto),
                 FILL_EMPTY => (if has_formula { "↓" } else { "↑" }, !auto),
+                STOCK => ("S", has_formula),
                 _ => (if auto { "A" } else { "M" }, has_formula),
             };
-            crate::mb_screen::button(draw, at(r), label, enabled, if id == AUTO && auto { 0xFF_2F_7F_2F } else { 0xFF_40_40_40 });
+            let lit = (id == AUTO && auto) || (id == STOCK && d[D_STOCK] != 0);
+            crate::mb_screen::button(draw, at(r), label, enabled, if lit { 0xFF_2F_7F_2F } else { 0xFF_40_40_40 });
         }
         let title = crate::mb_screen::tr(host, "container.mekanism.formulaic_assemblicator", &[]);
         draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.8);
@@ -421,8 +670,9 @@ impl mod_api::BlockEntityPart for Assemblicator {
 }
 
 const POWER_BAR: [f32; 4] = [159.0, 15.0, 6.0, 54.0];
-const BUTTONS: [(i32, [f32; 4]); 5] = [
+const BUTTONS: [(i32, [f32; 4]); 6] = [
     (ENCODE, [7.0, 45.0, 14.0, 14.0]),
+    (STOCK, [26.0, 75.0, 16.0, 16.0]),
     (FILL_EMPTY, [44.0, 75.0, 16.0, 16.0]),
     (CRAFT_ONE, [71.0, 75.0, 16.0, 16.0]),
     (CRAFT_ALL, [89.0, 75.0, 16.0, 16.0]),
@@ -443,6 +693,8 @@ fn slot_positions() -> Vec<Option<[f32; 2]>> {
         p[i] = Some([116.0 + 18.0 * (k % 2) as f32, 17.0 + 18.0 * (k / 2) as f32]);
     }
     p[ENERGY_SLOT] = Some([152.0, 76.0]);
+    p[UPGRADES[0]] = Some([134.0, 76.0]);
+    p[UPGRADES[1]] = Some([6.0, 78.0]);
     p
 }
 
@@ -450,6 +702,7 @@ fn slot_kind(i: usize) -> crate::gui::SlotKind {
     use crate::gui::SlotKind;
     match i {
         FORMULA => SlotKind::Extra,
+        i if UPGRADES.contains(&i) => SlotKind::Extra,
         ENERGY_SLOT => SlotKind::Power,
         i if INPUTS.contains(&i) => SlotKind::Input,
         i if OUTPUTS.contains(&i) => SlotKind::Output,
@@ -504,11 +757,13 @@ pub fn register(r: &mut dyn Registrar) {
     let block = r.block_key(ID);
     let layout = ItemSlots { inputs: INPUTS.collect(), outputs: OUTPUTS.collect(), energy: ENERGY_SLOT, extra: Some(FORMULA), pair: false, ..Default::default() };
     let (inputs, outputs) = sides::container_slots(&layout);
-    let all: Vec<usize> = (0..SLOTS).collect();
+    let all: Vec<usize> = (0..ENERGY_SLOT + 1).collect();
     r.block_container(&block, ModContainer { slots: SLOTS, faces: std::array::from_fn(|_| all.clone()), inputs, outputs, menu: Some(ID.to_owned()), ..Default::default() });
-    r.block_energy(&block, ModEnergyBuffer { capacity: CAPACITY as i32, max_insert: CAPACITY as i32, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });
+    let most = crate::energy::clamp_i32(max_capacity());
+    r.block_energy(&block, ModEnergyBuffer { capacity: most, max_insert: most, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });
     let be = r.block_entity_type("formulaic_assemblicator").blocks(&[ID]).build();
-    let items = sides::provide(r, block, &be, layout, crate::machines::charges);
+    let items = sides::provide_with_rule(r, block, &be, layout, crate::machines::charges, Some(accepts));
+    r.menu_part(ID, AsmSlots);
     let _ = SIDES.set(Arc::new(BlockSides { items: Some(items), chem: None, fluid: None, energy: true, qe: false }));
     r.block_entity_part(&be, Assemblicator).expect("mekanism formulaic assemblicator type");
     r.block_part(block, crate::machines::OpenMenu);
@@ -532,13 +787,54 @@ mod tests {
     }
 
     #[test]
-    fn a_formula_matches_by_item_in_place() {
+    fn a_formula_matches_what_each_position_takes() {
         let mut f: Formula = Default::default();
         f[0] = "minecraft:oak_planks".into();
         f[3] = "minecraft:oak_planks".into();
+        let mut take: Accepted = Default::default();
+        take[0] = vec!["minecraft:oak_planks".into(), "minecraft:birch_planks".into()];
+        take[3] = take[0].clone();
         let mut grid = f.clone();
-        assert!(grid_matches(&grid, &f));
+        assert!(grid_matches(&grid, &take));
+        grid[3] = "minecraft:birch_planks".into();
+        assert!(grid_matches(&grid, &take), "any planks the recipe takes");
         grid.swap(0, 1);
-        assert!(!grid_matches(&grid, &f));
+        assert!(!grid_matches(&grid, &take));
+        assert!(ingredient_ok(&take, "minecraft:birch_planks"));
+        assert!(!ingredient_ok(&take, "minecraft:stone"));
+    }
+
+    #[test]
+    fn stock_control_keeps_two_slots_per_use_and_sorts_into_them() {
+        let mut f: Formula = Default::default();
+        f[0] = "a".into();
+        f[1] = "b".into();
+        f[2] = "a".into();
+        let map = stock_map(&f);
+        assert_eq!(map.len(), 18);
+        assert_eq!(&map[..6], &["a", "a", "a", "a", "b", "b"]);
+        assert!(map[6..].iter().all(String::is_empty));
+        let mut held = vec![(String::new(), 0, 0); 18];
+        held[10] = ("b".into(), 70, 64);
+        held[3] = ("c".into(), 5, 64);
+        held[0] = ("a".into(), 10, 64);
+        let plan = organize(&map, &held).unwrap();
+        assert_eq!(plan[0], Some((0, 10)));
+        assert_eq!(plan[1], None, "no more a");
+        assert_eq!(plan[4], Some((10, 64)));
+        assert_eq!(plan[5], Some((10, 6)));
+        // c goes to the uncontrolled slots, the last first (`addFirst`).
+        assert_eq!(plan[17], Some((3, 5)));
+        assert_eq!(plan.iter().flatten().map(|(_, n)| n).sum::<u32>(), 10 + 70 + 5);
+    }
+
+    #[test]
+    fn upgrades_speed_it_up_and_grow_the_buffer() {
+        let none = crate::energy::Upgrades::default();
+        assert_eq!(crate::energy::ticks_required(TICKS as u32, &none), 40);
+        assert_eq!(crate::energy::max_energy(USAGE as u32, TICKS as u32, 1, &none), CAPACITY);
+        let fast = crate::energy::Upgrades { speed: 8, ..Default::default() };
+        assert_eq!(crate::energy::ticks_required(TICKS as u32, &fast), 4);
+        assert!(max_capacity() >= crate::energy::max_energy(USAGE as u32, TICKS as u32, 1, &fast));
     }
 }

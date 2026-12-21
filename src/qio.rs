@@ -55,7 +55,7 @@ pub const DRIVES: [(&str, u64, usize); 4] = [
     ("mekanism:qio_drive_time_dilating", 1_024_000, 1_024),
     ("mekanism:qio_drive_supermassive", 16_000_000_000, 8_192),
 ];
-pub const DRIVE_SLOTS: usize = 12;
+pub(crate) const DRIVE_SLOTS: usize = 12;
 /// `TileEntityQIOImporter.MAX_DELAY`, `TileEntityQIOFilterHandler.BASE_TRANSIT_COUNT`.
 const DELAY: i32 = 10;
 const TRANSIT: u32 = 64;
@@ -417,7 +417,7 @@ impl mod_api::BlockPart for DriveArray {
 
 const ARRAY_FREQ: usize = DRIVE_SLOTS;
 const ARRAY_OWN: usize = 8;
-const ARRAY_DATA: usize = ARRAY_OWN + crate::frequencies::WINDOW_DATA;
+pub(crate) const ARRAY_DATA: usize = ARRAY_OWN + crate::frequencies::WINDOW_DATA;
 
 #[mod_api::horizon_part]
 impl mod_api::BlockEntityPart for DriveArray {
@@ -527,11 +527,11 @@ const FIRST_VIEW: usize = 2;
 /// The crafting grid and its result slot (`QIOCraftingWindow`).
 const CRAFT_GRID: std::ops::Range<usize> = FIRST_VIEW + VIEW..FIRST_VIEW + VIEW + 9;
 const CRAFT_RESULT: usize = FIRST_VIEW + VIEW + 9;
-const DASH_SLOTS: usize = CRAFT_RESULT + 1;
+pub(crate) const DASH_SLOTS: usize = CRAFT_RESULT + 1;
 /// Page, pages, items (2), capacity (2), types, type capacity, then the search text.
 const DASH_SEARCH: usize = 8;
 const DASH_OWN: usize = DASH_SEARCH + crate::filters::TEXT_SLOTS;
-const DASH_DATA: usize = DASH_OWN + crate::frequencies::WINDOW_DATA;
+pub(crate) const DASH_DATA: usize = DASH_OWN + crate::frequencies::WINDOW_DATA;
 const DASH_H: f32 = 280.0;
 const DASH_INV_Y: f32 = 198.0;
 const SEARCH_FIELD: [f32; 4] = [30.0, 4.0, 66.0, 12.0];
@@ -851,11 +851,11 @@ const IO_FREQ: usize = 0;
 const IO_FILTERS: std::ops::Range<usize> = 1..1 + FILTERS;
 /// Speed upgrades (`AttributeUpgradeSupport.QIO_FILTER_HANDLER`).
 const IO_UPGRADE: usize = 1 + FILTERS;
-const IO_SLOTS: usize = IO_UPGRADE + 1;
+pub(crate) const IO_SLOTS: usize = IO_UPGRADE + 1;
 /// Menu data: the frequency window's, then "without filter", then the filters'.
 const IO_WITHOUT: usize = crate::frequencies::WINDOW_DATA;
 const IO_FILTER_DATA: usize = IO_WITHOUT + 1;
-const IO_DATA: usize = IO_FILTER_DATA + crate::filters::data_len(FILTERS);
+pub(crate) const IO_DATA: usize = IO_FILTER_DATA + crate::filters::data_len(FILTERS);
 /// Menu buttons: filter modes, "without filter", and the window's nothing.
 const IO_MODE: i32 = 500;
 const IO_WITHOUT_BUTTON: i32 = 520;

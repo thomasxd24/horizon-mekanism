@@ -273,7 +273,7 @@ impl Kind {
 }
 
 /// Fuelwood heater menu data: burn time left, burn time of the item, temperature in K.
-const DATA: usize = 3;
+pub(crate) const DATA: usize = 3;
 
 struct Holder(Kind);
 

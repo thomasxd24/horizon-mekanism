@@ -264,7 +264,7 @@ const CUBE_SLOTS: [Option<[f32; 2]>; 2] = [Some([17.0, 35.0]), Some([143.0, 35.0
 const CUBE_GAUGE: [f32; 4] = [55.0, 18.0, 66.0, 50.0];
 /// Menu data: energy (4), capacity (4), output rate (4), then the side configuration.
 const CUBE_SIDE_DATA: usize = 12;
-const CUBE_DATA: usize = CUBE_SIDE_DATA + crate::sides::MENU_SLOTS;
+pub(crate) const CUBE_DATA: usize = CUBE_SIDE_DATA + crate::sides::MENU_SLOTS;
 static CUBE_SIDES: OnceLock<std::sync::Arc<crate::sides::BlockSides>> = OnceLock::new();
 
 /// One tick of an energy cube (`TileEntityEnergyCube.onUpdateServer`): charge the item in the

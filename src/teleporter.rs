@@ -379,7 +379,7 @@ impl mod_api::BlockPart for Teleporter {
 const D_POS: usize = 3;
 const D_FREQ: usize = D_POS + 6;
 const D_COLOR: usize = D_FREQ + crate::frequencies::DATA;
-const DATA: usize = D_COLOR + 1;
+pub(crate) const DATA: usize = D_COLOR + 1;
 /// The colour button (`ColorButton`), right of the status screen.
 const COLOR_BUTTON: [f32; 4] = [138.0, 116.0, 18.0, 18.0];
 /// Saved portal for clients: frame side (index in `DIRECTIONS`), turned, RGB.

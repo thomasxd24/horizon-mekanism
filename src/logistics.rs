@@ -277,7 +277,7 @@ const DUMP_BUTTON: [f32; 4] = [159.0, 72.0, 10.0, 10.0];
 const TANK_CREATIVE: usize = crate::mb_screen::TANK;
 const TANK_MODE: usize = TANK_CREATIVE + 1;
 const TANK_SIDE_DATA: usize = TANK_MODE + 1;
-const TANK_DATA: usize = TANK_SIDE_DATA + crate::sides::MENU_SLOTS;
+pub(crate) const TANK_DATA: usize = TANK_SIDE_DATA + crate::sides::MENU_SLOTS;
 static TANK_SIDES: OnceLock<std::sync::Arc<crate::sides::BlockSides>> = OnceLock::new();
 
 /// One tick of a chemical tank (`TileEntityChemicalTank.onUpdateServer`): fill the drain slot's

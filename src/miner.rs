@@ -63,7 +63,7 @@ pub mod slot {
 }
 
 /// Menu data: energy (2), capacity (2), per tick (2), to mine (2), then one each.
-mod data {
+pub(crate) mod data {
     pub const ENERGY: usize = 0;
     pub const CAPACITY: usize = 2;
     pub const PER_TICK: usize = 4;

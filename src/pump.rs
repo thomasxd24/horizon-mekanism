@@ -41,7 +41,7 @@ pub mod slot {
 }
 
 /// Menu data slots: energy (2), max energy (2), tank fill in thousandths, progress, ticks.
-const DATA: usize = 7;
+pub(crate) const DATA: usize = 7;
 
 /// Screen slots: bucket in, bucket out, energy, two upgrades.
 const SCREEN_SLOTS: [Option<[f32; 2]>; 5] = [Some([28.0, 20.0]), Some([28.0, 51.0]), Some([143.0, 35.0]), Some([8.0, 26.0]), Some([8.0, 44.0])];
