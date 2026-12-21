@@ -22,8 +22,13 @@ use mod_api::{EquipmentSlot, HumanoidPart, ModelPart, ModelPolygon, ModelVertex,
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-const OBJ: &str = include_str!("generated/mekasuit.obj");
-const MODULES_OBJ: &str = include_str!("generated/mekasuit_modules.obj");
+// The native build stages only the .rs files of src/, so the OBJ text lives in Rust files.
+#[path = "generated/mekasuit_obj.rs"]
+mod suit_obj;
+#[path = "generated/mekasuit_modules_obj.rs"]
+mod modules_obj;
+use modules_obj::MODULES_OBJ;
+use suit_obj::OBJ;
 /// The render-state values: which pieces are worn, a bit each (head, chest, legs, feet), then
 /// the module bits, each piece's colour and the enchanted pieces.
 const WORN: &str = "mekanism:mekasuit_worn";
