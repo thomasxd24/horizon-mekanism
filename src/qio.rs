@@ -1219,27 +1219,27 @@ pub fn register(r: &mut dyn Registrar) {
     let block = container(r, DRIVE_ARRAY, DRIVE_SLOTS + 1);
     let be = r.block_entity_type(DRIVE_ARRAY).blocks(&[DRIVE_ARRAY]).build();
     r.block_entity_part(&be, DriveArray).expect("mekanism qio drive array type");
-    r.block_part(block, DriveArray);
+    crate::own_block_part(r, block, DriveArray);
     r.block_part(block, crate::machines::OpenMenu);
 
     let block = container(r, DASHBOARD, DASH_SLOTS);
     let be = r.block_entity_type(DASHBOARD).blocks(&[DASHBOARD]).build();
     r.block_entity_part(&be, Dashboard).expect("mekanism qio dashboard type");
-    r.block_part(block, Dashboard);
+    crate::own_block_part(r, block, Dashboard);
     r.block_part(block, crate::machines::OpenMenu);
 
     for (id, export) in [(IMPORTER, false), (EXPORTER, true)] {
         let block = container(r, id, IO_SLOTS);
         let be = r.block_entity_type(id).blocks(&[id]).build();
         r.block_entity_part(&be, Mover { export }).expect("mekanism qio importer/exporter type");
-        r.block_part(block, Mover { export });
+        crate::own_block_part(r, block, Mover { export });
         r.block_part(block, crate::machines::OpenMenu);
     }
 
     let block = container(r, REDSTONE_ADAPTER, 2);
     let be = r.block_entity_type(REDSTONE_ADAPTER).blocks(&[REDSTONE_ADAPTER]).build();
     r.block_entity_part(&be, RedstoneAdapter).expect("mekanism qio redstone adapter type");
-    r.block_part(block, RedstoneAdapter);
+    crate::own_block_part(r, block, RedstoneAdapter);
     r.block_part(block, crate::machines::OpenMenu);
 }
 

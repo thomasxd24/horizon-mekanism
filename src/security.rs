@@ -586,7 +586,7 @@ pub fn register(r: &mut dyn Registrar) {
     );
     let be = r.block_entity_type("security_desk").blocks(&[ID]).build();
     r.block_entity_part(&be, Desk).expect("mekanism security desk type");
-    r.block_part(block, Desk);
+    crate::own_block_part(r, block, Desk);
     let _ = LOCKABLE.set(["mekanism:personal_chest", "mekanism:personal_barrel"].iter().map(|id| r.item_key(id)).collect());
 }
 

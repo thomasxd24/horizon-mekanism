@@ -910,7 +910,7 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_container(&block, ModContainer { slots: 1, faces: std::array::from_fn(|_| vec![]), menu: Some(ID.to_owned()), ..Default::default() });
     let be = r.block_entity_type("quantum_entangloporter").blocks(&[ID]).build();
     r.block_entity_part(&be, Qe).expect("mekanism quantum entangloporter type");
-    r.block_part(block, Qe);
+    crate::own_block_part(r, block, Qe);
     r.block_part(block, crate::machines::OpenMenu);
     sides::register_qe(block);
     let _ = SIDES.set(Arc::new(BlockSides { qe: true, ..Default::default() }));

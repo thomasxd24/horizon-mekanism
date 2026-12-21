@@ -9,6 +9,21 @@
 // adds doesn't break the mod (`cargo horizon-mod check` asks for it).
 #![allow(clippy::needless_update)]
 
+/// Attach `part` to `block` as a block Part under its own kind name (`<type> (block)`).
+///
+/// The game keeps one Part of a kind per id: a type attached both as a block Part and as the
+/// Part of a block entity type with the same id (`mekanism:teleporter`) is refused at load
+/// ("attached to ... twice") and the game stops. `block_part` names the kind after the type,
+/// so a type that is both kinds of Part goes through here for its block side.
+pub(crate) fn own_block_part<P: mod_api::BlockPart>(
+    r: &mut dyn mod_api::Registrar,
+    block: mod_api::BlockKey,
+    part: P,
+) {
+    let kind: &'static str = Box::leak(format!("{} (block)", std::any::type_name::<P>()).into_boxed_str());
+    mod_api::BlocksRegistrar::attach_block_part(r, block, kind, std::sync::Arc::new(part));
+}
+
 pub mod chem_engine;
 pub mod chem_recipe;
 pub mod chemical;

@@ -593,7 +593,7 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_container(&block, ModContainer { slots: FILTERS, faces: std::array::from_fn(|_| vec![]), menu: Some(ID.to_owned()), ..Default::default() });
     let be = r.block_entity_type("logistical_sorter").blocks(&[ID]).build();
     r.block_entity_part(&be, Sorter).expect("mekanism logistical sorter type");
-    r.block_part(block, Sorter);
+    crate::own_block_part(r, block, Sorter);
     r.block_part(block, crate::machines::OpenMenu);
 }
 

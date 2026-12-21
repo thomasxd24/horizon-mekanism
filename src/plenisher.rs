@@ -345,7 +345,7 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_fluids(&block, fluids);
     let be = r.block_entity_type(ID).blocks(&[ID]).build();
     r.block_entity_part(&be, Plenisher).expect("mekanism fluidic plenisher type");
-    r.block_part(block, Plenisher);
+    crate::own_block_part(r, block, Plenisher);
     r.block_part(block, crate::machines::OpenMenu);
 }
 

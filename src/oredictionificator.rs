@@ -512,7 +512,7 @@ pub fn register(r: &mut dyn Registrar) {
     let items = crate::sides::provide_with_rule(r, block, &be, layout, |_, _| false, Some(accepts));
     let _ = SIDES.set(std::sync::Arc::new(crate::sides::BlockSides { items: Some(items), ..Default::default() }));
     r.block_entity_part(&be, Oredictionificator).expect("mekanism oredictionificator type");
-    r.block_part(block, Oredictionificator);
+    crate::own_block_part(r, block, Oredictionificator);
     r.block_part(block, crate::machines::OpenMenu);
     r.menu_part(ID, OdSlots);
 }
