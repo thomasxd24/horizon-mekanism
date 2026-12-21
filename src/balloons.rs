@@ -374,7 +374,9 @@ pub fn register_modifiers(event: &mut mod_api::RegisterEntityRenderStateModifier
 }
 
 pub fn register(r: &mut dyn Registrar) {
-    let _ = r.declare_general_entity("balloon", mod_api::GeneralEntityCategory::Misc, 0.4, 0.45, mod_api::GeneralSavePolicy::Save, true, 10, 1, 1, &[]);
+    // The full id: a bare path lands in the mod's own namespace (`mekanism:balloon`), which left
+    // `mekanismadditions:balloon` (the renderer's and the spawner's id) with no entity type.
+    let _ = r.declare_general_entity(ENTITY, mod_api::GeneralEntityCategory::Misc, 0.4, 0.45, mod_api::GeneralSavePolicy::Save, true, 10, 1, 1, &[]);
     #[cfg(not(target_arch = "wasm32"))]
     r.entity_part(ENTITY, Balloon);
     for (name, colour) in COLOURS {
