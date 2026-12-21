@@ -16,6 +16,9 @@
 //! Adapted: no dispenser behaviour; no dust particles when it pops (the sound plays); its
 //! ground under a tied entity is found as the first non-air block below, taken as a full block.
 
+// The tick's helpers serve the native build's entity part only.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
+
 use mod_api::{
     AttachmentCodec, AttachmentError, AttachmentQueries, AttachmentType, Compound, EntityRef, EntitySpawn, Holder, HostSide, InteractionResult, LevelRef, Registrar, ServerHost, SpawnBody, Tag,
 };
@@ -251,9 +254,11 @@ impl mod_api::ItemPart for Item {
     }
 }
 
-/// The balloon's own tick (`EntityBalloon.tick`).
+/// The balloon's own tick (`EntityBalloon.tick`). Entity parts attach in the native build.
+#[cfg(not(target_arch = "wasm32"))]
 struct Balloon;
 
+#[cfg(not(target_arch = "wasm32"))]
 #[mod_api::horizon_part]
 impl mod_api::EntityPart for Balloon {
     fn general_entity_tick(&self, host: &mut dyn ServerHost, event: &mut mod_api::GeneralEntityTickEvent<'_>) {
@@ -370,6 +375,7 @@ pub fn register_modifiers(event: &mut mod_api::RegisterEntityRenderStateModifier
 
 pub fn register(r: &mut dyn Registrar) {
     let _ = r.declare_general_entity("balloon", mod_api::GeneralEntityCategory::Misc, 0.4, 0.45, mod_api::GeneralSavePolicy::Save, true, 10, 1, 1, &[]);
+    #[cfg(not(target_arch = "wasm32"))]
     r.entity_part(ENTITY, Balloon);
     for (name, colour) in COLOURS {
         let key = r.item_key(&format!("mekanismadditions:{name}_balloon"));
