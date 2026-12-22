@@ -89,7 +89,7 @@ fn drain_container(host: &mut dyn ServerHost, slot: &mut Option<ItemStack>, acce
         return None;
     }
     let outcome: Result<(String, u32, Option<ItemStack>), ()> = host.transaction(|h, tx| {
-        let place = h.scratch_stack(tx, stack.clone()).ok().flatten().ok_or(())?;
+        let place = h.scratch_slots(tx, stack.clone()).ok().flatten().ok_or(())?;
         let cap = place.capability(h, &mod_api::ITEM_FLUIDS).ok_or(())?;
         for i in 0..cap.size(h) {
             if cap.amount(h, i) == 0 {
@@ -103,7 +103,7 @@ fn drain_container(host: &mut dyn ServerHost, slot: &mut Option<ItemStack>, acce
             }
             let took = cap.extract(h, tx, i, &resource, room);
             if took > 0 {
-                let after = h.scratch_take(tx, &place);
+                let after = h.scratch_take_slots(tx, &place).and_then(|(first, caught)| first.or(caught));
                 return Ok((id, took, after));
             }
         }

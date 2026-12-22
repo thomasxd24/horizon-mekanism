@@ -331,7 +331,7 @@ pub(crate) fn handle_container(host: &mut dyn ServerHost, items: &mut [Option<mo
     let held = c.clone();
     // Run the item's own fluid handler on a copy of one item, outside the world.
     let outcome: Result<(Contents, Option<mod_api::ItemStack>, bool), ()> = host.transaction(|h, tx| {
-        let place = h.scratch_stack(tx, one.clone()).ok().flatten().ok_or(())?;
+        let place = h.scratch_slots(tx, one.clone()).ok().flatten().ok_or(())?;
         let cap = place.capability(h, &mod_api::ITEM_FLUIDS).ok_or(())?;
         let mut tank = held.clone();
         let holds = (0..cap.size(h)).any(|i| cap.amount(h, i) > 0);
@@ -360,7 +360,7 @@ pub(crate) fn handle_container(host: &mut dyn ServerHost, items: &mut [Option<mo
                 moved = true;
             }
         }
-        let after = h.scratch_take(tx, &place);
+        let after = h.scratch_take_slots(tx, &place).and_then(|(first, caught)| first.or(caught));
         Ok((tank, after, !moved))
     });
     let Ok((tank, after, done)) = outcome else {

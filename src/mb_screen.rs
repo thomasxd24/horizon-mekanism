@@ -216,10 +216,10 @@ fn with_item<T>(
     use mod_api::HostTransaction;
     let one = stack.with_count(1);
     let out: Result<(T, Option<mod_api::ItemStack>), ()> = host.transaction(|h, tx| {
-        let place = h.scratch_stack(tx, one).ok().flatten().ok_or(())?;
+        let place = h.scratch_slots(tx, one).ok().flatten().ok_or(())?;
         let cap = place.capability(h, &mod_api::ITEM_FLUIDS).ok_or(())?;
         let answer = f(h, tx, &cap);
-        Ok((answer, h.scratch_take(tx, &place)))
+        Ok((answer, h.scratch_take_slots(tx, &place).and_then(|(first, caught)| first.or(caught))))
     });
     out.ok()
 }
