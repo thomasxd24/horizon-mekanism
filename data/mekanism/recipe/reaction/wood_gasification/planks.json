@@ -13,13 +13,7 @@
   "group": "mekanism:dust_charcoal",
   "item_input": {
     "count": 20,
-    "ingredient": {
-      "type": "neoforge:or",
-      "values": [
-        "#minecraft:planks",
-        "minecraft:bamboo_mosaic"
-      ]
-    }
+    "ingredient": "#minecraft:planks"
   },
   "output": {
     "chemical": {

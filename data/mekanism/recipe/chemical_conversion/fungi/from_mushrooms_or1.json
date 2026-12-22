@@ -1,0 +1,15 @@
+{
+  "group": "mekanism:fungi",
+  "input": {
+    "count": 1,
+    "ingredient": [
+      "minecraft:crimson_fungus",
+      "minecraft:warped_fungus"
+    ]
+  },
+  "output": {
+    "amount": 10,
+    "id": "mekanism:fungi"
+  },
+  "type": "mekanism:chemical_conversion"
+}

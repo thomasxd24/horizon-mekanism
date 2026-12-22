@@ -2,13 +2,7 @@
   "group": "mekanism:carbon",
   "input": {
     "count": 1,
-    "ingredient": {
-      "type": "neoforge:or",
-      "values": [
-        "#c:dusts/charcoal",
-        "minecraft:charcoal"
-      ]
-    }
+    "ingredient": "#c:dusts/charcoal"
   },
   "output": {
     "amount": 20,

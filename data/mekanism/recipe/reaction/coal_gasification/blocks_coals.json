@@ -13,13 +13,7 @@
   "group": "mekanism:dust_sulfur",
   "item_input": {
     "count": 1,
-    "ingredient": {
-      "type": "neoforge:or",
-      "values": [
-        "#c:storage_blocks/coal",
-        "#c:storage_blocks/charcoal"
-      ]
-    }
+    "ingredient": "#c:storage_blocks/coal"
   },
   "output": {
     "chemical": {

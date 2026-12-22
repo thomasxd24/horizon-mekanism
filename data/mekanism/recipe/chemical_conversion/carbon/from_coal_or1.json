@@ -1,0 +1,12 @@
+{
+  "group": "mekanism:carbon",
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:coal"
+  },
+  "output": {
+    "amount": 10,
+    "id": "mekanism:carbon"
+  },
+  "type": "mekanism:chemical_conversion"
+}

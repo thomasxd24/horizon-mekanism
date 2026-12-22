@@ -3,18 +3,7 @@
   "group": "mekanism:bio_fuel",
   "input": {
     "count": 1,
-    "ingredient": {
-      "type": "neoforge:or",
-      "values": [
-        "#c:crops/carrot",
-        "#c:crops/cactus",
-        "#c:crops/potato",
-        "#c:crops/wheat",
-        "#c:crops/beetroot",
-        "#c:crops/nether_wart",
-        "#c:crops/cocoa_bean"
-      ]
-    }
+    "ingredient": "#c:crops/carrot"
   },
   "output": {
     "count": 2,

@@ -265,6 +265,39 @@ def dump(path: Path, value) -> None:
         f.write("\n")
 
 
+def split_or(value) -> list:
+    """`value` once per alternative of its first `neoforge:or` ingredient (recursively, so
+    every combination), or `[value]` without one."""
+    def find(v, path):
+        if isinstance(v, dict):
+            if v.get("type") == "neoforge:or" and isinstance(v.get("values"), list):
+                return path, v["values"]
+            items = v.items()
+        elif isinstance(v, list):
+            items = enumerate(v)
+        else:
+            return None
+        for k, x in items:
+            found = find(x, path + [k])
+            if found:
+                return found
+        return None
+
+    found = find(value, [])
+    if not found:
+        return [value]
+    path, alternatives = found
+    out = []
+    for alt in alternatives:
+        v = copy.deepcopy(value)
+        holder = v
+        for k in path[:-1]:
+            holder = holder[k]
+        holder[path[-1]] = alt
+        out.extend(split_or(v))
+    return out
+
+
 MAX_SHAPE_BOXES = 16
 
 
@@ -837,6 +870,10 @@ class Converter:
         shutil.rmtree(gen, ignore_errors=True)
         self.write_assets()
         self.write_data()
+        # The game test structures (src/game_tests.rs) live in data/ too, which this rewrites.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import gen_test_structures
+        gen_test_structures.main(self.out / "data/mekanism/structure/test")
         self.write_declarations()
         self.write_transmitters()
         self.write_generated()
@@ -1204,7 +1241,15 @@ class Converter:
             if d is None:
                 continue
             self.collect_components(d)
-            dump(dst, d)
+            if parts[1] == "recipe":
+                # Horizon's ingredients don't read NeoForge's `neoforge:or` (coal or coal dust
+                # into carbon): one recipe per alternative instead, `<name>_or<i>` after the first.
+                for i, variant in enumerate(split_or(d)):
+                    dump(dst if i == 0 else dst.with_name(f"{dst.stem}_or{i}.json"), variant)
+                    if i:
+                        self.report.count("recipes.split_neoforge_or")
+            else:
+                dump(dst, d)
             self.report.count(f"data.{parts[1]}")
         self.write_extra_tags()
         self.write_tags()

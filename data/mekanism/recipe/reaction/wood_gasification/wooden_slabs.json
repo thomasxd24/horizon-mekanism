@@ -13,13 +13,7 @@
   "group": "hydrogen",
   "item_input": {
     "count": 1,
-    "ingredient": {
-      "type": "neoforge:or",
-      "values": [
-        "#minecraft:wooden_slabs",
-        "minecraft:bamboo_mosaic_slab"
-      ]
-    }
+    "ingredient": "#minecraft:wooden_slabs"
   },
   "output": {
     "chemical": {
