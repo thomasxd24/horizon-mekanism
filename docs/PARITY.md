@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 162 | 168 | 80 | 9 |
+| Now | 165 | 167 | 78 | 9 |
 
 ## Next (by priority)
 
@@ -31,14 +31,14 @@ button hover text; task #79 owns the Java-drawn looks (shields, wind blades, gei
    compressor taking chemical upgrades; upgrades accepted per block (Mekanism's supported list; muffling max 1).~~
 3. ~~Dynamic tank capacity (16,000,000 mB per block in this Mekanism, 16,000 in the port).~~
 4. Generators: ~~energy output faces (solar bottom, advanced solar and wind front and bottom), wind height formula and
-   buffer, solar biome factor and no fractional carry~~, heat generator temperature model.
+   buffer, solar biome factor and no fractional carry~~, ~~heat generator temperature model~~.
 5. ~~Fission logic adapter output modes; fusion reactor heating its neighbours~~.
 6. Transmitter networks with a shared buffer (cables, pipes, tubes), cable connection modes, pipe and tube input sides.
 7. Fluid tank: ~~on/off toggle~~, ~~container slots and screen~~, ~~bucket clicks~~; ~~resistive heater usage setting, screen and faces~~.
 8. ~~Tools module armour values, enchantability and repair items, shields' blocking~~; plastic roads (blocked, API gap 10); ~~transparent plastic
    slabs and stairs; mobs spawning with Mekanism gear~~.
 9. Tier-up crafting keeping slot items and contents; ~~laser amplifier thresholds, delay and redstone output~~; multiblock
-   contents kept per structure, not in one block; ~~factory sorting~~; ~~separator dump modes~~; `radiation_poisoning_death`.
+   contents kept per structure, not in one block; ~~factory sorting~~; ~~separator dump modes~~; ~~`radiation_poisoning_death`~~.
 10. `/mek` commands; gameplay config as settings.
 11. Screens: tabs on chemical machine, factory and generator screens; item tooltips; generator, pump and plenisher
     layouts; boiler stats and heat tabs; portable teleporter screen.
@@ -144,8 +144,8 @@ Java root: `refs/mekanism/src/generators/java/mekanism/generators/` (abbrev. `G/
 | Energy buffers: heat 240, bio 600, solar 40, adv. solar 240, gas 2,000 (1,000 × hydrogen 2) | `G/common/config/GeneratorsStorageConfig.java:22-29` (12/30/2/12 ×20), `GeneratorsBlockTypes.java:127` | `fuel_generators.rs` `Kind::capacity`, `power.rs:462-463` | ✅ | — |
 | Wind generator buffer | 5 × 20 = **100** FE (`GeneratorsStorageConfig.java:30-31`) | **200** (`power.rs:464`) | ✅ | Fixed: 100 |
 | Heat generator: lava tank 1,000 mB, 100 mB/t → +100 heat, passive +7 per lava side (+1 if lava-logged), +10 in Nether, cap 159/t; burns only if energy not full | `GeneratorsConfig.java:121-130`, `TileEntityHeatGenerator.java:66-71,131-160` | `fuel_generators.rs` Heat branch, `power.rs::heat_production` (lava *block* on 6 sides; no lava-logged side) | ✅ (numbers) | lava-logged +1 side missing (minor) |
-| Heat generator temperature model | heat capacitor C=10, inv. conduction 5, insulation 100, bottom insulated; each tick loses 0.5×(T−T_amb), energy = min(|loss| × Carnot(1−Tc/Th), 159) with fractional carry (`TileEntityHeatGenerator.java:66-69,118-128,183-215`) | heat → FE 1:1 instantly, `made.min(HEAT_MAX)` (`fuel_generators.rs`); Debt row B20 | 🟡 | output ramps/decays wrong; no temperature; no lastTransferLoss/EnvironmentLoss |
-| Heat generator as heat block (conductors can pull/push heat; bottom insulated) | `getInitialHeatCapacitor` (`TileEntityHeatGenerator.java:118-128`) | not registered as a `mekanism:heat` capability holder | ⛔ | heat pipes/conductors ignore it |
+| Heat generator temperature model | heat capacitor C=10, inv. conduction 5, insulation 100, bottom insulated; each tick loses 0.5×(T−T_amb), energy = min(|loss| × Carnot(1−Tc/Th), 159) with fractional carry (`TileEntityHeatGenerator.java:66-69,118-128,183-215`) | `fuel_generators.rs` `heat_to_energy` and the Heat tick: the same capacitor, loss, Carnot energy, carry, bottom-only neighbour transfer and per-side air loss | ✅ | Fixed (the screen still shows no temperature or losses) |
+| Heat generator as heat block (conductors can pull/push heat; bottom insulated) | `getInitialHeatCapacitor` (`TileEntityHeatGenerator.java:118-128`) | `heat::provide` gives it the heat capability over its saved `heat` | ✅ | Fixed |
 | Heat generator fuel slot | `FluidFuelInventorySlot.forFuel`: fluid containers of lava fill the tank, other `COOKING_FUEL` items → 1,000 × burn ÷ lava-bucket burn mB (`:80-86`) | burn time → lava (`lava_for`); lava bucket leaves bucket; other lava containers (Mekanism tanks etc.) not drained | 🟡 | only furnace fuel; no fluid-container drain |
 | Gas-burning generator: 1,000 mB tank, burn min(ceil(10×fullness), stored), H₂ 2 FE/mB, ethene 8 FE/mB | `TileEntityGasGenerator.java:83-105`, `GeneratorsConfig.java:136-137` | `fuel_generators.rs::gas_tick` | ✅ | — |
 | Gas-burning generator fuel item slot (chemical tank item fills tank, MINUS overlay) at 17,35 | `TileEntityGasGenerator.java:69-72` | gas generator has **only** the charge slot (`slot_positions`) | ⛔ | can't fill from hydrogen tank items |
@@ -710,7 +710,7 @@ How the port does it: the converter rewrites every criterion on a Mekanism trigg
 | `stopping_lasers` / block (`block_laser`) | TileEntityBasicLaser.java:178 | laser.rs:262 | ✅ | |
 | `laser_death` / death (`damage`, laser, killed=true) | TileEntityBasicLaser.java:265. Killed = `player.isDeadOrDying()` **or** hardcore totem used (MekanismDamageTrigger.java:29) | laser.rs:295-296. Killed = `health<=0 \|\| !is_alive` | 🟡 | The hardcore/totem case is not handled: a player saved by a Totem of Undying in hardcore doesn't get it. This is an edge case |
 | `radiation_poisoning` / poisoned (`damage`, radiation, killed=false) | RadiationEntity.java:69 | radiation.rs:431 `fire_damage(.., "mekanism:radiation", false)` after a successful `hurt` | ✅ | |
-| `radiation_poisoning_death` / death (`damage`, radiation, killed=true) | RadiationEntity.java:69. Granted if the player dies from the hit, or the hardcore totem case applies | radiation.rs:431 always passes `killed=false`, so `damage_matches` never accepts a `killed:true` criterion | ⛔ | It can never be earned. Fix: compute `killed` after the hurt, as laser.rs:295 does |
+| `radiation_poisoning_death` / death (`damage`, radiation, killed=true) | RadiationEntity.java:69. Granted if the player dies from the hit, or the hardcore totem case applies | radiation.rs passes `killed` from the player's state after the hit, as laser.rs does | ✅ | Fixed |
 | `teleporter` / teleport (`teleport`) | TileEntityTeleporter.java:109 | teleporter.rs:362 fires `mekanism:teleport` for teleported players | ✅ | `advancements.rs:80` `TRIGGERS` still marks `("mekanism:teleport", false)`: the flag is stale, and PORT.md B6 also leaves out teleport/dropper/config/unbox/seismic |
 | `robit_aesthetics` / change_skin (`change_robit_skin`) | EntityRobit.java:751 | Never fired: there is no Robit entity (PORT.md B50 is todo; B6 says it "waits for the Robit (gap 5)") | 🚫 | Gap 5 (custom entities) |
 | All other advancements (vanilla triggers): about 100 in `mekanism` (`materials`, `steel_ingot`, `digital_miner`, `sps`, `antimatter`, `mekasuit`, ... mostly `inventory_changed`), generators `heat/wind/solar_generator`, `burn_the_gas`, tools `paxel`, `alternate_tools/armor`, `not_enough_shielding`, `loved_by_piglins`, `better_than_netherite`, additions `balloon`, `glow_in_the_dark`, plus every `recipes/**` recipe-unlock advancement | vanilla triggers | Shipped as-is and run by the vanilla game. The test `advancement_files_name_only_vanilla_triggers_and_every_mod_criterion_is_known` (advancements.rs:106) checks this | ✅ | |

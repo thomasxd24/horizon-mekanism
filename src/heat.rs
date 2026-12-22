@@ -223,6 +223,12 @@ fn open_sides(nbt: &Compound, conductor: bool) -> Vec<Direction> {
     Direction::ALL.into_iter().filter(|d| types[crate::transporters::side_index(*d)] != crate::transporters::Connection::None).collect()
 }
 
+/// Gives block entity type `be` Mekanism's heat capability over its saved `heat` (another
+/// module's heat holder, e.g. the heat generator).
+pub fn provide(r: &mut dyn Registrar, be: &mod_api::BlockEntityTypeKey, spec: Spec) {
+    r.block_entity_capability(&HEAT, be, crate::transfer::always(move |at| Box::new(SavedHeat { at, spec }) as Box<dyn HeatHandler>));
+}
+
 /// One tick of a heat holder at `pos` with saved compound `nbt`: heat to the cooler neighbours
 /// holding heat, then to the air.
 fn exchange(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], nbt: &mut Compound, c: &mut Capacitor, conductor: bool) {

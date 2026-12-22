@@ -19,6 +19,31 @@ pub const LAVA_TANK: u32 = 1_000;
 pub const LAVA_PER_TICK: u32 = 100;
 pub const HEAT_PER_BURN: i64 = 100;
 pub const HEAT_MAX: i64 = 159;
+/// The heat generator's heat holder (`HEAT_CAPACITY`, `INVERSE_CONDUCTION_COEFFICIENT`,
+/// `INVERSE_INSULATION_COEFFICIENT`) and `THERMAL_EFFICIENCY`.
+pub const HEAT_SPEC: crate::heat::Spec = crate::heat::Spec { capacity: 10.0, inverse_conduction: 5.0, inverse_insulation: 100.0 };
+const THERMAL_EFFICIENCY: f64 = 0.5;
+
+/// `TileEntityHeatGenerator.simulate`'s energy step: the heat it loses toward the air's
+/// temperature (half the difference), and the energy that makes by Carnot's efficiency, at most
+/// [`HEAT_MAX`], with the fraction carried to the next tick. `(heat lost, energy, carry)`; `room`
+/// is what the buffer still takes (a full buffer makes nothing and keeps the carry).
+pub fn heat_to_energy(temperature: f64, ambient: f64, carry: f64, room: i64) -> (f64, i64, f64) {
+    let carnot = 1.0 - ambient.min(temperature) / ambient.max(temperature);
+    let lost = THERMAL_EFFICIENCY * (temperature - ambient);
+    let energy = (lost.abs() * carnot).min(HEAT_MAX as f64);
+    if energy <= 0.0 || room <= 0 {
+        return (lost, 0, carry);
+    }
+    let total = carry + energy;
+    let made = (total.floor() as i64).min(HEAT_MAX);
+    let mut rest = if made == HEAT_MAX { 0.0 } else { total - made as f64 };
+    let went = made.min(room);
+    if went < made {
+        rest = 0.0;
+    }
+    (lost, went, rest)
+}
 /// A lava bucket's furnace burn time: furnace fuel becomes `1,000 × burn ÷ this` mB of lava.
 pub const LAVA_BUCKET_BURN: i64 = 20_000;
 /// Gas-burning generator's tank, mB.
@@ -159,13 +184,47 @@ impl mod_api::BlockEntityPart for Generator {
                         }
                     }
                 }
-                let mut made = crate::power::heat_production(&*host, level, pos);
+                // `onUpdateServer`: lava beside it (and the Nether) and burnt lava heat it; it loses
+                // heat toward the air, made into energy by Carnot's efficiency; then it passes
+                // heat to a heat holder below it and to the air on each side (`simulate`).
+                let ambient = match crate::heat::double(&fields.nbt, "ambient") {
+                    Some(a) => a,
+                    None => {
+                        let a = crate::heat::ambient_at(&*host, level, pos);
+                        crate::heat::put_double(&mut fields.nbt, "ambient", a);
+                        a
+                    }
+                };
+                let mut c = crate::heat::read(&fields.nbt, HEAT_SPEC);
+                c.handle(crate::power::heat_production(&*host, level, pos) as f64);
                 if tank.amount >= LAVA_PER_TICK && energy < cap {
                     tank.extract(LAVA_PER_TICK);
-                    made += HEAT_PER_BURN;
+                    c.handle(HEAT_PER_BURN as f64);
                     active = true;
                 }
-                energy = (energy + made.min(HEAT_MAX)).min(cap);
+                let carry = crate::heat::double(&fields.nbt, "partial_energy").unwrap_or(0.0);
+                let (lost, made, carry) = heat_to_energy(c.temperature(), ambient, carry, cap - energy);
+                c.handle(-lost);
+                energy += made;
+                crate::heat::put_double(&mut fields.nbt, "partial_energy", carry);
+                // `getAdjacent`: only through the bottom face.
+                let below = [pos[0], pos[1] - 1, pos[2]];
+                if let Some(h) = level.capability(host, &crate::heat::HEAT, below, Some(Direction::Up)) {
+                    let sink = crate::heat::Sink { temperature: h.temperature(host), capacity: h.heat_capacity(host), inverse_conduction: h.inverse_conduction(host) };
+                    let given = crate::heat::to_neighbour(&c, &sink);
+                    if given > crate::heat::EPSILON {
+                        c.handle(-given);
+                        let _: Result<bool, ()> = mod_api::HostTransaction::transaction(host, |hh, tx| Ok(h.handle_heat(hh, tx, given)));
+                    }
+                }
+                // To the air: the bottom with no insulation (`DefaultInsulationCapacitor`).
+                for side in Direction::ALL {
+                    let insulation = if side == Direction::Down { 0.0 } else { HEAT_SPEC.inverse_insulation };
+                    let inverse = crate::heat::AIR_INVERSE + insulation + HEAT_SPEC.inverse_conduction;
+                    let t = c.temperature();
+                    c.handle(-(t - ambient) / inverse * HEAT_SPEC.capacity);
+                }
+                crate::heat::write(&mut fields.nbt, &c);
                 let fill = (u64::from(tank.amount) * 1000 / u64::from(LAVA_TANK)) as i32;
                 let signal = crate::comparator::from_contents(u128::from(tank.amount), u128::from(LAVA_TANK));
                 tanks::write_fluids(&mut fields.nbt, &[tank]);
@@ -324,6 +383,9 @@ pub fn register(r: &mut dyn Registrar) {
         }
         let name = id.split(':').nth(1).unwrap_or(id);
         let be = r.block_entity_type(&format!("mekanismgenerators:{name}")).blocks(&[id]).build();
+        if matches!(kind, Kind::Heat) {
+            crate::heat::provide(r, &be, HEAT_SPEC);
+        }
         if matches!(kind, Kind::Gas) {
             transfer::provide(r, &be, ChemicalPorts { capacities: vec![GAS_TANK], inputs: vec![0], outputs: vec![], accepts: Box::new(gas_fuel) });
         }
@@ -335,6 +397,33 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_heat_generator_makes_energy_by_carnot() {
+        // 500 K in 300 K air: loses 100 heat, 40% of it as energy, the half carried.
+        let (lost, made, carry) = heat_to_energy(500.0, 300.0, 0.5, 1_000);
+        assert!((lost - 100.0).abs() < 1e-9);
+        assert_eq!(made, 40);
+        assert!((carry - 0.5).abs() < 1e-9);
+        // A nearly full buffer takes what fits and drops the carry; a full one keeps it.
+        assert_eq!(heat_to_energy(500.0, 300.0, 0.5, 10), (100.0, 10, 0.0));
+        assert_eq!(heat_to_energy(500.0, 300.0, 0.5, 0), (100.0, 0, 0.5));
+        // Capped at 159 a tick, with no carry then; at the air's temperature, nothing.
+        assert_eq!(heat_to_energy(10_000.0, 300.0, 0.0, 1_000).1, HEAT_MAX);
+        assert_eq!(heat_to_energy(300.0, 300.0, 0.0, 1_000), (0.0, 0, 0.0));
+        // Steady with 100 heat a tick from lava: 500 K before the loss (490 after) and 40 FE/t.
+        let mut c = crate::heat::Capacitor::at(HEAT_SPEC, 300.0);
+        let mut total = 0;
+        let mut carry = 0.0;
+        for _ in 0..400 {
+            c.handle(100.0);
+            let (lost, made, rest) = heat_to_energy(c.temperature(), 300.0, carry, i64::MAX);
+            c.handle(-lost);
+            carry = rest;
+            total = made;
+        }
+        assert!((c.temperature() - 490.0).abs() < 1.0 && (38..=41).contains(&total), "{} {total}", c.temperature());
+    }
 
     #[test]
     fn a_full_tank_burns_ten_mb_of_hydrogen_a_tick() {
