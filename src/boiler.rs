@@ -179,6 +179,8 @@ pub struct State {
     /// Superheated sodium in, sodium out.
     pub hot: u64,
     pub cooled: u64,
+    /// `lastEnvironmentLoss`: kelvin lost to the air last tick.
+    pub loss: f64,
 }
 
 impl State {
@@ -196,6 +198,7 @@ impl State {
             max_boil: long("max_boil"),
             hot: long("hot"),
             cooled: long("cooled"),
+            loss: heat::double(c, "loss").unwrap_or(0.0),
         }
     }
 
@@ -206,6 +209,7 @@ impl State {
             c.insert(k.into(), Tag::Long(v.min(i64::MAX as u64) as i64));
         }
         heat::put_double(&mut c, "temperature", self.temperature.unwrap_or(0.0));
+        heat::put_double(&mut c, "loss", self.loss);
         let mut patch = Compound::new();
         patch.insert(KEY.into(), Tag::Compound(c));
         patch
@@ -216,7 +220,9 @@ impl State {
         let capacity = boiler.heat_capacity();
         let mut t = self.temperature.unwrap_or(ambient);
         // `simulateEnvironment`.
-        t -= (t - ambient) / LOSS_INVERSE;
+        let lost = (t - ambient) / LOSS_INVERSE;
+        t -= lost;
+        self.loss = lost.max(0.0);
         // Superheated sodium gives its heat: a share by its conductivity and how far the
         // boiler is below its temperature, turning back into sodium.
         if self.hot > 0 {
@@ -609,10 +615,43 @@ impl mod_api::BlockEntityPart for BoilerBlock {
         Some(mod_api::Screen { width: WIDTH, height: 166.0, slots: Vec::new(), inventory_y: 84.0, inventory_x: 29.0, own_background: true, ..Default::default() })
     }
 
+    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        if crate::mb_screen::inside(event.at, STAT_TAB) {
+            STATS.with(|s| s.set(!s.get()));
+            GRAPHS.with(|g| *g.borrow_mut() = Graphs::default());
+        }
+        None
+    }
+
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         let Some(v) = Shown::read(event.data) else { return };
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         let f = crate::mb_screen::format;
+        if crate::mb_screen::inside(event.at, STAT_TAB) {
+            event.lines.push(tr(if STATS.with(|s| s.get()) { "tab.mekanism.main" } else { "boiler.mekanism.stats" }, &[]));
+            return;
+        }
+        if crate::mb_screen::inside(event.at, HEAT_TAB) {
+            // `GuiHeatTab`: what the boiler loses to the air.
+            event.lines.push(tr("gui.mekanism.dissipated", &[&format!("{} K", trim(v.loss))]));
+            return;
+        }
+        if STATS.with(|s| s.get()) {
+            // `GuiGraph.updateTooltip`: the value of the hovered column.
+            for (r, key, max) in [(BOIL_GRAPH, "boiler.mekanism.boil_rate", false), (MAX_GRAPH, "boiler.mekanism.max_boil", true)] {
+                let column = (event.at[0] - r[0] - 1.0).floor() as isize;
+                if crate::mb_screen::inside(event.at, r) && column >= 0 {
+                    let value = GRAPHS.with(|g| {
+                        let g = g.borrow();
+                        if max { g.max.get(column as usize).copied() } else { g.boil.get(column as usize).copied() }
+                    });
+                    if let Some(value) = value {
+                        event.lines.push(tr(key, &[&f(value)]));
+                    }
+                }
+            }
+            return;
+        }
         for (i, (r, label)) in GAUGES.iter().zip(["fission.mekanism.heated_coolant_tank", "boiler.mekanism.water_tank", "boiler.mekanism.steam_tank", "boiler.mekanism.coolant_tank"]).enumerate() {
             if crate::mb_screen::inside(event.at, *r) {
                 let t = &v.tanks[i];
@@ -637,6 +676,37 @@ impl mod_api::BlockEntityPart for BoilerBlock {
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         let f = crate::mb_screen::format;
+        // The stats tab (`GuiBoilerTab`) right of the panel, the heat tab (`GuiHeatTab`) left.
+        let stats = STATS.with(|s| s.get());
+        let icon = if stats { "mekanism:transmission/chemicals" } else { "mekanism:button/stats" };
+        crate::gui::side_tab(draw, at(STAT_TAB), false, crate::gui::tab_color::PLAIN, icon);
+        if !draw.sprite("mekanism:tab/heat_info_k", [0.0, 0.0, 26.0, 26.0], at(HEAT_TAB), None) {
+            draw.fill(at(HEAT_TAB), 0xFF_FF_6A_00);
+        }
+        if stats {
+            // `GuiBoilerStats`: the tanks' sizes and what the superheaters can boil.
+            let title = tr("boiler.mekanism.stats", &[]);
+            draw.text_scaled(&title, [ox + (WIDTH - draw.text_width(&title)) / 2.0, oy + 5.0], 0xFF_40_40_40, false, 1.0);
+            let rows: [(f32, f32, String, u32); 5] = [
+                (0.0, 26.0, tr("boiler.mekanism.max_water", &[&f(v.tanks[1].capacity)]), 0xFF_40_40_40),
+                (0.0, 35.0, tr("boiler.mekanism.max_steam", &[&f(v.tanks[2].capacity)]), 0xFF_40_40_40),
+                (0.0, 49.0, tr("boiler.mekanism.heat_transfer", &[]), 0xFF_20_20_80),
+                (6.0, 58.0, tr("boiler.mekanism.heaters", &[&v.elements.to_string()]), 0xFF_40_40_40),
+                (0.0, 72.0, tr("boiler.mekanism.capacity", &[&f(v.capacity)]), 0xFF_40_40_40),
+            ];
+            for (x, y, text, colour) in rows {
+                draw.text_scaled(&text, [ox + 8.0 + x, oy + y], colour, false, 1.0);
+            }
+            let (boil, max) = GRAPHS.with(|g| {
+                let mut g = g.borrow_mut();
+                g.sample(v.boil_rate, v.max_boil);
+                (g.boil.clone(), g.max.clone())
+            });
+            graph(draw, at(BOIL_GRAPH), &boil, None);
+            // Fixed at what the superheaters could heat, before the steam efficiency.
+            graph(draw, at(MAX_GRAPH), &max, Some((SUPERHEATING * v.elements as f64 / WATER_ENTHALPY) as u64));
+            return;
+        }
         for (r, t) in GAUGES.iter().zip(&v.tanks) {
             crate::gui::gauge(draw, at(*r), t.fill(), t.tint);
         }
@@ -665,9 +735,72 @@ const WIDTH: f32 = 218.0;
 const GAUGES: [[f32; 4]; 4] = [[6.0, 13.0, 18.0, 60.0], [26.0, 13.0, 18.0, 60.0], [174.0, 13.0, 18.0, 60.0], [194.0, 13.0, 18.0, 60.0]];
 const BOIL_BAR: [f32; 4] = [44.0, 13.0, 8.0, 60.0];
 const MAX_BAR: [f32; 4] = [166.0, 13.0, 8.0, 60.0];
+/// `GuiBoilerTab` (stats) on the right edge, `GuiHeatTab` on the left at 109.
+const STAT_TAB: [f32; 4] = [WIDTH, 6.0, 26.0, 26.0];
+const HEAT_TAB: [f32; 4] = [-26.0, 109.0, 26.0, 26.0];
+
+/// The stats page's graphs (`GuiLongGraph`): boil rate at 7,82 and max boil at 7,121.
+const BOIL_GRAPH: [f32; 4] = [7.0, 82.0, 162.0, 38.0];
+const MAX_GRAPH: [f32; 4] = [7.0, 121.0, 162.0, 38.0];
+/// One column per value inside the border.
+const GRAPH_COLUMNS: usize = 160;
+
+thread_local! {
+    /// Whether this client shows the stats page (`GuiBoilerStats`).
+    static STATS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static GRAPHS: std::cell::RefCell<Graphs> = std::cell::RefCell::new(Graphs::default());
+}
+
+/// The values the graphs have seen, one a tick (50 ms) while the page is open.
+#[derive(Default)]
+struct Graphs {
+    boil: Vec<u64>,
+    max: Vec<u64>,
+    last: Option<std::time::Instant>,
+}
+
+impl Graphs {
+    fn sample(&mut self, boil: u64, max: u64) {
+        let now = std::time::Instant::now();
+        if self.last.is_some_and(|t| now.duration_since(t).as_millis() < 50) {
+            return;
+        }
+        self.last = Some(now);
+        for (list, v) in [(&mut self.boil, boil), (&mut self.max, max)] {
+            if list.len() == GRAPH_COLUMNS {
+                list.remove(0);
+            }
+            list.push(v);
+        }
+    }
+}
+
+/// `GuiGraph.drawBackground` on an inner screen: each value a column, its top a bright pixel and
+/// its body fading in from the left; the scale is `fixed` or the largest value seen (at least 10).
+fn graph(draw: &mut dyn mod_api::DrawContext, r: [f32; 4], values: &[u64], fixed: Option<u64>) {
+    crate::mb_screen::inner_screen(draw, r, &[], 1.0);
+    let scale = fixed.unwrap_or_else(|| values.iter().copied().max().unwrap_or(0).max(10)).max(1);
+    let height = r[3] - 2.0;
+    let size = values.len().max(1) as f32;
+    for (i, v) in values.iter().enumerate() {
+        let h = ((*v).min(scale) as f64 * f64::from(height) / scale as f64) as i32 as f32;
+        let x = r[0] + 1.0 + i as f32;
+        let y = r[1] + 1.0 + height - h;
+        let alpha = ((0.2 + 0.8 * i as f32 / size) * 255.0) as u32;
+        draw.fill([x, y, 1.0, h], alpha << 24 | 0x24_AF_5A);
+        draw.fill([x, y, 1.0, 1.0], 0xFF_28_FF_74);
+    }
+}
+
+/// `getTemperatureDisplay` without a forced unit: at most four decimals, no trailing zeros.
+fn trim(v: f64) -> String {
+    let s = format!("{:.4}", (v * 10_000.0).trunc() / 10_000.0);
+    s.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
 /// Menu data: temperature (hundredths of a kelvin), boil rate, max boil, boil capacity (two
-/// slots each), then the four tanks.
-pub const DATA: usize = 8 + 4 * crate::mb_screen::TANK;
+/// slots each), the four tanks, then the superheaters (two slots) and the heat lost to the air
+/// (ten-thousandths of a kelvin, two slots).
+pub const DATA: usize = 8 + 4 * crate::mb_screen::TANK + 4;
 
 pub struct Shown {
     pub temperature: f64,
@@ -675,6 +808,8 @@ pub struct Shown {
     pub max_boil: u64,
     pub capacity: u64,
     pub tanks: Vec<crate::mb_screen::Tank>,
+    pub elements: u64,
+    pub loss: f64,
 }
 
 impl Shown {
@@ -685,7 +820,8 @@ impl Shown {
         let j = |i: usize| crate::machine::join_data(d[i], d[i + 1]) as u64;
         let t = crate::mb_screen::TANK;
         let tanks = (0..4).map(|k| crate::mb_screen::Tank::read(&d[8 + k * t..8 + (k + 1) * t])).collect::<Option<Vec<_>>>()?;
-        Some(Shown { temperature: j(0) as f64 / 100.0, boil_rate: j(2), max_boil: j(4), capacity: j(6), tanks })
+        let end = 8 + 4 * t;
+        Some(Shown { temperature: j(0) as f64 / 100.0, boil_rate: j(2), max_boil: j(4), capacity: j(6), tanks, elements: j(end), loss: j(end + 2) as f64 / 10_000.0 })
     }
 }
 
@@ -719,6 +855,8 @@ fn show(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], event: &mut B
     for tank in [chem(HOT_SODIUM, s.hot, boiler.hot_capacity()), water, chem(STEAM, s.steam, boiler.steam_capacity()), chem(SODIUM, s.cooled, boiler.cooled_capacity())] {
         values.extend(tank.write());
     }
+    values.extend(crate::machine::split_data(i64::from(boiler.elements)));
+    values.extend(crate::machine::split_data((s.loss * 10_000.0).round().clamp(0.0, i64::MAX as f64) as i64));
     if event.entity.data.len() < DATA {
         event.entity.data.resize(DATA, 0);
     }
@@ -795,8 +933,14 @@ mod tests {
         for t in [crate::mb_screen::Tank::default(), crate::mb_screen::Tank::default(), steam.clone(), crate::mb_screen::Tank::default()] {
             d.extend(t.write());
         }
+        d.extend(crate::machine::split_data(12));
+        d.extend(crate::machine::split_data(1_234));
         assert_eq!(d.len(), DATA);
         let v = Shown::read(&d).unwrap();
+        assert_eq!(v.elements, 12);
+        assert!((v.loss - 0.1234).abs() < 1e-9);
+        assert_eq!(trim(0.1234), "0.1234");
+        assert_eq!(trim(2.5), "2.5");
         assert!((v.temperature - 373.15).abs() < 1e-9);
         assert_eq!((v.boil_rate, v.max_boil, v.capacity), (1_200, 4_000, 6_400_000));
         assert_eq!(v.tanks[2], steam);
