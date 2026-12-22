@@ -21,6 +21,7 @@ class Byte(int): pass
 class Int(int): pass
 class Long(int): pass
 class IntList(list): pass
+class ByteArray(list): pass
 
 
 def _str(s):
@@ -30,6 +31,7 @@ def _str(s):
 
 def _tag_id(v):
     if isinstance(v, Byte): return 1
+    if isinstance(v, ByteArray): return 7
     if isinstance(v, Long): return 4
     if isinstance(v, (Int, int)) and not isinstance(v, bool): return 3
     if isinstance(v, str): return 8
@@ -43,6 +45,7 @@ def _payload(v):
     if t == 1: return struct.pack(">b", v)
     if t == 3: return struct.pack(">i", v)
     if t == 4: return struct.pack(">q", v)
+    if t == 7: return struct.pack(">i", len(v)) + bytes(b & 0xFF for b in v)
     if t == 8: return _str(v)
     if t == 9:
         inner = _tag_id(v[0]) if v else 0
@@ -87,6 +90,12 @@ def powered(machine, items, **extra):
 
 
 SPEED = {"mekanism:upgrade_type": "mekanism:speed"}
+
+
+def arms(**modes):
+    """A transmitter's `connections` (down, up, north, south, west, east): 0 normal, 1 push,
+    2 pull, 3 none."""
+    return [Byte(modes.get(s, 0)) for s in ("down", "up", "north", "south", "west", "east")]
 
 STRUCTURES = {
     # The nine basic machines, each with one recipe's input (src/machine.rs slot layouts).
@@ -182,6 +191,30 @@ STRUCTURES.update({
         ((0, 0, 0), "mekanism:basic_chemical_tank", {"facing": "east"}, be("mekanism:basic_chemical_tank", chemicals=chemicals(("mekanism:hydrogen", 8000)))),
         ((1, 0, 0), "mekanism:basic_pressurized_tube", {}, be("mekanism:basic_pressurized_tube")),
         ((2, 0, 0), "mekanism:basic_chemical_tank", {"facing": "east"}, be("mekanism:basic_chemical_tank")),
+    ],
+    # Networks (src/networks.rs): a line of ten basic cables shares one 80,000 J buffer, so the
+    # far cube fills at the first cable's 8,000 J a tick, not hop by hop.
+    "cable_network": [CUBE]
+    + [((x, 0, 0), "mekanism:basic_universal_cable", {}, be("mekanism:basic_universal_cable")) for x in range(1, 11)]
+    + [((11, 0, 0), "mekanism:ultimate_energy_cube", {"facing": "east"}, be("mekanism:ultimate_energy_cube"))],
+    # A cable side set to none cuts the line; a push side facing the cube takes nothing from it.
+    "cable_none_side": [
+        CUBE,
+        ((1, 0, 0), "mekanism:basic_universal_cable", {}, be("mekanism:basic_universal_cable", connections=ByteArray(arms(east=3)))),
+        ((2, 0, 0), "mekanism:basic_universal_cable", {}, be("mekanism:basic_universal_cable")),
+        ((3, 0, 0), "mekanism:basic_energy_cube", {"facing": "east"}, be("mekanism:basic_energy_cube")),
+    ],
+    "cable_push_side": [
+        CUBE,
+        ((1, 0, 0), "mekanism:basic_universal_cable", {}, be("mekanism:basic_universal_cable", connections=ByteArray(arms(west=1)))),
+        ((2, 0, 0), "mekanism:basic_energy_cube", {"facing": "east"}, be("mekanism:basic_energy_cube")),
+    ],
+    # A pipe's pull side drains an idle water tank; the line fills the tank at the far end.
+    "pipe_pull": [
+        ((0, 0, 0), "mekanism:basic_fluid_tank", {}, be("mekanism:basic_fluid_tank", fluids=[{"Fluid": "minecraft:water", "Amount": Int(8000)}])),
+        ((1, 0, 0), "mekanism:basic_mechanical_pipe", {}, be("mekanism:basic_mechanical_pipe", connections=ByteArray(arms(west=2)))),
+        ((2, 0, 0), "mekanism:basic_mechanical_pipe", {}, be("mekanism:basic_mechanical_pipe")),
+        ((3, 0, 0), "mekanism:basic_fluid_tank", {}, be("mekanism:basic_fluid_tank")),
     ],
     # A hopper pushes into a logistical transporter, which carries the items into a chest.
     "logistical_transporter": [

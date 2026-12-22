@@ -3,9 +3,7 @@
 //!
 //! Every holder keeps its joules in its block entity's `energy` field, the buffer Horizon's
 //! `ENERGY` capability reads and fills, so Mekanism's blocks and other mods' meet through it.
-//! Mekanism joins cables into networks that share one buffer; here each cable keeps its own and
-//! passes energy on each tick (to non-cables freely, to cables down the gradient), which carries
-//! power along a line of cables without a network object.
+//! Cables join networks that share one buffer, as Mekanism's (`networks.rs`).
 
 use crate::energy::{self, ENERGY_CUBES};
 use mod_api::{
@@ -14,7 +12,6 @@ use mod_api::{
 };
 use std::sync::OnceLock;
 
-static CABLES: OnceLock<Vec<BlockKey>> = OnceLock::new();
 static LAVA: OnceLock<BlockKey> = OnceLock::new();
 
 pub(crate) fn energy_of(nbt: &Compound) -> i64 {
@@ -46,15 +43,11 @@ fn direction(name: &str) -> Option<Direction> {
     })
 }
 
-/// How much each receiver may take: a receiver that is a cable takes only half the difference
-/// (so two cables settle instead of passing the same joules back and forth), others what fits.
-pub fn plan_push(budget: i64, mine: i64, receivers: &[(bool, i64, i64)]) -> Vec<i64> {
-    // (is_cable, amount, room)
-    let limits: Vec<i64> = receivers
-        .iter()
-        .map(|&(cable, amount, room)| if cable { ((mine - amount) / 2).clamp(0, room) } else { room.max(0) })
-        .collect();
-    let mut out = vec![0; receivers.len()];
+/// How much each receiver may take of `budget`, given each one's room: evenly, and what a full
+/// one can't take goes to the others.
+pub fn plan_push(budget: i64, rooms: &[i64]) -> Vec<i64> {
+    let limits: Vec<i64> = rooms.iter().map(|r| (*r).max(0)).collect();
+    let mut out = vec![0; rooms.len()];
     let mut left = budget.max(0);
     // Hand out evenly, then give what a full receiver couldn't take to the others.
     loop {
@@ -83,35 +76,26 @@ pub(crate) fn push(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], si
     if budget <= 0 {
         return 0;
     }
-    let cables = CABLES.get().map(Vec::as_slice).unwrap_or(&[]);
     let mut targets = Vec::new();
     for &side in sides {
         let at = offset(pos, side);
         let Some(cap) = level.capability(host, &ENERGY, at, Some(side.opposite())) else { continue };
-        let is_cable = level.block(host, at).is_some_and(|b| cables.contains(&b));
-        let amount = i64::from(cap.amount(host));
-        let room = i64::from(cap.capacity(host)) - amount;
-        targets.push((cap, is_cable, amount, room));
+        let room = i64::from(cap.capacity(host)) - i64::from(cap.amount(host));
+        targets.push((cap, room));
     }
     if targets.is_empty() {
         return 0;
     }
-    let plan = plan_push(budget, stored, &targets.iter().map(|t| (t.1, t.2, t.3)).collect::<Vec<_>>());
+    let plan = plan_push(budget, &targets.iter().map(|t| t.1).collect::<Vec<_>>());
     let mut moved = 0;
-    let mut delivered = 0u64;
-    for ((cap, is_cable, ..), amount) in targets.iter().zip(plan) {
+    for ((cap, _), amount) in targets.iter().zip(plan) {
         if amount <= 0 {
             continue;
         }
         let amount = amount.min(i64::from(u32::MAX)) as u32;
         let inserted: Result<u32, ()> = host.transaction(|h, tx| Ok(cap.insert(h, tx, amount)));
-        let went = inserted.unwrap_or(0);
-        moved += i64::from(went);
-        if !is_cable {
-            delivered += u64::from(went);
-        }
+        moved += i64::from(inserted.unwrap_or(0));
     }
-    crate::readers::flowed(&*host, level, pos, delivered);
     moved
 }
 
@@ -127,7 +111,7 @@ struct Holder {
 
 #[derive(Clone, Copy)]
 enum HolderKind {
-    Cable { rate: i64 },
+    Cable,
     Cube { output: i64, creative: bool },
     Solar { max: i64 },
     Wind,
@@ -150,7 +134,7 @@ impl mod_api::BlockEntityPart for Holder {
 
     fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
         match self.kind {
-            HolderKind::Cable { .. } => Some(crate::transmitter_model::cable_update_tag(&event.entity.nbt)),
+            HolderKind::Cable => Some(crate::transmitter_model::cable_update_tag(&event.entity.nbt)),
             HolderKind::Cube { creative, .. } => Some(crate::visuals::cube_update_tag(&event.entity.nbt, self.capacity, creative)),
             HolderKind::Wind => Some(crate::looks::wind_update_tag(&event.entity.nbt)),
             _ => None,
@@ -159,7 +143,7 @@ impl mod_api::BlockEntityPart for Holder {
 
     fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
         match self.kind {
-            HolderKind::Cable { .. } => crate::transmitter_model::submit_cable(host, event),
+            HolderKind::Cable => crate::transmitter_model::submit_cable(host, event),
             HolderKind::Cube { creative, .. } => crate::visuals::cube_submit(host, event, creative),
             HolderKind::Wind => crate::looks::wind_submit(host, event),
             _ => {}
@@ -181,25 +165,25 @@ impl mod_api::BlockEntityPart for Holder {
             cube_tick(host, level, event, self.capacity, output, creative);
             return;
         }
+        if let HolderKind::Cable = self.kind {
+            cable_tick(host, level, event, self.capacity);
+            return;
+        }
         let before = energy_of(&event.entity.nbt);
         let mut stored = before;
-        let mut touched = false;
         // Generators' `canFunction` (`TileEntityGenerator`, `TileEntitySolarGenerator`,
         // `TileEntityWindGenerator`): held by redstone, they make and give out nothing.
-        if !matches!(self.kind, HolderKind::Cable { .. }) {
-            let was = crate::redstone::powered(&event.entity.nbt);
-            let can = crate::redstone::check(&*host, level, pos, &mut event.entity.nbt);
-            touched = crate::redstone::powered(&event.entity.nbt) != was;
-            if !can {
-                if !touched {
-                    *event.reply = mod_api::BlockEntityTickReply::Unchanged;
-                }
-                return;
+        let was = crate::redstone::powered(&event.entity.nbt);
+        let can = crate::redstone::check(&*host, level, pos, &mut event.entity.nbt);
+        let mut touched = crate::redstone::powered(&event.entity.nbt) != was;
+        if !can {
+            if !touched {
+                *event.reply = mod_api::BlockEntityTickReply::Unchanged;
             }
+            return;
         }
         let (sides, rate): (Vec<Direction>, i64) = match self.kind {
-            HolderKind::Cable { rate } => (Direction::ALL.to_vec(), rate),
-            HolderKind::Cube { .. } => return,
+            HolderKind::Cable | HolderKind::Cube { .. } => return,
             HolderKind::Solar { max } => {
                 // The advanced panel sits on a pole: its 3×3 panel is two blocks up, so the
                 // sky is checked above the panel, not above the pole's bounding block.
@@ -266,22 +250,6 @@ impl mod_api::BlockEntityPart for Holder {
         stored = stored.min(self.capacity);
         let moved = push(host, level, pos, &sides, stored, rate);
         stored -= moved;
-        if let HolderKind::Cable { .. } = self.kind {
-            // The energy clients see (`RenderUniversalCable`), synced only when its level changes.
-            let glow_before = match event.entity.nbt.get(&"glow".into()) {
-                Some(Tag::Long(v)) => *v,
-                _ => 0,
-            };
-            let glow = crate::transmitter_model::cable_glow(glow_before, stored, self.capacity, moved > 0);
-            if glow != glow_before {
-                let seen = crate::transmitter_model::cable_update_tag(&event.entity.nbt);
-                event.entity.nbt.insert("glow".into(), Tag::Long(glow));
-                set_energy(&mut event.entity.nbt, stored);
-                let now = crate::transmitter_model::cable_update_tag(&event.entity.nbt);
-                crate::transmitter_model::sync_if_changed(host, pos, &seen, &now);
-                return;
-            }
-        }
         if stored == before && !touched {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {
@@ -352,6 +320,32 @@ impl mod_api::BlockEntityPart for Holder {
         draw.text_scaled(&max, [ox + 55.0, oy + 76.0], 0xFF_40_40_40, false, 0.6);
         crate::redstone::draw_tab(draw, event.origin, 176.0, crate::sides::shown_redstone(&d[CUBE_SIDE_DATA..]));
         crate::side_screen::screen_draw(host, event, CUBE_SIDE_DATA, 176.0);
+    }
+}
+
+/// One tick of a universal cable: its share of its network's buffer (`networks.rs`), and the
+/// glow clients see (`RenderUniversalCable`), synced only when its level changes.
+fn cable_tick(host: &mut dyn ServerHost, level: LevelRef, event: &mut BlockEntityTickEvent<'_>, capacity: i64) {
+    let pos = event.pos;
+    let before = energy_of(&event.entity.nbt);
+    let o = crate::networks::tick(host, level, pos, crate::networks::Medium::Energy, &event.entity.nbt, capacity.max(0) as u64);
+    let stored = o.amount.min(i64::MAX as u64) as i64;
+    let glow_before = match event.entity.nbt.get(&"glow".into()) {
+        Some(Tag::Long(v)) => *v,
+        _ => 0,
+    };
+    // Every member holds the same share of its capacity, so its own fill is the network's.
+    let glow = crate::transmitter_model::cable_glow(glow_before, stored, capacity, o.moved);
+    if glow != glow_before {
+        let seen = crate::transmitter_model::cable_update_tag(&event.entity.nbt);
+        event.entity.nbt.insert("glow".into(), Tag::Long(glow));
+        set_energy(&mut event.entity.nbt, stored);
+        let now = crate::transmitter_model::cable_update_tag(&event.entity.nbt);
+        crate::transmitter_model::sync_if_changed(host, pos, &seen, &now);
+    } else if stored != before {
+        set_energy(&mut event.entity.nbt, stored);
+    } else {
+        *event.reply = mod_api::BlockEntityTickReply::Unchanged;
     }
 }
 
@@ -581,14 +575,14 @@ fn wind_multiplier(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> f64 {
 
 pub fn register(r: &mut dyn Registrar) {
     let _ = LAVA.set(r.block_key("minecraft:lava"));
-    let mut cable_keys = Vec::new();
     let mut holders: Vec<(String, &'static str, HolderKind, i64)> = Vec::new();
     for (tier, rate) in energy::CABLE_CAPACITY {
         let id = format!("mekanism:{tier}_universal_cable");
-        cable_keys.push(r.block_key(&id));
-        holders.push((id, "universal_cable", HolderKind::Cable { rate }, rate));
+        let capacity = rate.max(0) as u64;
+        // `UniversalCable.pullFromAcceptors` pulls up to the network's room, not a tier rate.
+        crate::networks::add_member(crate::networks::Medium::Energy, r.block_key(&id), crate::networks::Spec { capacity, pull: capacity });
+        holders.push((id, "universal_cable", HolderKind::Cable, rate));
     }
-    let _ = CABLES.set(cable_keys);
     for cube in ENERGY_CUBES {
         let id = format!("mekanism:{}_energy_cube", cube.name);
         let creative = cube.name == "creative";
@@ -621,6 +615,9 @@ pub fn register(r: &mut dyn Registrar) {
         let ns = id.split(':').next().unwrap_or("mekanism");
         let type_id = format!("{ns}:{name}");
         let be = r.block_entity_type(&type_id).blocks(&[id.as_str()]).build();
+        if matches!(kind, HolderKind::Cable) {
+            crate::networks::provide_sided(r, crate::networks::Medium::Energy, &be);
+        }
         if matches!(kind, HolderKind::Cube { .. }) {
             crate::sides::provide_cube_energy(r, block, &be);
             r.block_container(
@@ -649,15 +646,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cables_settle_and_machines_fill() {
-        // A cable with 100 next to an empty cable gives half the difference.
-        assert_eq!(plan_push(100, 100, &[(true, 0, 1000)]), vec![50]);
-        // Never uphill.
-        assert_eq!(plan_push(100, 10, &[(true, 50, 1000)]), vec![0]);
+    fn pushes_fill_what_has_room() {
         // A machine takes what fits; the rest goes to the other.
-        assert_eq!(plan_push(100, 100, &[(false, 0, 10), (false, 0, 1000)]), vec![10, 90]);
+        assert_eq!(plan_push(100, &[10, 1000]), vec![10, 90]);
         // Nothing more than the budget.
-        assert_eq!(plan_push(30, 100, &[(false, 0, 1000), (false, 0, 1000)]).iter().sum::<i64>(), 30);
+        assert_eq!(plan_push(30, &[1000, 1000]).iter().sum::<i64>(), 30);
     }
 
     #[test]

@@ -119,6 +119,12 @@ pub const TESTS: &[Test] = &[
     Test { id: "system/mechanical_pipe", structure: "mechanical_pipe", setup_ticks: 60, checks: &[Check::Fluid { pos: [0, 0, 0], min: 1 }], known_failure: None },
     Test { id: "system/fluid_tank_bucket", structure: "fluid_tank_bucket", setup_ticks: 20, checks: &[Check::Item { pos: [0, 0, 0], slot: 1, item: "minecraft:water_bucket", min: 1 }], known_failure: None },
     Test { id: "system/pressurized_tube", structure: "pressurized_tube", setup_ticks: 60, checks: &[Check::Chemical { pos: [2, 0, 0], min: 1 }], known_failure: None },
+    // Ten basic cables share one buffer: the far cube gets the first cable's 8,000 J a tick
+    // within a tick or two (hop by hop, a few ticks would bring it next to nothing).
+    Test { id: "system/cable_network", structure: "cable_network", setup_ticks: 12, checks: &[Check::EnergyAtLeast { pos: [11, 0, 0], min: 40_000 }], known_failure: None },
+    Test { id: "system/cable_none_side", structure: "cable_none_side", setup_ticks: 20, checks: &[Check::EnergyBelow { pos: [3, 0, 0], max: 1 }], known_failure: None },
+    Test { id: "system/cable_push_side", structure: "cable_push_side", setup_ticks: 20, checks: &[Check::EnergyBelow { pos: [2, 0, 0], max: 1 }], known_failure: None },
+    Test { id: "system/pipe_pull", structure: "pipe_pull", setup_ticks: 40, checks: &[Check::Fluid { pos: [3, 0, 0], min: 1 }], known_failure: None },
     Test {
         id: "system/logistical_transporter",
         structure: "logistical_transporter",

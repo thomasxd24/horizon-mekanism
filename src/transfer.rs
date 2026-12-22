@@ -122,6 +122,8 @@ struct SavedChemicals {
     at: BlockSide,
     ports: Arc<ChemicalPorts>,
     sides: Option<Arc<ChemSides>>,
+    /// A tube: its push and none sides take nothing in (`networks::side_accepts`).
+    tube: bool,
 }
 
 impl SavedChemicals {
@@ -170,6 +172,9 @@ impl ChemicalHandler for SavedChemicals {
     }
 
     fn insert(&self, host: &mut dyn ServerHost, _: &Transaction, chemical: &str, amount: u64) -> u64 {
+        if self.tube && !crate::networks::side_accepts(&*host, self.at) {
+            return 0;
+        }
         let (fill, _) = self.reach(host);
         let Some((entity, mut list)) = self.read(host) else { return 0 };
         let went = self.ports.fill_through(&fill, &mut list, chemical, amount);
@@ -192,7 +197,12 @@ impl ChemicalHandler for SavedChemicals {
 
 /// Answers [`CHEMICAL`] for block entities of `kind` with `ports`.
 pub fn provide(r: &mut dyn Registrar, kind: &mod_api::BlockEntityTypeKey, ports: ChemicalPorts) {
-    provide_with(r, kind, ports, None);
+    provide_with(r, kind, ports, None, false);
+}
+
+/// [`provide`] for a pressurized tube, whose push and none sides refuse inserts.
+pub fn provide_tube(r: &mut dyn Registrar, kind: &mod_api::BlockEntityTypeKey, ports: ChemicalPorts) {
+    provide_with(r, kind, ports, None, true);
 }
 
 /// [`provide`], each face narrowed by `sides` (Mekanism's chemical side configuration), which
@@ -200,15 +210,15 @@ pub fn provide(r: &mut dyn Registrar, kind: &mod_api::BlockEntityTypeKey, ports:
 pub fn provide_sided(r: &mut dyn Registrar, block: mod_api::BlockKey, kind: &mod_api::BlockEntityTypeKey, ports: ChemicalPorts, sides: ChemSides) {
     let sides = Arc::new(sides);
     crate::sides::register_chemicals(block, sides.clone());
-    provide_with(r, kind, ports, Some(sides));
+    provide_with(r, kind, ports, Some(sides), false);
 }
 
-fn provide_with(r: &mut dyn Registrar, kind: &mod_api::BlockEntityTypeKey, ports: ChemicalPorts, sides: Option<Arc<ChemSides>>) {
+fn provide_with(r: &mut dyn Registrar, kind: &mod_api::BlockEntityTypeKey, ports: ChemicalPorts, sides: Option<Arc<ChemSides>>, tube: bool) {
     let ports = Arc::new(ports);
     r.block_entity_capability(
         &CHEMICAL,
         kind,
-        always(move |at| Box::new(SavedChemicals { at, ports: ports.clone(), sides: sides.clone() }) as Box<dyn ChemicalHandler>),
+        always(move |at| Box::new(SavedChemicals { at, ports: ports.clone(), sides: sides.clone(), tube }) as Box<dyn ChemicalHandler>),
     );
 }
 
@@ -356,7 +366,7 @@ mod host_tests {
         host.level.set_block(POS, "mekanism:basic_chemical_tank");
         host.level.block_entity(POS);
         let ports = ChemicalPorts { capacities: vec![64_000], inputs: vec![0], outputs: vec![0], accepts: Box::new(|_, _| true) };
-        SavedChemicals { at: BlockSide { level: host.level.level(), pos: POS, side: None }, ports: Arc::new(ports), sides: None }
+        SavedChemicals { at: BlockSide { level: host.level.level(), pos: POS, side: None }, ports: Arc::new(ports), sides: None, tube: false }
     }
 
     /// A fill writes the `chemicals` list into the block entity's data, and a drain reads it back.
