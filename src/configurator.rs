@@ -100,6 +100,54 @@ fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, back: bool) -> Opti
     Some(())
 }
 
+/// Items whose mode the mode key and sneak-scrolling change (`IModeItem`).
+const MODE_ITEMS: [&str; 6] = ["mekanism:configurator", "mekanism:atomic_disassembler", "mekanism:meka_tool", "mekanism:electric_bow", "mekanism:flamethrower", "mekanismadditions:walkie_talkie"];
+
+fn is_mode_item(id: &str) -> bool {
+    MODE_ITEMS.contains(&id) || (id.starts_with("mekanism:") && id.ends_with("_fluid_tank"))
+}
+
+/// Whole scroll steps not sent yet (`ScrollIncrementer`).
+static SCROLLED: std::sync::Mutex<f64> = std::sync::Mutex::new(0.0);
+
+/// Steps of `delta` once added to what was left, and what is left (`ScrollIncrementer.scroll`):
+/// a change of direction drops the rest.
+fn scroll_steps(left: f64, delta: f64) -> (i32, f64) {
+    let left = if left != 0.0 && left.signum() != delta.signum() { 0.0 } else { left };
+    let total = left + delta;
+    let steps = total.trunc();
+    (steps as i32, total - steps)
+}
+
+/// Sneaking, scrolling with a mode item in the main hand changes its mode instead of the hotbar
+/// slot (`ClientTickHandler.onMouseEvent`, `allowModeScroll`).
+pub fn mouse_scrolling(host: &mut dyn mod_api::ClientHost, event: &mut mod_api::MouseScrollingEvent) -> mod_api::Flow {
+    let delta = event.scroll[1];
+    if delta == 0.0 || !crate::settings::client_bool(&*host, crate::settings::MODE_SCROLL, true) {
+        return mod_api::Flow::Continue;
+    }
+    let Some(player) = host.local_player() else { return mod_api::Flow::Continue };
+    if player.entity().is_shift_key_down(&*host) != Some(true) {
+        return mod_api::Flow::Continue;
+    }
+    let held = host.living(player.entity()).and_then(|l| l.hand_item(&*host, Hand::Main));
+    if !held.is_some_and(|s| is_mode_item(&s.item().id(&*host))) {
+        return mod_api::Flow::Continue;
+    }
+    let steps = {
+        let mut left = SCROLLED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (steps, rest) = scroll_steps(*left, delta);
+        *left = rest;
+        steps
+    };
+    if let Some(token) = MODE_CHANGE.get() {
+        for _ in 0..steps.unsigned_abs().min(8) {
+            let _ = token.send(host, &ModeChange { back: steps < 0 });
+        }
+    }
+    mod_api::Flow::Cancel
+}
+
 /// Client side: each press of the mode key asks the server to step the mode, backwards with
 /// sneak held.
 /// Held, it opens the radial menu for items that have one (`radial.rs`).
@@ -322,6 +370,16 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scrolling_counts_whole_steps_and_drops_the_rest_on_a_turn() {
+        assert_eq!(scroll_steps(0.0, 1.0), (1, 0.0));
+        assert_eq!(scroll_steps(0.0, 0.5), (0, 0.5));
+        assert_eq!(scroll_steps(0.5, 0.5), (1, 0.0));
+        assert_eq!(scroll_steps(0.5, -1.0), (-1, 0.0));
+        assert!(is_mode_item("mekanism:basic_fluid_tank"));
+        assert!(!is_mode_item("mekanism:basic_chemical_tank"));
+    }
 
     #[test]
     fn the_mode_key_steps_forward_and_back_and_wraps() {

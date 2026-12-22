@@ -104,6 +104,7 @@ mod mob_gear;
 mod fluid_tank_item;
 mod mb_cache;
 mod net_fill;
+mod settings;
 mod networks;
 mod portable_qio;
 mod balloons;
@@ -231,6 +232,7 @@ impl Hooks for Mekanism {
         comparator::register(r);
         block_fx::register(r);
         retrogen::register(r);
+        settings::register(r);
     }
 
     fn register_game_tests(&self, _: &dyn mod_api::Host, event: &mut mod_api::RegisterGameTestsEvent<'_>) {
@@ -438,8 +440,13 @@ impl Hooks for Mekanism {
         stabilizer::draw_visuals(host, event);
     }
 
+    fn mouse_scrolling(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::MouseScrollingEvent) -> Flow {
+        configurator::mouse_scrolling(host, event)
+    }
+
     fn client_tick_post(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::ClientTickPostEvent) {
         configurator::client_tick(host, event);
+        settings::client_tick(host);
         gear::client_tick(host);
         text_input::client_tick(host);
         security_tab::client_tick(host);

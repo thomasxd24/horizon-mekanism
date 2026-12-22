@@ -94,6 +94,10 @@ struct Alloy(usize);
 impl mod_api::ItemPart for Alloy {
     fn use_on(&self, host: HostSide<'_>, event: &mut UseOnEvent<'_>) -> Option<InteractionResult> {
         let HostSide::Server(host) = host else { return None };
+        // `transmitterAlloyUpgrade`.
+        if !crate::settings::server_bool(&*host, crate::settings::ALLOY_UPGRADE, true) {
+            return None;
+        }
         let player = host.player(event.player)?;
         let level = player.level(&*host)?;
         let id = level.block(&*host, event.pos)?.id(&*host);

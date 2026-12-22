@@ -332,6 +332,10 @@ fn flame(host: &mut dyn ServerHost, player: PlayerRef, mode: Mode) {
         let _ = host.commands().run_command(&format!("execute in {dim} run playsound minecraft:block.fire.extinguish block @a {} {} {} 1 1", pos[0], pos[1], pos[2]));
         return;
     }
+    // `aestheticWorldDamage`: off, the flame changes no block.
+    if !crate::settings::server_bool(&*host, crate::settings::WORLD_DAMAGE, true) {
+        return;
+    }
     match mode {
         Mode::Heat => smelt_block(host, level, pos, player),
         Mode::Inferno => {

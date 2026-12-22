@@ -333,6 +333,9 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
         }
     } else if crate::fusion::receive_laser(host, level, at, remaining as u64).is_none() {
         // Any other block is dug (`aestheticWorldDamage`, on by default).
+        if !crate::settings::server_bool(&*host, crate::settings::WORLD_DAMAGE, true) {
+            return found;
+        }
         let hardness = level.block_state(&*host, at).and_then(|state| mod_api::HostBlockStates::block_states(&*host).destroy_speed(state)).unwrap_or(-1.0);
         if hardness >= 0.0 {
             progress += remaining;

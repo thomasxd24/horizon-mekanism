@@ -259,7 +259,7 @@ fn set_sources(host: &mut dyn ServerHost, s: Sources) {
 
 /// `IRadiationManager.radiate(level, pos, magnitude)`, in the host's level.
 pub fn radiate(host: &mut dyn ServerHost, pos: [i32; 3], magnitude: f64) {
-    if magnitude <= 0.0 {
+    if magnitude <= 0.0 || !crate::settings::server_bool(&*host, crate::settings::RADIATION, true) {
         return;
     }
     let mut s = sources(host);
@@ -412,6 +412,10 @@ fn resistance(host: &mut dyn ServerHost, player: PlayerRef) -> f64 {
 
 /// `PlayerExposure.tickServer` and `RadiationEntity.update`, once a tick for each player.
 pub fn player_tick(host: &mut dyn ServerHost, player: PlayerRef) {
+    // `radiationEnabled`: off, nothing radiates and no dose changes.
+    if !crate::settings::server_bool(&*host, crate::settings::RADIATION, true) {
+        return;
+    }
     let Some(level) = player.level(&*host) else { return };
     let now = level.game_time(&*host).unwrap_or(0);
     let second = now / 20;

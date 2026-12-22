@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 200 | 162 | 50 | 10 |
+| Now | 203 | 161 | 48 | 10 |
 
 ## Next (by priority)
 
@@ -641,7 +641,7 @@ setting: `retrogen.rs:139` `SettingSpec::toggle("…Retrogen…", false)`. The H
 | Thing | Mekanism (default, file:line) | Port (what it does, file) | Status | Gap |
 |---|---|---|---|---|
 | Machine numbers: maxUpgradeMultiplier 10 (:134), laser range 64 / energyPerHardness 100 000 / energyPerDamage 2 500 (:219-223), miner silkMultiplier 12 / maxRadius 32 (:208-210), pump range 80 / heavyWaterAmount 10 (:234,238), maxPlenisherNodes 4 000 (:240), resistiveEfficiency 0.24 / heatPerFuelTick 400 (:140-144), dumpExcessKeepRatio 0.85 (:173), paste saturation 0.8 / mbPerFood 50 (:264-266) | as listed | same constants: energy.rs:9, laser.rs:42-45, miner.rs:45-46, pump.rs:27-29, plenisher.rs:24, heat.rs:60-63, logistics.rs:293, liquifier.rs:33-34 | 🟡 | defaults ✅; none configurable |
-| Radiation: enabled true, chunkCheckRadius 5 (=80 blocks), source/target decay 0.9995, minSeverity 0.1 (:189-197) | as listed | radiation.rs:39-43 (DECAY 0.9995, RANGE 80, MIN_SEVERITY 0.1); always on | 🟡 | `radiation.enabled=false` cannot be set; not configurable |
+| Radiation: enabled true, chunkCheckRadius 5 (=80 blocks), source/target decay 0.9995, minSeverity 0.1 (:189-197) | as listed | radiation.rs:39-43 (DECAY 0.9995, RANGE 80, MIN_SEVERITY 0.1); `radiation_enabled` setting (`settings.rs`) turns sources and doses off | 🟡 | On/off settable; the numbers are not |
 | Waste barrel: capacity 512 000 mB, process every 20 t, decay 1 (:199-203) | | waste_barrel.rs:21-24 same | 🟡 | not configurable |
 | Boiler: water 16 000 / steam 160 000 / coolant 256 000 per block, conductivity 0.7, superheating 16 000 000 (:272-282) | | boiler.rs:42-57 same | 🟡 | not configurable |
 | Thermal evaporation: dissipation 0.02, solar 0.2, temp 0.4, heat cap 100, 64 000 per tank, output 10 000 (:287-297) | | evaporation.rs:37-47 same | 🟡 | not configurable |
@@ -649,7 +649,7 @@ setting: `retrogen.rs:139` `SettingSpec::toggle("…Retrogen…", false)`. The H
 | QE buffers: energy = ultimate cube 75 000 (EnergyCubeTier.java:31), fluid 256 000, chemical 8 192 000 (:245-253) | | entangloporter.rs:32-36 same | 🟡 | not configurable |
 | **Dynamic tank mBPerTank** (:164) | `16_000L * FluidType.BUCKET_VOLUME` = **16 000 000 mB (16 000 B) per block**; used TankMultiblockData.java:151 `volume * dynamicTankFluidPerTank` | dynamic_tank.rs `PER_BLOCK = 16_000_000` | ✅ | Fixed (was 16,000). Horizon's fluid capability reports at most `u32::MAX` mB of it (API gap 1) |
 | allowChunkloading true (:125) / allowProtection true, opsBypassRestrictions false (:257-259) | toggles anchor upgrade/stabilizer; security | always on / no op bypass (not checked in detail) | 🟡 | not configurable |
-| aestheticWorldDamage true (:129), transmitterAlloyUpgrade true (:131) | laser digs blocks, flamethrower sets fire; alloys upgrade | laser.rs:332 digs (comment cites the default), alloys.rs works | 🟡 | default ✅, not configurable |
+| aestheticWorldDamage true (:129), transmitterAlloyUpgrade true (:131) | laser digs blocks, flamethrower sets fire; alloys upgrade | `aesthetic_world_damage` setting: off, the laser digs nothing and the flamethrower neither smelts nor sets fire; `transmitter_alloy_upgrade` setting gates alloys (`settings.rs`) | ✅ | Fixed |
 | strictUnboxing false, modBlacklist [] (:149-151) | cardboard box may pick up BucketPickup blocks | cardboard.rs uses tag `mekanism:cardboard_blacklist` only | 🟡 | no mod blacklist config (default empty, so default behaviour ≈ same); strictUnboxing behaviour unverified |
 | fluid/chemical item fill rate 1 024, auto-eject 1 024 mB/t (:156-171), maxSolarNeutronActivatorRate 64 (:136), minerTicksPerMine 80 (:212), maxEnergyPerSteam 10 (:185), blockDeactivationDelay 60 t (:127) | | miner.rs:44 BASE_TICKS 80 ✅; others not found by grep (no named const) | 🟡 | not verified, not configurable |
 | prefilled fluid/chemical tanks in creative tab true (:178-180), easyMinerFilters false (:214), pumpInfiniteFluidSources false (:236), validOredictionificatorFilters c:ingots/ores/dusts/nuggets/storage_blocks/raw_materials (:229) | | pump.rs:124-137 skips infinite sources ✅; others not checked | 🟡 | not configurable |
@@ -664,8 +664,8 @@ setting: `retrogen.rs:139` `SettingSpec::toggle("…Retrogen…", false)`. The H
 | World: ore `shouldGenerate`/`perChunk`/`maxVeinSize`/`discardChanceOnAirExposure`, salt `perChunk`/radius/halfHeight (WorldConfig.java:84-134) | defaults | converted worldgen JSON with defaults (PORT.md B4 "adapted") | 🟡 | defaults ✅; not configurable (no per-ore toggles) |
 | World: enableRegeneration false (WorldConfig.java:34), userWorldGenVersion 0 (:36), retrogenRespectAvailableTime true (:38) | | retrogen.rs:139 toggle setting, default false ✅ (the ONLY registered setting) | 🟡 | regeneration ✅ configurable; worldgen version / respect-time missing |
 | TierConfig (tier capacities/rates) | per-tier capacities | constants per tier (covered by tier slices) | 🟡 | not configurable |
-| Client HUD: enabled true, scale 0.6, reverse false, opacity 0.4, colors 0x40F5F0/0xFFDD4F/0xFF383C, jitter 6, mekaSuitHelmetCompass true (ClientConfig.java:107-123) | | hud.rs:13-22 fixed scale 0.6, left-aligned, "no scale or reverse options"; helmet_hud.rs compass | 🟡 | defaults ✅; nothing configurable, HUD cannot be turned off |
-| Client allowModeScroll true (ClientConfig.java:71): shift+scroll cycles the held item's mode | | no in-game scroll handler (only seismic.rs screen scroll) | ⛔ | API allows: `hook:mouse_scrolling` in surface.json |
+| Client HUD: enabled true, scale 0.6, reverse false, opacity 0.4, colors 0x40F5F0/0xFFDD4F/0xFF383C, jitter 6, mekaSuitHelmetCompass true (ClientConfig.java:107-123) | hud.rs:13-22 fixed scale 0.6, left-aligned; helmet_hud.rs compass; `enable_hud` setting (and the H key) hides the HUD | 🟡 | Can be turned off now; scale, reverse, opacity and colours are not settable |
+| Client allowModeScroll true (ClientConfig.java:71): shift+scroll cycles the held item's mode | `configurator::mouse_scrolling`: sneaking, scrolling with a mode item in the main hand sends mode changes (whole steps, as `ScrollIncrementer`) and skips the hotbar; `allow_mode_scroll` setting | ✅ | Fixed |
 | Client sounds baseVolume 1.0, enablePlayer/enableMachine true; particles multiblockFormation/machineEffects/radiationParticleRadius 30/Count 100/magneticAttraction/toolAOE (ClientConfig.java:76-101) | | fixed (not checked per effect) | 🟡 | not configurable |
 | Client QIO sortType NAME asc, slotsWide 8 / slotsTall 4, autoFocusSearchBar, rejectsToInventory (ClientConfig.java:132-142) | name sort, user choice | qio.rs:33,141 sorts by count desc then id, "no sorting choice" | 🟡 | default sort differs (count vs NAME); not configurable |
 | Client opaqueTransmitters false, whiteRadialText false, energyColor 0x3CFE9A, berRange 256 (ClientConfig.java:66-87) | | not checked | 🟡 | not configurable |
@@ -677,7 +677,7 @@ setting: `retrogen.rs:139` `SettingSpec::toggle("…Retrogen…", false)`. The H
 | Head/Chest/Legs/Feet mode `V/G/J/B` (:48-70), plays HYDRAULIC sound client-side, curios fallback | gear.rs:685-692 same keys, `mekanism:armor_mode_change` | ✅ | hydraulic sound/curios not verified |
 | Boost `Left Ctrl` (:92), key-down/up sync | mekasuit.rs:865 `key.keyboard.left.control` + `mekanism:boost` payload | ✅ |  |
 | Module tweaker `\` (:82) opens MODULE_TWEAKER GUI when a tweakable item is worn/held | no key mapping | ⛔ | API allows (register_key_mapping) |
-| HUD toggle `H` (:99) flips client `enableHUD` and saves | no key mapping, no enableHUD setting | ⛔ | API allows |
+| HUD toggle `H` (:99) flips client `enableHUD` and saves | `key.mekanism.key_hud` (H) flips the `enable_hud` setting and keeps it (`settings.rs`) | ✅ | Fixed |
 | Details `Left Shift` / Description `Left Alt` (:72-80), GUI context, rebindable | no key mappings (tooltips presumably use raw shift) | 🟡 | not rebindable |
 
 Note on hand mode key: port uses `KeyConflictContext::InGame`, Mekanism uses `RadialConflictContext` (in-game, plus open while the radial screen is up so releasing it closes the radial). Port's radial handles release itself (lib.rs:499 `radial::key_released`), so behaviour ≈ same.
@@ -692,12 +692,12 @@ Note on hand mode key: port uses `KeyConflictContext::InGame`, Mekanism uses `Ra
 2. **Server config via `register_setting`** for the toggles that matter most: `radiation.enabled`, `allowChunkloading`, `allowProtection` + `opsBypassRestrictions`, `aestheticWorldDamage`, `transmitterAlloyUpgrade`, `pumpInfiniteFluidSources`, `veinMining`. Read them through `host.setting("mekanism", key)` the way retrogen.rs:101 does. Then the main numeric ones (boiler/TEP/SPS/dynamic tank capacities, miner, laser, pump range). Files: radiation.rs, stabilizer.rs + anchor upgrade, security.rs, laser.rs, weapons.rs (flamethrower fire), alloys.rs, pump.rs, disassembler.rs. M–L, API yes (`SettingsRegistrar::register_setting`, `hook:setting_changed`).
 3. **`/mek` commands** through `hook:register_commands`: start with `/mek radiation get|heal|add|removeAll` (radiation.rs already tracks dose and sources), `/mek retrogen` (retrogen.rs), `/mek tp`/`tpop`, `/mek testrules`, then `/mek build <multiblock>` (cuboid.rs validators already know the shapes) and `/mek chunk watch`. Mekanism: common/command/*.java. M, API yes.
 4. **Module tweaker key `\`**: open the module tweaker screen when a modular item is held or worn (MekanismKeyHandler.java:82-91). Uses `register_key_mapping` + a payload, as in mekasuit.rs:865. Check first whether the port has a module tweaker screen; if it doesn't, this is L. S–L, API yes.
-5. **HUD toggle key `H`** plus a client setting `enableHUD` (MekanismKeyHandler.java:99-106; ClientConfig.java:107), checked in hud.rs/helmet_hud.rs. Optional HUD scale/reverse settings. S, API yes.
-6. **Shift+scroll mode change** (`allowModeScroll`, default on): handle `hook:mouse_scrolling` while sneaking with a mode item, and send the existing `mekanism:mode_change` / `armor_mode_change` payloads with the direction. S, API yes.
+5. ~~**HUD toggle key `H`**~~ (done, `settings.rs`) plus a client setting `enableHUD` (MekanismKeyHandler.java:99-106; ClientConfig.java:107), checked in hud.rs/helmet_hud.rs. Optional HUD scale/reverse settings. S, API yes.
+6. ~~**Shift+scroll mode change**~~ (done) (`allowModeScroll`, default on): handle `hook:mouse_scrolling` while sneaking with a mode item, and send the existing `mekanism:mode_change` / `armor_mode_change` payloads with the direction. S, API yes.
 7. **QIO default sort**: Mekanism sorts by NAME ascending by default (ClientConfig.java:132-134). The port sorts by count descending (qio.rs:141). Also add the sort-type/direction choice. S, API yes.
 8. Details/description keys (LShift/LAlt) as rebindable key mappings in a GUI context, used by tooltips. S, API yes. Make the hand-mode key conflict context match Radial (minor).
 
-Counts: ✅ 3 · 🟡 23 · ⛔ 4 · 🚫 0
+Counts: ✅ 7 · 🟡 24 · ⛔ 1 · 🚫 0
 
 ## G2a: Advancements and recipe types
 

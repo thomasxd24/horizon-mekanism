@@ -141,7 +141,7 @@ fn held(host: &dyn ClientHost) -> Option<Vec<(Option<EquipmentSlot>, ItemStack)>
 pub fn draw(host: &dyn ClientHost, layer: &str, draw: &mut dyn DrawContext) {
     match layer {
         ENERGY_LAYER => energy_level(host, draw),
-        HUD_LAYER => hud(host, draw),
+        HUD_LAYER if crate::settings::client_bool(host, crate::settings::HUD, true) => hud(host, draw),
         _ => {}
     }
 }
