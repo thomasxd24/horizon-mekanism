@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 175 | 165 | 70 | 9 |
+| Now | 175 | 165 | 69 | 10 |
 
 ## Next (by priority)
 
@@ -34,7 +34,9 @@ button hover text; task #79 owns the Java-drawn looks (shields, wind blades, gei
    buffer, solar biome factor and no fractional carry~~, ~~heat generator temperature model~~.
 5. ~~Fission logic adapter output modes; fusion reactor heating its neighbours~~.
 6. Transmitter networks with a shared buffer (cables, pipes, tubes), cable connection modes, pipe and tube input sides.
-7. Fluid tank: ~~on/off toggle~~, ~~container slots and screen~~, ~~bucket clicks~~; ~~resistive heater usage setting, screen and faces~~.
+7. Fluid tank: ~~on/off toggle~~, ~~container slots and screen~~, ~~bucket clicks~~, the item's bucket mode (needs the tank item's
+   own fluid capability first); ~~resistive heater usage setting, screen and faces~~; ~~gas, heat and bio generator fuel slots~~;
+   ~~factory dump button~~; ~~evaporation solar check~~; MekaSuit swim boost (blocked, API gap 11).
 8. ~~Tools module armour values, enchantability and repair items, shields' blocking~~; plastic roads (blocked, API gap 10); ~~transparent plastic
    slabs and stairs; mobs spawning with Mekanism gear~~.
 9. Tier-up crafting keeping slot items and contents; ~~laser amplifier thresholds, delay and redstone output~~; multiblock
@@ -42,7 +44,7 @@ button hover text; task #79 owns the Java-drawn looks (shields, wind blades, gei
 10. ~~`/mek` radiation, tp, tpop, testrules, debug~~ (build, chunk, retrogen, givegear left); gameplay config as settings.
 11. Screens: tabs on chemical machine, factory and generator screens; item tooltips; generator, pump and plenisher
     layouts; boiler stats and heat tabs; portable teleporter screen.
-12. Looks and sounds: looping machine and gear sounds, active particles, gear body models, wind blades, multiblock
+12. Looks and sounds: looping machine and gear sounds, ~~active block particles~~, gear body models, wind blades, multiblock
     contents, Java-drawn item looks.
 
 ## A1 — Basic machines (9), factories (36), shared machine screen
@@ -538,7 +540,7 @@ Port root: `.worktrees/horizon-mekanism/parity/`. Mekanism root: `refs/mekanism/
 | Meka-Tool numbers (dig 1/1/5/10/15 J, silk 10, slow chance 0.5, base damage 4, speed −2.4, efficiency 4, attack amp 0/4/8/16/24/32, weapon 2 J, hoe/shovel/axe/shear 1, teleport 1 J/block, reach 100) | GearConfig.java:255-296 | `src/mekatool.rs:31-44`, `modules.rs:780-818` | ✅ | — |
 | Meka-Tool teleport (pick 100, two air/liquid blocks above, dist² ≥ 5, ceil(√d²) J, teleport/dismount, reset fall, portal FX, teleport sound, `MekanismTeleportEvent`) | item/gear/ItemMekaTool.java:420-475 | `mekatool.rs:512-547`: same rules, fall reset and sound; no portal particles, no event | 🟡 | no `PacketPortalFX` particles (Debt B81) |
 | Meka-Tool blast / vein / farming / shearing / dispenser | ItemMekaTool.java:287-394, content/gear/mekatool/* | the shapes and costs match; extra blocks are broken one by one with `destroy_block` and paid at the end of the tick; bolts are spark particles; a dispensed tool only shears mobs (no beehive, shear-harvest or leash); farming plays only the first block's sound (Debt B81) | 🟡 | see Debt B81 |
-| Hydrostatic repulsor swim boost (4 units: NeoForge `SWIM_SPEED` modifier and 500 J/t while swimming) | content/gear/mekasuit/ModuleHydrostaticRepulsorUnit.java:31-47; GearConfig.java:350 | only `water_movement_efficiency` 1/3 a unit (`modules.rs:833`); the swim_boost setting exists but does nothing and nothing drains 500 J/t | ⛔ | surface.json has no `swim_speed` attribute (NeoForge-only): a NEW gap, or emulate it with velocity |
+| Hydrostatic repulsor swim boost (4 units: NeoForge `SWIM_SPEED` modifier and 500 J/t while swimming) | content/gear/mekasuit/ModuleHydrostaticRepulsorUnit.java:31-47; GearConfig.java:350 | only `water_movement_efficiency` 1/3 a unit (`modules.rs:833`); the swim_boost setting exists but does nothing and nothing drains 500 J/t | 🚫 | API gap 11 (`docs/issues/swim-speed-attribute.md`): no `neoforge:swim_speed` |
 | MekaSuit boots walk on powder snow | ItemMekaSuitArmor.java:150-152 `canWalkOnPowderedSnow` (boots) | not implemented (no match in src) | 🚫 | NEW gap: no `IItemExtension.canWalkOnPowderedSnow` hook in surface.json (only `powder_snow_walkable_mobs` entity tag) |
 | Elytra unit (glides with ≥ 32,000 J and not hovering; pays on each glide-wear tick) | ItemMekaSuitArmor.java:291-303, ModuleElytraUnit | `mekasuit.rs:663-688` `item_can_glide` and `item_glide_tick` (the 20th-tick wear hook); Debt: no flight attribute | ✅ | — |
 | Suit damage absorption (shares 15/40/30/15%, applied after armour/enchants on what is left) | ItemMekaSuitArmor.java:373+ `getDamageAbsorbed` | shares match, but it is applied before armour and enchantments and billed the next tick (Debt B82) | 🟡 | gives more protection against enchanted attackers |
