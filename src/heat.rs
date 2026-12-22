@@ -284,9 +284,10 @@ pub(crate) const DATA: usize = 3;
 /// The resistive heater's menu and text field id.
 pub const RESISTIVE_ID: &str = "mekanism:resistive_heater";
 /// Resistive heater menu data: energy (2), usage (2), temperature in K, energy used this tick
-/// (2), its position (6, for the usage field).
-pub(crate) const RESISTIVE_DATA: usize = 13;
+/// (2), its position (6, for the usage field), the redstone control.
+pub(crate) const RESISTIVE_DATA: usize = 14;
 const R_POS: usize = 7;
+const R_REDSTONE: usize = 13;
 /// `GuiResistiveHeater`: the energy slot, the power bar, the inner screen and the usage field.
 const R_SLOT: [f32; 2] = [15.0, 35.0];
 const R_POWER: [f32; 4] = [164.0, 15.0, 6.0, 54.0];
@@ -410,7 +411,9 @@ impl mod_api::BlockEntityPart for Holder {
                 let mut energy = int(&fields.nbt, "energy").clamp(0, cap);
                 fields.items.resize(fields.items.len().max(1), None);
                 crate::machines::charge_from_slot(&*host, &mut fields.items, 0, &mut energy, cap);
-                let used = energy.min(usage);
+                // `if (canFunction())`: held by redstone, it uses nothing.
+                let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
+                let used = if can_function { energy.min(usage) } else { 0 };
                 if used > 0 {
                     c.handle(used as f64 * RESISTIVE_EFFICIENCY);
                 }
@@ -427,6 +430,7 @@ impl mod_api::BlockEntityPart for Holder {
                         d.push(v >> 16);
                         d.push(v & 0xFFFF);
                     }
+                    d.push(crate::redstone::data(&fields.nbt));
                     fields.data[..RESISTIVE_DATA].copy_from_slice(&d);
                 }
             }
@@ -496,14 +500,28 @@ impl mod_api::BlockEntityPart for Holder {
         Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(vec![Some(slot)]), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
     }
 
+    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        if !matches!(self.0, Kind::Resistive) {
+            return;
+        }
+        let mut fields = (*event.entity).clone();
+        if crate::redstone::press(&mut fields.nbt, event.context.id) {
+            *event.entity = fields;
+        }
+    }
+
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
         if matches!(self.0, Kind::Resistive) {
             crate::text_input::set_focus(RESISTIVE_ID, crate::mb_screen::inside(event.at, R_FIELD));
+            return crate::redstone::click(176.0, event.at, event.right);
         }
         None
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        if matches!(self.0, Kind::Resistive) && event.data.len() >= RESISTIVE_DATA {
+            event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(event.data[R_REDSTONE])));
+        }
         if matches!(self.0, Kind::Resistive) && event.data.len() >= RESISTIVE_DATA && crate::mb_screen::inside(event.at, R_POWER) {
             let d = event.data;
             let energy = crate::machine::join_data(d[0], d[1]).max(0) as u64;
@@ -561,6 +579,7 @@ fn draw_resistive(host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_
     crate::security::field(draw, [ox + R_FIELD[0], oy + R_FIELD[1], R_FIELD[2], R_FIELD[3]], RESISTIVE_ID);
     let cap = buffer_of(usage).max(1);
     crate::gui::power_bar(draw, [ox + R_POWER[0], oy + R_POWER[1], R_POWER[2], R_POWER[3]], (energy as f64 / cap as f64) as f32);
+    crate::redstone::draw_tab(draw, event.origin, 176.0, crate::redstone::shown(d[R_REDSTONE]));
 }
 
 fn int(nbt: &Compound, key: &str) -> i64 {

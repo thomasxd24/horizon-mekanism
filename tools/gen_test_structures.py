@@ -108,6 +108,13 @@ STRUCTURES = {
         [item(1, "minecraft:iron_ore", 8), item(7, "mekanism:upgrade", 8, SPEED)],
         sorting=Byte(1),
     ),
+    # Redstone control (src/redstone.rs): a chamber set to HIGH waits without a signal and runs
+    # with a redstone block on top; one set to LOW (inverted) stops under it.
+    "redstone_high_unpowered": powered("enrichment_chamber", [item(0, "minecraft:iron_ore")], redstone_control="high"),
+    "redstone_high_powered": powered("enrichment_chamber", [item(0, "minecraft:iron_ore")], redstone_control="high")
+    + [((1, 1, 0), "minecraft:redstone_block", {}, None)],
+    "redstone_low_powered": powered("enrichment_chamber", [item(0, "minecraft:iron_ore")], redstone_control="low")
+    + [((1, 1, 0), "minecraft:redstone_block", {}, None)],
     # Eight speed upgrades: 20 ticks an operation instead of 200.
     "speed_upgrade": powered("enrichment_chamber", [item(0, "minecraft:iron_ore", 8), item(3, "mekanism:upgrade", 8, SPEED)]),
     # Generators: open sky (the test sets the time to noon), lava beside the heat generator.

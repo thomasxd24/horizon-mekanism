@@ -8,8 +8,8 @@
 //! default `c:ingots/`, `ores/`, `dusts/`, `nuggets/`, `storage_blocks/` and `raw_materials/`).
 //! Automation puts in only items a filter converts; by hand any item with such a tag goes in.
 //! Items follow its side configuration (`OUT_NO_EJECT`: input everywhere, output on the right,
-//! no ejecting until switched on), set with the configurator or the side tab; redstone
-//! control isn't ported, so redstone doesn't stop it (Mekanism's default ignores it too).
+//! no ejecting until switched on), set with the configurator or the side tab. Redstone control
+//! (`canFunction`, the tab on the right) can hold the converting.
 //!
 //! The screen lists the filters three at a time (Mekanism's `FILTER_COUNT`), each with its
 //! output's icon and name, the previous and next output buttons (`previous` / `next`), an
@@ -257,7 +257,10 @@ impl mod_api::BlockEntityPart for Oredictionificator {
         fields.data.resize(fields.data.len().max(DATA), 0);
         let filters = read_filters(&fields.nbt);
         let mut did = false;
-        if let Some(input) = fields.items[INPUT].clone()
+        // `if (canFunction() && !inputSlot.isEmpty())`.
+        let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
+        if can_function
+            && let Some(input) = fields.items[INPUT].clone()
             && let Some(out_id) = convert(&*host, &filters, input.item())
             && let Some(out_key) = Identifier::parse(&out_id).ok().and_then(|id| host.item_key(&id))
         {
@@ -338,6 +341,9 @@ impl mod_api::BlockEntityPart for Oredictionificator {
         if let Some(b) = crate::side_screen::screen_click(host, event, SIDE_DATA, W) {
             return Some(b);
         }
+        if let Some(b) = crate::redstone::click(W, event.at, event.right) {
+            return Some(b);
+        }
         let focused = mb_screen::inside(event.at, FIELD);
         crate::text_input::set_focus(ID, focused);
         if focused {
@@ -367,6 +373,9 @@ impl mod_api::BlockEntityPart for Oredictionificator {
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         crate::side_screen::screen_tooltip(host, event, SIDE_DATA, W);
+        if event.data.len() >= DATA {
+            event.lines.extend(crate::redstone::tooltip(host, W, event.at, crate::sides::shown_redstone(&event.data[SIDE_DATA..])));
+        }
         let tr = |k: &str| mb_screen::tr(host, k, &[]);
         for r in 0..ROWS {
             if event.data.get(D_ROWS + r * ROW).is_none_or(|v| *v == 0) {
@@ -443,6 +452,7 @@ impl mod_api::BlockEntityPart for Oredictionificator {
             draw.text_scaled(&tr("gui.mekanism.issues.invalid_oredictionificator_filter"), [ox + 6.0, oy + 116.0], 0xFF_A0_00_00, false, 0.6);
         }
         crate::gui::progress(draw, [ox + 64.0, oy + 102.0], if d[D_DID] != 0 { 1.0 } else { 0.0 });
+        crate::redstone::draw_tab(draw, event.origin, W, crate::sides::shown_redstone(&d[SIDE_DATA..]));
         crate::side_screen::screen_draw(host, event, SIDE_DATA, W);
     }
 }

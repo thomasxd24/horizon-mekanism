@@ -283,6 +283,9 @@ impl mod_api::BlockEntityPart for Holder {
         if let Some(b) = crate::side_screen::screen_click(host, event, TANK_SIDE_DATA, 176.0) {
             return Some(b);
         }
+        if let Some(b) = crate::redstone::click(176.0, event.at, event.right) {
+            return Some(b);
+        }
         crate::mb_screen::inside(event.at, DUMP_BUTTON).then_some(50)
     }
 
@@ -292,6 +295,9 @@ impl mod_api::BlockEntityPart for Holder {
             return;
         }
         crate::side_screen::screen_tooltip(host, event, TANK_SIDE_DATA, 176.0);
+        if event.data.len() >= TANK_DATA {
+            event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::sides::shown_redstone(&event.data[TANK_SIDE_DATA..])));
+        }
         if event.data.len() >= TANK_DATA && crate::mb_screen::inside(event.at, DUMP_BUTTON) {
             let mode = DumpMode::ALL[event.data[TANK_MODE].clamp(0, 2) as usize];
             event.lines.push(crate::mb_screen::tr(host, &format!("chemical_mode.mekanism.{}", mode.name()), &[]));
@@ -342,6 +348,7 @@ impl mod_api::BlockEntityPart for Holder {
         draw.fill([ox + b[0] + 3.0, oy + b[1] + 3.0, b[2] - 6.0, b[3] - 6.0], color);
         draw.text("+", [ox + 30.0, oy + 20.0], 0xFF_00_80_00, false);
         draw.text("-", [ox + 30.0, oy + 52.0], 0xFF_A0_00_00, false);
+        crate::redstone::draw_tab(draw, event.origin, 176.0, crate::sides::shown_redstone(&d[TANK_SIDE_DATA..]));
         crate::side_screen::screen_draw(host, event, TANK_SIDE_DATA, 176.0);
     }
 }
@@ -486,7 +493,9 @@ fn chemical_tank_tick(host: &mut dyn ServerHost, level: LevelRef, event: &mut Bl
             tank.extract(gone, false);
         }
     }
-    if creative || mode != DumpMode::Dumping {
+    // `setCanEject(_ -> canFunction() && (creative || dumping != DUMPING))`.
+    let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
+    if can_function && (creative || mode != DumpMode::Dumping) {
         let facing = crate::sides::facing(&*host, level, pos);
         let config = crate::sides::chem_config_of("basic_chemical_tank"); // every tier has the same preset
         let out_sides = config.map(|c| crate::sides::eject_sides(&fields.nbt, facing, &c, 0)).unwrap_or_default();

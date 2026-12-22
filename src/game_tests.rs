@@ -92,6 +92,10 @@ pub const TESTS: &[Test] = &[
         checks: &[out(3, "mekanism:dust_iron", 6), out(4, "mekanism:dust_iron", 6), out(5, "mekanism:dust_iron", 4)],
         known_failure: None,
     },
+    // Redstone control: HIGH waits for a signal, LOW stops on one (`canFunction`).
+    Test { id: "redstone/high_unpowered", structure: "redstone_high_unpowered", setup_ticks: OPERATION, checks: &[Check::NoItem { pos: M, item: "mekanism:dust_iron" }], known_failure: None },
+    Test { id: "redstone/high_powered", structure: "redstone_high_powered", setup_ticks: OPERATION, checks: &[out(1, "mekanism:dust_iron", 2)], known_failure: None },
+    Test { id: "redstone/low_powered", structure: "redstone_low_powered", setup_ticks: OPERATION, checks: &[Check::NoItem { pos: M, item: "mekanism:dust_iron" }], known_failure: None },
     // 8 speed upgrades: 20 ticks an operation, so 60 ticks make at least two (an unupgraded
     // chamber makes none).
     Test { id: "upgrade/speed", structure: "speed_upgrade", setup_ticks: 60, checks: &[out(1, "mekanism:dust_iron", 4)], known_failure: None },

@@ -261,6 +261,8 @@ impl mod_api::BlockEntityPart for Factory {
         let max = def.max_energy(&upgrades);
         state.energy = state.energy.clamp(0, max);
         machines::charge_from_slot(host, &mut fields.items, l.energy, &mut state.energy, max);
+        // Each process's `CachedRecipe` asks `canFunction`: held by redstone, none runs.
+        let can_function = crate::redstone::check_here(server, event.pos, &mut fields.nbt);
 
         let mut active = false;
         let guard = RECIPES.read().unwrap();
@@ -272,7 +274,7 @@ impl mod_api::BlockEntityPart for Factory {
                 crate::factory_sort::sort(&mut fields.items, &inputs, &lookup);
             }
             let base_total = energy::base_chemical_usage(m.base_ticks, &upgrades, m.chemical_upgrades);
-            for p in 0..l.processes {
+            for p in (0..l.processes).filter(|_| can_function) {
                 let proc = l.proc(p);
                 let found = machines::find_recipe(m, recipes, host, &fields.items, &state.tank, proc);
                 let mut can_run = found.is_some_and(|r| machines::outputs_fit(r, &fields.items, host, proc));
@@ -366,7 +368,7 @@ impl mod_api::BlockEntityPart for Factory {
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
         let n = self.0.layout.processes;
-        crate::machine_screen::click(&spec(self.0), event.at)
+        crate::machine_screen::click(&spec(self.0), event.at, event.right)
             .or_else(|| crate::side_screen::screen_click(host, event, data::count(n), width(self.0)))
             .or_else(|| crate::factory_sort::click(event.at))
             .or_else(|| dump_button(self.0).filter(|r| crate::mb_screen::inside(event.at, *r)).map(|_| DUMP_ID))
@@ -379,7 +381,8 @@ impl mod_api::BlockEntityPart for Factory {
             let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]);
             let max = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]);
             let running = (0..n).filter(|p| d[data::PROGRESS + p] > 0).count() as u32;
-            let lines = crate::machine_screen::tooltip(host, &spec(self.0), running, energy, max, event.at);
+            let redstone = crate::sides::shown_redstone(&d[data::count(n)..]);
+            let lines = crate::machine_screen::tooltip(host, &spec(self.0), running, energy, max, event.at, redstone);
             event.lines.extend(lines);
             if !crate::machine_screen::window_covers(&spec(self.0), event.at) {
                 event.lines.extend(crate::factory_sort::tooltip(host, event.at));
@@ -392,7 +395,8 @@ impl mod_api::BlockEntityPart for Factory {
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
         draw(self.0, event);
         let n = self.0.layout.processes;
-        crate::machine_screen::draw(host, spec(self.0), &mut *event.draw, event.origin);
+        let redstone = crate::sides::shown_redstone(event.data.get(data::count(n)..).unwrap_or(&[]));
+        crate::machine_screen::draw(host, spec(self.0), &mut *event.draw, event.origin, redstone);
         let on = event.data.get(data::sorting(n)).is_some_and(|v| *v != 0);
         crate::factory_sort::draw(host, &mut *event.draw, event.origin, on);
         if let Some(r) = dump_button(self.0) {

@@ -277,8 +277,8 @@ fn passengers(host: &dyn Host, entity: mod_api::EntityRef) -> usize {
     entity.passengers(host).map_or(0, |list| list.iter().map(|p| 1 + passengers(host, *p)).sum())
 }
 
-/// Sends what stands in the frame; returns the status.
-fn tick(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], energy: &mut i64, freq: Option<String>) -> Status {
+/// Sends what stands in the frame (only when `can_function`); returns the status.
+fn tick(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], energy: &mut i64, freq: Option<String>, can_function: bool) -> Status {
     let dim = host.dimension().to_owned();
     let here: Place = (dim.clone(), pos);
     let now = level.game_time(&*host).unwrap_or(0);
@@ -330,6 +330,10 @@ fn tick(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], energy: &mut 
     if costs.iter().fold(0i64, |s, c| s.saturating_add(*c)) > *energy {
         return Status::NeedsEnergy;
     }
+    // `canFunction()`: held by redstone, ready but sending nothing.
+    if !can_function {
+        return Status::Ready;
+    }
     let dest_frame = frame_in(&*host, dest_level, dest.1);
     let to = add(dest.1, target_offset(dest_frame), 1);
     let at = [f64::from(to[0]) + 0.5, f64::from(to[1]), f64::from(to[2]) + 0.5];
@@ -375,11 +379,13 @@ impl mod_api::BlockPart for Teleporter {
     }
 }
 
-/// Menu data: energy (2), status, position (6), then the frequency panel, then the colour.
+/// Menu data: energy (2), status, position (6), then the frequency panel, then the colour,
+/// then the redstone control.
 const D_POS: usize = 3;
 const D_FREQ: usize = D_POS + 6;
 const D_COLOR: usize = D_FREQ + crate::frequencies::DATA;
-pub(crate) const DATA: usize = D_COLOR + 1;
+const D_REDSTONE: usize = D_COLOR + 1;
+pub(crate) const DATA: usize = D_REDSTONE + 1;
 /// The colour button (`ColorButton`), right of the status screen.
 const COLOR_BUTTON: [f32; 4] = [138.0, 116.0, 18.0, 18.0];
 /// Saved portal for clients: frame side (index in `DIRECTIONS`), turned, RGB.
@@ -419,7 +425,8 @@ impl mod_api::BlockEntityPart for Teleporter {
         .clamp(0, CAPACITY);
         crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut energy, CAPACITY);
         let freq = linked(&*host, &fields.nbt, fields.items[slot::FREQUENCY].as_ref());
-        let status = tick(host, level, event.pos, &mut energy, freq);
+        let can_function = crate::redstone::check(&*host, level, event.pos, &mut fields.nbt);
+        let status = tick(host, level, event.pos, &mut energy, freq, can_function);
         fields.nbt.insert("energy".into(), Tag::Long(energy));
         // The portal clients draw, while ready.
         let named = crate::frequencies::of(&fields.nbt);
@@ -452,8 +459,9 @@ impl mod_api::BlockEntityPart for Teleporter {
                 fields.data[D_POS + 2 * i + 1] = v & 0xFFFF;
             }
             let owner = crate::frequencies::owner(&fields.nbt);
-            fields.data[D_FREQ..DATA].copy_from_slice(&crate::frequencies::menu_data(KIND, &fields.nbt, owner));
+            fields.data[D_FREQ..D_COLOR].copy_from_slice(&crate::frequencies::menu_data(KIND, &fields.nbt, owner));
             fields.data[D_COLOR] = if named.is_some() { color as i32 } else { -1 };
+            fields.data[D_REDSTONE] = crate::redstone::data(&fields.nbt);
         }
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
@@ -514,7 +522,7 @@ impl mod_api::BlockEntityPart for Teleporter {
             return;
         }
         let mut fields = (*event.entity).clone();
-        if crate::frequencies::press(KIND, &mut fields.nbt, event.context.id, event.context.player) {
+        if crate::redstone::press(&mut fields.nbt, event.context.id) || crate::frequencies::press(KIND, &mut fields.nbt, event.context.id, event.context.player) {
             *event.entity = fields;
         }
     }
@@ -524,6 +532,9 @@ impl mod_api::BlockEntityPart for Teleporter {
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        if let Some(b) = crate::redstone::click(176.0, event.at, event.right) {
+            return Some(b);
+        }
         if crate::mb_screen::inside(event.at, COLOR_BUTTON) {
             return (event.data.get(D_COLOR).is_some_and(|c| *c >= 0)).then_some(if event.right { 198 } else { 197 });
         }
@@ -537,6 +548,9 @@ impl mod_api::BlockEntityPart for Teleporter {
                 None => crate::mb_screen::tr(host, "gui.mekanism.none", &[]),
             };
             event.lines.push(line);
+        }
+        if let Some(&v) = event.data.get(D_REDSTONE) {
+            event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(v)));
         }
         crate::gui::screen_tooltip(host, event);
     }
@@ -576,6 +590,7 @@ impl mod_api::BlockEntityPart for Teleporter {
         if let Some(&(_, rgb)) = usize::try_from(d[D_COLOR]).ok().and_then(|c| COLORS.get(c)) {
             draw.fill([b[0] + 3.0, b[1] + 3.0, b[2] - 6.0, b[3] - 6.0], 0xFF00_0000 | rgb);
         }
+        crate::redstone::draw_tab(draw, event.origin, 176.0, crate::redstone::shown(d[D_REDSTONE]));
     }
 }
 

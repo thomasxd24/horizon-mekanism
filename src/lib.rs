@@ -104,6 +104,7 @@ mod mob_gear;
 mod portable_qio;
 mod balloons;
 mod readers;
+mod redstone;
 mod weapons;
 mod assemblicator;
 mod seismic;

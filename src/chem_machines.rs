@@ -300,11 +300,33 @@ pub fn data_count(def: &ChemDef) -> usize {
 
 /// With the side configuration's slots after the tanks, then the separator's two dump modes.
 pub fn data_total(def: &ChemDef) -> usize {
-    data_count(def) + crate::sides::MENU_SLOTS + if is_separator(def) { 2 } else { 0 }
+    data_count(def) + crate::sides::MENU_SLOTS + if is_separator(def) { 2 } else { usize::from(is_rotary(def)) }
 }
 
 fn is_separator(def: &ChemDef) -> bool {
     def.id == "mekanism:electrolytic_separator"
+}
+
+fn is_rotary(def: &ChemDef) -> bool {
+    def.id == "mekanism:rotary_condensentrator"
+}
+
+/// The rotary condensentrator's direction (`TileEntityRotaryCondensentrator.mode`, saved as
+/// `mode`: true decondensentrates, fluid to chemical; false, the default, condensentrates),
+/// flipped by its screen's toggle button.
+pub mod rotary {
+    pub const KEY: &str = "mode";
+    /// `ToggleButton` at (4, 4).
+    pub const BUTTON: [f32; 4] = [4.0, 4.0, 18.0, 18.0];
+    /// Its menu button id.
+    pub const ID: i32 = 62;
+}
+
+fn rotary_mode(nbt: &Compound) -> Rotary {
+    match nbt.get(&rotary::KEY.into()) {
+        Some(mod_api::Tag::Byte(1)) => Rotary::Decondensentrate,
+        _ => Rotary::Condensentrate,
+    }
 }
 
 /// The electrolytic separator's dump modes (`dumpLeft`, `dumpRight`: `GasMode`), saved as
@@ -552,6 +574,12 @@ impl mod_api::BlockEntityPart for ChemMachine {
             *event.entity = fields;
             return;
         }
+        if is_rotary(self.0) && event.context.id == rotary::ID {
+            let flipped = rotary_mode(&fields.nbt) == Rotary::Condensentrate;
+            fields.nbt.insert(rotary::KEY.into(), mod_api::Tag::Byte(i8::from(flipped)));
+            *event.entity = fields;
+            return;
+        }
         if crate::sides::press(&mut fields.nbt, &self.1, event.context.id) {
             *event.entity = fields;
         }
@@ -568,11 +596,17 @@ impl mod_api::BlockEntityPart for ChemMachine {
         if is_separator(self.0) {
             return dump::BUTTONS.iter().position(|b| crate::mb_screen::inside(event.at, *b)).map(|k| dump::IDS[k]);
         }
+        if is_rotary(self.0) && crate::mb_screen::inside(event.at, rotary::BUTTON) {
+            return Some(rotary::ID);
+        }
         None
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         crate::side_screen::screen_tooltip(host, event, data_count(self.0), 176.0);
+        if is_rotary(self.0) && crate::mb_screen::inside(event.at, rotary::BUTTON) {
+            event.lines.push(crate::mb_screen::tr(host, "condensentrator.mekanism.toggle", &[]));
+        }
         let at = data_count(self.0) + crate::sides::MENU_SLOTS;
         if is_separator(self.0) && event.data.len() >= at + 2 {
             for (k, b) in dump::BUTTONS.iter().enumerate() {
@@ -588,6 +622,14 @@ impl mod_api::BlockEntityPart for ChemMachine {
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
         draw(self.0, event);
         let at = data_count(self.0) + crate::sides::MENU_SLOTS;
+        if is_rotary(self.0) {
+            // `ToggleButton`: flipped while decondensentrating.
+            let flipped = event.data.get(at).is_some_and(|v| *v != 0);
+            let b = rotary::BUTTON;
+            let [ox, oy] = event.origin;
+            let sprite = if flipped { "mekanism:button/toggle_flipped" } else { "mekanism:button/toggle" };
+            event.draw.sprite(sprite, [0.0, 0.0, 18.0, 18.0], [ox + b[0], oy + b[1], b[2], b[3]], None);
+        }
         if is_separator(self.0) && event.data.len() >= at + 2 {
             // `GuiGasMode`: the button's colour says the mode (grey idle, orange excess, red all).
             let [ox, oy] = event.origin;
@@ -655,11 +697,13 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
         machines::charge_from_slot(host, &mut inv.items, slot, &mut state.energy, cap);
     }
     state.energy = state.energy.clamp(0, cap);
-    let rotary = match level {
-        Some(level) if level.has_neighbor_signal(host, pos) => Rotary::Decondensentrate,
-        _ => Rotary::Condensentrate,
-    };
+    let rotary = rotary_mode(&fields.nbt);
     chem_slot_tick(def, &mut inv, rotary);
+    // `canFunction`: held by redstone, no recipe runs and the progress waits.
+    let can_function = match level {
+        Some(level) => crate::redstone::check(host, level, pos, &mut fields.nbt),
+        None => true,
+    };
 
     let mut active = false;
     let mut ticks_required = 0;
@@ -669,7 +713,7 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
     let held = is_separator(def)
         && modes.iter().all(|m| *m == crate::logistics::DumpMode::DumpingExcess)
         && l.chem_out.iter().all(|&i| inv.chems[i].amount >= dump::target(inv.chems[i].capacity));
-    if !held {
+    if !held && can_function {
         let guard = LOADED.read().unwrap();
         if let Some(loaded) = guard.as_ref() {
             let world = GameWorld(host);
@@ -812,6 +856,9 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
     if is_separator(def) {
         fields.data[sides_end] = modes[0] as i32;
         fields.data[sides_end + 1] = modes[1] as i32;
+    }
+    if is_rotary(def) {
+        fields.data[sides_end] = i32::from(rotary == Rotary::Decondensentrate);
     }
     if fields == before {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;

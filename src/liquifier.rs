@@ -166,9 +166,11 @@ impl mod_api::BlockEntityPart for Liquifier {
             tank.insert(PASTE, *paste, true) == *paste
                 && rest.as_ref().is_none_or(|r| machine::fits(&fields.items[slot::OUTPUT], r, host.max_stack_size(r.item()).unwrap_or(64)))
         });
-        let redstone = level.has_neighbor_signal(&*host, pos);
+        // `CachedRecipe.setCanHolderFunction(this::canFunction)`: held by redstone, it makes
+        // nothing this tick and keeps its progress.
+        let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
         let mut active = false;
-        if fits && !redstone && state.energy >= per_tick {
+        if fits && can_function && state.energy >= per_tick {
             state.energy -= per_tick;
             state.progress += 1;
             active = true;
@@ -231,11 +233,15 @@ impl mod_api::BlockEntityPart for Liquifier {
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        crate::side_screen::screen_click(host, event, SIDE_DATA, 176.0)
+        // The redstone tab's presses are handled by `sides::press`.
+        crate::side_screen::screen_click(host, event, SIDE_DATA, 176.0).or_else(|| crate::redstone::click(176.0, event.at, event.right))
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         crate::side_screen::screen_tooltip(host, event, SIDE_DATA, 176.0);
+        if event.data.len() >= DATA {
+            event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::sides::shown_redstone(&event.data[SIDE_DATA..])));
+        }
         crate::gui::screen_tooltip(host, event);
     }
 
@@ -267,6 +273,7 @@ impl mod_api::BlockEntityPart for Liquifier {
         crate::gui::gauge(draw, [ox + 131.0, oy + 13.0, 18.0, 60.0], d[4].clamp(0, 1000) as f32 / 1000.0, 0xFF_F0_C0_60);
         let p = (d[5].max(0) as f32 / d[6].max(1) as f32).min(1.0);
         crate::gui::progress(draw, [ox + 64.0, oy + 40.0], p);
+        crate::redstone::draw_tab(draw, event.origin, 176.0, crate::sides::shown_redstone(&d[SIDE_DATA..]));
         crate::side_screen::screen_draw(host, event, SIDE_DATA, 176.0);
     }
 }

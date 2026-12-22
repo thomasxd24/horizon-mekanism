@@ -29,7 +29,7 @@ pub const FILTERS: usize = 12;
 const DELAY: i32 = 10;
 /// Menu data: each filter's colour (0 none, else index + 1), the default colour, auto-eject,
 /// single item, round robin, each filter's size range (min | max << 8), the block's position
-/// (2 a coordinate), then the filter window's.
+/// (2 a coordinate), then the filter window's, then the redstone control.
 const D_DEFAULT: usize = FILTERS;
 const D_AUTO: usize = FILTERS + 1;
 const D_SINGLE: usize = FILTERS + 2;
@@ -37,7 +37,8 @@ const D_RR: usize = FILTERS + 3;
 const D_SIZE: usize = FILTERS + 4;
 const D_POS: usize = D_SIZE + FILTERS;
 const D_FILTERS: usize = D_POS + 6;
-pub(crate) const DATA: usize = D_FILTERS + crate::filters::data_len(FILTERS);
+const D_REDSTONE: usize = D_FILTERS + crate::filters::data_len(FILTERS);
+pub(crate) const DATA: usize = D_REDSTONE + 1;
 const AUTO: [f32; 4] = [8.0, 84.0, 52.0, 14.0];
 const SINGLE: [f32; 4] = [62.0, 84.0, 40.0, 14.0];
 const ROUND_ROBIN: [f32; 4] = [104.0, 84.0, 32.0, 14.0];
@@ -364,7 +365,9 @@ impl mod_api::BlockEntityPart for Sorter {
         if delay == 6 {
             active = false;
         }
-        if delay == 0 {
+        // `canFunction() && delayTicks == 0`.
+        let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
+        if can_function && delay == 0 {
             let facing = level.block_property(&*host, pos, "facing").and_then(|f| crate::transfer::direction(&f)).unwrap_or(Direction::North);
             let filters = Enabled::read(&*host, &fields.nbt, &fields.items);
             if run(host, level, pos, facing, &filters, &mut s) {
@@ -388,6 +391,7 @@ impl mod_api::BlockEntityPart for Sorter {
         let config = crate::filters::read(&fields.nbt, FILTERS);
         let ids: Vec<String> = (0..FILTERS).map(|i| fields.items[i].as_ref().and_then(|st| item_id(&*host, st)).unwrap_or_default()).collect();
         d.extend(crate::filters::menu_data(&config, &ids));
+        d.push(crate::redstone::data(&fields.nbt));
         fields.data[..DATA].copy_from_slice(&d);
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
@@ -401,6 +405,10 @@ impl mod_api::BlockEntityPart for Sorter {
     /// min, 220.. its max (300.., 320.. down).
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
+        if crate::redstone::press(&mut fields.nbt, event.context.id) {
+            *event.entity = fields;
+            return;
+        }
         let mut s = Settings::read(&fields.nbt);
         let id = event.context.id;
         if (MIN..MAX + 120).contains(&id) {
@@ -461,6 +469,9 @@ impl mod_api::BlockEntityPart for Sorter {
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        if let Some(b) = crate::redstone::click(176.0, event.at, event.right) {
+            return Some(b);
+        }
         let back = if event.right { 100 } else { 0 };
         let flags = event.data.get(D_FILTERS..D_FILTERS + FILTERS).unwrap_or_default();
         if WINDOW.is_open() {
@@ -524,6 +535,7 @@ impl mod_api::BlockEntityPart for Sorter {
             }
         }
         WINDOW.tooltip(host, &d[D_FILTERS..], event.at, event.lines);
+        event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(d[D_REDSTONE])));
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
@@ -569,6 +581,7 @@ impl mod_api::BlockEntityPart for Sorter {
         draw.text_scaled(&tr("filter.mekanism.filters", &[]), [ox + 8.0, oy + 12.0], 0xFF_40_40_40, false, 0.7);
         let title = tr("container.mekanism.logistical_sorter", &[]);
         draw.text_scaled(&title, [ox + 8.0, oy + 3.0], 0xFF_40_40_40, false, 0.8);
+        crate::redstone::draw_tab(draw, event.origin, 176.0, crate::redstone::shown(d[D_REDSTONE]));
     }
 }
 

@@ -866,10 +866,12 @@ const IO_FILTERS: std::ops::Range<usize> = 1..1 + FILTERS;
 /// Speed upgrades (`AttributeUpgradeSupport.QIO_FILTER_HANDLER`).
 const IO_UPGRADE: usize = 1 + FILTERS;
 pub(crate) const IO_SLOTS: usize = IO_UPGRADE + 1;
-/// Menu data: the frequency window's, then "without filter", then the filters'.
+/// Menu data: the frequency window's, then "without filter", then the filters', then the
+/// redstone control.
 const IO_WITHOUT: usize = crate::frequencies::WINDOW_DATA;
 const IO_FILTER_DATA: usize = IO_WITHOUT + 1;
-pub(crate) const IO_DATA: usize = IO_FILTER_DATA + crate::filters::data_len(FILTERS);
+const IO_REDSTONE: usize = IO_FILTER_DATA + crate::filters::data_len(FILTERS);
+pub(crate) const IO_DATA: usize = IO_REDSTONE + 1;
 /// Menu buttons: filter modes, "without filter", and the window's nothing.
 const IO_MODE: i32 = 500;
 const IO_WITHOUT_BUTTON: i32 = 520;
@@ -1038,21 +1040,24 @@ impl mod_api::BlockEntityPart for Mover {
         let config = crate::filters::read(&fields.nbt, FILTERS);
         let ids: Vec<String> = IO_FILTERS.map(|i| fields.items[i].as_ref().map(|st| st.item().id(&*host)).unwrap_or_default()).collect();
         fields.data[IO_WITHOUT] = i32::from(filters.without);
-        fields.data[IO_FILTER_DATA..IO_DATA].copy_from_slice(&crate::filters::menu_data(&config, &ids));
-        let delay = match fields.nbt.get(&"delay".into()) {
-            Some(Tag::Int(d)) => *d,
-            _ => 0,
-        };
-        let delay = if delay > 0 {
-            delay - 1
-        } else {
-            if let Some(freq) = &freq {
+        fields.data[IO_FILTER_DATA..IO_REDSTONE].copy_from_slice(&crate::filters::menu_data(&config, &ids));
+        // `frequency != null && canFunction()`: else the delay waits too.
+        let can_function = crate::redstone::check(&*host, level, event.pos, &mut fields.nbt);
+        fields.data[IO_REDSTONE] = crate::redstone::data(&fields.nbt);
+        if let Some(freq) = freq.as_ref().filter(|_| can_function) {
+            let delay = match fields.nbt.get(&"delay".into()) {
+                Some(Tag::Int(d)) => *d,
+                _ => 0,
+            };
+            let delay = if delay > 0 {
+                delay - 1
+            } else {
                 let amounts = transit(speed);
                 if self.export { export(host, level, event.pos, freq, &filters, amounts) } else { import(host, level, event.pos, freq, &filters, amounts) }
-            }
-            DELAY
-        };
-        fields.nbt.insert("delay".into(), Tag::Int(delay));
+                DELAY
+            };
+            fields.nbt.insert("delay".into(), Tag::Int(delay));
+        }
         finish(&before, fields, event);
     }
 
@@ -1077,10 +1082,16 @@ impl mod_api::BlockEntityPart for Mover {
             crate::mb_screen::button(&mut *event.draw, r, &format!("{label} {state}"), true, if on { 0xFF_00_70_00 } else { 0xFF_60_60_60 });
         }
         window_of(id).draw(host, &mut *event.draw, event.origin, &PUBLIC, event.data);
+        if let Some(&v) = d.get(IO_REDSTONE) {
+            crate::redstone::draw_tab(&mut *event.draw, event.origin, 176.0, crate::redstone::shown(v));
+        }
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
         let id = if self.export { EXPORTER } else { IMPORTER };
+        if let Some(b) = crate::redstone::click(176.0, event.at, event.right) {
+            return Some(b);
+        }
         if let Some(b) = io_window(id).click(event.data.get(IO_FILTER_DATA..).unwrap_or_default(), event.at, None) {
             return Some(b);
         }
@@ -1093,10 +1104,18 @@ impl mod_api::BlockEntityPart for Mover {
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         let id = if self.export { EXPORTER } else { IMPORTER };
         io_window(id).tooltip(host, event.data.get(IO_FILTER_DATA..).unwrap_or_default(), event.at, event.lines);
+        if let Some(&v) = event.data.get(IO_REDSTONE) {
+            event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(v)));
+        }
     }
 
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let id = event.context.id;
+        let mut fields = (*event.entity).clone();
+        if crate::redstone::press(&mut fields.nbt, id) {
+            *event.entity = fields;
+            return;
+        }
         if id == IO_WITHOUT_BUTTON {
             let mut fields = (*event.entity).clone();
             let now = match fields.nbt.get(&"without_filter".into()) {

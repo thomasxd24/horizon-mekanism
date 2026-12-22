@@ -23,8 +23,10 @@ pub const READER: &str = "mekanism:seismic_reader";
 /// `usage.seismicVibrator`.
 pub const USAGE: i64 = 5;
 const ENERGY_SLOT: usize = 0;
-/// Menu data: active, energy (4).
-pub(crate) const DATA: usize = 5;
+/// Menu data: active, energy (4), the redstone control ([`crate::redstone::data`]).
+pub(crate) const DATA: usize = 6;
+/// The redstone control's menu data slot.
+const REDSTONE: usize = 5;
 const POWER_BAR: [f32; 4] = [164.0, 15.0, 6.0, 54.0];
 const MOD_ID: &str = "mekanism";
 
@@ -68,8 +70,9 @@ impl mod_api::BlockEntityPart for Vibrator {
         let cap = USAGE * energy::STORAGE_MULTIPLIER;
         let mut stored = crate::power::energy_of(&fields.nbt).clamp(0, cap);
         crate::machines::charge_from_slot(&*host, &mut fields.items, ENERGY_SLOT, &mut stored, cap);
-        // Redstone stops it (`canFunction` with the default redstone control).
-        let active = !level.has_neighbor_signal(&*host, pos) && stored >= USAGE;
+        // `if (canFunction())`: held by redstone, it uses nothing and doesn't vibrate.
+        let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
+        let active = can_function && stored >= USAGE;
         if active {
             stored -= USAGE;
             let now = level.game_time(&*host).unwrap_or(0);
@@ -82,6 +85,7 @@ impl mod_api::BlockEntityPart for Vibrator {
         }
         let mut data = vec![i32::from(active)];
         data.extend(crate::mb_screen::split64(stored as u64));
+        data.push(crate::redstone::data(&fields.nbt));
         fields.data[..DATA].copy_from_slice(&data);
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
@@ -102,8 +106,22 @@ impl mod_api::BlockEntityPart for Vibrator {
         })
     }
 
+    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        let mut fields = (*event.entity).clone();
+        if crate::redstone::press(&mut fields.nbt, event.context.id) {
+            *event.entity = fields;
+        }
+    }
+
+    fn screen_click(&self, _: &dyn ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        crate::redstone::click(176.0, event.at, event.right)
+    }
+
     fn screen_tooltip(&self, host: &dyn ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         let d = event.data;
+        if let Some(v) = d.get(REDSTONE) {
+            event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(*v)));
+        }
         if d.len() >= DATA && crate::mb_screen::inside(event.at, POWER_BAR) {
             let cap = (USAGE * energy::STORAGE_MULTIPLIER) as u64;
             event.lines.push(format!("{} / {}", crate::mb_screen::joules(crate::mb_screen::join64(&d[1..5])), crate::mb_screen::joules(cap)));
@@ -126,6 +144,7 @@ impl mod_api::BlockEntityPart for Vibrator {
         crate::mb_screen::inner_screen(draw, [ox + 16.0, oy + 23.0, 112.0, 40.0], &[status], 0.8);
         let title = tr("container.mekanism.seismic_vibrator", &[]);
         draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
+        crate::redstone::draw_tab(draw, event.origin, 176.0, crate::redstone::shown(d[REDSTONE]));
     }
 }
 

@@ -40,8 +40,11 @@ pub mod slot {
     pub const COUNT: usize = 5;
 }
 
-/// Menu data slots: energy (2), max energy (2), tank fill in thousandths, progress, ticks.
-pub(crate) const DATA: usize = 7;
+/// Menu data slots: energy (2), max energy (2), tank fill in thousandths, progress, ticks, the
+/// redstone control ([`crate::redstone::data`]).
+pub(crate) const DATA: usize = 8;
+/// The redstone control's menu data slot.
+const REDSTONE: usize = 7;
 
 /// Screen slots: bucket in, bucket out, energy, two upgrades.
 const SCREEN_SLOTS: [Option<[f32; 2]>; 5] = [Some([28.0, 20.0]), Some([28.0, 51.0]), Some([143.0, 35.0]), Some([8.0, 26.0]), Some([8.0, 44.0])];
@@ -279,9 +282,10 @@ impl mod_api::BlockEntityPart for Pump {
         state.energy = state.energy.clamp(0, cap);
         crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut state.energy, cap);
         fill_container(&*host, &mut fields.items, &mut tank);
-        let redstone = level.has_neighbor_signal(&*host, pos);
+        // `if (canFunction() && ...)`: held by redstone, it neither pumps nor uses energy.
+        let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
         let mut active = false;
-        if !redstone && (tank.amount == 0 || next_amount(&tank) <= tank.room()) && state.energy >= per_tick {
+        if can_function && (tank.amount == 0 || next_amount(&tank) <= tank.room()) && state.energy >= per_tick {
             // Mekanism spends energy only once it knows a fluid; the first search is free.
             let spend = state.active.is_some();
             state.progress += 1;
@@ -314,7 +318,7 @@ impl mod_api::BlockEntityPart for Pump {
         tanks::write_fluids(&mut fields.nbt, &[tank]);
         let [e0, e1] = machine::split_data(state.energy);
         let [m0, m1] = machine::split_data(cap);
-        fields.data[..DATA].copy_from_slice(&[e0, e1, m0, m1, fill, state.progress as i32, ticks as i32]);
+        fields.data[..DATA].copy_from_slice(&[e0, e1, m0, m1, fill, state.progress as i32, ticks as i32, crate::redstone::data(&fields.nbt)]);
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {
@@ -326,7 +330,21 @@ impl mod_api::BlockEntityPart for Pump {
         Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(SCREEN_SLOTS.to_vec()), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
     }
 
+    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        let mut fields = (*event.entity).clone();
+        if crate::redstone::press(&mut fields.nbt, event.context.id) {
+            *event.entity = fields;
+        }
+    }
+
+    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        crate::redstone::click(176.0, event.at, event.right)
+    }
+
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        if let Some(v) = event.data.get(REDSTONE) {
+            event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(*v)));
+        }
         crate::gui::screen_tooltip(host, event);
     }
 
@@ -346,6 +364,7 @@ impl mod_api::BlockEntityPart for Pump {
         crate::gui::gauge(draw, [ox + 54.0, oy + 14.0, 16.0, 56.0], d[4].clamp(0, 1000) as f32 / 1000.0, 0xFF_30_60_E0);
         let p = (d[5].max(0) as f32 / d[6].max(1) as f32).min(1.0);
         crate::gui::progress(draw, [ox + 80.0, oy + 38.0], p);
+        crate::redstone::draw_tab(draw, event.origin, 176.0, crate::redstone::shown(d[REDSTONE]));
     }
 }
 

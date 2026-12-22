@@ -87,7 +87,9 @@ pub(crate) mod data {
     pub const FILTER_FLAGS: usize = 27;
     /// Per filter: its text (the item id of an item filter), [`super::TEXT_SLOTS`] slots each.
     pub const FILTER_TEXT: usize = 34;
-    pub const COUNT: usize = FILTER_TEXT + super::FILTER_COUNT * crate::filters::TEXT_SLOTS;
+    /// The redstone control (`crate::redstone::data`).
+    pub const REDSTONE: usize = FILTER_TEXT + super::FILTER_COUNT * crate::filters::TEXT_SLOTS;
+    pub const COUNT: usize = REDSTONE + 1;
 }
 
 /// Filters, as Mekanism's screen shows them (it keeps any number).
@@ -812,10 +814,15 @@ impl mod_api::BlockEntityPart for Miner {
         let kinds: Vec<String> = slot::UPGRADES.iter().filter_map(|&i| fields.items[i].as_ref().and_then(|st| crate::machines::upgrade_type(&*host, st))).collect();
         let contain = kinds.iter().any(|k| k == "mekanism:xp_containment");
         let how = Mining { stone_generator: kinds.iter().any(|k| k == "mekanism:stone_generator"), pull: s.pull, contain };
+        // `isPowered`: its own signal or any bounding block's (`numPowering`).
+        let powered = std::iter::once([0, 0, 0])
+            .chain(crate::bounding::offsets(crate::bounding::Footprint::Miner, "north"))
+            .any(|o| level.has_neighbor_signal(&*host, [pos[0] + o[0], pos[1] + o[1], pos[2] + o[2]]));
+        let can_function = crate::redstone::update(&mut fields.nbt, powered);
         let mut active = false;
         if s.search == Search::Searching {
             search_step(&*host, level, pos, &mut s, &enabled);
-        } else if s.running && s.search == Search::Finished && s.to_mine > 0 && s.energy >= per_tick {
+        } else if can_function && s.running && s.search == Search::Finished && s.to_mine > 0 && s.energy >= per_tick {
             s.energy -= per_tick;
             active = true;
             if s.delay > 0 {
@@ -860,7 +867,8 @@ impl mod_api::BlockEntityPart for Miner {
         d[data::XP_UPGRADE] = i32::from(contain);
         d[data::INVERSE_REQUIRES] = i32::from(s.inverse_requires);
         let item_ids: Vec<String> = slot::FILTERS.map(|i| fields.items[i].as_ref().map(|st| st.item().id(&*host)).unwrap_or_default()).collect();
-        d[data::FILTER_FLAGS..data::COUNT].copy_from_slice(&crate::filters::menu_data(&config, &item_ids));
+        d[data::FILTER_FLAGS..data::REDSTONE].copy_from_slice(&crate::filters::menu_data(&config, &item_ids));
+        d[data::REDSTONE] = crate::redstone::data(&fields.nbt);
         fields.data[..data::COUNT].copy_from_slice(&d);
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
@@ -880,6 +888,10 @@ impl mod_api::BlockEntityPart for Miner {
         let Some(level) = host.level(host.dimension()) else { return };
         let range = world_range(&*host, level);
         let mut fields = (*event.entity).clone();
+        if crate::redstone::press(&mut fields.nbt, event.context.id) {
+            *event.entity = fields;
+            return;
+        }
         let mut s = State::read(&fields.nbt);
         let id = event.context.id;
         match id {
@@ -922,6 +934,9 @@ impl mod_api::BlockEntityPart for Miner {
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenClickEvent<'_>) -> Option<i32> {
+        if let Some(b) = crate::redstone::click(SCREEN_W, event.at, event.right) {
+            return Some(b);
+        }
         if event.right {
             return None;
         }
@@ -946,6 +961,7 @@ impl mod_api::BlockEntityPart for Miner {
             event.lines.push(tr("tab.mekanism.xp_containment", ""));
         }
         WINDOW.tooltip(host, &d[data::FILTER_FLAGS..], event.at, event.lines);
+        event.lines.extend(crate::redstone::tooltip(host, SCREEN_W, event.at, crate::redstone::shown(d[data::REDSTONE])));
         crate::gui::screen_tooltip(host, event);
     }
 
@@ -1026,6 +1042,7 @@ impl mod_api::BlockEntityPart for Miner {
             draw.fill([ox + x + 1.0, oy + y + 1.0, w - 2.0, h - 2.0], 0xFF_8B_8B_8B);
             draw.text_scaled(&label, [ox + x + 2.0, oy + y + (h - 6.0) / 2.0], 0xFF_FF_FF_FF, true, if w > 20.0 { 0.65 } else { 0.75 });
         }
+        crate::redstone::draw_tab(draw, event.origin, SCREEN_W, crate::redstone::shown(d[data::REDSTONE]));
     }
 }
 

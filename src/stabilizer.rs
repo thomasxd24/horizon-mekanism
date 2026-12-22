@@ -27,8 +27,11 @@ pub const CENTRE: usize = 12;
 const ENERGY_SLOT: usize = 0;
 const UPGRADE_SLOT: usize = 1;
 /// Menu data: the 25 chunks (x * 5 + z), energy (4), chunk x and z (two halves each), capacity (4),
-/// the block's x (two halves), y and z (two halves).
-pub(crate) const DATA: usize = 25 + 4 + 4 + 4 + 5;
+/// the block's x (two halves), y and z (two halves), the redstone control
+/// ([`crate::redstone::data`]).
+pub(crate) const DATA: usize = 25 + 4 + 4 + 4 + 5 + 1;
+/// The redstone control's menu data slot.
+const REDSTONE: usize = 42;
 const GRID: [f32; 2] = [63.0, 19.0];
 const POWER_BAR: [f32; 4] = [164.0, 15.0, 6.0, 54.0];
 const UPGRADE_AT: [f32; 2] = [4.0, 26.0];
@@ -345,7 +348,10 @@ impl mod_api::BlockEntityPart for Stabilizer {
         let mut stored = crate::power::energy_of(&fields.nbt).clamp(0, cap);
         crate::machines::charge_from_slot(&*host, &mut fields.items, ENERGY_SLOT, &mut stored, cap);
         let per_tick = USAGE * chunks.count();
-        let active = stored >= per_tick;
+        // `if (allowChunkloading && canFunction())`: held by redstone, it uses nothing, is
+        // inactive and so lets its chunks go.
+        let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
+        let active = can_function && stored >= per_tick;
         if active {
             stored -= per_tick;
         }
@@ -365,6 +371,7 @@ impl mod_api::BlockEntityPart for Stabilizer {
         data.extend(halves(pos[0]));
         data.push(pos[1]);
         data.extend(halves(pos[2]));
+        data.push(crate::redstone::data(&fields.nbt));
         fields.data[..DATA].copy_from_slice(&data);
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
@@ -373,9 +380,14 @@ impl mod_api::BlockEntityPart for Stabilizer {
         }
     }
 
-    /// 0 to 24 toggle a chunk; 30 and 31 are the centre's left and right click.
+    /// 0 to 24 toggle a chunk; 30 and 31 are the centre's left and right click; the redstone
+    /// tab's buttons.
     fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
+        if crate::redstone::press(&mut fields.nbt, event.context.id) {
+            *event.entity = fields;
+            return;
+        }
         let mut c = Chunks::read(&fields.nbt);
         match event.context.id {
             i @ 0..=24 => c.toggle(i as usize),
@@ -411,6 +423,9 @@ impl mod_api::BlockEntityPart for Stabilizer {
             });
             return None;
         }
+        if let Some(b) = crate::redstone::click(176.0, event.at, event.right) {
+            return Some(b);
+        }
         let i = square_at(event.at)?;
         Some(if i == CENTRE { if event.right { 31 } else { 30 } } else { i as i32 })
     }
@@ -420,6 +435,7 @@ impl mod_api::BlockEntityPart for Stabilizer {
         if d.len() < DATA {
             return;
         }
+        event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(d[REDSTONE])));
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         if crate::mb_screen::inside(event.at, VISUALS_TAB) {
             let on = pos_of(d).is_some_and(|p| VISUALS.with(|v| v.borrow().contains_key(&p)));
@@ -481,6 +497,7 @@ impl mod_api::BlockEntityPart for Stabilizer {
         }
         let title = crate::mb_screen::tr(host, "container.mekanism.dimensional_stabilizer", &[]);
         draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
+        crate::redstone::draw_tab(draw, event.origin, 176.0, crate::redstone::shown(d[REDSTONE]));
     }
 }
 
@@ -558,7 +575,7 @@ mod tests {
         assert_eq!(walls.len(), 12);
         assert!(!walls.contains(&([0, 0], [0, 16])));
         assert!(walls.contains(&([-16, -16], [-16, 0])));
-        let d: Vec<i32> = { let mut d = vec![0; 37]; d.extend(halves(-70)); d.push(-12); d.extend(halves(1_000_000)); d };
+        let d: Vec<i32> = { let mut d = vec![0; 37]; d.extend(halves(-70)); d.push(-12); d.extend(halves(1_000_000)); d.push(0); d };
         assert_eq!(pos_of(&d), Some([-70, -12, 1_000_000]));
     }
 

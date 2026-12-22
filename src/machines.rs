@@ -419,10 +419,13 @@ impl mod_api::BlockEntityPart for Machine {
         // follows the upgrades installed, so cap what this machine keeps to that.
         state.energy = state.energy.min(def.max_energy(&upgrades)).max(0);
         charge_from_slot(host, &mut fields.items, slots.energy, &mut state.energy, def.max_energy(&upgrades));
+        // `CachedRecipe.setCanHolderFunction(this::canFunction)`: held by redstone, the machine
+        // does nothing this tick and keeps its progress.
+        let can_function = crate::redstone::check_here(server, event.pos, &mut fields.nbt);
 
         let mut active = false;
         let guard = RECIPES.read().unwrap();
-        if let Some(recipes) = guard.as_ref() {
+        if let Some(recipes) = guard.as_ref().filter(|_| can_function) {
             let proc = Proc::of(&slots);
             fill_tank(def, recipes, host, &mut fields.items, &mut state.tank, slots.extra);
             let found = find_recipe(def, recipes, host, &fields.items, &state.tank, proc);
@@ -506,7 +509,7 @@ impl mod_api::BlockEntityPart for Machine {
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        crate::machine_screen::click(&crate::machine_screen::Spec::machine(self.0), event.at).or_else(|| crate::side_screen::screen_click(host, event, SIDE_DATA, 176.0))
+        crate::machine_screen::click(&crate::machine_screen::Spec::machine(self.0), event.at, event.right).or_else(|| crate::side_screen::screen_click(host, event, SIDE_DATA, 176.0))
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
@@ -515,7 +518,8 @@ impl mod_api::BlockEntityPart for Machine {
             let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]);
             let max = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]);
             let running = u32::from(d[data::PROGRESS] > 0);
-            let lines = crate::machine_screen::tooltip(host, &crate::machine_screen::Spec::machine(self.0), running, energy, max, event.at);
+            let redstone = crate::sides::shown_redstone(&d[SIDE_DATA.min(d.len())..]);
+            let lines = crate::machine_screen::tooltip(host, &crate::machine_screen::Spec::machine(self.0), running, energy, max, event.at, redstone);
             event.lines.extend(lines);
         }
         crate::side_screen::screen_tooltip(host, event, SIDE_DATA, 176.0);
@@ -524,7 +528,8 @@ impl mod_api::BlockEntityPart for Machine {
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
         draw(self.0, event);
-        crate::machine_screen::draw(host, crate::machine_screen::Spec::machine(self.0), &mut *event.draw, event.origin);
+        let redstone = crate::sides::shown_redstone(&event.data[SIDE_DATA.min(event.data.len())..]);
+        crate::machine_screen::draw(host, crate::machine_screen::Spec::machine(self.0), &mut *event.draw, event.origin, redstone);
         crate::side_screen::screen_draw(host, event, SIDE_DATA, 176.0);
     }
 }

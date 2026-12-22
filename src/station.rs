@@ -7,7 +7,8 @@
 //! module can be switched on or off, set to follow the mode key, have its settings stepped
 //! (left click forward, right click back) and be taken out (one, or all with a right click) into
 //! the player's inventory. It takes energy through any face but the front, or from an energy
-//! item in its energy slot.
+//! item in its energy slot. Redstone control (`canFunction`, the tab on the right) holds the
+//! installing where it is.
 //!
 //! Adapted: Mekanism's screen scrolls a module list with item icons and sliders; here the list is
 //! text and every setting a button. The colour of the colour modulation unit isn't editable.
@@ -39,7 +40,9 @@ pub(crate) mod data {
     pub const PROGRESS: usize = 2;
     pub const SELECTED: usize = 3;
     pub const ROWS: usize = 4;
-    pub const COUNT: usize = ROWS + 4 * super::ROWS;
+    /// The redstone control ([`crate::redstone::data`]).
+    pub const REDSTONE: usize = ROWS + 4 * super::ROWS;
+    pub const COUNT: usize = REDSTONE + 1;
 }
 
 mod button {
@@ -207,8 +210,11 @@ impl mod_api::BlockEntityPart for Station {
         let mut energy = energy_of(&fields.nbt);
         let mut progress = int_of(&fields.nbt, "progress");
         crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut energy, CAPACITY);
-        let (head, tail) = fields.items.split_at_mut(slot::CONTAINER);
-        install_step(&mut head[slot::MODULE], &mut tail[0], &mut energy, &mut progress);
+        // `if (canFunction())`: held by redstone, the progress stays where it is.
+        if crate::redstone::check_here(&*host, event.pos, &mut fields.nbt) {
+            let (head, tail) = fields.items.split_at_mut(slot::CONTAINER);
+            install_step(&mut head[slot::MODULE], &mut tail[0], &mut energy, &mut progress);
+        }
         fields.nbt.insert("energy".into(), Tag::Long(energy));
         fields.nbt.insert("progress".into(), Tag::Int(progress));
         let c = fields.items[slot::CONTAINER].as_ref().map(Container::of).unwrap_or_default();
@@ -220,6 +226,7 @@ impl mod_api::BlockEntityPart for Station {
         for (i, m) in c.modules.iter().take(ROWS).enumerate() {
             d[data::ROWS + 4 * i..data::ROWS + 4 * i + 4].copy_from_slice(&pack(m, &c));
         }
+        d[data::REDSTONE] = crate::redstone::data(&fields.nbt);
         fields.data[..data::COUNT].copy_from_slice(&d);
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
@@ -230,6 +237,10 @@ impl mod_api::BlockEntityPart for Station {
 
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
+        if crate::redstone::press(&mut fields.nbt, event.context.id) {
+            *event.entity = fields;
+            return;
+        }
         fields.items.resize(fields.items.len().max(slot::COUNT), None);
         let Some(holder) = fields.items[slot::CONTAINER].clone() else { return };
         let mut c = Container::of(&holder);
@@ -263,11 +274,17 @@ impl mod_api::BlockEntityPart for Station {
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenClickEvent<'_>) -> Option<i32> {
+        if let Some(b) = crate::redstone::click(SCREEN_W, event.at, event.right) {
+            return Some(b);
+        }
         let rows = (0..ROWS).take_while(|i| event.data.get(data::ROWS + 4 * i).is_some_and(|v| *v > 0)).count();
         button_at(rows, event.at, event.right)
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        if event.data.len() >= data::COUNT {
+            event.lines.extend(crate::redstone::tooltip(host, SCREEN_W, event.at, crate::redstone::shown(event.data[data::REDSTONE])));
+        }
         crate::gui::screen_tooltip(host, event);
     }
 
@@ -280,6 +297,7 @@ impl mod_api::BlockEntityPart for Station {
         let kinds = [crate::gui::SlotKind::Input, crate::gui::SlotKind::Extra, crate::gui::SlotKind::Power];
         crate::gui::background(&mut *event.draw, event.origin, [SCREEN_W, SCREEN_H], &SCREEN_SLOTS, |i| kinds[i], [8.0, INVENTORY_Y]);
         let draw = &mut *event.draw;
+        crate::redstone::draw_tab(draw, event.origin, SCREEN_W, crate::redstone::shown(d[data::REDSTONE]));
         let tr = |key: &str| host.translate(key).unwrap_or_else(|| key.to_owned());
         let title = tr("container.mekanism.modification_station");
         draw.text_scaled(&title, [ox + 8.0, oy + 6.0], 0xFF_40_40_40, false, 0.8);

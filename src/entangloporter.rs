@@ -2,7 +2,8 @@
 //! entangloporter on a frequency shares one item slot, fluid tank, chemical tank, energy buffer
 //! and heat capacitor, wherever they are. Each face is configured per transmission type (none
 //! by default; input, output or both; heat only both) with the configurator or the side
-//! configuration tab, and ejects to its output faces when ejecting is on.
+//! configuration tab, and ejects to its output faces when ejecting is on and redstone control
+//! (`canFunction`, the tab on the right) lets it.
 //!
 //! Frequencies are named and public or private (the placer's), and live in the world data
 //! (`world_data.rs`), as Mekanism's frequency manager keeps them in saved data.
@@ -554,12 +555,15 @@ fn faces(data: &Compound, facing: Direction, t: Transmission, kinds: fn(DataType
 
 /// One tick's ejecting (`TileComponentEjector` and the frequency's own handling): what the
 /// frequency holds goes to the output faces of each type that ejects; heat goes to the
-/// neighbours on heat faces, and once a tick a frequency's heat to the air.
-fn eject(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], data: &Compound, key: &Key) {
+/// neighbours on heat faces, and once a tick a frequency's heat to the air. Held by redstone
+/// (`can_function` false) it ejects nothing but still passes heat: items' ejector
+/// `setCanEject(type -> hasFrequency() && canFunction())`, and `InventoryFrequency.handleEject`
+/// skips a QE that can't function for energy, fluids and chemicals.
+fn eject(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], data: &Compound, key: &Key, can_function: bool) {
     let facing = sides::facing(&*host, level, pos);
     let mut c = with_store(|s| s.frequencies.get(key).cloned().unwrap_or_default());
     let before = c.clone();
-    let out = |t| if sides::ejecting(data, t, false) { faces(data, facing, t, |d| d == DataType::Output) } else { Vec::new() };
+    let out = |t| if can_function && sides::ejecting(data, t, false) { faces(data, facing, t, |d| d == DataType::Output) } else { Vec::new() };
     // Items, every half second.
     let item_faces = out(Transmission::Item);
     if !item_faces.is_empty()
@@ -727,8 +731,9 @@ impl mod_api::BlockEntityPart for Qe {
         let mut fields = before.clone();
         settle(host, Some((pos, &fields.nbt)));
         fields.nbt.remove(&"qe_ops".into());
+        let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
         if let Some(key) = Key::read(&fields.nbt) {
-            eject(host, level, pos, &fields.nbt, &key);
+            eject(host, level, pos, &fields.nbt, &key, can_function);
         }
         if level.game_time(&*host).unwrap_or(0) % 100 == 0 {
             flush();
@@ -775,6 +780,9 @@ impl mod_api::BlockEntityPart for Qe {
         if let Some(b) = crate::side_screen::screen_click(host, event, SIDE_DATA, 176.0) {
             return Some(b);
         }
+        if let Some(b) = crate::redstone::click(176.0, event.at, event.right) {
+            return Some(b);
+        }
         let focused = mb_screen::inside(event.at, FIELD);
         crate::text_input::set_focus(ID, focused);
         if focused {
@@ -794,6 +802,9 @@ impl mod_api::BlockEntityPart for Qe {
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         crate::side_screen::screen_tooltip(host, event, SIDE_DATA, 176.0);
+        if event.data.len() >= DATA {
+            event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, sides::shown_redstone(&event.data[SIDE_DATA..])));
+        }
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
@@ -864,6 +875,7 @@ impl mod_api::BlockEntityPart for Qe {
             format!("{kelvin} K"),
         ];
         mb_screen::inner_screen(draw, at([8.0, 84.0, 160.0, 50.0]), &lines, 0.7);
+        crate::redstone::draw_tab(draw, event.origin, 176.0, sides::shown_redstone(&d[SIDE_DATA..]));
         crate::side_screen::screen_draw(host, event, SIDE_DATA, 176.0);
     }
 }

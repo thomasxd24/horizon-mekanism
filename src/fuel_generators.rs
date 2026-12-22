@@ -198,6 +198,8 @@ impl mod_api::BlockEntityPart for Generator {
         let cap = kind.capacity();
         let mut energy = int(&fields.nbt, "energy").clamp(0, cap);
         let mut active = false;
+        // `canFunction`: held by redstone, a generator burns nothing and gives nothing out.
+        let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
         // `getRedstoneLevel` of the heat, gas-burning and bio generators: their fuel tank.
         let (fuel_fill, signal) = match kind {
             Kind::Heat => {
@@ -237,7 +239,7 @@ impl mod_api::BlockEntityPart for Generator {
                 };
                 let mut c = crate::heat::read(&fields.nbt, HEAT_SPEC);
                 c.handle(crate::power::heat_production(&*host, level, pos) as f64);
-                if tank.amount >= LAVA_PER_TICK && energy < cap {
+                if can_function && tank.amount >= LAVA_PER_TICK && energy < cap {
                     tank.extract(LAVA_PER_TICK);
                     c.handle(HEAT_PER_BURN as f64);
                     active = true;
@@ -286,7 +288,7 @@ impl mod_api::BlockEntityPart for Generator {
                         fields.items[0] = Some(emptied);
                     }
                 }
-                if let Some(fuel) = tank.chemical.as_deref().and_then(|c| GAS_FUELS.iter().find(|f| f.chemical == c)) {
+                if let Some(fuel) = tank.chemical.as_deref().and_then(|c| GAS_FUELS.iter().find(|f| f.chemical == c)).filter(|_| can_function) {
                     let (burnt, made) = gas_tick(fuel, tank.amount, tank.capacity, cap - energy);
                     if burnt > 0 {
                         tank.extract(burnt, false);
@@ -312,7 +314,7 @@ impl mod_api::BlockEntityPart for Generator {
                     tank.insert("mekanismgenerators:bioethanol", BIO_PER_ITEM, false);
                     machine::take(&mut fields.items[0], 1);
                 }
-                if tank.amount > 0 && cap - energy >= BIO_PER_TICK {
+                if can_function && tank.amount > 0 && cap - energy >= BIO_PER_TICK {
                     tank.extract(1);
                     energy += BIO_PER_TICK;
                     active = true;
@@ -339,7 +341,9 @@ impl mod_api::BlockEntityPart for Generator {
             Some(front) => vec![front],
             None => Direction::ALL.to_vec(),
         };
-        energy -= push_energy(host, level, pos, &sides, energy);
+        if can_function {
+            energy -= push_energy(host, level, pos, &sides, energy);
+        }
         let active_text = if active { "true" } else { "false" };
         if level.block_property(&*host, pos, "active").is_some_and(|v| v != active_text) {
             host.set_block_property(pos, "active", active_text);
@@ -347,7 +351,7 @@ impl mod_api::BlockEntityPart for Generator {
         fields.nbt.insert("energy".into(), Tag::Int(crate::energy::clamp_i32(energy)));
         let [e0, e1] = machine::split_data(energy);
         let [m0, m1] = machine::split_data(cap);
-        fields.data[..DATA].copy_from_slice(&[e0, e1, m0, m1, fuel_fill, i32::from(active)]);
+        fields.data[..DATA].copy_from_slice(&[e0, e1, m0, m1, fuel_fill, i32::from(active), crate::redstone::data(&fields.nbt)]);
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {
@@ -360,7 +364,21 @@ impl mod_api::BlockEntityPart for Generator {
         Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slots), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
     }
 
+    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        let mut fields = (*event.entity).clone();
+        if crate::redstone::press(&mut fields.nbt, event.context.id) {
+            *event.entity = fields;
+        }
+    }
+
+    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        crate::redstone::click(176.0, event.at, event.right)
+    }
+
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        if let Some(v) = event.data.get(REDSTONE) {
+            event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(*v)));
+        }
         crate::gui::screen_tooltip(host, event);
     }
 
@@ -381,6 +399,7 @@ impl mod_api::BlockEntityPart for Generator {
         crate::gui::power_bar(draw, [ox + 160.0, oy + 14.0, 8.0, 56.0], energy / max);
         crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max as u64));
         crate::gui::gauge(draw, [ox + 40.0, oy + 14.0, 12.0, 56.0], d[4].clamp(0, 1000) as f32 / 1000.0, 0xFF_E0_A0_30);
+        crate::redstone::draw_tab(draw, event.origin, 176.0, crate::redstone::shown(d[REDSTONE]));
     }
 }
 
@@ -394,8 +413,10 @@ fn slot_positions(kind: Kind) -> Vec<Option<[f32; 2]>> {
     slots
 }
 
-/// Menu data slots: energy (2), max energy (2), fuel fill in thousandths, burning.
-const DATA: usize = 6;
+/// Menu data slots: energy (2), max energy (2), fuel fill in thousandths, burning, the redstone
+/// control.
+const DATA: usize = 7;
+const REDSTONE: usize = 6;
 
 /// Pushes up to `stored` joules into the energy handlers on `sides`; what went.
 fn push_energy(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], sides: &[Direction], stored: i64) -> i64 {

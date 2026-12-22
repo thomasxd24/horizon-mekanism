@@ -429,6 +429,9 @@ fn set_flag(nbt: &mut Compound, key: &str, on: bool) {
     nbt.insert(key.into(), Tag::Byte(i8::from(on)));
 }
 
+/// Crafts owed to redstone pulses (`pulseOperations`, saved as `pulse`).
+const PULSE: &str = "pulse";
+
 fn int(nbt: &Compound, key: &str) -> i32 {
     match nbt.get(&key.into()) {
         Some(Tag::Int(v)) => *v,
@@ -481,7 +484,11 @@ impl mod_api::BlockEntityPart for Assemblicator {
         }
         let mut ticks = int(&fields.nbt, "operating");
         let mut has_recipe = false;
-        let running = auto && !level.has_neighbor_signal(&*host, pos);
+        // `pulseOperations`: each pulse in PULSE mode owes one craft, kept until it is done.
+        let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
+        let pulse_mode = crate::redstone::mode(&fields.nbt) == 3;
+        let mut pulses = if !pulse_mode { 0 } else { int(&fields.nbt, PULSE) + i32::from(can_function) };
+        let running = auto && ((pulse_mode && pulses > 0) || can_function);
         if let (true, Some(f)) = (running, &take) {
             let in_place = grid_matches(&grid_ids(&*host, &fields.items), f) || fill_grid(&*host, &mut fields.items, f);
             has_recipe = in_place && craft_result(&*host, level, &fields.items).is_some();
@@ -490,6 +497,7 @@ impl mod_api::BlockEntityPart for Assemblicator {
             } else if ticks >= ticks_required {
                 if craft_once(&*host, level, &mut fields.items) {
                     ticks = 0;
+                    pulses = (pulses - 1).max(0);
                     fill_grid(&*host, &mut fields.items, f);
                 }
             } else if stored >= usage {
@@ -507,6 +515,9 @@ impl mod_api::BlockEntityPart for Assemblicator {
         crate::power::set_energy(&mut fields.nbt, stored);
         set_flag(&mut fields.nbt, "auto", auto);
         fields.nbt.insert("operating".into(), Tag::Int(ticks));
+        if pulses != 0 || fields.nbt.contains_key(&PULSE.into()) {
+            fields.nbt.insert(PULSE.into(), Tag::Int(pulses));
+        }
         let mut d = vec![i32::from(auto), i32::from(has_recipe), ticks, i32::from(formula.is_some())];
         d.extend(crate::mb_screen::split64(stored as u64));
         d.push(ticks_required);
@@ -606,6 +617,9 @@ impl mod_api::BlockEntityPart for Assemblicator {
         if let Some(b) = crate::side_screen::screen_click(host, event, SIDE_DATA, 176.0) {
             return Some(b);
         }
+        if let Some(b) = crate::redstone::click(176.0, event.at, event.right) {
+            return Some(b);
+        }
         BUTTONS.iter().find(|(_, r)| crate::mb_screen::inside(event.at, *r)).map(|(id, _)| *id)
     }
 
@@ -634,6 +648,7 @@ impl mod_api::BlockEntityPart for Assemblicator {
             event.lines.push(l);
         }
         crate::side_screen::screen_tooltip(host, event, SIDE_DATA, 176.0);
+        event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, sides::shown_redstone(&d[SIDE_DATA..])));
         crate::gui::screen_tooltip(host, event);
     }
 
@@ -671,6 +686,7 @@ impl mod_api::BlockEntityPart for Assemblicator {
         }
         let title = crate::mb_screen::tr(host, "container.mekanism.formulaic_assemblicator", &[]);
         draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.8);
+        crate::redstone::draw_tab(draw, event.origin, 176.0, sides::shown_redstone(&d[SIDE_DATA..]));
         crate::side_screen::screen_draw(host, event, SIDE_DATA, 176.0);
     }
 }

@@ -884,8 +884,8 @@ impl BlockSides {
 /// The menu data slots the side configuration window reads: the supported, ejecting and
 /// can-eject transmissions as bits, then two slots per transmission of three faces each
 /// (four bits a face, the data type's index), then the transporter configuration: strict input
-/// and the output colour (colour + 1, 0 for none) shifted one, then two slots of three input
-/// colours, five bits each.
+/// and the output colour (colour + 1, 0 for none) shifted one, with the redstone control's
+/// [`crate::redstone::data`] from bit 6, then two slots of three input colours, five bits each.
 pub const MENU_SLOTS: usize = 14;
 /// Where the transporter configuration starts in the side data.
 pub const EJECTOR_DATA: usize = 11;
@@ -908,11 +908,16 @@ pub fn menu_data(data: &Compound, sides: &BlockSides) -> [i32; MENU_SLOTS] {
         }
     }
     let e = ejector(data);
-    out[EJECTOR_DATA] = i32::from(e.strict) | (i32::from(color_byte(e.output)) << 1);
+    out[EJECTOR_DATA] = i32::from(e.strict) | (i32::from(color_byte(e.output)) << 1) | (crate::redstone::data(data) << 6);
     for (i, c) in e.inputs.iter().enumerate() {
         out[EJECTOR_DATA + 1 + i / 3] |= i32::from(color_byte(*c)) << (5 * (i % 3));
     }
     out
+}
+
+/// The redstone control mode in side data `d` (the slots [`menu_data`] wrote).
+pub fn shown_redstone(d: &[i32]) -> usize {
+    crate::redstone::shown(d.get(EJECTOR_DATA).copied().unwrap_or(0) >> 6)
 }
 
 /// The transporter configuration in side data `d`.
@@ -962,7 +967,8 @@ pub mod button {
 /// `PacketSideData`, `PacketEjectConfiguration` and `PacketBatchConfiguration`). Returns
 /// whether it was one.
 pub fn press(data: &mut Compound, sides: &BlockSides, id: i32) -> bool {
-    if id == button::NOTHING {
+    // The redstone tab sits on the same screens (`GuiRedstoneControlTab`).
+    if id == button::NOTHING || crate::redstone::press(data, id) {
         return true;
     }
     if (button::STRICT..button::IN_COLOR + 60).contains(&id) {

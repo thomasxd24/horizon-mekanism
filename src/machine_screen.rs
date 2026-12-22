@@ -15,8 +15,8 @@
 //!
 //! Adapted: Mekanism installs an upgrade over time from its one input slot and uninstalls into an
 //! output slot; here both slots hold installed upgrades, and Uninstall moves the selected kind's
-//! stack back to the inventory (a shift-click). The redstone tab shows Mekanism's default,
-//! ignored, which is what the port's machines do. "Using" is the machine's energy per tick while
+//! stack back to the inventory (a shift-click). The redstone tab is `redstone.rs`'s: it shows
+//! the saved mode (from the side data) and steps it. "Using" is the machine's energy per tick while
 //! it runs (`lastEnergyUsed`), worked out from its upgrades.
 
 use crate::machine::MachineDef;
@@ -68,9 +68,6 @@ impl Spec {
     }
     fn upgrade_tab(&self) -> [f32; 4] {
         [self.width, 6.0, 26.0, 26.0]
-    }
-    fn redstone_tab(&self) -> [f32; 4] {
-        [self.width, 137.0, 26.0, 26.0]
     }
     fn window(&self) -> [f32; 4] {
         [((self.width - WINDOW_SIZE[0]) / 2.0).floor(), 15.0, WINDOW_SIZE[0], WINDOW_SIZE[1]]
@@ -138,8 +135,9 @@ fn usage(host: &dyn ClientHost, spec: &Spec) -> i64 {
     spec.machine.energy_per_tick(&crate::machines::upgrades_in(&[a, b], [0, 1], host))
 }
 
-/// Draws the labels and the tabs (`screen_draw`, under the slots' items).
-pub fn draw(host: &dyn ClientHost, spec: Spec, draw: &mut dyn DrawContext, origin: [f32; 2]) {
+/// Draws the labels and the tabs (`screen_draw`, under the slots' items); `redstone` is the
+/// redstone control mode.
+pub fn draw(host: &dyn ClientHost, spec: Spec, draw: &mut dyn DrawContext, origin: [f32; 2], redstone: usize) {
     let [ox, oy] = origin;
     let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
     // `GuiMekanism.drawTitleText`: centred at y 6; the inventory label at (8, imageHeight - 94).
@@ -150,22 +148,22 @@ pub fn draw(host: &dyn ClientHost, spec: Spec, draw: &mut dyn DrawContext, origi
     draw.text(&tr(host, "container.inventory"), [ox + lx, oy + ly], crate::gui::TEXT, false);
     crate::gui::energy_tab(draw, at(ENERGY_TAB));
     crate::gui::side_tab(draw, at(spec.upgrade_tab()), false, crate::gui::tab_color::PLAIN, "mekanism:button/upgrade");
-    crate::gui::side_tab(draw, at(spec.redstone_tab()), false, crate::gui::tab_color::REDSTONE, "mekanism:redstone_control/disabled");
+    crate::redstone::draw_tab(draw, origin, spec.width, redstone);
     crate::security_tab::machine_screen();
     THIS_FRAME.with(|f| f.set(Some(spec)));
 }
 
 /// A press on the machine's own tabs (`screen_click`, `at` from the screen's top left).
-pub fn click(spec: &Spec, at: [f32; 2]) -> Option<i32> {
+pub fn click(spec: &Spec, at: [f32; 2], right: bool) -> Option<i32> {
     if inside(at, spec.upgrade_tab()) {
         OPEN.with(|o| o.set(!o.get()));
         return Some(crate::sides::button::NOTHING);
     }
-    None
+    crate::redstone::click(spec.width, at, right)
 }
 
 /// Tooltip lines for the tabs (`screen_tooltip`): `running` processes, `energy` of `max`.
-pub fn tooltip(host: &dyn ClientHost, spec: &Spec, running: u32, energy: i64, max: i64, at: [f32; 2]) -> Vec<String> {
+pub fn tooltip(host: &dyn ClientHost, spec: &Spec, running: u32, energy: i64, max: i64, at: [f32; 2], redstone: usize) -> Vec<String> {
     if window_covers(spec, at) {
         return Vec::new();
     }
@@ -180,10 +178,7 @@ pub fn tooltip(host: &dyn ClientHost, spec: &Spec, running: u32, energy: i64, ma
     if inside(at, spec.upgrade_tab()) {
         return vec![tr(host, "gui.mekanism.upgrades")];
     }
-    if inside(at, spec.redstone_tab()) {
-        return vec![tr(host, "redstone_control.mekanism.disabled")];
-    }
-    Vec::new()
+    crate::redstone::tooltip(host, spec.width, at, redstone).into_iter().collect()
 }
 
 /// Whether the open upgrade window is over `at` (then the tabs under it show no tooltip).
@@ -345,14 +340,15 @@ mod tests {
     fn the_upgrade_tab_toggles_the_window() {
         let spec = chamber();
         OPEN.with(|o| o.set(false));
-        assert_eq!(click(&spec, [180.0, 10.0]), Some(crate::sides::button::NOTHING));
+        assert_eq!(click(&spec, [180.0, 10.0], false), Some(crate::sides::button::NOTHING));
         assert!(OPEN.with(Cell::get));
-        assert_eq!(click(&spec, [90.0, 40.0]), None);
-        assert_eq!(click(&spec, [180.0, 10.0]), Some(crate::sides::button::NOTHING));
+        assert_eq!(click(&spec, [90.0, 40.0], false), None);
+        assert_eq!(click(&spec, [180.0, 10.0], false), Some(crate::sides::button::NOTHING));
         assert!(!OPEN.with(Cell::get));
         let wide = Spec { width: 210.0, ..spec };
-        assert_eq!(click(&wide, [180.0, 10.0]), None, "a wider screen has the tab further right");
-        assert_eq!(click(&wide, [212.0, 10.0]), Some(crate::sides::button::NOTHING));
+        assert_eq!(click(&wide, [180.0, 10.0], false), None, "a wider screen has the tab further right");
+        assert_eq!(click(&wide, [212.0, 10.0], false), Some(crate::sides::button::NOTHING));
+        assert_eq!(click(&spec, [180.0, 140.0], true), Some(crate::redstone::button::PREVIOUS));
         closed();
     }
 

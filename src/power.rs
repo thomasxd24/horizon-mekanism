@@ -174,6 +174,19 @@ impl mod_api::BlockEntityPart for Holder {
         let before = energy_of(&event.entity.nbt);
         let mut stored = before;
         let mut touched = false;
+        // Generators' `canFunction` (`TileEntityGenerator`, `TileEntitySolarGenerator`,
+        // `TileEntityWindGenerator`): held by redstone, they make and give out nothing.
+        if !matches!(self.kind, HolderKind::Cable { .. }) {
+            let was = crate::redstone::powered(&event.entity.nbt);
+            let can = crate::redstone::check(&*host, level, pos, &mut event.entity.nbt);
+            touched = crate::redstone::powered(&event.entity.nbt) != was;
+            if !can {
+                if !touched {
+                    *event.reply = mod_api::BlockEntityTickReply::Unchanged;
+                }
+                return;
+            }
+        }
         let (sides, rate): (Vec<Direction>, i64) = match self.kind {
             HolderKind::Cable { rate } => (Direction::ALL.to_vec(), rate),
             HolderKind::Cube { .. } => return,
@@ -274,7 +287,7 @@ impl mod_api::BlockEntityPart for Holder {
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        crate::side_screen::screen_click(host, event, CUBE_SIDE_DATA, 176.0)
+        crate::side_screen::screen_click(host, event, CUBE_SIDE_DATA, 176.0).or_else(|| crate::redstone::click(176.0, event.at, event.right))
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
@@ -283,6 +296,7 @@ impl mod_api::BlockEntityPart for Holder {
         if d.len() < CUBE_DATA {
             return;
         }
+        event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::sides::shown_redstone(&d[CUBE_SIDE_DATA..])));
         if crate::mb_screen::inside(event.at, CUBE_GAUGE) {
             let (energy, cap) = (crate::mb_screen::join64(&d[0..4]), crate::mb_screen::join64(&d[4..8]));
             event.lines.push(format!("{} / {}", crate::mb_screen::joules(energy), crate::mb_screen::joules(cap)));
@@ -312,6 +326,7 @@ impl mod_api::BlockEntityPart for Holder {
         let max = tr("gui.mekanism.max_output", &[&crate::mb_screen::joules(crate::mb_screen::join64(&d[8..12]))]);
         draw.text_scaled(&format!("{} / {}", crate::mb_screen::joules(energy), crate::mb_screen::joules(cap)), [ox + 55.0, oy + 70.0], 0xFF_40_40_40, false, 0.6);
         draw.text_scaled(&max, [ox + 55.0, oy + 76.0], 0xFF_40_40_40, false, 0.6);
+        crate::redstone::draw_tab(draw, event.origin, 176.0, crate::sides::shown_redstone(&d[CUBE_SIDE_DATA..]));
         crate::side_screen::screen_draw(host, event, CUBE_SIDE_DATA, 176.0);
     }
 }
@@ -353,7 +368,8 @@ fn cube_tick(host: &mut dyn ServerHost, level: LevelRef, event: &mut BlockEntity
         crate::machines::charge_from_slot(&*host, &mut fields.items, cube_slot::DISCHARGE, &mut stored, capacity);
     }
     let facing = level.block_property(&*host, pos, "facing").and_then(|f| direction(&f)).unwrap_or(Direction::North);
-    let sides = crate::sides::cube_out_sides(&fields.nbt, facing);
+    // `setCanEject(_ -> canFunction())`: held by redstone, the cube gives nothing out.
+    let sides = if crate::redstone::check(&*host, level, pos, &mut fields.nbt) { crate::sides::cube_out_sides(&fields.nbt, facing) } else { Vec::new() };
     let moved = push(host, level, pos, &sides, stored, output);
     if !creative {
         stored -= moved;
