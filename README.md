@@ -68,6 +68,20 @@ png files in `textures.txt`, then run `python3 tools/check_refs.py --snapshot <t
 
 ## Play
 
+In Horizon Launcher, install it from GitHub (it is not in the Horizon registry):
+
+```sh
+horizon-launcher mods add-github https://github.com/thomasxd24/horizon-mekanism --trust-native-code
+horizon-launcher mods update-github mekanism   # later, for each new version
+```
+
+Use the repository link as above, not a `commit/` or `tree/` link: the repository link follows the
+latest release, a single `.hmod` that CI publishes for every green commit on `main`. A commit link
+makes the launcher unpack the whole repository archive instead, which often fails on Windows with
+"Could not unpack the source" ([docs/issues/launcher-unpack-stream.md](docs/issues/launcher-unpack-stream.md)).
+A mod installed before releases existed follows commits: run the `add-github` line once to switch.
+
+By hand:
 This is a native mod: copy `target/horizon-mod/mekanism.hmod` into your game folder's
 `horizon-native-mods/` folder (the folder that holds `options.txt`) and add `mod.mekanism:true` to
 `horizon-mods.txt` beside it (or run `cargo horizon-mod run -- --resources <path>`). The launcher

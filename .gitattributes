@@ -1,0 +1,10 @@
+# Left out of GitHub's source archive (tar.gz/zip): nothing the launcher packs or builds from.
+# The launcher only packs horizon-mod.toml, Cargo.toml/.lock, icon.png, src/, assets/ and data/;
+# a smaller archive unpacks faster on Windows (docs/issues/launcher-unpack-stream.md).
+/.github export-ignore
+/.gitattributes export-ignore
+/.gitignore export-ignore
+/docs export-ignore
+/tools export-ignore
+/PORT.md export-ignore
+/PORT_STATUS.md export-ignore
