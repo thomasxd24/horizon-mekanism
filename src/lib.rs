@@ -102,6 +102,7 @@ mod sorter;
 mod walkie;
 mod mob_gear;
 mod fluid_tank_item;
+mod mb_cache;
 mod net_fill;
 mod networks;
 mod portable_qio;
@@ -337,6 +338,7 @@ impl Hooks for Mekanism {
         // Bins blown up keep their contents in their drop, as broken ones do.
         for pos in event.blocks.iter() {
             obsidian_tnt::exploded(host, *pos);
+            mb_cache::break_block(host, *pos);
             bins::break_block(host, *pos);
             keep::break_block(host, *pos);
             transporters::break_block(host, *pos);
@@ -405,6 +407,7 @@ impl Hooks for Mekanism {
             keep::break_block(host, main);
             bounding::destroy_main(host, main);
         }
+        mb_cache::break_block(host, event.pos);
         bins::break_block(host, event.pos);
         stabilizer::break_block(host, event.pos);
         keep::break_block(host, event.pos);

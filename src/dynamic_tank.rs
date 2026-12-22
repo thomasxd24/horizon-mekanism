@@ -487,6 +487,14 @@ impl mod_api::BlockEntityPart for TankBlock {
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut mod_api::BlockEntityTickEvent<'_>) {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         let pos = event.pos;
+        // A cache of a tank broken here goes back once it forms again (`mb_cache.rs`).
+        if crate::mb_cache::pending(host, "dynamic_tank")
+            && let Some(level) = host.level(host.dimension())
+            && let Some(t) = tank_at(&*host, level, pos)
+            && crate::mb_cache::restore(host, level, "dynamic_tank", t.min, t.max, t.min, pos, &mut event.entity.nbt)
+        {
+            *event.reply = mod_api::BlockEntityTickReply::Changed;
+        }
         // A corner holding something keeps its clients' picture of it current.
         if Contents::read(&event.entity.nbt).amount > 0 || event.entity.nbt.contains_key(&RENDER.into()) {
             let level = host.level(host.dimension());
@@ -668,6 +676,7 @@ pub fn register(r: &mut dyn Registrar) {
     let valve = r.block_key("mekanism:dynamic_valve");
     let glass = r.block_key("mekanism:structural_glass");
     let air = [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")];
+    crate::mb_cache::add_family("dynamic_tank", vec![casing], &["fluid", "chemical", "amount"]);
     let _ = KEYS.set(Keys { casing, valve, glass, air });
     for (name, block) in [("dynamic_tank", casing), ("dynamic_valve", valve)] {
         let id = format!("mekanism:{name}");

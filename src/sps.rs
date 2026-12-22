@@ -466,10 +466,19 @@ impl mod_api::BlockEntityPart for SpsBlock {
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
         let Some(level) = host.level(host.dimension()) else { return };
         let pos = event.pos;
+        let mut restored = false;
+        if crate::mb_cache::pending(host, "sps")
+            && let Some(s) = sps_at(&*host, level, pos)
+        {
+            let max = [s.min[0] + 6, s.min[1] + 6, s.min[2] + 6];
+            restored = crate::mb_cache::restore(host, level, "sps", s.min, max, s.keeper(), pos, &mut event.entity.nbt);
+        }
         let is_port = KEYS.get().is_some_and(|k| level.block(&*host, pos) == Some(k.port));
         if !is_port {
             // A casing only fills its screen's data, while someone looks.
-            *event.reply = mod_api::BlockEntityTickReply::Unchanged;
+            if !restored {
+                *event.reply = mod_api::BlockEntityTickReply::Unchanged;
+            }
             if crate::mb_screen::viewed(host.dimension(), pos) && let Some((_, _, s)) = open(host, level, pos) {
                 show(&s, event);
             }
@@ -657,6 +666,7 @@ pub fn register(r: &mut dyn Registrar) {
     let glass = r.block_key("mekanism:structural_glass");
     let coil = r.block_key("mekanism:supercharged_coil");
     let air = [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")];
+    crate::mb_cache::add_family("sps", vec![casing], &[KEY]);
     let _ = KEYS.set(Keys { casing, port, glass, coil, air });
     r.block_energy(
         &port,

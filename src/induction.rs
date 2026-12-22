@@ -276,6 +276,12 @@ impl mod_api::BlockEntityPart for MatrixBlock {
         let has_items = event.entity.items.iter().any(Option::is_some);
         let viewed = crate::mb_screen::viewed(host.dimension(), pos);
         let Some(level) = host.level(host.dimension()) else { return };
+        if crate::mb_cache::pending(host, "induction")
+            && let Some(m) = matrix_at(&*host, level, pos)
+            && crate::mb_cache::restore(host, level, "induction", m.cuboid.min, m.cuboid.max, m.cuboid.min, pos, &mut event.entity.nbt)
+        {
+            *event.reply = mod_api::BlockEntityTickReply::Changed;
+        }
         if is_output(&*host, level, pos) {
             push_out(host, level, pos);
         }
@@ -524,6 +530,7 @@ pub fn register(r: &mut dyn Registrar) {
     let air = [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")];
     let cells = CELLS.iter().map(|(t, c)| (r.block_key(&format!("mekanism:{t}_induction_cell")), *c)).collect();
     let providers = PROVIDERS.iter().map(|(t, c)| (r.block_key(&format!("mekanism:{t}_induction_provider")), *c)).collect();
+    crate::mb_cache::add_family("induction", vec![casing], &[KEY]);
     let _ = KEYS.set(Keys { casing, port, glass, air, cells, providers });
     for (name, block) in [("induction_casing", casing), ("induction_port", port)] {
         let id = format!("mekanism:{name}");

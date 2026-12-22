@@ -504,6 +504,11 @@ impl mod_api::BlockEntityPart for TowerBlock {
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         let Some(level) = host.level(host.dimension()) else { return };
+        if crate::mb_cache::pending(host, "evaporation")
+            && let Some(t) = tower_at(&*host, level, event.pos)
+        {
+            crate::mb_cache::restore(host, level, "evaporation", t.min, t.max, t.min, event.pos, &mut event.entity.nbt);
+        }
         // A valve only reports its comparator level: the input tank's fill
         // (`EvaporationMultiblockData.getMultiblockRedstoneLevel`).
         if crate::comparator::is_block(&*host, level, event.pos, "mekanism:thermal_evaporation_valve") {
@@ -683,6 +688,7 @@ pub fn register(r: &mut dyn Registrar) {
     let controller = r.block_key("mekanism:thermal_evaporation_controller");
     let air = [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")];
     let solar = r.block_key("mekanismgenerators:advanced_solar_generator");
+    crate::mb_cache::add_family("evaporation", vec![block], &[KEY]);
     let _ = KEYS.set(Keys { block, valve, controller, air, solar });
     r.block_container(
         &controller,
