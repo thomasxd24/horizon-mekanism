@@ -404,11 +404,12 @@ fn front_of(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<Direction
     level.block_property(host, pos, "facing").and_then(|f| direction(&f))
 }
 
-/// Whether an advanced solar generator at `pos` sees the sun: open sky above its panel
-/// (two blocks up) in the day (`WorldUtils.canSeeSun`, here by the time of day rather
-/// than the sky's darkness).
+/// Whether an advanced solar generator at `pos` sees the sun (`canSeeSun`, as the evaporation
+/// tower asks it): sky light in the dimension, the sky darkened by less than 4 (so light rain
+/// still counts, a thunderstorm does not), and open sky over more than 4 of its 9 checks.
 pub(crate) fn sees_sun(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> bool {
-    level.can_see_sky(host, [pos[0], pos[1] + 3, pos[2]]) == Some(true) && level.day_time(host).is_some_and(|t| sun_brightness(t) > 0.0)
+    let lit = level.dimension_type(host).is_none_or(|d| d.has_skylight) && level.get_sky_darken(host).is_some_and(|d| d < 4);
+    lit && solar_checks(pos, 3, true).iter().filter(|p| level.can_see_sky(host, **p) == Some(true)).count() > 4
 }
 
 /// `LightLevelUtils.getSunBrightness`, from the time of day: 1 at noon, 0 at night.
