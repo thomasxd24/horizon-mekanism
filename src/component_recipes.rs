@@ -219,10 +219,15 @@ fn paxel_damage(result_max: u32, inputs: &[(u32, u32)]) -> Option<Option<u32>> {
     }
 }
 
-/// Data a `mek_data` result takes from its ingredients: summed joules (capped at what the result
-/// holds), the first kept block contents and the first bin contents.
-fn merge_data(result: &mut ItemStack, inputs: &[&ItemStack]) {
+/// Data a `mek_data` result takes from its ingredients (`MekanismShapedRecipe.assemble` with
+/// `RecipeUpgradeData`): summed joules (capped at what the result holds), the first kept block
+/// contents with every ingredient's slot items moved into the result's slots (`ItemRecipeData`),
+/// the chemicals of chemical items (`CHEMICAL`), the first bin contents and the QIO drives'
+/// items (`QIO_DRIVE`). False when the data doesn't fit the result, which Mekanism answers with
+/// no result at all.
+fn merge_data(result: &mut ItemStack, inputs: &[&ItemStack], info: Option<&ItemInfo>) -> bool {
     let comp = |s: &ItemStack, id: &str| s.components().and_then(|c| c.as_nbt().get(&id.into()).cloned());
+    let id_of = |s: &ItemStack| info.and_then(|i| i.ids.get(&s.item()).cloned()).unwrap_or_default();
     let mut patch = result.components().map(|c| c.as_nbt().clone()).unwrap_or_default();
     let keeps = crate::keep::item_keeps(result.item());
     let capacity = crate::energy_items::capacity_of(result);
@@ -233,17 +238,168 @@ fn merge_data(result: &mut ItemStack, inputs: &[&ItemStack]) {
             patch.insert(crate::energy_items::COMPONENT.into(), Tag::Long(joules));
         }
     }
-    if keeps && let Some(Tag::Compound(mut saved)) = inputs.iter().find_map(|s| comp(s, crate::keep::COMPONENT)) {
-        // The slots differ between tiers and kinds (a machine and its factory): items stay out.
-        saved.remove(&"items".into());
-        if !saved.is_empty() {
-            patch.insert(crate::keep::COMPONENT.into(), Tag::Compound(saved));
+    if keeps {
+        let saved: Vec<(String, Compound)> = inputs
+            .iter()
+            .filter_map(|s| match comp(s, crate::keep::COMPONENT) {
+                Some(Tag::Compound(c)) => Some((id_of(s), c)),
+                _ => None,
+            })
+            .collect();
+        if let Some((_, first)) = saved.first() {
+            let mut out = first.clone();
+            out.remove(&"items".into());
+            let held: Vec<(String, Vec<(u32, Compound)>)> = saved.iter().map(|(id, c)| (id.clone(), saved_items(c))).collect();
+            if held.iter().any(|(_, items)| !items.is_empty()) {
+                let max_stack = |item: &Compound| {
+                    let id = match item.get(&"id".into()) {
+                        Some(Tag::String(s)) => s.to_string_lossy(),
+                        _ => String::new(),
+                    };
+                    info.and_then(|i| i.keys.get(&id).and_then(|k| i.max_stack.get(k)).copied()).unwrap_or(64)
+                };
+                let Some(placed) = place_items(&id_of(result), &held, max_stack) else { return false };
+                out.insert("items".into(), items_tag(&placed));
+            }
+            if !out.is_empty() {
+                patch.insert(crate::keep::COMPONENT.into(), Tag::Compound(out));
+            }
         }
     }
     if crate::bins::item_capacity(result.item()).is_some() && let Some(contents) = inputs.iter().find_map(|s| comp(s, crate::bins::CONTENTS)) {
         patch.insert(crate::bins::CONTENTS.into(), contents);
     }
+    if let Some((size, types)) = crate::qio::DRIVES.iter().find(|(d, _, _)| *d == id_of(result)).map(|(_, c, t)| (*c, *t)) {
+        let mut all: Vec<(Compound, u64)> = Vec::new();
+        for s in inputs {
+            crate::qio::merge(&mut all, &crate::qio::Contents::read(comp(s, crate::qio::CONTENTS).as_ref()).0);
+        }
+        if !all.is_empty() {
+            let contents = crate::qio::Contents(all);
+            // `QIORecipeData.applyToStack`: the drive must hold it all.
+            if contents.total() > size || contents.0.len() > types {
+                return false;
+            }
+            patch.insert(crate::qio::CONTENTS.into(), contents.tag());
+        }
+    }
     let _ = result.set_components(patch);
+    // Chemical items (a jetpack into an armored one): every ingredient's chemical goes in.
+    if crate::chem_items::holds(result).is_some_and(|h| h.store == crate::chem_items::Store::Component) {
+        let component_item = |s: &ItemStack| crate::chem_items::holds(s).is_some_and(|h| h.store == crate::chem_items::Store::Component);
+        for (chemical, amount) in inputs.iter().filter(|s| component_item(s)).filter_map(|s| crate::chem_items::contents(s)) {
+            let (went, filled) = crate::chem_items::fill(result, &chemical, amount);
+            if went < amount {
+                return false;
+            }
+            *result = filled;
+        }
+    }
+    true
+}
+
+/// A kept block's slot items (`items`: `{slot, item}`).
+fn saved_items(saved: &Compound) -> Vec<(u32, Compound)> {
+    let Some(Tag::List(list)) = saved.get(&"items".into()) else { return Vec::new() };
+    list.iter()
+        .filter_map(|e| match e {
+            Tag::Compound(c) => match (c.get(&"slot".into()), c.get(&"item".into())) {
+                (Some(Tag::Int(slot)), Some(Tag::Compound(item))) => Some((*slot as u32, item.clone())),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+fn items_tag(items: &[(u32, Compound)]) -> Tag {
+    Tag::List(
+        items
+            .iter()
+            .map(|(slot, item)| {
+                let mut c = Compound::new();
+                c.insert("slot".into(), Tag::Int(*slot as i32));
+                c.insert("item".into(), Tag::Compound(item.clone()));
+                Tag::Compound(c)
+            })
+            .collect(),
+    )
+}
+
+/// A block id without its tier (`basic_energy_cube` and `elite_energy_cube` are one family).
+fn family(id: &str) -> &str {
+    let path = id.split_once(':').map_or(id, |(_, p)| p);
+    ["basic_", "advanced_", "elite_", "ultimate_", "creative_"].iter().find_map(|t| path.strip_prefix(t)).unwrap_or(path)
+}
+
+/// `ItemRecipeData.applyToStack` for kept blocks: each ingredient's slot items (by the block
+/// they came from) go into the result's slots that take them, a slot already holding the item
+/// first, then empty ones, a stack at most (`ResourceRecipeData.insertInto`). A machine's or
+/// factory's slots take what the same kind of slot held, but an output slot takes nothing
+/// (`OUTPUT_SLOT_CREATOR` is internal only); a tier of the same block keeps each slot as it
+/// was. `None` when something doesn't fit.
+fn place_items(result: &str, held: &[(String, Vec<(u32, Compound)>)], max_stack: impl Fn(&Compound) -> u32) -> Option<Vec<(u32, Compound)>> {
+    use crate::installers::Role;
+    let to_roles = crate::installers::roles(result);
+    let count_of = |c: &Compound| match c.get(&"count".into()) {
+        Some(Tag::Int(n)) => (*n).max(0) as u32,
+        Some(Tag::Byte(n)) => (*n).max(0) as u32,
+        _ => 1,
+    };
+    let same = |a: &Compound, b: &Compound| {
+        let strip = |c: &Compound| {
+            let mut c = c.clone();
+            c.remove(&"count".into());
+            c
+        };
+        strip(a) == strip(b)
+    };
+    let mut out: Vec<(u32, Compound)> = Vec::new();
+    for (from, items) in held {
+        let from_roles = crate::installers::roles(from);
+        for (slot, item) in items {
+            let takes = |to: u32| match (&from_roles, &to_roles) {
+                (Some(f), Some(t)) => {
+                    let role = f.get(*slot as usize).copied();
+                    role != Some(Role::Output) && role == t.get(to as usize).copied()
+                }
+                _ => family(from) == family(result) && to == *slot,
+            };
+            let max = max_stack(item).max(1);
+            let mut left = count_of(item);
+            // A slot that holds this item already, then an empty one.
+            for entry in out.iter_mut().filter(|e| takes(e.0) && same(&e.1, item)) {
+                let room = max.saturating_sub(count_of(&entry.1)).min(left);
+                if room > 0 {
+                    let n = count_of(&entry.1) + room;
+                    entry.1.insert("count".into(), Tag::Int(n as i32));
+                    left -= room;
+                }
+            }
+            let candidates: Vec<u32> = match &to_roles {
+                Some(t) => (0..t.len() as u32).collect(),
+                None => vec![*slot],
+            };
+            for to in candidates {
+                if left == 0 {
+                    break;
+                }
+                if !takes(to) || out.iter().any(|(s, _)| *s == to) {
+                    continue;
+                }
+                let n = left.min(max);
+                let mut placed = item.clone();
+                placed.insert("count".into(), Tag::Int(n as i32));
+                out.push((to, placed));
+                left -= n;
+            }
+            if left > 0 {
+                return None;
+            }
+        }
+    }
+    out.sort_by_key(|(s, _)| *s);
+    Some(out)
 }
 
 fn read<T>(lock: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
@@ -289,7 +445,11 @@ impl CraftingRecipeKind for Kind {
         let inputs: Vec<&ItemStack> = grid.cells.iter().flatten().collect();
         match recipe.mode {
             Mode::Plain => {}
-            Mode::MekData => merge_data(&mut out, &inputs),
+            Mode::MekData => {
+                if !merge_data(&mut out, &inputs, read(&ITEMS).as_ref()) {
+                    return None;
+                }
+            }
             Mode::Paxel => {
                 let info = read(&ITEMS);
                 let max = |k: ItemKey| info.as_ref().and_then(|i| i.max_damage.get(&k).copied()).unwrap_or(0);
@@ -591,6 +751,47 @@ pub fn bind(host: &dyn Host) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn item(id: &str, count: i32) -> Compound {
+        let mut c = Compound::new();
+        c.insert("id".into(), Tag::String(id.into()));
+        c.insert("count".into(), Tag::Int(count));
+        c
+    }
+
+    #[test]
+    fn tier_up_crafting_moves_slot_items_into_the_result() {
+        use crate::installers::{roles, Role};
+        let machine = "mekanism:enrichment_chamber";
+        let factory = "mekanism:basic_enriching_factory";
+        let m = roles(machine).unwrap();
+        let f = roles(factory).unwrap();
+        let at = |r: &[Role], role: Role| r.iter().position(|x| *x == role).unwrap() as u32;
+        let held = vec![(machine.to_owned(), vec![(at(&m, Role::Input), item("minecraft:iron_ore", 40)), (at(&m, Role::Energy), item("mekanism:energy_tablet", 1)), (at(&m, Role::Upgrade), item("mekanism:upgrade_speed", 3))])];
+        let placed = place_items(factory, &held, |_| 64).unwrap();
+        let roles_of: Vec<Role> = placed.iter().map(|(s, _)| f[*s as usize]).collect();
+        assert_eq!(placed.len(), 3);
+        assert!(roles_of.contains(&Role::Input) && roles_of.contains(&Role::Energy) && roles_of.contains(&Role::Upgrade));
+        let input = placed.iter().find(|(s, _)| f[*s as usize] == Role::Input).unwrap();
+        assert_eq!(input.0, at(&f, Role::Input), "the first input slot");
+        assert_eq!(input.1.get(&"count".into()), Some(&Tag::Int(40)));
+        // Two machines' inputs stack in one slot, then spill into the next input.
+        let two = vec![(machine.to_owned(), vec![(at(&m, Role::Input), item("minecraft:iron_ore", 40))]), (machine.to_owned(), vec![(at(&m, Role::Input), item("minecraft:iron_ore", 40))])];
+        let placed = place_items(factory, &two, |_| 64).unwrap();
+        let counts: Vec<_> = placed.iter().map(|(_, c)| c.get(&"count".into()).cloned()).collect();
+        assert_eq!(counts, [Some(Tag::Int(64)), Some(Tag::Int(16))]);
+        // An output slot takes nothing back (`OUTPUT_SLOT_CREATOR` is internal only).
+        let out = vec![(machine.to_owned(), vec![(at(&m, Role::Output), item("mekanism:iron_dust", 2))])];
+        assert_eq!(place_items(factory, &out, |_| 64), None);
+    }
+
+    #[test]
+    fn tiers_of_one_block_keep_their_slots() {
+        let held = vec![("mekanism:basic_energy_cube".to_owned(), vec![(1, item("mekanism:energy_tablet", 1))])];
+        assert_eq!(place_items("mekanism:advanced_energy_cube", &held, |_| 1), Some(vec![(1, item("mekanism:energy_tablet", 1))]));
+        assert_eq!(place_items("mekanism:basic_fluid_tank", &held, |_| 1), None, "another kind of block takes nothing");
+        assert_eq!(family("mekanism:ultimate_chemical_tank"), "chemical_tank");
+    }
 
     #[test]
     fn parses_trims_and_reads_the_result_components() {

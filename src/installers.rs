@@ -73,6 +73,41 @@ pub fn slot_map(from: &Plan, to: &Plan) -> Vec<Option<usize>> {
     map
 }
 
+/// What a machine's or factory's slot is for, as `ItemSlotsBuilder` makes it (`addInput`,
+/// `addOutput`, `addEnergy`) for its item's attached inventory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Input,
+    Extra,
+    Output,
+    Energy,
+    Upgrade,
+}
+
+/// Each slot's role of the machine or factory `block` (by id).
+pub fn roles(block: &str) -> Option<Vec<Role>> {
+    let plan = layout_of(block)?;
+    let mut out = vec![Role::Input; plan.count];
+    let mut set = |slot: Option<usize>, role: Role| {
+        if let Some(r) = slot.and_then(|s| out.get_mut(s)) {
+            *r = role;
+        }
+    };
+    for p in &plan.procs {
+        set(Some(p.input), Role::Input);
+        set(p.extra, Role::Extra);
+        for o in p.outputs {
+            set(o, Role::Output);
+        }
+    }
+    set(plan.extra, Role::Extra);
+    set(Some(plan.energy), Role::Energy);
+    for u in plan.upgrades {
+        set(Some(u), Role::Upgrade);
+    }
+    Some(out)
+}
+
 /// A machine's or factory's slots.
 fn layout_of(block: &str) -> Option<Plan> {
     let name = block.strip_prefix("mekanism:")?;
