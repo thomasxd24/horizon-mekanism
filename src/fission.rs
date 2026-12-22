@@ -572,6 +572,10 @@ impl mod_api::BlockEntityPart for ReactorBlock {
             let signal = open(host, level, pos).map_or(0, |(r, _, s)| crate::comparator::from_contents(u128::from(s.fuel), u128::from(r.fuel_capacity())));
             crate::comparator::report(host, level, pos, signal);
         }
+        // An adapter of no formed reactor is idle.
+        if KEYS.get().is_some_and(|k| level.block(&*host, pos) == Some(k.adapter)) && reactor_at(&*host, level, pos).is_none() && signal_side(host.dimension(), pos).is_some() {
+            set_signal(host, level, pos, None, None);
+        }
         if KEYS.get().is_none_or(|k| level.block(&*host, pos) != Some(k.casing)) {
             return;
         }
@@ -605,6 +609,13 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         }
         let air = ambient(&*host, level, &reactor);
         let now = level.game_time(&*host).unwrap_or(0) as u64;
+        // Adapters in an alarm mode give their signal out of the reactor (`getStatusServer`),
+        // read before this tick's burn as Mekanism's adapters tick before the structure.
+        for p in &adapters {
+            let logic = host.block_entity(level, *p).and_then(|be| be.data(&*host)).map_or(0, |d| adapter_logic(&d));
+            let out = outputting(logic, &s, &reactor, air).then(|| reactor.cuboid.side(*p)).flatten();
+            set_signal(host, level, *p, out, reactor.cuboid.side(*p));
+        }
         let roll = (now.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 11) as f64 / (1u64 << 53) as f64;
         let melted = s.run(&reactor, air, roll);
         let (a, b) = (reactor.cuboid.min, reactor.cuboid.max);
@@ -917,9 +928,81 @@ fn wall_faces(c: &Cuboid) -> impl Iterator<Item = [i32; 3]> + '_ {
     (a[0]..=b[0]).flat_map(move |x| (a[1]..=b[1]).flat_map(move |y| (a[2]..=b[2]).map(move |z| [x, y, z]))).filter(|p| c.side(*p).is_some())
 }
 
+/// `FissionReactorLogic`, in Mekanism's order, saved as `logic`.
+pub const LOGIC: [&str; 6] = ["disabled", "activation", "temperature", "critical_waste_level", "damaged", "depleted"];
+/// `fissionExcessWasteRatio`'s default.
+pub const EXCESS_WASTE_RATIO: f64 = 0.9;
+
+fn adapter_logic(nbt: &Compound) -> usize {
+    match nbt.get(&"logic".into()) {
+        Some(Tag::String(m)) => LOGIC.iter().position(|l| *l == m.to_string_lossy()).unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// `getStatusServer() == OUTPUTTING` for a formed reactor in state `s`.
+pub fn outputting(logic: usize, s: &State, reactor: &Reactor, air: f64) -> bool {
+    match LOGIC.get(logic).copied().unwrap_or("disabled") {
+        "temperature" => s.temperature.unwrap_or(air) >= MIN_DAMAGE_TEMP,
+        "critical_waste_level" => s.waste >= (reactor.fuel_capacity() as f64 * EXCESS_WASTE_RATIO) as u64,
+        "damaged" => s.damage >= MAX_DAMAGE,
+        "depleted" => s.fuel == 0,
+        _ => false,
+    }
+}
+
+/// Which adapters give a signal, and out of which side, by dimension.
+type Signals = std::collections::HashMap<String, std::collections::HashMap<[i32; 3], Direction>>;
+static SIGNALS: std::sync::Mutex<Option<Signals>> = std::sync::Mutex::new(None);
+
+fn signal_side(dimension: &str, pos: [i32; 3]) -> Option<Direction> {
+    SIGNALS.lock().unwrap().as_ref()?.get(dimension)?.get(&pos).copied()
+}
+
+/// Records an adapter's signal and, on a change, updates the block outside it and that block's
+/// neighbours (`onUpdateServer`).
+fn set_signal(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], out: Option<Direction>, outside: Option<Direction>) {
+    let dimension = host.dimension().to_owned();
+    let changed = {
+        let mut guard = SIGNALS.lock().unwrap();
+        let map = guard.get_or_insert_with(Default::default).entry(dimension).or_default();
+        let before = map.get(&pos).copied();
+        match out {
+            Some(side) => map.insert(pos, side),
+            None => map.remove(&pos),
+        };
+        before != out
+    };
+    if changed && let Some(state) = level.block_state(&*host, pos) {
+        let _ = level.update_neighbors(host, pos, state, mod_api::NeighbourUpdate::Neighbours);
+        if let Some(side) = out.or(outside) {
+            let n = side.normal();
+            let _ = level.update_neighbors(host, [pos[0] + n[0], pos[1] + n[1], pos[2] + n[2]], state, mod_api::NeighbourUpdate::Neighbours);
+        }
+    }
+}
+
+/// The adapter's redstone: a full signal toward the block outside the reactor while its mode
+/// holds (`getRedstoneLevel`).
+struct AdapterSignal;
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for AdapterSignal {
+    fn is_signal_source(&self, _: &dyn mod_api::LevelHost, event: &mut mod_api::IsSignalSourceEvent) {
+        event.source = true;
+    }
+
+    fn block_signal(&self, _: &dyn mod_api::LevelHost, event: &mut mod_api::BlockSignalEvent) {
+        let p = event.pos;
+        if signal_side(&event.dimension.key().to_string(), [p.x, p.y, p.z]) == Some(event.face.opposite()) {
+            event.signal = 15;
+        }
+    }
+}
+
 /// A sneaking configurator click in a configurating mode: steps a port to its next mode
-/// (`TileEntityFissionReactorPort.onSneakRightClick`), or a logic adapter between disabled and
-/// activation (Mekanism sets it in the adapter's screen).
+/// (`TileEntityFissionReactorPort.onSneakRightClick`), or a logic adapter to its next
+/// `FissionReactorLogic` (Mekanism picks it in the adapter's screen).
 pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], player: u128) -> Option<InteractionResult> {
     let keys = KEYS.get()?;
     let player = host.player(player)?;
@@ -939,8 +1022,7 @@ pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], player: u128) -> Opti
     } else if block == keys.adapter {
         let be = host.block_entity(level, pos)?;
         let data = be.data(&*host).unwrap_or_default();
-        let on = matches!(data.get(&"logic".into()), Some(Tag::String(m)) if m.to_string_lossy() == "activation");
-        let next = if on { "disabled" } else { "activation" };
+        let next = LOGIC[(adapter_logic(&data) + 1) % LOGIC.len()];
         let mut patch = Compound::new();
         patch.insert("logic".into(), Tag::String(next.into()));
         // Read the redstone afresh once switched on.
@@ -965,6 +1047,7 @@ pub fn register(r: &mut dyn Registrar) {
         rod: g(r, "control_rod_assembly"),
         air: [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")],
     };
+    r.block_part(keys.adapter, AdapterSignal);
     let _ = KEYS.set(keys);
     for name in ["fission_reactor_casing", "fission_reactor_port", "fission_reactor_logic_adapter"] {
         let id = format!("mekanismgenerators:{name}");
@@ -984,6 +1067,25 @@ pub fn register(r: &mut dyn Registrar) {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn logic_adapter_modes_alarm_as_mekanism() {
+        let reactor = Reactor { cuboid: Cuboid { min: [0, 0, 0], max: [4, 4, 4] }, assemblies: 3, surface: 14 };
+        let at = |name: &str| LOGIC.iter().position(|l| *l == name).unwrap();
+        let calm = State { fuel: 100, temperature: Some(300.0), ..State::default() };
+        for (logic, name) in LOGIC.iter().enumerate() {
+            assert!(!outputting(logic, &calm, &reactor, 300.0), "{name}");
+        }
+        assert!(outputting(at("temperature"), &State { temperature: Some(1_200.0), ..calm.clone() }, &reactor, 300.0));
+        // 90% of the waste tank (the fuel tank's size).
+        let full = (reactor.fuel_capacity() as f64 * 0.9) as u64;
+        assert!(outputting(at("critical_waste_level"), &State { waste: full, ..calm.clone() }, &reactor, 300.0));
+        assert!(!outputting(at("critical_waste_level"), &State { waste: full - 1, ..calm.clone() }, &reactor, 300.0));
+        assert!(outputting(at("damaged"), &State { damage: 100.0, ..calm.clone() }, &reactor, 300.0));
+        assert!(outputting(at("depleted"), &State { fuel: 0, ..calm.clone() }, &reactor, 300.0));
+        // Activation drives the reactor; it gives no signal.
+        assert!(!outputting(at("activation"), &State { fuel: 0, ..calm }, &reactor, 300.0));
+    }
 
     #[test]
     fn the_rate_limit_sets_the_burn_and_the_screen_reads_it_back() {
