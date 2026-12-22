@@ -110,6 +110,39 @@ fn locked_of(nbt: &Compound) -> bool {
 
 struct Bin(Option<u64>);
 
+/// `EnumColor.AQUA`, a locked bin's count.
+const AQUA: u32 = 0x30_FF_F9;
+
+/// What a bin's front shows: the item (one, as `item`), the count (`count`, absent for the
+/// creative bin's infinite) and whether it is locked; None for an empty unlocked bin.
+fn shown(host: &dyn Host, template: Option<&mod_api::ItemStack>, count: u64, locked: bool) -> Option<Tag> {
+    let template = template?;
+    let mut c = Compound::new();
+    c.insert("item".into(), Tag::Compound(template.with_count(1).to_nbt(host)?));
+    if count < u64::from(i32::MAX as u32) {
+        c.insert("count".into(), Tag::Long(count as i64));
+    }
+    if locked {
+        c.insert("locked".into(), Tag::Byte(1));
+    }
+    Some(Tag::Compound(c))
+}
+
+/// The turn about the bin's centre that takes its south face to `facing`.
+fn front_yaw(facing: Direction) -> f32 {
+    match facing {
+        Direction::East => 90.0,
+        Direction::North => 180.0,
+        Direction::West => 270.0,
+        _ => 0.0,
+    }
+}
+
+/// The count's font scale (`RenderBin`): 0.4 of a block wide at most, never above 0.02.
+pub fn count_scale(width: f32) -> f32 {
+    (0.4 / width.max(1.0)).min(0.02)
+}
+
 /// Whether `face` (a unit normal) is the front of the bin at `pos`.
 pub(crate) fn is_front(host: &dyn Host, pos: [i32; 3], face: [i32; 3]) -> bool {
     let Some(level) = host.level(host.dimension()) else { return false };
@@ -285,6 +318,15 @@ impl mod_api::BlockEntityPart for Bin {
             fields.nbt.insert("add_ticks".into(), Tag::Int(t - 1));
         }
         fields.nbt.insert("stored".into(), Tag::Long(stored as i64));
+        // What its front shows clients (`RenderBin`): the item and how many.
+        let shown = shown(&*host, fields.items[TEMPLATE].as_ref(), total(&fields.items, stored), locked);
+        if fields.nbt.get(&"shown".into()) != shown.as_ref() {
+            match shown {
+                Some(s) => fields.nbt.insert("shown".into(), s),
+                None => fields.nbt.remove(&"shown".into()),
+            };
+            host.block_entity_sync(event.pos);
+        }
         // The bin's one slot against its tier's storage (`BinInventorySlot`; creative: `Integer.MAX_VALUE`).
         if let Some(level) = host.level(host.dimension()) {
             let capacity = self.0.unwrap_or(i32::MAX as u64);
@@ -296,6 +338,65 @@ impl mod_api::BlockEntityPart for Bin {
         } else {
             *event.entity = fields;
         }
+    }
+
+    fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
+        let mut tag = Compound::new();
+        if let Some(s) = event.entity.nbt.get(&"shown".into()) {
+            tag.insert("shown".into(), s.clone());
+        }
+        Some(tag)
+    }
+
+    /// `RenderBin`: the item on the bin's front, flat, with the count under it (aqua while
+    /// locked, "Infinite" on the creative bin), lit by the block in front, unless that block
+    /// covers the front.
+    fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
+        // The client's copy is empty: the server sends what to show, without it nothing.
+        let Some(Tag::Compound(shown)) = event.entity.nbt.get(&"shown".into()) else {
+            return;
+        };
+        let states = mod_api::HostBlockStates::block_states(host);
+        let Some(facing) = event.state.property(&states, "facing").ok().flatten().and_then(crate::transfer::direction) else { return };
+        let front = crate::transfer::offset(event.pos, facing);
+        let level = host.client_session().client_level();
+        // Adapted: an opaque full cube in front covers it (Mekanism: one that occludes with a
+        // sturdy face towards the bin).
+        let covered = level.and_then(|l| l.block_state(host, front)).is_some_and(|s| states.is_solid_render(s).unwrap_or(false));
+        if covered {
+            return;
+        }
+        let draw = &mut *event.draw;
+        if let Some(l) = level {
+            let sky = l.brightness(host, mod_api::LightLayer::Sky, front).unwrap_or(15).clamp(0, 15) as u32;
+            let block = l.brightness(host, mod_api::LightLayer::Block, front).unwrap_or(0).clamp(0, 15) as u32;
+            draw.set_light((sky * 16) | ((block * 16) << 8));
+        }
+        draw.push();
+        draw.rotate_about([0.0, 1.0, 0.0], front_yaw(facing), [0.5; 3]);
+        if let Some(Tag::Compound(item)) = shown.get(&"item".into())
+            && let Some(stack) = mod_api::ItemStack::from_nbt(host, item)
+        {
+            draw.push();
+            draw.translate([0.49, 0.6, 1.0009]);
+            draw.scale([0.4, 0.4, 0.0016]);
+            draw.item(&stack, mod_api::ItemDisplayContext::Gui, None, event.pos[0] ^ event.pos[1] ^ event.pos[2]);
+            draw.pop();
+        }
+        let text = match shown.get(&"count".into()) {
+            Some(Tag::Long(n)) if *n >= 0 => mod_api::Text::literal(n.to_string()),
+            _ => mod_api::Text::translate("gui.mekanism.infinite", vec![]),
+        };
+        let colour = if matches!(shown.get(&"locked".into()), Some(Tag::Byte(1))) { AQUA } else { 0xFF_FFFF };
+        if let Ok(width) = draw.text_width(&text) {
+            let s = count_scale(width);
+            draw.push();
+            draw.translate([0.5, 0.25, 1.001]);
+            draw.scale([s, -s, s]);
+            let _ = draw.text(&text, [-(width.max(1.0) / 2.0).floor(), -4.0], colour, false, None);
+            draw.pop();
+        }
+        draw.pop();
     }
 
     fn can_place_item(&self, event: &mut CanPlaceItemEvent<'_>) -> Option<bool> {
@@ -467,6 +568,14 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_front_faces_its_way_and_the_count_fits() {
+        // Seen from above, a quarter turn takes south (+z) to east (+x).
+        assert_eq!([Direction::South, Direction::East, Direction::North, Direction::West].map(front_yaw), [0.0, 90.0, 180.0, 270.0]);
+        assert_eq!(count_scale(5.0), 0.02);
+        assert!((count_scale(40.0) - 0.01).abs() < 1e-6);
+    }
 
     #[derive(Clone, Debug, PartialEq)]
     struct S(&'static str, u32);
