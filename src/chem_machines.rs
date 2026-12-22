@@ -6,8 +6,8 @@
 //! The rules are in `chem_engine.rs`; this file reads and writes the block entity, moves
 //! chemicals and fluids to and from neighbours, and draws the screen.
 //!
-//! Numbers (see PORT.md for each one's evidence): energy use and timings come from Mekanism's
-//! wiki where it gives them; tank sizes it doesn't give are `assumed` at 10,000 mB.
+//! Numbers: energy use from Mekanism's `UsageConfig` (the separator's is twice hydrogen's energy
+//! density, 2 × 2 J), timings and tank sizes from each `TileEntity<Machine>`'s constants.
 
 use crate::chem_engine::{self as engine, ChemDef, Inv, Layout, Power, Rotary, Timing, World};
 use crate::chem_recipe::{self, ChemRecipe};
@@ -44,7 +44,7 @@ pub const CHEM_MACHINES: [ChemDef; 14] = [
     ChemDef {
         id: "mekanism:chemical_oxidizer",
         recipe_types: &["mekanism:oxidizing"],
-        base_usage: 200,
+        base_usage: 15,
         timing: Timing::Ticks(100),
         power: Power::Electric,
         layout: layout!(electric(Some(0), None, 1), chems: &[T], chem_in: &[], chem_out: &[0], fluids: &[], fluid_in: None, fluid_out: None),
@@ -52,7 +52,7 @@ pub const CHEM_MACHINES: [ChemDef; 14] = [
     ChemDef {
         id: "mekanism:chemical_dissolution_chamber",
         recipe_types: &["mekanism:dissolution"],
-        base_usage: 400,
+        base_usage: 16,
         timing: Timing::Ticks(100),
         power: Power::Electric,
         layout: layout!(electric(Some(0), None, 1), chems: &[T, T], chem_in: &[0], chem_out: &[1], fluids: &[], fluid_in: None, fluid_out: None),
@@ -60,7 +60,7 @@ pub const CHEM_MACHINES: [ChemDef; 14] = [
     ChemDef {
         id: "mekanism:chemical_washer",
         recipe_types: &["mekanism:washing"],
-        base_usage: 200,
+        base_usage: 5,
         timing: Timing::PerTick,
         power: Power::Electric,
         layout: layout!(electric(None, None, 0), chems: &[T, T], chem_in: &[0], chem_out: &[1], fluids: &[F], fluid_in: Some(0), fluid_out: None),
@@ -68,7 +68,7 @@ pub const CHEM_MACHINES: [ChemDef; 14] = [
     ChemDef {
         id: "mekanism:chemical_crystallizer",
         recipe_types: &["mekanism:crystallizing"],
-        base_usage: 400,
+        base_usage: 15,
         timing: Timing::Ticks(200),
         power: Power::Electric,
         layout: layout!(electric(None, Some(0), 1), chems: &[T], chem_in: &[0], chem_out: &[], fluids: &[], fluid_in: None, fluid_out: None),
@@ -76,7 +76,7 @@ pub const CHEM_MACHINES: [ChemDef; 14] = [
     ChemDef {
         id: "mekanism:chemical_infuser",
         recipe_types: &["mekanism:chemical_infusing"],
-        base_usage: 200,
+        base_usage: 15,
         timing: Timing::PerTick,
         power: Power::Electric,
         layout: layout!(electric(None, None, 0), chems: &[T, T, T], chem_in: &[0, 1], chem_out: &[2], fluids: &[], fluid_in: None, fluid_out: None),
@@ -84,15 +84,16 @@ pub const CHEM_MACHINES: [ChemDef; 14] = [
     ChemDef {
         id: "mekanism:electrolytic_separator",
         recipe_types: &["mekanism:separating"],
-        base_usage: 400,
+        base_usage: 4,
         timing: Timing::PerTick,
         power: Power::Electric,
-        layout: layout!(electric(None, None, 0), chems: &[T, T], chem_in: &[], chem_out: &[0, 1], fluids: &[F], fluid_in: Some(0), fluid_out: None),
+        // `TileEntityElectrolyticSeparator.MAX_GAS` 2,400, `MAX_FLUID` 24,000.
+        layout: layout!(electric(None, None, 0), chems: &[2_400, 2_400], chem_in: &[], chem_out: &[0, 1], fluids: &[24_000], fluid_in: Some(0), fluid_out: None),
     },
     ChemDef {
         id: "mekanism:rotary_condensentrator",
         recipe_types: &["mekanism:rotary"],
-        base_usage: 50,
+        base_usage: 2,
         timing: Timing::PerTick,
         power: Power::Electric,
         layout: layout!(electric(None, None, 0), chems: &[T], chem_in: &[0], chem_out: &[0], fluids: &[F], fluid_in: Some(0), fluid_out: Some(0)),
@@ -100,7 +101,7 @@ pub const CHEM_MACHINES: [ChemDef; 14] = [
     ChemDef {
         id: "mekanism:isotopic_centrifuge",
         recipe_types: &["mekanism:centrifuging"],
-        base_usage: 200,
+        base_usage: 8,
         timing: Timing::PerTick,
         power: Power::Electric,
         layout: layout!(electric(None, None, 0), chems: &[T, T], chem_in: &[0], chem_out: &[1], fluids: &[], fluid_in: None, fluid_out: None),
@@ -116,7 +117,7 @@ pub const CHEM_MACHINES: [ChemDef; 14] = [
     ChemDef {
         id: "mekanism:pressurized_reaction_chamber",
         recipe_types: &["mekanism:reaction"],
-        base_usage: 5,
+        base_usage: 2,
         timing: Timing::Ticks(100),
         power: Power::Electric,
         layout: layout!(electric(Some(0), Some(1), 2), chems: &[T, T], chem_in: &[0], chem_out: &[1], fluids: &[F], fluid_in: Some(0), fluid_out: None),
@@ -124,32 +125,35 @@ pub const CHEM_MACHINES: [ChemDef; 14] = [
     ChemDef {
         id: "mekanism:pigment_extractor",
         recipe_types: &["mekanism:pigment_extracting"],
-        base_usage: 200,
+        base_usage: 5,
         timing: Timing::Ticks(100),
         power: Power::Electric,
-        layout: layout!(electric(Some(0), None, 1), chems: &[T], chem_in: &[], chem_out: &[0], fluids: &[], fluid_in: None, fluid_out: None),
+        // `TileEntityPigmentExtractor.MAX_PIGMENT` 20,000.
+        layout: layout!(electric(Some(0), None, 1), chems: &[20_000], chem_in: &[], chem_out: &[0], fluids: &[], fluid_in: None, fluid_out: None),
     },
     ChemDef {
         id: "mekanism:pigment_mixer",
         recipe_types: &["mekanism:pigment_mixing"],
-        base_usage: 200,
+        base_usage: 5,
         timing: Timing::PerTick,
         power: Power::Electric,
-        layout: layout!(electric(None, None, 0), chems: &[T, T, T], chem_in: &[0, 1], chem_out: &[2], fluids: &[], fluid_in: None, fluid_out: None),
+        // `TileEntityPigmentMixer.MAX_INPUT_PIGMENT` 1,000, `MAX_OUTPUT_PIGMENT` 2,000.
+        layout: layout!(electric(None, None, 0), chems: &[1_000, 1_000, 2_000], chem_in: &[0, 1], chem_out: &[2], fluids: &[], fluid_in: None, fluid_out: None),
     },
     ChemDef {
         id: "mekanism:painting_machine",
         recipe_types: &["mekanism:painting"],
-        base_usage: 100,
+        base_usage: 5,
         timing: Timing::Ticks(200),
         power: Power::Electric,
-        layout: layout!(electric(Some(0), Some(1), 2), chems: &[T], chem_in: &[0], chem_out: &[], fluids: &[], fluid_in: None, fluid_out: None),
+        // `TileEntityPaintingMachine.MAX_PIGMENT` 15,000.
+        layout: layout!(electric(Some(0), Some(1), 2), chems: &[15_000], chem_in: &[0], chem_out: &[], fluids: &[], fluid_in: None, fluid_out: None),
     },
     ChemDef {
         id: "mekanism:antiprotonic_nucleosynthesizer",
         recipe_types: &["mekanism:nucleosynthesizing"],
-        base_usage: 100,
-        timing: Timing::Ticks(1250),
+        base_usage: 15,
+        timing: Timing::Ticks(400),
         power: Power::Electric,
         layout: layout!(electric(Some(0), Some(1), 2), chems: &[T], chem_in: &[0], chem_out: &[], fluids: &[], fluid_in: None, fluid_out: None),
     },
@@ -270,7 +274,12 @@ fn max_energy(def: &ChemDef, upgrades: &Upgrades) -> i64 {
 
 fn buffer_capacity(def: &ChemDef) -> i32 {
     // Reactions cost their own energy on top; leave room for the dearest converted one.
-    let most = max_energy(def, &Upgrades { speed: crate::energy::MAX_UPGRADES, ..Default::default() });
+    let n = crate::energy::MAX_UPGRADES;
+    let most = (0..=n)
+        .flat_map(|speed| (0..=n).map(move |energy| Upgrades { speed, energy, ..Default::default() }))
+        .map(|u| max_energy(def, &u))
+        .max()
+        .unwrap_or(0);
     crate::energy::clamp_i32((most * 2).max(1_000))
 }
 
@@ -558,7 +567,13 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
     let level = server.level(server.dimension());
     let host: &dyn Host = &*server;
     let upgrades = if def.power == Power::Electric { machines::upgrades_in(&inv.items, l.upgrades, host) } else { Upgrades::default() };
-    let cap = max_energy(def, &upgrades).max(i64::from(buffer_capacity(def)));
+    // `AttributeEnergy`: usage × max(ticks, 4); the reaction chamber also needs room for its
+    // recipes' own energy, which Mekanism adds to the usage.
+    let cap = if def.recipe_types.contains(&"mekanism:reaction") {
+        max_energy(def, &upgrades).max(i64::from(buffer_capacity(def)))
+    } else {
+        max_energy(def, &upgrades)
+    };
     if let Some(slot) = l.energy {
         machines::charge_from_slot(host, &mut inv.items, slot, &mut state.energy, cap);
     }
@@ -892,8 +907,8 @@ impl mod_api::MenuPart for ChemSlots {
         if event.container != MenuContainer::Main {
             return;
         }
-        if self.0.power == Power::Electric && self.0.layout.upgrades.contains(&event.slot) {
-            event.may_place &= machines::upgrade_type(host, event.stack).is_some();
+        if self.0.layout.upgrades.contains(&event.slot) {
+            event.may_place &= machines::upgrade_fits(host, self.0.id, event.stack);
         }
         if self.0.layout.item_out == Some(event.slot) {
             event.may_place = false;

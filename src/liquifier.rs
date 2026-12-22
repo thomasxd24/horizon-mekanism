@@ -273,7 +273,7 @@ struct LiquifierSlots;
 impl mod_api::MenuPart for LiquifierSlots {
     fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
         if event.container == mod_api::MenuContainer::Main && slot::UPGRADES.contains(&event.slot) {
-            event.may_place &= crate::machines::upgrade_type(host, event.stack).is_some();
+            event.may_place &= crate::machines::upgrade_fits(host, "nutritional_liquifier", event.stack);
         }
     }
 }

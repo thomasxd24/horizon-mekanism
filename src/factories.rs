@@ -537,7 +537,7 @@ impl mod_api::MenuPart for FactorySlots {
         }
         let l = &self.0.layout;
         if l.upgrades.contains(&event.slot) {
-            event.may_place &= machines::upgrade_type(host, event.stack).is_some();
+            event.may_place &= machines::upgrade_fits(host, self.0.machine.id, event.stack);
         }
         if l.outputs().contains(&event.slot) {
             event.may_place = false;

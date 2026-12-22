@@ -300,7 +300,7 @@ pub(crate) fn upgrades_in(items: &[Option<ItemStack>], slots: [usize; 2], host: 
     for i in slots {
         let Some(stack) = items.get(i).and_then(Option::as_ref) else { continue };
         let Some(kind) = upgrade_type(host, stack) else { continue };
-        let n = stack.count();
+        let n = stack.count().min(upgrade_max(&kind));
         match kind.as_str() {
             "mekanism:speed" => up.speed += n,
             "mekanism:energy" => up.energy += n,
@@ -309,7 +309,53 @@ pub(crate) fn upgrades_in(items: &[Option<ItemStack>], slots: [usize; 2], host: 
             _ => {}
         }
     }
+    up.speed = up.speed.min(upgrade_max("speed"));
+    up.energy = up.energy.min(upgrade_max("energy"));
+    up.chemical = up.chemical.min(upgrade_max("chemical"));
+    up.muffling = up.muffling.min(upgrade_max("muffling"));
     up
+}
+
+/// Whether `block` (a path or `mekanism:` id; a factory takes its machine's) takes upgrade kind
+/// `kind`: Mekanism's `AttributeUpgradeSupport` per block and the `upgrade_support` upgrade tags
+/// (`default_machine`: speed, energy, muffling, experience containment; `default_advanced_machine`
+/// adds chemical; `simple_machine`: speed and energy).
+pub(crate) fn supports_upgrade(block: &str, kind: &str) -> bool {
+    const SIMPLE: &[&str] = &["speed", "energy"];
+    const DEFAULT: &[&str] = &["speed", "energy", "muffling", "xp_containment"];
+    const ADVANCED: &[&str] = &["speed", "energy", "muffling", "xp_containment", "chemical"];
+    let path = block.rsplit(':').next().unwrap_or(block);
+    let kind = kind.strip_prefix("mekanism:").unwrap_or(kind);
+    let list: &[&str] = match path {
+        "purification_chamber" | "chemical_injection_chamber" | "chemical_dissolution_chamber" => ADVANCED,
+        p if p.ends_with("_purifying_factory") || p.ends_with("_injecting_factory") => ADVANCED,
+        "formulaic_assemblicator" | "fluidic_plenisher" => SIMPLE,
+        "electric_pump" => &["speed", "energy", "filter"],
+        "digital_miner" => &["speed", "energy", "anchor", "stone_generator", "xp_containment"],
+        "solar_neutron_activator" | "laser_tractor_beam" => &["xp_containment"],
+        "teleporter" | "quantum_entangloporter" => &["anchor"],
+        "resistive_heater" | "logistical_sorter" => &["muffling"],
+        "antiprotonic_nucleosynthesizer" => &["muffling", "xp_containment"],
+        "dimensional_stabilizer" => &["energy"],
+        "qio_importer" | "qio_exporter" => &["speed"],
+        "heat_generator" | "bio_generator" | "solar_generator" | "wind_generator" | "gas_burning_generator" | "advanced_solar_generator" => &["muffling"],
+        _ => DEFAULT,
+    };
+    list.contains(&kind)
+}
+
+/// The most of upgrade kind `kind` a block holds (`Upgrade.max`: speed, energy and chemical 8,
+/// the others 1).
+pub(crate) fn upgrade_max(kind: &str) -> u32 {
+    match kind.strip_prefix("mekanism:").unwrap_or(kind) {
+        "speed" | "energy" | "chemical" => 8,
+        _ => 1,
+    }
+}
+
+/// Whether `stack` may go in an upgrade slot of `block`: an upgrade the block supports.
+pub(crate) fn upgrade_fits(host: &dyn Host, block: &str, stack: &ItemStack) -> bool {
+    upgrade_type(host, stack).is_some_and(|kind| supports_upgrade(block, &kind))
 }
 
 pub(crate) fn upgrade_type(host: &dyn Host, stack: &ItemStack) -> Option<String> {
@@ -669,9 +715,8 @@ impl mod_api::MenuPart for MachineSlots {
             return;
         }
         let slots = self.0.layout.slots();
-        let upgrade = upgrade_type(host, event.stack).is_some();
         if slots.upgrades.contains(&event.slot) {
-            event.may_place &= upgrade;
+            event.may_place &= upgrade_fits(host, self.0.id, event.stack);
         }
     }
 }
@@ -724,6 +769,25 @@ mod host_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upgrades_go_only_where_mekanism_supports_them() {
+        // `default_machine`: no chemical upgrade in the osmium compressor or crusher.
+        assert!(supports_upgrade("osmium_compressor", "mekanism:speed"));
+        assert!(!supports_upgrade("osmium_compressor", "mekanism:chemical"));
+        assert!(!supports_upgrade("crusher", "mekanism:anchor"));
+        // `default_advanced_machine`, also for their factories.
+        assert!(supports_upgrade("purification_chamber", "mekanism:chemical"));
+        assert!(supports_upgrade("mekanism:elite_injecting_factory", "mekanism:chemical"));
+        assert!(supports_upgrade("mekanism:chemical_dissolution_chamber", "mekanism:chemical"));
+        assert!(!supports_upgrade("mekanism:chemical_oxidizer", "mekanism:chemical"));
+        // Special lists.
+        assert!(!supports_upgrade("mekanism:antiprotonic_nucleosynthesizer", "mekanism:speed"));
+        assert!(supports_upgrade("mekanism:solar_neutron_activator", "mekanism:xp_containment"));
+        assert!(!supports_upgrade("mekanism:solar_neutron_activator", "mekanism:speed"));
+        assert!(supports_upgrade("electric_pump", "mekanism:filter"));
+        assert_eq!((upgrade_max("mekanism:speed"), upgrade_max("mekanism:muffling")), (8, 1));
+    }
 
     /// A machine saved before the `chemicals` list keeps its chemical, cut to its tank, and
     /// writes it back in the new place.

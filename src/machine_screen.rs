@@ -42,7 +42,7 @@ const KINDS: [(&str, &str, u32); 4] = [
     ("mekanism:speed", "upgrade.mekanism.speed", 8),
     ("mekanism:energy", "upgrade.mekanism.energy", 8),
     ("mekanism:chemical", "upgrade.mekanism.chemical", 8),
-    ("mekanism:muffling", "upgrade.mekanism.muffling", 4),
+    ("mekanism:muffling", "upgrade.mekanism.muffling", 1),
 ];
 
 /// A screen with this frame: a basic machine or a factory.
