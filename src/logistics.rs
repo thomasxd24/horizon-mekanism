@@ -157,7 +157,18 @@ impl mod_api::BlockEntityPart for Holder {
             Kind::FluidTank { capacity, rate, creative } => {
                 let mut tank = tanks::read_fluids(&nbt, &[capacity]).remove(0);
                 let held = tank.clone();
-                transfer::emit_fluid(host, level, pos, &[Direction::Down], &mut tank, rate);
+                // Only while active (sneak right-click), and into a fluid tank below only what
+                // it still needs, so tanks stacked up don't pass it back and forth.
+                if level.block_property(&*host, pos, "active").as_deref() == Some("true") {
+                    let below = [pos[0], pos[1] - 1, pos[2]];
+                    let to_emit = match room_in_fluid_tank(host, level, below) {
+                        Some(room) => rate.min(room),
+                        None => rate,
+                    };
+                    if to_emit > 0 {
+                        transfer::emit_fluid(host, level, pos, &[Direction::Down], &mut tank, to_emit);
+                    }
+                }
                 if creative {
                     tank = held;
                 }
@@ -394,6 +405,49 @@ fn chemical_tank_tick(host: &mut dyn ServerHost, level: LevelRef, event: &mut Bl
     }
 }
 
+/// The room left in the Mekanism fluid tank at `at`, if one is there (`getNeededAsInt`).
+fn room_in_fluid_tank(host: &mut dyn ServerHost, level: LevelRef, at: [i32; 3]) -> Option<u32> {
+    let block = level.block(&*host, at)?;
+    let &(_, capacity) = FLUID_TANK_BLOCKS.get()?.iter().find(|(b, _)| *b == block)?;
+    let data = host.block_entity(level, at).and_then(|e| e.data(&*host))?;
+    let tank = tanks::read_fluids(&data, &[capacity]).remove(0);
+    Some(tank.capacity.saturating_sub(tank.amount))
+}
+
+static FLUID_TANK_BLOCKS: OnceLock<Vec<(BlockKey, u32)>> = OnceLock::new();
+
+/// A fluid tank's clicks (`BlockFluidTank.useItemOn`, `TileEntityFluidTank.onSneakRightClick`):
+/// a fluid container fills from or empties into it; sneaking with an empty hand turns its
+/// output down on or off.
+struct FluidTankBlock;
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for FluidTankBlock {
+    fn use_item_on(&self, host: &mut dyn ServerHost, event: &mut mod_api::UseItemOnEvent<'_>) -> Option<mod_api::InteractionResult> {
+        let click = event.click;
+        let player = host.player(click.player)?;
+        let level = player.level(&*host)?;
+        if mod_api::fluid_util::interact_with_fluid_handler(host, player, click.hand, level, click.pos, None) {
+            return Some(mod_api::InteractionResult::Success);
+        }
+        Some(mod_api::InteractionResult::TryWithEmptyHand)
+    }
+
+    fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut mod_api::UseWithoutItemEvent<'_>) -> Option<mod_api::InteractionResult> {
+        let click = event.click;
+        let player = host.player(click.player)?;
+        if player.entity().is_shift_key_down(&*host) != Some(true) {
+            return None;
+        }
+        let level = player.level(&*host)?;
+        let on = level.block_property(&*host, click.pos, "active").as_deref() == Some("true");
+        host.set_block_property(click.pos, "active", if on { "false" } else { "true" });
+        let at = [f64::from(click.pos[0]), f64::from(click.pos[1]), f64::from(click.pos[2])];
+        let _ = level.play_sound(host, "minecraft:ui.button.click", at, mod_api::SoundSource::Blocks, 0.3, 1.0);
+        Some(mod_api::InteractionResult::Success)
+    }
+}
+
 /// Only chemical items go in a chemical tank's slots by hand.
 struct TankSlots;
 
@@ -588,9 +642,15 @@ pub fn register(r: &mut dyn Registrar) {
         crate::chem_items::add_tank(r.item_key(&id), capacity, tier == "creative");
         holders.push((id, Kind::ChemicalTank { capacity, rate, creative: tier == "creative" }));
     }
+    let mut fluid_tanks = Vec::new();
     for (tier, capacity, rate) in FLUID_TANKS {
-        holders.push((format!("mekanism:{tier}_fluid_tank"), Kind::FluidTank { capacity, rate, creative: tier == "creative" }));
+        let id = format!("mekanism:{tier}_fluid_tank");
+        let block = r.block_key(&id);
+        fluid_tanks.push((block, capacity));
+        r.block_part(block, FluidTankBlock);
+        holders.push((id, Kind::FluidTank { capacity, rate, creative: tier == "creative" }));
     }
+    let _ = FLUID_TANK_BLOCKS.set(fluid_tanks);
     let _ = TUBE_BLOCKS.set(tubes);
     let _ = PIPE_BLOCKS.set(pipes);
     for (id, kind) in holders {

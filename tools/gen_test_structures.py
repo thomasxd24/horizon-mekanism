@@ -156,9 +156,9 @@ STRUCTURES.update({
         ((2, 0, 0), "mekanism:basic_universal_cable", {}, be("mekanism:basic_universal_cable")),
         ((3, 0, 0), "mekanism:enrichment_chamber", {"facing": "north"}, be("mekanism:enrichment_chamber", [item(0, "minecraft:iron_ore")])),
     ],
-    # A fluid tank outputs downwards: water tank -> mechanical pipe -> empty tank.
+    # An active fluid tank outputs downwards: water tank -> mechanical pipe -> empty tank.
     "mechanical_pipe": [
-        ((0, 2, 0), "mekanism:basic_fluid_tank", {}, be("mekanism:basic_fluid_tank", fluids=[{"Fluid": "minecraft:water", "Amount": Int(8000)}])),
+        ((0, 2, 0), "mekanism:basic_fluid_tank", {"active": "true"}, be("mekanism:basic_fluid_tank", fluids=[{"Fluid": "minecraft:water", "Amount": Int(8000)}])),
         ((0, 1, 0), "mekanism:basic_mechanical_pipe", {}, be("mekanism:basic_mechanical_pipe")),
         ((0, 0, 0), "mekanism:basic_fluid_tank", {}, be("mekanism:basic_fluid_tank")),
     ],

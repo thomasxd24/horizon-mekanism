@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 155 | 166 | 89 | 9 |
+| Now | 157 | 165 | 88 | 9 |
 
 ## Next (by priority)
 
@@ -34,7 +34,7 @@ button hover text; task #79 owns the Java-drawn looks (shields, wind blades, gei
    buffer, solar biome factor and no fractional carry~~, heat generator temperature model.
 5. Fission logic adapter output modes; fusion reactor heating its neighbours.
 6. Transmitter networks with a shared buffer (cables, pipes, tubes), cable connection modes, pipe and tube input sides.
-7. Fluid tank: on/off toggle, container slots and screen, bucket clicks; resistive heater usage setting, screen and faces.
+7. Fluid tank: ~~on/off toggle~~, container slots and screen, ~~bucket clicks~~; resistive heater usage setting, screen and faces.
 8. ~~Tools module armour values, enchantability and repair items, shields' blocking~~; plastic roads (blocked, API gap 10); ~~transparent plastic
    slabs and stairs; mobs spawning with Mekanism gear~~.
 9. Tier-up crafting keeping slot items and contents; laser amplifier thresholds, delay and redstone output; multiblock
@@ -339,9 +339,9 @@ Mekanism paths are under `refs/mekanism/src/main/java/mekanism/`; port paths are
 | Chemical tank GUI / dump modes / sides | drain slot 16,16, fill 16,48, bar 42,16, GuiGasMode 159,72 (idle/dump excess/dump), CHEMICAL+ITEM side config (TileEntityChemicalTank.java:84-135; GuiChemicalTank) | ported (B123, src/logistics.rs `chemical_tank_tick`, `dumped`, menu button 50) | 🟡 | only the port's own chemical items fit the slots; items move at the tank's rate (Debt B123) |
 | Chemical tank redstone / security | Machine → REDSTONE+SECURITY; can eject only while `canFunction() && (creative or not DUMPING)` (TileEntityChemicalTank.java:91) | the dumping gate is there, redstone isn't; no redstone or security tab | ⛔ | redstone can't stop ejecting |
 | Fluid tank capacities / rates | 32k/64k/128k/256k mB, 1k/4k/16k/64k mB/t, creative Long.MAX / Integer.MAX (FluidTankTier.java:27-31) | same numbers (src/logistics.rs:36-42; the comment wrongly says "assumed") | ✅ | PORT B43 says "assumed": it is source-backed |
-| Fluid tank output | emits down **only while active**; sneak right-click toggles active (`onSneakRightClick` setActive, TileEntityFluidTank.java:234-237); into a tank below, only what that tank needs (:172-183) | always pushes down at the rate (`transfer::emit_fluid(..., Down ...)`, src/logistics.rs:157-166); no active toggle; no "only what the tank below needs" cap | 🟡 | tanks always drain down. Mekanism's default is idle (they hold their fluid until toggled) |
+| Fluid tank output | emits down **only while active**; sneak right-click toggles active (`onSneakRightClick` setActive, TileEntityFluidTank.java:234-237); into a tank below, only what that tank needs (:172-183) | always pushes down at the rate (`transfer::emit_fluid(..., Down ...)`, src/logistics.rs:157-166); no active toggle; no "only what the tank below needs" cap | ✅ | Fixed (`logistics.rs` `FluidTankBlock`): sneak with an empty hand toggles `active` (click sound), down only while active, into a fluid tank below only its room |
 | Fluid tank GUI & slots | GUI (`withGui FLUID_TANK`): input slot 146,19 (`FluidInventorySlot.input`), output 146,51, `ContainerEditMode` BOTH/FILL/EMPTY tab, `inputSlot.handleTank` each tick (TileEntityFluidTank.java:120-171, 247-265) | no screen, no slots, no edit mode: only the fluid capability (src/logistics.rs:625-632) | ⛔ | no way to fill buckets or containers from a tank in its GUI |
-| Fluid tank click with bucket | `BlockFluidTank.useItemOn`: a fluid container fills or empties the tank (`ContainerType.FLUID.interactWithHandler`, block/basic/BlockFluidTank.java:47-77) | no use handler for fluid tanks found | ⛔ | can't pour a bucket into the tank by hand |
+| Fluid tank click with bucket | `BlockFluidTank.useItemOn`: a fluid container fills or empties the tank (`ContainerType.FLUID.interactWithHandler`, block/basic/BlockFluidTank.java:47-77) | `FluidTankBlock::use_item_on` with `fluid_util::interact_with_fluid_handler` | ✅ | Fixed |
 | Fluid tank item bucket mode | `BUCKET_MODE` component (default off), toggled by the mode key with a message (`BUCKET_MODE` On/Off); in bucket mode the item picks up and places fluid in the world, works in dispensers, milks cows, works on cauldrons (item/block/ItemBlockFluidTank.java:69-356) | none (`bucket_mode` only appears in component_recipes.rs:457 as a kept component) | ⛔ | big Mekanism feature missing |
 | Fluid tank top valve | inserting from the top marks the valve fluid for 20 ticks; it's drawn as flowing fluid (ValveJournal, :368-430) | not drawn (Debt B146) | 🟡 | visual only |
 | Fluid tank light from fluid | rechecks the light when the tank goes empty↔filled; a glowing fluid lights the block (:127-165) | not checked | ⛔ (unverified) | visual |
