@@ -113,6 +113,7 @@ pub const TESTS: &[Test] = &[
     // Systems: what the transmitters carry, and multiblocks forming.
     Test { id: "system/universal_cable", structure: "universal_cable", setup_ticks: OPERATION, checks: &[Check::Item { pos: [3, 0, 0], slot: 1, item: "mekanism:dust_iron", min: 2 }], known_failure: None },
     Test { id: "system/mechanical_pipe", structure: "mechanical_pipe", setup_ticks: 60, checks: &[Check::Fluid { pos: [0, 0, 0], min: 1 }], known_failure: None },
+    Test { id: "system/fluid_tank_bucket", structure: "fluid_tank_bucket", setup_ticks: 20, checks: &[Check::Item { pos: [0, 0, 0], slot: 1, item: "minecraft:water_bucket", min: 1 }], known_failure: None },
     Test { id: "system/pressurized_tube", structure: "pressurized_tube", setup_ticks: 60, checks: &[Check::Chemical { pos: [2, 0, 0], min: 1 }], known_failure: None },
     Test {
         id: "system/logistical_transporter",

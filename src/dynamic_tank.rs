@@ -294,15 +294,15 @@ impl ChemicalHandler for Chemicals {
 
 /// The container edit modes (`ContainerEditMode`): both, fill (the item), empty (the item).
 pub const MODES: [&str; 3] = ["both", "fill", "empty"];
-const MODE_KEY: &str = "edit_mode";
+pub(crate) const MODE_KEY: &str = "edit_mode";
 /// Menu data: the tank, then the edit mode.
 pub const DATA: usize = crate::mb_screen::TANK + 1;
 /// The edit mode tab, right of the panel (`GuiContainerEditModeTab`).
-const MODE_TAB: [f32; 4] = [176.0, 138.0, 26.0, 18.0];
+pub(crate) const MODE_TAB: [f32; 4] = [176.0, 138.0, 26.0, 18.0];
 const INPUT: usize = 0;
 const OUTPUT: usize = 1;
 
-fn mode_of(nbt: &Compound) -> usize {
+pub(crate) fn mode_of(nbt: &Compound) -> usize {
     match nbt.get(&MODE_KEY.into()) {
         Some(Tag::Byte(v)) => (*v as usize).min(2),
         _ => 0,
@@ -322,7 +322,7 @@ pub fn direction(mode: usize, item_holds_fluid: bool) -> bool {
 
 /// Fills or empties one container from the input slot against the tank, as `mode` says, and
 /// moves it to the output once it can't go further. Returns whether anything changed.
-fn handle_container(host: &mut dyn ServerHost, items: &mut [Option<mod_api::ItemStack>], c: &mut Contents, capacity: u64, mode: usize) -> bool {
+pub(crate) fn handle_container(host: &mut dyn ServerHost, items: &mut [Option<mod_api::ItemStack>], c: &mut Contents, capacity: u64, mode: usize) -> bool {
     use mod_api::HostTransaction;
     let max = |s: &mod_api::ItemStack| host.max_stack_size(s.item()).unwrap_or(64);
     let out_max = items[OUTPUT].as_ref().map_or(64, &max);

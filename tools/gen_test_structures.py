@@ -166,6 +166,10 @@ STRUCTURES.update({
         ((0, 1, 0), "mekanism:basic_mechanical_pipe", {}, be("mekanism:basic_mechanical_pipe")),
         ((0, 0, 0), "mekanism:basic_fluid_tank", {}, be("mekanism:basic_fluid_tank")),
     ],
+    # A fluid tank fills the empty bucket in its input slot and moves it to the output.
+    "fluid_tank_bucket": [
+        ((0, 0, 0), "mekanism:basic_fluid_tank", {}, be("mekanism:basic_fluid_tank", [item(0, "minecraft:bucket")], fluids=[{"Fluid": "minecraft:water", "Amount": Int(8000)}])),
+    ],
     # A chemical tank outputs from its front: hydrogen tank facing east -> tube -> empty tank.
     "pressurized_tube": [
         ((0, 0, 0), "mekanism:basic_chemical_tank", {"facing": "east"}, be("mekanism:basic_chemical_tank", chemicals=chemicals(("mekanism:hydrogen", 8000)))),

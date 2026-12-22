@@ -157,6 +157,22 @@ impl mod_api::BlockEntityPart for Holder {
             Kind::FluidTank { capacity, rate, creative } => {
                 let mut tank = tanks::read_fluids(&nbt, &[capacity]).remove(0);
                 let held = tank.clone();
+                // `inputSlot.handleTank(outputSlot, editMode)`: the input slot's container fills
+                // from or empties into the tank, as the edit mode says.
+                let mode = crate::dynamic_tank::mode_of(&nbt);
+                if event.entity.items.iter().any(Option::is_some) {
+                    let mut items = event.entity.items.clone();
+                    items.resize(items.len().max(2), None);
+                    let mut c = crate::dynamic_tank::Contents { fluid: tank.fluid.clone().filter(|_| tank.amount > 0), chemical: None, amount: u64::from(tank.amount) };
+                    if crate::dynamic_tank::handle_container(host, &mut items, &mut c, u64::from(capacity), mode) {
+                        tank = FluidTank::new(capacity);
+                        if let Some(f) = c.fluid.filter(|_| c.amount > 0) {
+                            tank.insert(&f, c.amount.min(u64::from(capacity)) as u32, false);
+                        }
+                        event.entity.items = items;
+                        *event.reply = mod_api::BlockEntityTickReply::Changed;
+                    }
+                }
                 // Only while active (sneak right-click), and into a fluid tank below only what
                 // it still needs, so tanks stacked up don't pass it back and forth.
                 if level.block_property(&*host, pos, "active").as_deref() == Some("true") {
@@ -173,11 +189,32 @@ impl mod_api::BlockEntityPart for Holder {
                     tank = held;
                 }
                 crate::comparator::report(host, level, pos, crate::comparator::from_contents(u128::from(tank.amount), u128::from(tank.capacity)));
+                if crate::mb_screen::viewed(host.dimension(), pos) {
+                    let id = tank.fluid.clone().filter(|_| tank.amount > 0).unwrap_or_default();
+                    let shown = crate::mb_screen::Tank {
+                        kind: if id.is_empty() { 0 } else { 1 },
+                        amount: u64::from(tank.amount),
+                        capacity: u64::from(tank.capacity),
+                        tint: if id.is_empty() { 0 } else { crate::chem_machines::fluid_tint(&id) },
+                        id,
+                    };
+                    let mut d = shown.write();
+                    d.push(mode as i32);
+                    d.resize(FLUID_TANK_DATA, 0);
+                    if event.entity.data.len() < FLUID_TANK_DATA || event.entity.data[..FLUID_TANK_DATA] != d[..] {
+                        let n = event.entity.data.len().max(FLUID_TANK_DATA);
+                        event.entity.data.resize(n, 0);
+                        event.entity.data[..FLUID_TANK_DATA].copy_from_slice(&d);
+                        *event.reply = mod_api::BlockEntityTickReply::Changed;
+                    }
+                }
                 tanks::write_fluids(&mut nbt, &[tank]);
             }
         }
         if nbt == before {
-            *event.reply = mod_api::BlockEntityTickReply::Unchanged;
+            if !matches!(*event.reply, mod_api::BlockEntityTickReply::Changed) {
+                *event.reply = mod_api::BlockEntityTickReply::Unchanged;
+            }
         } else {
             // Clients draw a pipe's or tube's contents and a tank's fluid: tell them when that
             // visibly changed (`FluidNetwork`/`ChemicalNetwork` send a scale that moved a step).
@@ -192,6 +229,18 @@ impl mod_api::BlockEntityPart for Holder {
     /// The chemical tank's dump button (`GuiGasMode`, 50) and side configuration.
     fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
+        if matches!(self.0, Kind::FluidTank { .. }) {
+            // 0: next edit mode, 1: previous (`GuiContainerEditModeTab`).
+            let step = match event.context.id {
+                0 => 1,
+                1 => 2,
+                _ => return,
+            };
+            let next = (crate::dynamic_tank::mode_of(&fields.nbt) + step) % crate::dynamic_tank::MODES.len();
+            fields.nbt.insert(crate::dynamic_tank::MODE_KEY.into(), mod_api::Tag::Byte(next as i8));
+            *event.entity = fields;
+            return;
+        }
         if event.context.id == 50 {
             let next = dump_mode(&fields.nbt).next();
             fields.nbt.insert("dumping".into(), mod_api::Tag::String(next.name().into()));
@@ -205,6 +254,17 @@ impl mod_api::BlockEntityPart for Holder {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
+        if matches!(self.0, Kind::FluidTank { .. }) {
+            return Some(mod_api::Screen {
+                width: 176.0,
+                height: 166.0,
+                slots: crate::machine::screen_slots(FLUID_TANK_SLOTS.to_vec()),
+                inventory_x: 8.0,
+                inventory_y: 84.0,
+                own_background: true,
+                ..Default::default()
+            });
+        }
         matches!(self.0, Kind::ChemicalTank { .. }).then(|| mod_api::Screen {
             width: 176.0,
             height: 166.0,
@@ -217,6 +277,9 @@ impl mod_api::BlockEntityPart for Holder {
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        if matches!(self.0, Kind::FluidTank { .. }) {
+            return crate::mb_screen::inside(event.at, crate::dynamic_tank::MODE_TAB).then_some(if event.right { 1 } else { 0 });
+        }
         if let Some(b) = crate::side_screen::screen_click(host, event, TANK_SIDE_DATA, 176.0) {
             return Some(b);
         }
@@ -224,6 +287,10 @@ impl mod_api::BlockEntityPart for Holder {
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        if matches!(self.0, Kind::FluidTank { .. }) {
+            fluid_tank_tooltip(host, event);
+            return;
+        }
         crate::side_screen::screen_tooltip(host, event, TANK_SIDE_DATA, 176.0);
         if event.data.len() >= TANK_DATA && crate::mb_screen::inside(event.at, DUMP_BUTTON) {
             let mode = DumpMode::ALL[event.data[TANK_MODE].clamp(0, 2) as usize];
@@ -232,6 +299,10 @@ impl mod_api::BlockEntityPart for Holder {
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
+        if matches!(self.0, Kind::FluidTank { .. }) {
+            fluid_tank_draw(host, event);
+            return;
+        }
         let d = event.data;
         if d.len() < TANK_DATA {
             return;
@@ -273,6 +344,52 @@ impl mod_api::BlockEntityPart for Holder {
         draw.text("-", [ox + 30.0, oy + 52.0], 0xFF_A0_00_00, false);
         crate::side_screen::screen_draw(host, event, TANK_SIDE_DATA, 176.0);
     }
+}
+
+/// `GuiFluidTank`: input 146,19, output 146,51, the wide gauge at 48,18, the edit mode tab.
+const FLUID_TANK_SLOTS: [Option<[f32; 2]>; 2] = [Some([146.0, 19.0]), Some([146.0, 51.0])];
+const FLUID_TANK_GAUGE: [f32; 4] = [48.0, 18.0, 66.0, 50.0];
+/// Menu data: the tank, then the edit mode.
+const FLUID_TANK_DATA: usize = crate::mb_screen::TANK + 1;
+
+fn fluid_tank_tooltip(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+    let d = event.data;
+    if d.len() < FLUID_TANK_DATA {
+        return;
+    }
+    let modes = crate::dynamic_tank::MODES;
+    if crate::mb_screen::inside(event.at, crate::dynamic_tank::MODE_TAB) {
+        event.lines.push(crate::mb_screen::tr(host, &format!("fluid_container.mekanism.{}", modes[(d[FLUID_TANK_DATA - 1].max(0) as usize).min(2)]), &[]));
+    } else if crate::mb_screen::inside(event.at, FLUID_TANK_GAUGE)
+        && let Some(t) = crate::mb_screen::Tank::read(d)
+    {
+        event.lines.push(if t.kind == 0 {
+            crate::mb_screen::tr(host, "gui.mekanism.empty", &[])
+        } else {
+            format!("{}: {} mB", t.name(host), crate::mb_screen::format(t.amount))
+        });
+    }
+    crate::gui::screen_tooltip(host, event);
+}
+
+fn fluid_tank_draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
+    let d = event.data;
+    let [ox, oy] = event.origin;
+    let kinds = [crate::gui::SlotKind::Input, crate::gui::SlotKind::Output];
+    crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &FLUID_TANK_SLOTS, |i| kinds[i], [8.0, 84.0]);
+    let Some(t) = crate::mb_screen::Tank::read(d).filter(|_| d.len() >= FLUID_TANK_DATA) else { return };
+    let draw = &mut *event.draw;
+    let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+    crate::gui::gauge(draw, at(FLUID_TANK_GAUGE), t.fill(), t.tint);
+    draw.sprite("mekanism:arrow/down", [0.0, 0.0, 8.0, 10.0], at([150.0, 38.0, 8.0, 10.0]), None);
+    let tab = at(crate::dynamic_tank::MODE_TAB);
+    crate::mb_screen::panel(draw, tab);
+    let mode = crate::dynamic_tank::MODES[(d[FLUID_TANK_DATA - 1].max(0) as usize).min(2)];
+    if !draw.sprite(&format!("mekanism:container_edit_mode/{mode}"), [0.0, 0.0, 18.0, 18.0], [tab[0] + 4.0, tab[1], 18.0, 18.0], None) {
+        draw.text_scaled(&mode[..1].to_uppercase(), [tab[0] + 10.0, tab[1] + 5.0], 0xFF_40_40_40, false, 0.9);
+    }
+    let title = crate::mb_screen::tr(host, &format!("block.{}", event.block.replacen(':', ".", 1)), &[]);
+    draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
 }
 
 /// `TileEntityChemicalTank.GasMode`, saved as `dumping`.
@@ -683,6 +800,21 @@ pub fn register(r: &mut dyn Registrar) {
                 r.menu_part(&id, TankSlots);
             }
             Kind::Pipe { capacity, .. } | Kind::FluidTank { capacity, .. } => {
+                if matches!(kind, Kind::FluidTank { .. }) {
+                    // The container slots and screen (`FluidInventorySlot.input`, `OutputInventorySlot`).
+                    r.block_container(
+                        &block,
+                        mod_api::ModContainer {
+                            slots: 2,
+                            faces: std::array::from_fn(|_| vec![0, 1]),
+                            inputs: vec![0],
+                            outputs: vec![1],
+                            menu: Some(id.clone()),
+                            ..Default::default()
+                        },
+                    );
+                    crate::use_prediction::open_menu(r, block);
+                }
                 let mut fluids = ModFluidTanks::default();
                 fluids.tanks = vec![capacity.min(i32::MAX as u32) as i32];
                 fluids.faces = std::array::from_fn(|_| vec![0]);
