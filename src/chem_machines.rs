@@ -298,9 +298,52 @@ pub fn data_count(def: &ChemDef) -> usize {
     data::TANKS + data::PER_TANK * (def.layout.chems.len() + def.layout.fluids.len())
 }
 
-/// With the side configuration's slots after the tanks.
+/// With the side configuration's slots after the tanks, then the separator's two dump modes.
 pub fn data_total(def: &ChemDef) -> usize {
-    data_count(def) + crate::sides::MENU_SLOTS
+    data_count(def) + crate::sides::MENU_SLOTS + if is_separator(def) { 2 } else { 0 }
+}
+
+fn is_separator(def: &ChemDef) -> bool {
+    def.id == "mekanism:electrolytic_separator"
+}
+
+/// The electrolytic separator's dump modes (`dumpLeft`, `dumpRight`: `GasMode`), saved as
+/// `dump_left` and `dump_right`, for its first and second output tank.
+pub mod dump {
+    use crate::logistics::DumpMode;
+    use mod_api::Compound;
+
+    pub const KEYS: [&str; 2] = ["dump_left", "dump_right"];
+    /// `GuiGasMode` buttons, left output then right (Mekanism: 7, 72 and 159, 72; the right one
+    /// sits lower here, under this screen's energy slot).
+    pub const BUTTONS: [[f32; 4]; 2] = [[7.0, 72.0, 10.0, 10.0], [159.0, 84.0, 10.0, 10.0]];
+    /// Menu button ids.
+    pub const IDS: [i32; 2] = [60, 61];
+    /// `BASE_DUMP_RATE`: mB a tick while dumping, times the speed upgrades' operations.
+    pub const BASE_RATE: u64 = 8;
+    /// `general.chemicalAutoEjectRate`: the most dumped as excess a tick.
+    pub const EXCESS_RATE: u64 = 1_024;
+
+    pub fn mode(nbt: &Compound, k: usize) -> DumpMode {
+        match nbt.get(&KEYS[k].into()) {
+            Some(mod_api::Tag::String(s)) => DumpMode::ALL.into_iter().find(|m| m.name() == s.to_string_lossy()).unwrap_or(DumpMode::Idle),
+            _ => DumpMode::Idle,
+        }
+    }
+
+    /// `ChemicalUtils.dump`: how much a tank of `amount` in `capacity` voids this tick.
+    pub fn dumped(mode: DumpMode, amount: u64, capacity: u64, rate: u64) -> u64 {
+        match mode {
+            DumpMode::Idle => 0,
+            DumpMode::Dumping => rate.min(amount),
+            DumpMode::DumpingExcess => amount.saturating_sub(target(capacity)).min(EXCESS_RATE),
+        }
+    }
+
+    /// `getDumpingExcessTarget`: `dumpExcessKeepRatio` of the capacity.
+    pub fn target(capacity: u64) -> u64 {
+        (capacity as f64 * crate::logistics::KEEP_RATIO) as u64
+    }
 }
 
 /// A fluid's colour on the screen: water and lava as vanilla draws them, Mekanism's fluids
@@ -501,6 +544,14 @@ impl mod_api::BlockEntityPart for ChemMachine {
 
     fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
+        if is_separator(self.0)
+            && let Some(k) = dump::IDS.iter().position(|&id| id == event.context.id)
+        {
+            let next = dump::mode(&fields.nbt, k).next();
+            fields.nbt.insert(dump::KEYS[k].into(), mod_api::Tag::String(next.name().into()));
+            *event.entity = fields;
+            return;
+        }
         if crate::sides::press(&mut fields.nbt, &self.1, event.context.id) {
             *event.entity = fields;
         }
@@ -511,16 +562,42 @@ impl mod_api::BlockEntityPart for ChemMachine {
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        crate::side_screen::screen_click(host, event, data_count(self.0), 176.0)
+        if let Some(b) = crate::side_screen::screen_click(host, event, data_count(self.0), 176.0) {
+            return Some(b);
+        }
+        if is_separator(self.0) {
+            return dump::BUTTONS.iter().position(|b| crate::mb_screen::inside(event.at, *b)).map(|k| dump::IDS[k]);
+        }
+        None
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         crate::side_screen::screen_tooltip(host, event, data_count(self.0), 176.0);
+        let at = data_count(self.0) + crate::sides::MENU_SLOTS;
+        if is_separator(self.0) && event.data.len() >= at + 2 {
+            for (k, b) in dump::BUTTONS.iter().enumerate() {
+                if crate::mb_screen::inside(event.at, *b) {
+                    let mode = crate::logistics::DumpMode::ALL[event.data[at + k].clamp(0, 2) as usize];
+                    event.lines.push(crate::mb_screen::tr(host, &format!("chemical_mode.mekanism.{}", mode.name()), &[]));
+                }
+            }
+        }
         crate::gui::screen_tooltip(host, event);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
         draw(self.0, event);
+        let at = data_count(self.0) + crate::sides::MENU_SLOTS;
+        if is_separator(self.0) && event.data.len() >= at + 2 {
+            // `GuiGasMode`: the button's colour says the mode (grey idle, orange excess, red all).
+            let [ox, oy] = event.origin;
+            for (k, b) in dump::BUTTONS.iter().enumerate() {
+                let mode = event.data[at + k].clamp(0, 2) as usize;
+                let color = [0xFF_60_60_60, 0xFF_E0_80_20, 0xFF_C0_20_20][mode];
+                crate::mb_screen::button(&mut *event.draw, [ox + b[0], oy + b[1], b[2], b[3]], "", true, 0xFF_40_40_40);
+                event.draw.fill([ox + b[0] + 3.0, oy + b[1] + 3.0, b[2] - 6.0, b[3] - 6.0], color);
+            }
+        }
         crate::side_screen::screen_draw(host, event, data_count(self.0), 176.0);
     }
 }
@@ -586,7 +663,13 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
 
     let mut active = false;
     let mut ticks_required = 0;
-    {
+    // `TileEntityElectrolyticSeparator.canFunction`: not while both outputs dump their excess
+    // and both are at the level they keep.
+    let modes = if is_separator(def) { [dump::mode(&fields.nbt, 0), dump::mode(&fields.nbt, 1)] } else { [crate::logistics::DumpMode::Idle; 2] };
+    let held = is_separator(def)
+        && modes.iter().all(|m| *m == crate::logistics::DumpMode::DumpingExcess)
+        && l.chem_out.iter().all(|&i| inv.chems[i].amount >= dump::target(inv.chems[i].capacity));
+    if !held {
         let guard = LOADED.read().unwrap();
         if let Some(loaded) = guard.as_ref() {
             let world = GameWorld(host);
@@ -652,12 +735,28 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
         }
     }
 
+    // `handleTank`: the separator voids what its outputs' dump modes say.
+    if is_separator(def) {
+        let rate = dump::BASE_RATE * u64::from(engine::per_tick_limit(&upgrades));
+        for (k, &i) in l.chem_out.iter().enumerate() {
+            let tank = &mut inv.chems[i];
+            let gone = dump::dumped(modes[k], tank.amount, tank.capacity, rate);
+            if gone > 0 {
+                tank.extract(gone, false);
+            }
+        }
+    }
+
     // Outputs go to whatever takes them next door through the faces set to eject them
-    // (Mekanism's ejecting, on for every chemical machine's preset).
+    // (Mekanism's ejecting, on for every chemical machine's preset; not out of a separator
+    // tank that dumps everything).
     if let Some(level) = level {
         let config = crate::sides::chem_config_of(def.id);
         let facing = crate::sides::facing(&*server, level, pos);
-        for &i in l.chem_out {
+        for (k, &i) in l.chem_out.iter().enumerate() {
+            if modes.get(k) == Some(&crate::logistics::DumpMode::Dumping) {
+                continue;
+            }
             let out_sides = config.as_ref().map(|c| crate::sides::eject_sides(&fields.nbt, facing, c, i)).unwrap_or_default();
             let mut tank = inv.chems[i].clone();
             if def.id == "mekanism:rotary_condensentrator" && rotary == Rotary::Condensentrate {
@@ -708,7 +807,12 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
         values.extend([permille(u64::from(t.amount), u64::from(t.capacity)), t0, t1]);
     }
     fields.data[..count].copy_from_slice(&values);
-    fields.data[count..data_total(def)].copy_from_slice(&crate::sides::menu_data(&fields.nbt, sides));
+    let sides_end = count + crate::sides::MENU_SLOTS;
+    fields.data[count..sides_end].copy_from_slice(&crate::sides::menu_data(&fields.nbt, sides));
+    if is_separator(def) {
+        fields.data[sides_end] = modes[0] as i32;
+        fields.data[sides_end + 1] = modes[1] as i32;
+    }
     if fields == before {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;
     } else {
@@ -956,6 +1060,15 @@ mod tests {
 
     #[test]
     fn layouts_are_consistent() {
+        // (Also checks the separator's dump rules here, as `ChemicalUtils.dump` has them.)
+        use crate::logistics::DumpMode;
+        assert_eq!(dump::dumped(DumpMode::Idle, 2_400, 2_400, 8), 0);
+        assert_eq!(dump::dumped(DumpMode::Dumping, 2_400, 2_400, 8 * 4), 32);
+        assert_eq!(dump::dumped(DumpMode::Dumping, 5, 2_400, 8), 5);
+        // Excess: down to 85% (2,040 of 2,400), at most 1,024 a tick.
+        assert_eq!(dump::dumped(DumpMode::DumpingExcess, 2_400, 2_400, 8), 360);
+        assert_eq!(dump::dumped(DumpMode::DumpingExcess, 2_000, 2_400, 8), 0);
+        assert_eq!(dump::dumped(DumpMode::DumpingExcess, 24_000, 24_000, 8), 1_024);
         for def in &CHEM_MACHINES {
             let l = &def.layout;
             for &i in l.chem_in.iter().chain(l.chem_out) {

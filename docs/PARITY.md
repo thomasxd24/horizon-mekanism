@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 155 | 164 | 91 | 9 |
+| Now | 155 | 166 | 89 | 9 |
 
 ## Next (by priority)
 
@@ -36,9 +36,9 @@ button hover text; task #79 owns the Java-drawn looks (shields, wind blades, gei
 6. Transmitter networks with a shared buffer (cables, pipes, tubes), cable connection modes, pipe and tube input sides.
 7. Fluid tank: on/off toggle, container slots and screen, bucket clicks; resistive heater usage setting, screen and faces.
 8. ~~Tools module armour values, enchantability and repair items, shields' blocking~~; plastic roads (blocked, API gap 10); ~~transparent plastic
-   slabs and stairs~~; mobs spawning with Mekanism gear.
+   slabs and stairs; mobs spawning with Mekanism gear~~.
 9. Tier-up crafting keeping slot items and contents; laser amplifier thresholds, delay and redstone output; multiblock
-   contents kept per structure, not in one block; ~~factory sorting~~; separator dump modes; `radiation_poisoning_death`.
+   contents kept per structure, not in one block; ~~factory sorting~~; ~~separator dump modes~~; `radiation_poisoning_death`.
 10. `/mek` commands; gameplay config as settings.
 11. Screens: tabs on chemical machine, factory and generator screens; item tooltips; generator, pump and plenisher
     layouts; boiler stats and heat tabs; portable teleporter screen.
@@ -112,7 +112,7 @@ Mekanism root: `refs/mekanism/src/main/java/mekanism/`. Port root: `.worktrees/h
 | Upgrade UI | Upgrade tab (`GuiUpgradeWindowTab`) opens a window with Mekanism's upgrade slots | Two plain upgrade slots drawn on the screen at (8,26)/(8,44) (`chem_machines.rs:823-824`); `machine_screen.rs` (with the upgrade tab) is not used here | 🟡 | Different UI from Mekanism, and from the port's own basic machines |
 | Redstone control | IRedstoneControl on every one: DISABLED / HIGH / LOW / PULSE, set in `GuiRedstoneControlTab` | Not checked in `tick` (`chem_machines.rs:540+`), no tab. Exception: rotary uses the redstone signal as its direction (`:567`) | ⛔ | Redstone can't stop these machines |
 | Rotary condensentrator mode | Stored `mode` boolean set by a `ToggleButton` at (4,4) plus a mode label (`GuiRotaryCondensentrator.java:100-114`, `TileEntityRotaryCondensentrator.java:103,219-225`); redstone control as usual | Direction = `has_neighbor_signal` (`chem_machines.rs:567-568`, PORT.md B33 "adapted") | 🟡 | No button; redstone is used for something else |
-| Separator dump modes | `GuiGasMode` buttons at (7,72) and (159,72): idle / dump / dump excess per output (`GuiElectrolyticSeparator.java:48-49`, `BASE_DUMP_RATE = 8` at `TileEntityElectrolyticSeparator.java:101`) | none | ⛔ | Full outputs stall the separator for good |
+| Separator dump modes | `GuiGasMode` buttons at (7,72) and (159,72): idle / dump / dump excess per output (`GuiElectrolyticSeparator.java:48-49`, `BASE_DUMP_RATE = 8` at `TileEntityElectrolyticSeparator.java:101`) | `chem_machines::dump`: both modes saved, two buttons cycling idle / dumping excess / dumping, 8 × 2^speed mB a tick or the excess over 85% (at most 1,024), no ejecting while dumping, stops when both outputs dump excess and sit at their level | 🟡 | Fixed the behaviour. Left: the right button sits at 159, 84 (this screen's energy slot is under 159, 72); the modes aren't kept on the dropped item |
 | Energy tab | `GuiEnergyTab` (usage / needed) on 13 GUIs (not SNA) | none (only `machine_screen.rs` draws one, and these screens don't use it) | ⛔ | |
 | Security tab | generic `GuiSecurityTab` | none on chem screens | ⛔ | |
 | Side config + transporter tabs | generic tabs | `side_screen.rs` windows on all 14 (`chem_machines.rs:504-516`); presets in `sides.rs:329-357` | ✅ | |
@@ -601,7 +601,7 @@ Mekanism paths are relative to `refs/mekanism/src/{additions,tools}/java/mekanis
 | Spears | per-material spear stats (`spearAttackDuration` etc., e.g. refined obsidian 1.55) | vanilla `<template>_spear` plus `max_damage` (convert.py:828-829) | 🟡 | Spears attack with the vanilla template's timings. |
 | Horse and nautilus armour | `horseArmor` / `nautilusArmor` with `defense(BODY)` (refined obsidian 25, glowstone 11) and the material's texture (`registration/ArmorCollection.java:24-28`) | vanilla diamond or iron horse and nautilus armour template, vanilla texture (convert.py:830-833) | 🟡 | Vanilla defence and looks. |
 | Fire resistance | Only refined obsidian has `burnsInFire` false, so it gets `fireResistant()` (`ToolsItems.java:62,71`) | Refined obsidian uses the netherite template, which is fire-resistant | ✅ | Now set explicitly for refined obsidian (its shield and horse armour weren't fire-proof before) |
-| Mobs spawning with Mekanism gear | `MobEquipmentHelper.onLivingSpecialSpawn`: zombies (not drowned or zombified piglin), skeletons (not wither) and piglins. Armour chance 0.1 × special multiplier; weapon 0.01 (hard 0.05); a random of the 6 materials (piglins: refined glowstone only); per-piece 1.0, chance to stop after a piece 0.25 (hard 0.1); sharp weapon 0.33, sword 0.5 (else spear) or shovel; enchant 0.25 / 0.5 (`common/MobEquipmentHelper.java:52-148`, `config/ToolsConfig.java:31-113`) | Nothing in the port | ⛔ | No mob ever spawns with Mekanism gear. The API has `hook:mob_spawned` (NeoForge counterpart `FinalizeSpawnEvent`) and `set_equipment` (used in gear.rs). The hook gives no `DifficultyInstance`; use the level's difficulty instead. |
+| Mobs spawning with Mekanism gear | `MobEquipmentHelper.onLivingSpecialSpawn`: zombies (not drowned or zombified piglin), skeletons (not wither) and piglins. Armour chance 0.1 × special multiplier; weapon 0.01 (hard 0.05); a random of the 6 materials (piglins: refined glowstone only); per-piece 1.0, chance to stop after a piece 0.25 (hard 0.1); sharp weapon 0.33, sword 0.5 (else spear) or shovel; enchant 0.25 / 0.5 (`common/MobEquipmentHelper.java:52-148`, `config/ToolsConfig.java:31-113`) | `src/mob_gear.rs` on `finalize_spawn` (PORT.md B148) | 🟡 | Fixed: same mobs, chances, materials, slot order and stops. Adapted: rolls seeded by the spawn (the hook is replayed), no enchanting (the hook's host can't enchant). Was: No mob ever spawns with Mekanism gear. The API has `hook:mob_spawned` (NeoForge counterpart `FinalizeSpawnEvent`) and `set_equipment` (used in gear.rs). The hook gives no `DifficultyInstance`; use the level's difficulty instead. |
 | Refined glowstone armour glow | `GlowArmor` draws the worn armour at `FULL_BRIGHT` (`client/render/GlowArmor.java:25-27`) | normal lit armour layer | 🟡 | Visual only. |
 | Shield item rendering | `RenderMekanismShieldItem` (material's shield model and texture) | approximate (PORT_STATUS Tools row; PORT.md Debt B146) | 🟡 | Visual only. |
 
