@@ -103,6 +103,7 @@ mod walkie;
 mod mob_gear;
 mod fluid_tank_item;
 mod machine_sound;
+mod gear_sound;
 mod mb_cache;
 mod mb_render;
 mod net_fill;
@@ -464,6 +465,7 @@ impl Hooks for Mekanism {
         configurator::client_tick(host, event);
         settings::client_tick(host);
         gear::client_tick(host);
+        gear_sound::flamethrower(&*host);
         text_input::client_tick(host);
         security_tab::client_tick(host);
         machine_screen::client_tick(host);

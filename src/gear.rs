@@ -474,13 +474,31 @@ pub fn client_tick(host: &mut dyn mod_api::ClientHost) {
     }
 }
 
-/// Client: a worn jetpack moves the local player (`ClientTickHandler`).
+/// Client: a worn jetpack moves the local player (`ClientTickHandler`), and the local player's
+/// jetpack and scuba mask sound while in use (`JetpackSound`, `ScubaMaskSound`).
 fn client_player_tick(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> Option<()> {
-    let k = KEYS.get()?;
-    let local = host.local_player()?;
-    if local != player {
+    if host.local_player() != Some(player) {
         return None;
     }
+    let flying = jetpack_tick(host, player).is_some();
+    crate::gear_sound::set(host, crate::gear_sound::Kind::Jetpack, flying);
+    let scuba = scuba_mask_on(host, player);
+    crate::gear_sound::set(host, crate::gear_sound::Kind::ScubaMask, scuba);
+    Some(())
+}
+
+/// `CommonPlayerTickHandler.isScubaMaskOn`: a scuba mask on the head, a scuba tank turned on and
+/// holding oxygen on the chest.
+fn scuba_mask_on(host: &dyn mod_api::ClientHost, player: PlayerRef) -> bool {
+    let (Some(k), Some(living)) = (KEYS.get(), host.living(player.entity())) else { return false };
+    let mask = living.equipment(host, EquipmentSlot::Head);
+    let tank = living.equipment(host, EquipmentSlot::Chest);
+    mask.is_some_and(|m| m.item() == k.scuba_mask) && tank.is_some_and(|t| t.item() == k.scuba_tank && scuba_on(&t) && held(&t, OXYGEN) > 0)
+}
+
+/// The local player's jetpack: Some when it thrusts this tick.
+fn jetpack_tick(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> Option<()> {
+    let k = KEYS.get()?;
     let ascending = host.mapping("key.jump").ok().flatten().is_some_and(|m| m.down);
     {
         let mut sent = SENT_ASCEND.lock().unwrap();
