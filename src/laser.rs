@@ -189,8 +189,10 @@ impl Catch<'_> {
 
 /// Fires `energy` out of the front of the laser at `pos` (`TileEntityBasicLaser.fireLaser`),
 /// keeping its digging in `nbt`; a tractor beam's catch goes into `catch`.
-fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direction, energy: i64, nbt: &mut Compound, mut catch: Option<&mut Catch<'_>>) {
-    let Some(keys) = KEYS.get() else { return };
+/// Fires `energy` out of the front; true when an entity was in the beam
+/// (`setEmittingRedstone(!hitEntities.isEmpty())`).
+fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direction, energy: i64, nbt: &mut Compound, mut catch: Option<&mut Catch<'_>>) -> bool {
+    let Some(keys) = KEYS.get() else { return false };
     let n = facing.normal();
     let centre = |p: [i32; 3]| [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
     let along = |d: f64| {
@@ -221,6 +223,7 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
         })
         .collect();
     entities.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let found = !entities.is_empty();
     let full = (0..3).map(|i| (to[i] - from[i]).powi(2)).sum::<f64>().sqrt();
     let mut beam_end = full;
     for (d2, e) in entities {
@@ -307,7 +310,7 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
     nbt.insert("beam".into(), Tag::IntArray(vec![(beam_end * 1000.0) as i32, (beam_width(energy) * 1000.0) as i32]));
     let Some((at, block, _)) = hit.filter(|_| remaining > 0) else {
         nbt.remove(&"digging".into());
-        return;
+        return found;
     };
     let digging = match nbt.get(&"digging".into()) {
         Some(Tag::IntArray(v)) if v.len() == 3 => Some([v[0], v[1], v[2]]),
@@ -319,7 +322,7 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
     };
     if block == keys.amplifier || block == keys.tractor {
         let cap = if block == keys.amplifier { AMPLIFIER_STORAGE } else { TRACTOR_STORAGE };
-        let Some(be) = host.block_entity(level, at) else { return };
+        let Some(be) = host.block_entity(level, at) else { return found };
         let data = be.data(&*host).unwrap_or_default();
         let now = crate::power::energy_of(&data);
         let went = remaining.min(cap - now).max(0);
@@ -370,6 +373,118 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
     }
     nbt.insert("digging".into(), Tag::IntArray(vec![at[0], at[1], at[2]]));
     nbt.insert("dig_progress".into(), Tag::Long(progress));
+    found
+}
+
+/// The laser amplifier's settings (`TileEntityLaserAmplifier`): what it fires is what it holds
+/// clamped to `min`..=`max`, every `delay` + 1 ticks; its redstone output mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Amp {
+    pub min: i64,
+    pub max: i64,
+    pub delay: i64,
+    pub ticks: i64,
+    pub output: usize,
+}
+
+/// `RedstoneOutput`, saved as `output_mode`.
+pub const OUTPUTS: [&str; 3] = ["off", "entity_detection", "energy_contents"];
+
+impl Amp {
+    pub fn read(nbt: &Compound) -> Self {
+        let int = |k: &str, d: i64| match nbt.get(&k.into()) {
+            Some(Tag::Int(v)) => i64::from(*v),
+            Some(Tag::Long(v)) => *v,
+            _ => d,
+        };
+        let output = text(nbt, "output_mode").and_then(|m| OUTPUTS.iter().position(|o| *o == m)).unwrap_or(0);
+        let mut a = Amp { min: 0, max: AMPLIFIER_STORAGE, delay: int("delay", 0).max(0), ticks: int("ticks", 0), output };
+        a.set_min(int("min", 0));
+        a.set_max(int("max", AMPLIFIER_STORAGE));
+        a
+    }
+
+    pub fn write(&self, nbt: &mut Compound) {
+        nbt.insert("min".into(), Tag::Int(self.min as i32));
+        nbt.insert("max".into(), Tag::Int(self.max as i32));
+        nbt.insert("delay".into(), Tag::Int(self.delay.min(i64::from(i32::MAX)) as i32));
+        nbt.insert("ticks".into(), Tag::Int(self.ticks.min(i64::from(i32::MAX)) as i32));
+        nbt.insert("output_mode".into(), Tag::String(OUTPUTS[self.output.min(2)].into()));
+    }
+
+    /// `updateMinThreshold`: at most the capacity, pushing the maximum up with it.
+    pub fn set_min(&mut self, v: i64) {
+        self.min = v.clamp(0, AMPLIFIER_STORAGE);
+        self.max = self.max.max(self.min);
+    }
+
+    /// `updateMaxThreshold`: at most the capacity, pulling the minimum down with it.
+    pub fn set_max(&mut self, v: i64) {
+        self.max = v.clamp(0, AMPLIFIER_STORAGE);
+        self.min = self.min.min(self.max);
+    }
+
+    /// `onUpdateServer`'s count and `toFire`: what fires this tick, if anything (0 when it holds
+    /// less than that, as the extraction fails).
+    pub fn step(&mut self, stored: i64, may: bool) -> i64 {
+        if self.ticks < self.delay {
+            self.ticks += 1;
+        } else {
+            self.ticks = 0;
+        }
+        if self.ticks < self.delay || !may {
+            return 0;
+        }
+        let firing = stored.clamp(0, AMPLIFIER_STORAGE).clamp(self.min, self.max);
+        if firing > stored { 0 } else { firing }
+    }
+
+    /// `getRedstoneLevel`: the energy's fill, or 15 while an entity is in the beam.
+    pub fn signal(&self, stored: i64, saw_entity: bool) -> u8 {
+        match OUTPUTS[self.output.min(2)] {
+            "energy_contents" => crate::comparator::from_contents(stored.max(0) as u128, AMPLIFIER_STORAGE as u128),
+            "entity_detection" if saw_entity => 15,
+            _ => 0,
+        }
+    }
+}
+
+/// Amplifiers' signals and fronts, by dimension: `AttributeRedstoneEmitter` gives the signal out
+/// of every face but the front.
+type Signals = std::collections::HashMap<String, std::collections::HashMap<[i32; 3], (u8, Direction)>>;
+static SIGNALS: std::sync::Mutex<Option<Signals>> = std::sync::Mutex::new(None);
+
+fn set_signal(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], signal: u8, front: Direction) {
+    let changed = {
+        let mut guard = SIGNALS.lock().unwrap();
+        let map = guard.get_or_insert_with(Default::default).entry(host.dimension().to_owned()).or_default();
+        map.insert(pos, (signal, front)).map(|(s, _)| s) != Some(signal)
+    };
+    // The comparator reads the same level (`Attributes.COMPARATOR`); `notifyComparatorChange`
+    // updates every neighbour, which the comparator report does.
+    crate::comparator::report(host, level, pos, signal);
+    if changed && let Some(state) = level.block_state(&*host, pos) {
+        let _ = level.update_neighbors(host, pos, state, mod_api::NeighbourUpdate::Neighbours);
+    }
+}
+
+struct AmplifierSignal;
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for AmplifierSignal {
+    fn is_signal_source(&self, _: &dyn mod_api::LevelHost, event: &mut mod_api::IsSignalSourceEvent) {
+        event.source = true;
+    }
+
+    fn block_signal(&self, _: &dyn mod_api::LevelHost, event: &mut mod_api::BlockSignalEvent) {
+        let p = event.pos;
+        let guard = SIGNALS.lock().unwrap();
+        if let Some(&(signal, front)) = guard.as_ref().and_then(|m| m.get(&event.dimension.key().to_string())?.get(&[p.x, p.y, p.z]))
+            && event.face.opposite() != front
+        {
+            event.signal = i32::from(signal);
+        }
+    }
 }
 
 struct Laser;
@@ -408,6 +523,7 @@ impl mod_api::BlockEntityPart for Laser {
         let block = level.block(&*host, pos);
         let amplifier = block == Some(keys.amplifier);
         let tractor = block == Some(keys.tractor);
+        let mut saw_entity = false;
         let firing = if tractor {
             stored.clamp(0, TRACTOR_STORAGE)
         } else if amplifier {
@@ -418,7 +534,14 @@ impl mod_api::BlockEntityPart for Laser {
                 event.entity.nbt.insert("powered".into(), Tag::Byte(i8::from(powered)));
                 *event.reply = mod_api::BlockEntityTickReply::Changed;
             }
-            if can_fire(&control, powered, was) { stored.clamp(0, AMPLIFIER_STORAGE) } else { 0 }
+            let mut amp = Amp::read(&event.entity.nbt);
+            let before = amp;
+            let firing = amp.step(stored, can_fire(&control, powered, was));
+            if amp != before {
+                amp.write(&mut event.entity.nbt);
+                *event.reply = mod_api::BlockEntityTickReply::Changed;
+            }
+            firing
         } else if stored >= LASER_USAGE {
             LASER_USAGE
         } else {
@@ -442,7 +565,7 @@ impl mod_api::BlockEntityPart for Laser {
                 fields.nbt = data;
                 *event.entity = fields;
             } else {
-                fire(host, level, pos, facing, firing, &mut event.entity.nbt, None);
+                saw_entity = fire(host, level, pos, facing, firing, &mut event.entity.nbt, None);
             }
         } else {
             // Digging starts over once the laser stops, and the beam goes out.
@@ -452,7 +575,28 @@ impl mod_api::BlockEntityPart for Laser {
                 *event.reply = mod_api::BlockEntityTickReply::Changed;
             }
         }
+        if amplifier {
+            let amp = Amp::read(&event.entity.nbt);
+            let now = crate::power::energy_of(&event.entity.nbt);
+            set_signal(host, level, pos, amp.signal(now, saw_entity), facing);
+            if crate::mb_screen::viewed(host.dimension(), pos) {
+                let e = crate::mb_screen::split64(now.max(0) as u64);
+                let control = text(&event.entity.nbt, "redstone_control").and_then(|c| CONTROLS.iter().position(|k| *k == c)).unwrap_or(0);
+                let shown = [e[0], e[1], e[2], e[3], amp.min as i32, amp.max as i32, amp.delay.min(i64::from(i32::MAX)) as i32, amp.output as i32, control as i32];
+                if event.entity.data.len() < AMP_DATA || event.entity.data[..AMP_DATA] != shown {
+                    let mut fields = (*event.entity).clone();
+                    fields.data.resize(fields.data.len().max(AMP_DATA), 0);
+                    fields.data[..AMP_DATA].copy_from_slice(&shown);
+                    *event.entity = fields;
+                    *event.reply = mod_api::BlockEntityTickReply::Changed;
+                }
+            }
+        }
         if tractor {
+            // `getRedstoneLevel`: the catch slots' mean fill.
+            let n = event.entity.items.len().min(TRACTOR_SLOTS);
+            let signal = crate::comparator::from_items(&*host, &event.entity.items[..n]);
+            crate::comparator::report(host, level, pos, signal);
             let e = crate::mb_screen::split64(crate::power::energy_of(&event.entity.nbt).max(0) as u64);
             let [x0, x1] = crate::machine::split_data(experience_of(&event.entity.nbt));
             let shown = [e[0], e[1], e[2], e[3], i32::from(has_upgrade(&*host, &event.entity.items)), x0, x1];
@@ -492,8 +636,16 @@ impl mod_api::BlockEntityPart for Laser {
         draw.unlit(false);
     }
 
-    /// The experience button: the stored experience goes to the player (`popExperience`).
+    /// The tractor beam's experience button (0): the stored experience goes to the player
+    /// (`popExperience`). The amplifier's settings (10 and up, [`amp_press`]).
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        if event.context.id >= AMP_BUTTON_ID {
+            let mut fields = (*event.entity).clone();
+            if amp_press(&mut fields.nbt, event.context.id - AMP_BUTTON_ID) {
+                *event.entity = fields;
+            }
+            return;
+        }
         if event.context.id != 0 {
             return;
         }
@@ -508,10 +660,16 @@ impl mod_api::BlockEntityPart for Laser {
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        if event.block == AMPLIFIER {
+            return AMP_BUTTONS.iter().position(|r| crate::mb_screen::inside(event.at, *r)).map(|i| AMP_BUTTON_ID + i as i32);
+        }
         (event.data.get(4) == Some(&1) && crate::mb_screen::inside(event.at, XP_BUTTON)).then_some(0)
     }
 
     fn screen(&self, _: &dyn Host, event: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
+        if event.block == AMPLIFIER {
+            return Some(mod_api::Screen { width: 176.0, height: 166.0, slots: Vec::new(), inventory_x: 8.0, inventory_y: 84.0, own_background: true, ..Default::default() });
+        }
         (event.block == "mekanism:laser_tractor_beam").then(|| mod_api::Screen {
             width: TRACTOR_SCREEN[0],
             height: TRACTOR_SCREEN[1],
@@ -524,6 +682,14 @@ impl mod_api::BlockEntityPart for Laser {
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        if event.block == AMPLIFIER {
+            if crate::mb_screen::inside(event.at, AMP_ENERGY) && event.data.len() >= AMP_DATA {
+                let e = crate::mb_screen::join64(&event.data[..4]);
+                event.lines.push(format!("{} / {}", crate::mb_screen::joules(e), crate::mb_screen::joules(AMPLIFIER_STORAGE as u64)));
+            }
+            crate::gui::screen_tooltip(host, event);
+            return;
+        }
         if crate::mb_screen::inside(event.at, [165.0, 16.0, 6.0, 52.0]) && event.data.len() >= 4 {
             let e = crate::mb_screen::join64(&event.data[..4]);
             event.lines.push(format!("{} / {}", crate::mb_screen::joules(e), crate::mb_screen::joules(TRACTOR_STORAGE as u64)));
@@ -536,6 +702,10 @@ impl mod_api::BlockEntityPart for Laser {
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
+        if event.block == AMPLIFIER {
+            draw_amplifier(host, event);
+            return;
+        }
         let [ox, oy] = event.origin;
         crate::gui::background(&mut *event.draw, event.origin, TRACTOR_SCREEN, &tractor_slots(), |_| crate::gui::SlotKind::Normal, [8.0, 84.0]);
         let draw = &mut *event.draw;
@@ -550,6 +720,85 @@ impl mod_api::BlockEntityPart for Laser {
             draw.fill([ox + x, oy + y, w, h], 0xFF_3A_8F_2E);
             draw.text_scaled("XP", [ox + x + 6.0, oy + y + 2.0], 0xFF_FF_FF_FF, false, 0.8);
         }
+    }
+}
+
+const AMPLIFIER: &str = "mekanism:laser_amplifier";
+/// Menu data: energy (4), min, max, delay, output mode, redstone control.
+const AMP_DATA: usize = 9;
+const AMP_BUTTON_ID: i32 = 10;
+const AMP_ENERGY: [f32; 4] = [165.0, 16.0, 6.0, 52.0];
+/// `GuiLaserAmplifier`'s settings as step buttons: min and max by ∓/± 100 kJ, the delay by
+/// ∓/± 1 tick, then the output mode and the redstone control.
+const AMP_BUTTONS: [[f32; 4]; 8] = [
+    [112.0, 18.0, 20.0, 12.0],
+    [134.0, 18.0, 20.0, 12.0],
+    [112.0, 32.0, 20.0, 12.0],
+    [134.0, 32.0, 20.0, 12.0],
+    [112.0, 46.0, 20.0, 12.0],
+    [134.0, 46.0, 20.0, 12.0],
+    [8.0, 64.0, 98.0, 14.0],
+    [110.0, 64.0, 50.0, 14.0],
+];
+const THRESHOLD_STEP: i64 = 100_000;
+
+/// One amplifier button: changes its saved settings; false when nothing changed.
+pub fn amp_press(nbt: &mut Compound, button: i32) -> bool {
+    let mut a = Amp::read(nbt);
+    let before = a;
+    match button {
+        0 => a.set_min(a.min - THRESHOLD_STEP),
+        1 => a.set_min(a.min + THRESHOLD_STEP),
+        2 => a.set_max(a.max - THRESHOLD_STEP),
+        3 => a.set_max(a.max + THRESHOLD_STEP),
+        4 => a.delay = (a.delay - 1).max(0),
+        5 => a.delay += 1,
+        6 => a.output = (a.output + 1) % OUTPUTS.len(),
+        7 => {
+            let now = text(nbt, "redstone_control").unwrap_or_else(|| CONTROLS[0].into());
+            let next = CONTROLS[(CONTROLS.iter().position(|c| *c == now).unwrap_or(0) + 1) % CONTROLS.len()];
+            nbt.insert("redstone_control".into(), Tag::String(next.into()));
+            return true;
+        }
+        _ => return false,
+    }
+    if a == before {
+        return false;
+    }
+    a.write(nbt);
+    true
+}
+
+fn draw_amplifier(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
+    let [ox, oy] = event.origin;
+    crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &[], |_| crate::gui::SlotKind::Normal, [8.0, 84.0]);
+    let d = event.data;
+    if d.len() < AMP_DATA {
+        return;
+    }
+    let draw = &mut *event.draw;
+    let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+    draw.text_scaled(&tr("block.mekanism.laser_amplifier", &[]), [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
+    let e = crate::mb_screen::join64(&d[..4]);
+    crate::gui::power_bar(draw, [ox + AMP_ENERGY[0], oy + AMP_ENERGY[1], AMP_ENERGY[2], AMP_ENERGY[3]], (e as f64 / AMPLIFIER_STORAGE as f64) as f32);
+    let joules = |v: i32| crate::mb_screen::joules(v.max(0) as u64);
+    let rows = [
+        tr("gui.mekanism.min", &[&joules(d[4])]),
+        tr("gui.mekanism.max", &[&joules(d[5])]),
+        tr("gui.mekanism.delay", &[&format!("{}", d[6])]),
+    ];
+    for (i, line) in rows.iter().enumerate() {
+        draw.text_scaled(line, [ox + 8.0, oy + 20.0 + 14.0 * i as f32], 0xFF_40_40_40, false, 0.75);
+    }
+    // `RedstoneOutput`'s names (`MekanismLang.OFF`, `ENTITY_DETECTION`, `ENERGY_CONTENTS`).
+    let output = match OUTPUTS[(d[7].max(0) as usize).min(2)] {
+        "off" => tr("boolean.mekanism.off", &[]),
+        mode => tr(&format!("laser_amplifier.mekanism.{mode}"), &[]),
+    };
+    let control = tr(&format!("redstone_control.mekanism.{}", CONTROLS[(d[8].max(0) as usize).min(3)]), &[]);
+    let labels = ["-", "+", "-", "+", "-", "+", output.as_str(), control.as_str()];
+    for (r, label) in AMP_BUTTONS.iter().zip(labels) {
+        crate::mb_screen::button(draw, [ox + r[0], oy + r[1], r[2], r[3]], label, true, 0xFF_40_40_40);
     }
 }
 
@@ -668,6 +917,11 @@ pub fn register(r: &mut dyn Registrar) {
         },
     );
     crate::use_prediction::open_menu(r, keys.tractor);
+    // The amplifier's screen (`withGui(LASER_AMPLIFIER)`); Horizon menus have at least one slot,
+    // which the screen leaves out. Its redstone output (`AttributeRedstoneEmitter`).
+    r.block_container(&keys.amplifier, mod_api::ModContainer { slots: 1, menu: Some(AMPLIFIER.to_owned()), ..Default::default() });
+    crate::use_prediction::open_menu(r, keys.amplifier);
+    r.block_part(keys.amplifier, AmplifierSignal);
     r.menu_part("mekanism:laser_tractor_beam", TractorSlots);
     let _ = KEYS.set(keys);
     for name in ["laser", "laser_amplifier", "laser_tractor_beam"] {
@@ -726,6 +980,38 @@ mod tests {
         assert_eq!(collect(&mut items, &S("stone", 70), 64), 70);
         assert_eq!(collect(&mut items, &S("dirt", 70), 64), 12);
         assert_eq!(tractor_slots()[26], Some([152.0, 52.0]));
+    }
+
+    #[test]
+    fn amplifier_thresholds_delay_and_output_follow_mekanism() {
+        let mut nbt = Compound::new();
+        let mut a = Amp::read(&nbt);
+        assert_eq!((a.min, a.max, a.delay, a.output), (0, AMPLIFIER_STORAGE, 0, 0));
+        // Defaults: everything it holds, every tick.
+        assert_eq!(a.step(1_234, true), 1_234);
+        assert_eq!(a.step(1_234, false), 0);
+        // Min above the max pushes the max; firing below the min fails.
+        a.set_max(1_000);
+        a.set_min(2_000);
+        assert_eq!((a.min, a.max), (2_000, 2_000));
+        assert_eq!(a.step(1_500, true), 0);
+        assert_eq!(a.step(5_000, true), 2_000);
+        // A delay of 2 fires every third tick.
+        a.delay = 2;
+        let fired: Vec<bool> = (0..6).map(|_| a.step(5_000, true) > 0).collect();
+        assert_eq!(fired, [false, true, false, false, true, false]);
+        // Output modes.
+        assert_eq!(a.signal(AMPLIFIER_STORAGE, true), 0);
+        a.output = 1;
+        assert_eq!((a.signal(0, true), a.signal(0, false)), (15, 0));
+        a.output = 2;
+        assert_eq!((a.signal(AMPLIFIER_STORAGE, false), a.signal(0, true)), (15, 0));
+        // Buttons: thresholds by 100 kJ, the mode cycles; saved and read back.
+        assert!(amp_press(&mut nbt, 1));
+        assert!(amp_press(&mut nbt, 6));
+        assert!(!amp_press(&mut nbt, 4));
+        let back = Amp::read(&nbt);
+        assert_eq!((back.min, back.output), (100_000, 1));
     }
 
     #[test]

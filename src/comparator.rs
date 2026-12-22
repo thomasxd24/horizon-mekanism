@@ -98,9 +98,10 @@ impl mod_api::BlockPart for Comparator {
     }
 }
 
-/// Multiblock ports and valves, the fuel generators, pump, plenisher, teleporter and sorter:
+/// Multiblock ports and valves, the fuel generators, pump, plenisher, teleporter, sorter,
+/// stabilizer, laser amplifier, tractor beam, liquifier and assemblicator:
 /// blocks with Mekanism's `COMPARATOR` attribute beyond the machines and storage.
-pub const MORE: [&str; 16] = [
+pub const MORE: [&str; 20] = [
     "mekanism:dynamic_valve",
     "mekanism:induction_port",
     "mekanism:thermal_evaporation_valve",
@@ -117,6 +118,10 @@ pub const MORE: [&str; 16] = [
     "mekanism:teleporter",
     "mekanism:logistical_sorter",
     "mekanism:dimensional_stabilizer",
+    "mekanism:laser_amplifier",
+    "mekanism:laser_tractor_beam",
+    "mekanism:nutritional_liquifier",
+    "mekanism:formulaic_assemblicator",
 ];
 
 /// The blocks whose ticks report a comparator level: the nine machines, the chemical machines,

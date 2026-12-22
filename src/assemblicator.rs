@@ -516,6 +516,11 @@ impl mod_api::BlockEntityPart for Assemblicator {
         if let Some(s) = SIDES.get() {
             fields.data[SIDE_DATA..DATA].copy_from_slice(&sides::menu_data(&fields.nbt, s));
         }
+        // `TileEntityMekanism.getRedstoneLevel`: the inventory slots' mean fill (upgrades aren't
+        // inventory slots).
+        let n = fields.items.len().min(UPGRADES[0]);
+        let signal = crate::comparator::from_items(&*host, &fields.items[..n]);
+        crate::comparator::report(host, level, event.pos, signal);
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {
