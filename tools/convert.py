@@ -1755,7 +1755,19 @@ class Converter:
         The blockstate draws the core's cap (`NONE`) on each side that isn't joined; the block
         entity renderer (`src/transmitter_model.rs`) draws the joined sides' arms (`NORMAL`,
         `PUSH`, `PULL`, or the cap for a side set to none), which Java picks from the block
-        entity."""
+        entity. The contents model (`TransmitterContentsManager`, the cable's energy) is split
+        the same way under `transmitter_gen/contents/`, with the energy texture."""
+        contents = load(self.assets["mekanism/models/transmitter_contents.json"])
+        groups = [f"{d}{s.upper()}" for d in TRANSMITTER_SIDES for s in TRANSMITTER_STATUSES]
+        for d in TRANSMITTER_SIDES:
+            for s in TRANSMITTER_STATUSES:
+                shown = f"{d}{s.upper()}"
+                dump(self.out / "assets/mekanism/models/block/transmitter_gen/contents" / f"{d}_{s}.json", {
+                    "parent": "mekanism:transmitter_contents",
+                    "textures": {"contents": "mekanism:block/transmitter_energy", "particle": "mekanism:block/transmitter_energy"},
+                    "visibility": {g: g == shown for g in groups},
+                })
+        assert contents.get("loader") == "neoforge:obj", "transmitter_contents is no longer an OBJ model"
         for full, cls in sorted(self.block_class.items()):
             if not cls.startswith("transmitter:"):
                 continue
