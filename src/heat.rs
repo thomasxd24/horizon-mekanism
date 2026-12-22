@@ -627,6 +627,7 @@ pub fn register(r: &mut dyn Registrar) {
         }
         let name = id.split(':').nth(1).unwrap_or(&id).to_owned();
         let be = r.block_entity_type(&name).blocks(&[id.as_str()]).build();
+        crate::machine_sound::attach(r, &be, &id);
         let spec = Arc::new(kind.spec());
         let spec = *spec;
         r.block_entity_capability(&HEAT, &be, crate::transfer::always(move |at| Box::new(SavedHeat { at, spec }) as Box<dyn HeatHandler>));

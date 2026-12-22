@@ -953,6 +953,7 @@ pub fn register(r: &mut dyn Registrar) {
         }
         let name = def.id.split(':').nth(1).unwrap_or(def.id);
         let kind = r.block_entity_type(name).blocks(&[def.id]).build();
+        crate::machine_sound::attach(r, &kind, def.id);
         let items = match item_sides {
             Some(s) => Some(crate::sides::provide(r, block, &kind, s, machines::charges)),
             None => {

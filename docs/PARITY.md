@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 203 | 161 | 48 | 10 |
+| Now | 206 | 164 | 42 | 10 |
 
 ## Next (by priority)
 
@@ -65,7 +65,7 @@ Mekanism root: `refs/mekanism/src/main/java/mekanism/` (abbrev. `mek/`). Port ro
 | Upgrade maxes | speed/energy/chemical 8; muffling, XP, anchor… **1** (`Upgrade.create` default max 1, `api/upgrade/Upgrade.java:53-54`; `MekanismDatapackRegistries.java:202-209`) | KINDS: muffling max **4** (`machine_screen.rs:41-46`); counts clamp at 8 for all (`energy.rs:13,26`) | ✅ | Fixed: muffling 1, the others 1 except speed, energy and chemical 8 (`machines::upgrade_max`); extra upgrades in a slot count for nothing, as extras left in Mekanism's input slot |
 | Upgrade install/uninstall | One input slot; installs after `UPGRADE_TICKS_REQUIRED` = 20 ticks with a progress bar, up to the type's max, extras stay in slot; Uninstall moves one (shift: all) of the type to the output slot (`common/tile/component/TileComponentUpgrade.java:53,79-108,167`); unlimited number of distinct types | Two slots that *are* the installed upgrades (instant, no progress bar); max 2 distinct upgrade types at once; Uninstall shift-clicks the whole stack to the inventory (`machine_screen.rs:16-18,290-300`) | 🟡 | Can't run speed+energy+muffling together; no 1-s install progress; no output slot |
 | Redstone control | IRedstoneControl on all nine machines and all factories (`Attributes.REDSTONE`, `content/blocktype/Machine.java:26`): DISABLED (ignored) / HIGH / LOW / PULSE gate `canFunction` (`tile/base/TileEntityMekanism.java:1122-1133`); tab cycles modes, saved, copied by config card | `redstone.rs`: `redstone_control` + last-tick `powered` in NBT, `check` gates the work, tab at (width, 137) cycles it (left next, right previous) with Mekanism's lang tooltip; `machines.rs`, `factories.rs` hold the recipe (progress kept) | ✅ | — |
-| Machine sounds | `.withSound(MekanismSounds.X)` looping while active on all nine (`MekanismBlockTypes.java:169-249`); factories inherit (`Factory.java:43`); muffling upgrades reduce volume | No machine sound at all (no `play_sound` in machines/factories); muffling counted but unused (`machines.rs:308`) | ⛔ | API allows: `hook:block_animate_tick` (client, surface.json:2599) or replay-clip approach used by the alarm (PORT.md B89) |
+| Machine sounds | `.withSound(MekanismSounds.X)` looping while active on all nine (`MekanismBlockTypes.java:169-249`); factories inherit (`Factory.java:43`); muffling upgrades reduce volume | `machine_sound.rs`: each client loops the machine's sound at the block while its `active` state is on (factories their machine's), stopped when it stops, breaks or unloads; muffling upgrades turn it down a quarter each, four silence it; `machine_sounds` setting (`enableMachineSounds`) | ✅ | Fixed |
 | Active particles | Machines: smoke + redstone dust at front face while active (`content/blocktype/Machine.java:23-25`); factories: dense smoke ×5 (`Factory.java:68`) | `block_fx.rs` on `hook:block_animate_tick`: smoke + red dust on the front, factories 5 smoke on top, while `active`, turned as `animateTick` turns them | ✅ | Fixed |
 | Active light | `ACTIVE_LIGHT` (8) while active (`Machine.java:26`) | `light.rs`: 8 while `active` (PORT_STATUS row) | ✅ | — |
 | Comparator | `Attributes.COMPARATOR`, inventory-based | `comparator::from_items` over non-upgrade slots, per-tick report (gap 6) (`machines.rs:422-424`) | ✅ | (workaround for gap 6) |
@@ -92,7 +92,7 @@ Mekanism root: `refs/mekanism/src/main/java/mekanism/` (abbrev. `mek/`). Port ro
 8. **Active particles** (smoke + redstone dust; factories dense smoke) via `block_animate_tick`. Size S. API: yes.
 9. Chemical gauge tooltip names the chemical; keep progress on tier install; XP containment upgrade support for machines. Size S each.
 
-Counts: ✅ 12 · 🟡 7 · ⛔ 5 · 🚫 0
+Counts: ✅ 20 · 🟡 4 · ⛔ 0 · 🚫 0
 
 ## A2 — Chemical machines (14): oxidizer, dissolution chamber, washer, crystallizer, infuser, electrolytic separator, rotary condensentrator, isotopic centrifuge, solar neutron activator, PRC, pigment extractor, pigment mixer, painting machine, antiprotonic nucleosynthesizer
 
@@ -123,7 +123,7 @@ Mekanism root: `refs/mekanism/src/main/java/mekanism/`. Port root: `.worktrees/h
 | Side config + transporter tabs | generic tabs | `side_screen.rs` windows on all 14 (`chem_machines.rs:504-516`); presets in `sides.rs:329-357` | ✅ | |
 | GUI frame / layout | Custom per machine, e.g. oxidizer gauge at 131,13, progress LARGE_RIGHT at 64,40; infuser three gauges with the centre one higher plus two SMALL arrows; separator BI arrow and two SMALL gauges; PRC SMALL output gauge 140,45 + RIGHT arrow; nucleosynth wide GUI with an energy gauge; vertical power bar (e.g. 157,23 / 164,15) | One generic 176×184 frame: gauges in a row at y14 (12×56), inputs left, outputs right, one progress bar at 80,38, power bar at 160,8, chemical-slot row at y74 and the inventory moved down to y102 (`chem_machines.rs:798-884`) | 🟡 | Positions, gauge sizes, arrow types and pigment-coloured arrows differ; no gauge warning overlays (`.warning(...)`) |
 | Gauge tooltips (chemical/fluid name + amount) | `GuiChemicalGauge` / `GuiFluidGauge` hover | each tank sends what it holds (`chemical::resource_index`) and its amount; the gauge says `generic.mekanism.stored.mb` with the name | ✅ | — |
-| Looping machine sounds | `.withSound(...)` on 13 machines (all but SNA): `MekanismBlockTypes.java:260,271,281,293,304,315,326,337,589,609,619,629,642` | none; the port can already do it, `alarm.rs:73` uses `play_local_sound` for the alarm's looping sound | ⛔ | API allows it |
+| Looping machine sounds | `.withSound(...)` on 13 machines (all but SNA): `MekanismBlockTypes.java:260,271,281,293,304,315,326,337,589,609,619,629,642` | `machine_sound.rs` for the ones with an `active` state: liquifier, pigment extractor and mixer, painting machine | 🟡 | Chemical machines without an `active` state (crystallizer, dissolution chamber, infuser, oxidizer, washer, rotary condensentrator, separator, PRC, centrifuge, SPS, SNA) stay silent: their activity doesn't reach clients |
 | Comparator | `getRedstoneLevel` per tile | `comparator_level` (`chem_machines.rs:519-538`) | ✅ | |
 | Active-light / bounding | — | `light.rs:25`, `bounding.rs:44` (centrifuge Above); SNA and mixer ABOVE_ONLY not verified | ✅ (partial) | |
 
@@ -138,7 +138,7 @@ Mekanism root: `refs/mekanism/src/main/java/mekanism/`. Port root: `.worktrees/h
 8. **Per-machine GUI layouts** matching the `Gui<Name>.java` coordinates, arrow types and pigment colours (GUI). Size L. API: yes.
 9. **Looping machine sounds** for 13 machines while active, the same way `alarm.rs` does it (`play_local_sound` + replay). Muffling upgrades lower the volume. Size S-M. API: yes.
 
-Counts: ✅ 6 · 🟡 14 · ⛔ 6 · 🚫 0
+Counts: ✅ 20 · 🟡 6 · ⛔ 0 · 🚫 0
 
 ## B1 — Simple generators (heat, solar, advanced solar, wind, gas-burning, bio)
 
@@ -171,7 +171,7 @@ Java root: `refs/mekanism/src/generators/java/mekanism/generators/` (abbrev. `G/
 | GUI — solar / adv. solar | inner screen 40,23 96×40 (energy, producing), energy tab, power bar, `state/sees_sun` texture 18,35 (`GuiSolarGenerator.java:29-37`) | **no screen** (`power.rs` `screen` only for cubes) | ⛔ | — |
 | GUI — wind | inner screen 48,21 80×44 (energy, power, "sky blocked"/"no wind"), energy tab, power bar, `state/wind_on/off` 18,35 (`GuiWindGenerator.java:33-50`) | **no screen** | ⛔ | — |
 | Active state / light | heat, bio, gas: `ACTIVE_MELT_LIGHT` 13; wind: `ACTIVE_LIGHT` 8; solar/adv: `ACTIVE` no light (`GeneratorsBlockTypes.java:68,82,95,133,163`, `Generator.java:15`) | `light.rs` table right, but only heat_generator has an `active` blockstate (`generated/tables.rs` `ACTIVE_BLOCKS`); bio/gas/wind/solar have none, so `set_block_property("active")` no-ops | 🟡 heat ✅ | bio & gas never glow; wind never "active" |
-| Looping sounds | `withSound` HEAT_GENERATOR, BIO_GENERATOR, SOLAR_GENERATOR (both solars), WIND_GENERATOR, GAS_BURNING_GENERATOR (`GeneratorsBlockTypes.java:65,79,92,104,130,141`) | none (loop API exists: `alarm.rs` uses `SoundPlay`) | ⛔ | — |
+| Looping sounds | `withSound` HEAT_GENERATOR, BIO_GENERATOR, SOLAR_GENERATOR (both solars), WIND_GENERATOR, GAS_BURNING_GENERATOR (`GeneratorsBlockTypes.java:65,79,92,104,130,141`) | `machine_sound.rs`: the heat generator (its `active` state) | 🟡 | Bio, solar, wind and gas-burning generators have no `active` state on clients, so stay silent |
 | Particles | heat: smoke at random x∈±0.3, y 0–6/16, z −0.52 front; bio: smoke at (0,0.3,−0.25) while active (`GeneratorsBlockTypes.java:69-71,83-84`) | `block_fx.rs`: heat generator smoke + flame at the back, bio-generator smoke, while active | ✅ | Fixed |
 | Wind blade render | `RenderWindGenerator`: blades spin by `angle += 32 × (y−minY)/(worldHeight)` °/tick while active (`TileEntityWindGenerator.java:86-103`, `client/render/tileentity/RenderWindGenerator.java`) | `looks::wind_submit` (task #79): the blades model at (0.5, 4.5, 0.5) facing the block's way, spun on the animation clock at `blade_speed` (32 × (y+4−minY)/height °/tick, `power.rs`) while the wind multiplier is above 0; render box widened | ✅ | Speed changes only when the wind is rechecked (every 20 ticks) |
 | Bounding blocks (wind 4 above, adv. solar above + 3×3) | `GeneratorsBlockTypes.java:106-119,143-161` | `bounding.rs:46-47` | ✅ | — |
@@ -192,7 +192,7 @@ Java root: `refs/mekanism/src/generators/java/mekanism/generators/` (abbrev. `G/
 13. **Smoke particles** for heat & bio while active via animate-tick hook. S, API yes.
 14. Minor: heat lava-logged side; heat/bio fuel slots draining fluid containers (lava/bioethanol buckets & tanks). S, API yes.
 
-Counts: ✅ 6 · 🟡 13 · ⛔ 10 · 🚫 0
+Counts: ✅ 18 · 🟡 7 · ⛔ 4 · 🚫 0
 
 ## B2 — Industrial turbine, fission reactor, fusion reactor
 
@@ -223,7 +223,7 @@ Mekanism paths are relative to `refs/mekanism/src/generators/java/mekanism/gener
 | Fusion stats page | passive and active: min injection rate, ignition temp, max plasma temp, max casing temp, max passive rate, steam production; GuiFusionReactorStats.java:36-61 | readout tooltip shows only ignition and max plasma temp, for passive and active (fusion.rs:718-726) | 🟡 | min injection, max casing temp, passive rate and steam production missing |
 | Which fusion blocks open a screen | only controller (`withGui`) and logic adapter; frame, port, laser focus matrix have no GUI; GeneratorsBlockTypes.java:247-279 | frame, port and laser focus matrix also open the reactor screen (fusion.rs:1162-1167) | 🟡 | more permissive than Mekanism (harmless) |
 | Fusion formed rendering | RenderFusionReactor.java:36-73: while burning, three ENERGY_CORE models (red, pink, orange) spinning and pulsing in scale with plasma temp, full bright, at the centre | none | ⛔ | no plasma ball; API allows (`block_entity_submit` with spin/scale) |
-| Fusion sound | `.withSound(FUSION_REACTOR)` on the controller (`tile.machine.fusion_reactor`), GeneratorsBlockTypes.java:247-252 | asset only (sounds.json:44), never played | ⛔ | silent |
+| Fusion sound | `.withSound(FUSION_REACTOR)` on the controller (`tile.machine.fusion_reactor`), GeneratorsBlockTypes.java:247-252 | `machine_sound.rs`: the controller loops `tile.machine.fusion_reactor` while burning (its `active` state) | ✅ | Fixed |
 | Port comparator on reactor ports | fission/fusion ports have no `Attributes.COMPARATOR` in GeneratorsBlockTypes (only the turbine valve) | fission and fusion ports give comparator output (comparator.rs:110-111; fusion D-T fill) | 🟡 | extra comparator output (unverified whether Mekanism gives it some other way) |
 
 ### Fix list
@@ -240,7 +240,7 @@ Mekanism paths are relative to `refs/mekanism/src/generators/java/mekanism/gener
 
 Stale PORT.md Debt: B67 "the fission reactor has no screen … rate stays 0.1" is stale. It now has a screen with a rate limit and SCRAM, but "other adapter modes give no redstone" is still true. B49 "the fusion reactor has no screen … its logic adapters give no redstone" is stale. It has a screen, and B101 adapters emit redstone, but "gives no heat to neighbours" is still true.
 
-Counts: ✅ 7 · 🟡 10 · ⛔ 8 · 🚫 0
+Counts: ✅ 8 · 🟡 12 · ⛔ 5 · 🚫 0
 
 ## C1 Core multiblocks: dynamic tank, induction matrix, evaporation plant, SPS, boiler, structural glass
 
@@ -286,7 +286,7 @@ Mekanism paths are relative to `refs/mekanism/src/main/java/mekanism/`. Port pat
 10. **Armor side holder** (armor slots) on the dynamic tank and matrix screens. Size S–M. API: likely (extra menu slots).
 11. **Stale docs:** fix the Debt rows B63/B64/B65 ("no screen", "plain click says", "doesn't hurt") and the doc comments in `boiler.rs:18-22` and `sps.rs:16-19`. Size S.
 
-Counts: ✅ 7 · 🟡 10 · ⛔ 6 · 🚫 1
+Counts: ✅ 8 · 🟡 10 · ⛔ 6 · 🚫 0
 
 ## C2 — Transmitters (cables, pipes, tubes, logistical transporters, thermodynamic conductors)
 
@@ -361,7 +361,7 @@ Mekanism paths are under `refs/mekanism/src/main/java/mekanism/`; port paths are
 | Resistive heater numbers | `BASE_USAGE` 100 FE/t default, 0.24 heat/FE (`resistiveHeaterEfficiency`), heat capacity 100, buffer usage×4 (TileEntityResistiveHeater.java:49-53,100) | `heat.rs` `usage`, `buffer_of`: saved `usage` (100 until set, up to 9,999,999), buffer usage × 4 (shrinking voids the rest), 0.24 heat/FE | ✅ | Fixed |
 | Resistive heater GUI | GuiResistiveHeater: inner screen 48,23 (temperature, usage), vertical power bar 164,15, energy slot 15,35, **text field 50,51 76×12 to set the energy usage** (`setEnergyUsageFromPacket`), energy tab, heat tab (temp, transferred, dissipated), warning tab | `heat.rs` `draw_resistive`: energy slot 15,35 (charges it), inner screen 48,23 (temperature, usage), usage text field 50,51 (digits, 7 long, Enter sets it), power bar 164,15 | 🟡 | Fixed the screen. Left: no energy, heat or warning tab |
 | Resistive heater redstone / sides / upgrades | Machine → REDSTONE (tick only while `canFunction()`, :97), SECURITY; energy only on LEFT/RIGHT (:76); `MUFFLING_ONLY` upgrade (MekanismBlockTypes.java:475) | energy only on its left and right (`HeaterPower`, game tests `heater/resistive_side`, `heater/resistive_front`); no redstone, no security, no upgrades | 🟡 | redstone can't stop it (task #78 area) |
-| Resistive heater sound | `.withSound(MekanismSounds.RESISTIVE_HEATER)`, volume sqrt(used/100,000) (:111-115, :143-146) | no machine sounds anywhere (only alarm.rs uses `tile.machine.*`) | ⛔ | — |
+| Resistive heater sound | `.withSound(MekanismSounds.RESISTIVE_HEATER)`, volume sqrt(used/100,000) (:111-115, :143-146) | `machine_sound.rs`: loops while active at √(usage ÷ 100,000) (Mekanism uses the energy actually used; here the set usage) | ✅ | Fixed (adapted volume source) |
 | Fuelwood heater burn | half of furnace burn time, 400 heat/t, slot 15,29 (TileEntityFuelwoodHeater.java:34-36,58,80) | same (src/heat.rs:328-359) | ✅ | — |
 | Fuelwood heater GUI | GuiInnerScreen 48,23 80×28 (temperature K, `Fuel: burnTime`), GuiProgress flame, heat tab (temperature, transferred, dissipated), warning tab; SECURITY tab | fuel slot, a hand-drawn flame bar (16,50) and a temperature bar 300→3,000 K; no text readouts, no heat tab, no security tab (src/heat.rs:387-405) | 🟡 | screen has no numbers and no tabs |
 | Fuelwood heater particles | smoke + redstone dust on the front while active (MekanismBlockTypes.java:508-510) | `block_fx.rs`: smoke + red dust at z −0.52 while active | ✅ | Fixed |
@@ -377,7 +377,7 @@ Mekanism paths are under `refs/mekanism/src/main/java/mekanism/`; port paths are
 7. **Resistive heater looping sound** (volume √(used/100k)); the fuelwood heater's smoke and redstone particles. Size S-M. API: sounds yes (alarm.rs plays one); looping machine sounds are a port-wide gap.
 8. **Visuals**: fluid tank valve flow, light from glowing fluids, energy cube slot overlays as sprites. Size S-M. API: per Debt B146.
 
-Counts: ✅ 15 · 🟡 9 · ⛔ 3 · 🚫 1
+Counts: ✅ 16 · 🟡 9 · ⛔ 2 · 🚫 1
 
 ## D1 — Digital miner, teleporter (+portable), QIO, logistical sorter, security desk, personal chest/barrel
 
@@ -411,7 +411,7 @@ Mekanism = refs/mekanism/src/main/java/mekanism/...; Port = .worktrees/horizon-m
 | Sorter core behaviour | Every 10 t, filters in order, auto-eject default colour, single item, round robin, `active` 4 t (`TileEntityLogisticalSorter.java:121`) | Same (`sorter.rs`, B108/B138); RR limited to first 64 inventories | ✅ | — |
 | Sorter filters GUI | Filter list w/ per-filter window; item/tag/modid/material; typed min/max sizes | 12 fixed rows; no material filters; min/max clicked by steps (B108 Debt) | 🟡 | No material filter, ≤12 filters |
 | Sorter redstone control | Machine ⇒ REDSTONE; `canFunction()` (`TileEntityLogisticalSorter.java:121`) | `redstone.rs`: `redstone_control` + last-tick `powered` in NBT, `check` gates the work, tab at (width, 137) cycles it (left next, right previous) with Mekanism's lang tooltip; held, nothing is sorted | ✅ | — |
-| Sorter sound / muffling | `.withSound(LOGISTICAL_SORTER)` looping, MUFFLING_ONLY upgrade (`MekanismBlockTypes.java:535-538`) | No sound, no upgrade slot (no looping-machine sound system in port; alarm.rs shows client re-play works) | ⛔ | Silent sorter |
+| Sorter sound / muffling | `.withSound(LOGISTICAL_SORTER)` looping, MUFFLING_ONLY upgrade (`MekanismBlockTypes.java:535-538`) | `machine_sound.rs`: loops while active | 🟡 | No upgrade slot, so no muffling |
 | Security desk | Per-owner frequency (mode, override, trusted list), unlock/lock slots, owner-only | Same; trusted list capped at 12 (`security.rs:27`) | 🟡 | 12 trusted max |
 | Security on machines | `ISecurityTile` guards GUI, configurator, wrench, capabilities | Guards screen opening only; tab cycles public→private→trusted; multiblock screens unguarded; pre-round-8 machines ownerless (`security_tab.rs:11-13`, B107 Debt) | 🟡 | Configurator/wrench/automation not guarded |
 | Personal chest/barrel blocks | 54 slots, owner, mode tab, automation only while public, barrel `open`, chest lid | Same (`personal.rs`); lid timing client-side, sound pitch not random | ✅ | — |
@@ -429,7 +429,7 @@ Mekanism = refs/mekanism/src/main/java/mekanism/...; Port = .worktrees/horizon-m
 9. **Security**: guard configurator/wrench and automation of private machines; drop 12-trusted cap (menu data size). M. API: yes (cap: menu-data width, gap 4-ish workaround).
 10. **Visuals**: translucent teleporter portal cuboid + portal particles; miner config card filters. S–M. API: likely yes.
 
-Counts: ✅ 8 · 🟡 18 · ⛔ 5 · 🚫 0
+Counts: ✅ 11 · 🟡 20 · ⛔ 0 · 🚫 0
 
 ## D2: Pump, plenisher, stabilizer, liquifier, chargepad, lasers, seismic vibrator, oredictionificator, assemblicator, modification station, entangloporter, alarm, cardboard box, bounding block
 
@@ -480,7 +480,7 @@ Mekanism paths are relative to `refs/mekanism/src/main/java/mekanism/`. Port pat
 9. **Comparator output** for the laser amplifier (energy), tractor beam, liquifier and assemblicator (inventory), via `crate::comparator::report` in their ticks. Size S. API: yes.
 10. **Tractor beam XP drop on break in all dimensions** (`laser.rs:560-580`, `pre_remove_side_effects` limitation). Size S. API: partly a gap (no dimension in the event).
 
-Counts: ✅ 4 · 🟡 16 · ⛔ 9 · 🚫 0 (the cardboard box's command/piston loss is API gap 2 inside a 🟡 row)
+Counts: ✅ 10 · 🟡 17 · ⛔ 3 · 🚫 0 (the cardboard box's command/piston loss is API gap 2 inside a 🟡 row)
 
 ## E1 — Simple items, item tooltips, Java-drawn item looks, tier-up crafting data
 
@@ -531,7 +531,7 @@ Paths: Mekanism = `refs/mekanism/src/main/java/mekanism/...`; port = `.worktrees
 8. Item looks: geiger level (`mekanism:client_radiation` select), config card / cardboard box filled (conditional property), crafting formula `invalid`, QIO drive array item model, wind generator blades — extend `visuals.rs` select/conditional props and `convert.py` `NATIVE_SELECT_PROPERTIES`. S–M. yes.
 9. Energy tablet/cube vertical bar decorator (GenericBarDecorator). S. probably (item_bar only gives one bar) — unverified.
 
-Counts: ✅ 9 · 🟡 17 · ⛔ 5 · 🚫 1
+Counts: ✅ 10 · 🟡 17 · ⛔ 3 · 🚫 1
 
 ## E2: Modules, MekaSuit, Meka-Tool, modification station, module tweaker, radial menus
 
@@ -579,7 +579,7 @@ Port root: `.worktrees/horizon-mekanism/parity/`. Mekanism root: `refs/mekanism/
 10. **Powder snow walking for MekaSuit boots**. Size S. API: NEW gap (no `canWalkOnPowderedSnow` hook).
 11. **Radial**: icons on the wedges, MekaSuit radial modes, Meka-Tool teleport portal particles. `radial.rs`, `mekatool.rs`. Size M. API: yes.
 
-Counts: ✅ 7 · 🟡 12 · ⛔ 6 · 🚫 1
+Counts: ✅ 7 · 🟡 12 · ⛔ 5 · 🚫 2
 
 ## F. Additions and Tools modules
 
@@ -627,7 +627,7 @@ Mekanism paths are relative to `refs/mekanism/src/{additions,tools}/java/mekanis
 9. **Baby mobs.** Blocked by API gap 5. When it is resolved, add the 7 entity types, the spawn eggs, the biome modifiers and the `baby_mobs` config.
 10. **Visuals.** Full-bright refined glowstone armour, the Mekanism shield model, the primed obsidian TNT model, emissive glow plastic, balloon pop particles and dispenser behaviour. Size S–M each. API: mostly yes.
 
-Counts: ✅ 11 · 🟡 12 · ⛔ 2 · 🚫 1
+Counts: ✅ 16 · 🟡 9 · ⛔ 0 · 🚫 2
 
 ## G1: Config, commands, keybinds
 
@@ -763,7 +763,7 @@ I only checked that each recipe type is wired to its machine. Recipe behaviour i
 3. **Hardcore totem case of `mekanism:damage`.** Mekanism also counts `killed` when a hardcore player used a Totem of Undying during the hit (TileEntityBasicLaser.java:264, RadiationEntity.java:68). In the port, compare the player's `ITEM_USED totem_of_undying` stat before and after the hurt, in `laser.rs` and `radiation.rs`. Size S/M. The API allows it only if Horizon exposes player stats; I didn't grep `surface.json` for this.
 4. **robit_aesthetics, hurt_by_babies, not_the_babies, pop_pop.** These need the Robit entity, additions' baby mobs and balloons. Size L. Blocked by gap 5 (custom entities).
 
-Counts: ✅ 34 · 🟡 1 · ⛔ 1 · 🚫 2
+Counts: ✅ 35 · 🟡 1 · ⛔ 0 · 🚫 2
 
 ## G2b: Sounds, particles, entity types, damage types, client features
 
@@ -810,5 +810,5 @@ Mekanism paths are relative to `refs/mekanism/src/`. Port paths are relative to 
 8. **Holiday greetings and Christmas sounds; portable teleporter portal particles.** Size **S**. API: yes.
 9. **Robit and baby mobs.** Blocked by API gap 5.
 
-Counts: ✅ 3 · 🟡 9 · ⛔ 13 · 🚫 2
+Counts: ✅ 4 · 🟡 9 · ⛔ 12 · 🚫 2
 

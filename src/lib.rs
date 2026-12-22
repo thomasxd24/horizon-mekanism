@@ -102,6 +102,7 @@ mod sorter;
 mod walkie;
 mod mob_gear;
 mod fluid_tank_item;
+mod machine_sound;
 mod mb_cache;
 mod net_fill;
 mod settings;

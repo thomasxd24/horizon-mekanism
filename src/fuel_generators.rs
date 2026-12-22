@@ -461,6 +461,7 @@ pub fn register(r: &mut dyn Registrar) {
         }
         let name = id.split(':').nth(1).unwrap_or(id);
         let be = r.block_entity_type(&format!("mekanismgenerators:{name}")).blocks(&[id]).build();
+        crate::machine_sound::attach(r, &be, id);
         if matches!(kind, Kind::Heat) {
             crate::heat::provide(r, &be, HEAT_SPEC);
         }

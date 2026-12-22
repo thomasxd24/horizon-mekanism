@@ -420,6 +420,7 @@ pub fn register(r: &mut dyn Registrar) {
     fluids.outputs = vec![0];
     r.block_fluids(&block, fluids);
     let be = r.block_entity_type(ID).blocks(&[ID]).build();
+    crate::machine_sound::attach(r, &be, ID);
     let layout = crate::sides::ItemSlots { inputs: vec![slot::INPUT, slot::FILL], outputs: vec![slot::OUTPUT, slot::FILLED], energy: slot::ENERGY, extra: None, pair: false, ..Default::default() };
     let items = crate::sides::provide(r, block, &be, layout, crate::machines::charges);
     let fluid = crate::sides::fluid_config(ID).map(std::sync::Arc::new);

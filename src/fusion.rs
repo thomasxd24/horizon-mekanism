@@ -1210,6 +1210,7 @@ pub fn register(r: &mut dyn Registrar) {
         // Horizon menus have at least one slot; the screens leave it out, so nothing reaches it.
         r.block_container(&block, mod_api::ModContainer { slots: 1, menu: Some(menu.to_owned()), ..Default::default() });
         let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
+        crate::machine_sound::attach(r, &kind, &id);
         r.block_entity_part(&kind, ReactorBlock).expect("mekanism fusion type");
         if name == "fusion_reactor_port" {
             r.block_entity_capability(&FLUIDS, &kind, crate::transfer::always(|at| Box::new(Water { at }) as Box<dyn ResourceHandler<FluidResource>>));

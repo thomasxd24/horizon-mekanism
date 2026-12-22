@@ -605,6 +605,7 @@ pub fn register(r: &mut dyn Registrar) {
     let block = r.block_key(ID);
     r.block_container(&block, ModContainer { slots: FILTERS, faces: std::array::from_fn(|_| vec![]), menu: Some(ID.to_owned()), ..Default::default() });
     let be = r.block_entity_type("logistical_sorter").blocks(&[ID]).build();
+    crate::machine_sound::attach(r, &be, ID);
     r.block_entity_part(&be, Sorter).expect("mekanism logistical sorter type");
     crate::own_block_part(r, block, Sorter);
     crate::use_prediction::open_menu(r, block);
