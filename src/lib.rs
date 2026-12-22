@@ -101,6 +101,7 @@ mod security;
 mod sorter;
 mod walkie;
 mod mob_gear;
+mod fluid_tank_item;
 mod net_fill;
 mod networks;
 mod portable_qio;
@@ -150,6 +151,7 @@ impl Hooks for Mekanism {
         chem_machines::register(r);
         energy_items::register(r);
         logistics::register(r);
+        fluid_tank_item::register(r);
         fuel_generators::register(r);
         factories::register(r);
         bins::register(r);
@@ -324,7 +326,7 @@ impl Hooks for Mekanism {
     }
 
     fn component_types(&self, _: &RegistrationContext, event: &mut ComponentTypesEvent<'_>) {
-        for id in generated::COMPONENT_TYPES.iter().chain(&[energy_items::COMPONENT, bins::CONTENTS, fusion::COMPONENT, keep::COMPONENT, gear::JETPACK_MODE, gear::FREE_RUNNER_MODE, gear::SCUBA_TANK_MODE, disassembler::MODE, qio::CONTENTS, teleporter::LINK, modules::CONTAINER, modules::MODULE_TYPE, config_card::COMPONENT, cardboard::COMPONENT, liquifier::COMPONENT, assemblicator::COMPONENT, portable_qio::LINK, weapons::BOW_MODE, weapons::FLAMETHROWER_MODE, dropper::FLUID]) {
+        for id in generated::COMPONENT_TYPES.iter().chain(&[energy_items::COMPONENT, bins::CONTENTS, fusion::COMPONENT, keep::COMPONENT, gear::JETPACK_MODE, gear::FREE_RUNNER_MODE, gear::SCUBA_TANK_MODE, disassembler::MODE, qio::CONTENTS, teleporter::LINK, modules::CONTAINER, modules::MODULE_TYPE, config_card::COMPONENT, cardboard::COMPONENT, liquifier::COMPONENT, assemblicator::COMPONENT, portable_qio::LINK, weapons::BOW_MODE, weapons::FLAMETHROWER_MODE, dropper::FLUID, fluid_tank_item::BUCKET_MODE]) {
             if !event.types.iter().any(|t| t == id) {
                 event.types.push(id.to_string());
             }

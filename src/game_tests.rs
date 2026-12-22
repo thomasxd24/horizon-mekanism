@@ -124,6 +124,7 @@ pub const TESTS: &[Test] = &[
     Test { id: "system/cable_network", structure: "cable_network", setup_ticks: 12, checks: &[Check::EnergyAtLeast { pos: [11, 0, 0], min: 40_000 }], known_failure: None },
     Test { id: "system/cable_none_side", structure: "cable_none_side", setup_ticks: 20, checks: &[Check::EnergyBelow { pos: [3, 0, 0], max: 1 }], known_failure: None },
     Test { id: "system/cable_push_side", structure: "cable_push_side", setup_ticks: 20, checks: &[Check::EnergyBelow { pos: [2, 0, 0], max: 1 }], known_failure: None },
+    Test { id: "system/fluid_tank_item", structure: "fluid_tank_item", setup_ticks: 20, checks: &[Check::Fluid { pos: [0, 0, 0], min: 1_000 }], known_failure: None },
     Test { id: "system/pipe_pull", structure: "pipe_pull", setup_ticks: 40, checks: &[Check::Fluid { pos: [3, 0, 0], min: 1 }], known_failure: None },
     Test {
         id: "system/logistical_transporter",

@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 199 | 162 | 51 | 10 |
+| Now | 200 | 162 | 50 | 10 |
 
 ## Next (by priority)
 
@@ -38,8 +38,7 @@ boiler, evaporation, SPS), bio generator fuel, digital miner, conductor heat col
 5. ~~Fission logic adapter output modes; fusion reactor heating its neighbours~~.
 6. ~~Transmitter networks with a shared buffer (cables, pipes, tubes), cable connection modes, pipe and tube input sides~~
    (`networks.rs`); left: heat network two-phase update, conductor heat colour.
-7. Fluid tank: ~~on/off toggle~~, ~~container slots and screen~~, ~~bucket clicks~~, the item's bucket mode (needs the tank item's
-   own fluid capability first); ~~resistive heater usage setting, screen and faces~~; ~~gas, heat and bio generator fuel slots~~;
+7. Fluid tank: ~~on/off toggle~~, ~~container slots and screen~~, ~~bucket clicks~~, ~~the item's bucket mode~~; ~~resistive heater usage setting, screen and faces~~; ~~gas, heat and bio generator fuel slots~~;
    ~~factory dump button~~; ~~evaporation solar check~~; MekaSuit swim boost (blocked, API gap 11).
 8. ~~Tools module armour values, enchantability and repair items, shields' blocking~~; plastic roads (blocked, API gap 10); ~~transparent plastic
    slabs and stairs; mobs spawning with Mekanism gear~~.
@@ -350,7 +349,7 @@ Mekanism paths are under `refs/mekanism/src/main/java/mekanism/`; port paths are
 | Fluid tank output | emits down **only while active**; sneak right-click toggles active (`onSneakRightClick` setActive, TileEntityFluidTank.java:234-237); into a tank below, only what that tank needs (:172-183) | always pushes down at the rate (`transfer::emit_fluid(..., Down ...)`, src/logistics.rs:157-166); no active toggle; no "only what the tank below needs" cap | ✅ | Fixed (`logistics.rs` `FluidTankBlock`): sneak with an empty hand toggles `active` (click sound), down only while active, into a fluid tank below only its room |
 | Fluid tank GUI & slots | GUI (`withGui FLUID_TANK`): input slot 146,19 (`FluidInventorySlot.input`), output 146,51, `ContainerEditMode` BOTH/FILL/EMPTY tab, `inputSlot.handleTank` each tick (TileEntityFluidTank.java:120-171, 247-265) | `logistics.rs` `fluid_tank_draw`: input 146,19 and output 146,51 slots run `dynamic_tank::handle_container` each tick with the both/fill/empty edit-mode tab; wide gauge at 48,18 (game test `system/fluid_tank_bucket`) | ✅ | Fixed |
 | Fluid tank click with bucket | `BlockFluidTank.useItemOn`: a fluid container fills or empties the tank (`ContainerType.FLUID.interactWithHandler`, block/basic/BlockFluidTank.java:47-77) | `FluidTankBlock::use_item_on` with `fluid_util::interact_with_fluid_handler` | ✅ | Fixed |
-| Fluid tank item bucket mode | `BUCKET_MODE` component (default off), toggled by the mode key with a message (`BUCKET_MODE` On/Off); in bucket mode the item picks up and places fluid in the world, works in dispensers, milks cows, works on cauldrons (item/block/ItemBlockFluidTank.java:69-356) | none (`bucket_mode` only appears in component_recipes.rs:457 as a kept component) | ⛔ | big Mekanism feature missing |
+| Fluid tank item bucket mode | `BUCKET_MODE` component (default off), toggled by the mode key with a message (`BUCKET_MODE` On/Off); in bucket mode the item picks up and places fluid in the world, works in dispensers, milks cows, works on cauldrons (item/block/ItemBlockFluidTank.java:69-356) | `fluid_tank_item.rs`: the item answers `ITEM_FLUIDS` over its kept fluid (so it also fills and empties in fluid container slots, game test `system/fluid_tank_item`); `mekanism:bucket_mode` toggled by the mode key (`Bucket Mode: on/off`); in bucket mode it isn't placed, picks up the source looked at (sneaking: places a bucket on the block or against its face), milks grown cows, goats and mooshrooms, fills from and empties into cauldrons, and a dispenser uses it as a bucket | ✅ | Fixed (the world clicks are not played yet; milking needs a milk fluid, which Horizon may not register) |
 | Fluid tank top valve | inserting from the top marks the valve fluid for 20 ticks; it's drawn as flowing fluid (ValveJournal, :368-430) | not drawn (Debt B146) | 🟡 | visual only |
 | Fluid tank light from fluid | rechecks the light when the tank goes empty↔filled; a glowing fluid lights the block (:127-165) | not checked | ⛔ (unverified) | visual |
 | Cube / tank rendering | energy core, LEDs, fluid in stages (B146); tank frame tinted by tier (`registerBlockColorHandler`) | ported, with Debt: item core doesn't spin, the fluid rises smoothly, water sprite tinted (src/visuals.rs); tank frame tier tint (`looks::register_block_tints`, task #79) | 🟡 | per Debt B146 |
@@ -378,7 +377,7 @@ Mekanism paths are under `refs/mekanism/src/main/java/mekanism/`; port paths are
 7. **Resistive heater looping sound** (volume √(used/100k)); the fuelwood heater's smoke and redstone particles. Size S-M. API: sounds yes (alarm.rs plays one); looping machine sounds are a port-wide gap.
 8. **Visuals**: fluid tank valve flow, light from glowing fluids, energy cube slot overlays as sprites. Size S-M. API: per Debt B146.
 
-Counts: ✅ 8 · 🟡 8 · ⛔ 10 · 🚫 1
+Counts: ✅ 15 · 🟡 9 · ⛔ 3 · 🚫 1
 
 ## D1 — Digital miner, teleporter (+portable), QIO, logistical sorter, security desk, personal chest/barrel
 
