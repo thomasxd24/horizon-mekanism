@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 165 | 167 | 78 | 9 |
+| Now | 167 | 167 | 76 | 9 |
 
 ## Next (by priority)
 
@@ -67,7 +67,7 @@ Mekanism root: `refs/mekanism/src/main/java/mekanism/` (abbrev. `mek/`). Port ro
 | Side config | ELECTRIC_MACHINE / ADVANCED_ELECTRIC_MACHINE presets; sawmill & combiner ITEM+ENERGY (`MekanismBlockTypes.java:171-252`) | `sides.rs` presets per machine, side tab (needs play-test per PORT_STATUS) | ✅ | not re-verified in depth (other slice) |
 | Factory tiers / processes | 3/5/7/9 (`FactoryTier`) | `TIERS` 3/5/7/9 (`factories.rs:18`) | ✅ | — |
 | Factory sorting | `GuiSortingTab` (`GuiFactory.java:66`); auto-sort toggle saved as `sorting` (`TileEntityFactory.java:113,234-250,407`) spreads inputs across processes | Done in 7aa8f36: left tab at (-26, 62) with on/off and the Auto-sort tooltip, `sorting` saved, kept on the drop and through a tier installer; `sortInventory`'s split (empty processes whose outputs take the item, multiples of the recipe input) every tick it is on (`factory_sort.rs`); no recipe cache, so a stack's recipe is the first its processes find. Game test `factory/auto_sort` | ✅ | — |
-| Factory dump button | `GuiDumpButton` on chemical factories (compressing, purifying, injecting, infusing) dumps the shared tank (`GuiFactory.java:75`) | None | ⛔ | — |
+| Factory dump button | `GuiDumpButton` on chemical factories (compressing, purifying, injecting, infusing) dumps the shared tank (`GuiFactory.java:75`) | `factories.rs` `dump_button` at 148,76 (182 ultimate): empties the tank, radiating what is radioactive | ✅ | Fixed |
 | Factory energy tab "using" | `GuiEnergyTab(tile::getLastUsage)` = actual J used last tick (`TileEntityFactory.java:274`) | Computed J/t × running processes (`machine_screen.rs` tooltip `running`) | ✅ | equivalent while steady |
 | Factory chemical bar | Horizontal `GuiChemicalBar` at (7,76) (`GuiFactory.java:72`) | Drawn from tint (factories.rs draw) ; gauges tinted, not textured (PORT_STATUS GUI row) | 🟡 | Tint instead of chemical texture |
 | Factory progress arrows | `GuiProgress` DOWN per process at 4+baseX+i·step, 33 (`GuiFactory.java:83`) | Per-process columns `columns()` (`factories.rs:351-366`) | ✅ | — |
@@ -148,7 +148,7 @@ Java root: `refs/mekanism/src/generators/java/mekanism/generators/` (abbrev. `G/
 | Heat generator as heat block (conductors can pull/push heat; bottom insulated) | `getInitialHeatCapacitor` (`TileEntityHeatGenerator.java:118-128`) | `heat::provide` gives it the heat capability over its saved `heat` | ✅ | Fixed |
 | Heat generator fuel slot | `FluidFuelInventorySlot.forFuel`: fluid containers of lava fill the tank, other `COOKING_FUEL` items → 1,000 × burn ÷ lava-bucket burn mB (`:80-86`) | burn time → lava (`lava_for`); lava bucket leaves bucket; other lava containers (Mekanism tanks etc.) not drained | 🟡 | only furnace fuel; no fluid-container drain |
 | Gas-burning generator: 1,000 mB tank, burn min(ceil(10×fullness), stored), H₂ 2 FE/mB, ethene 8 FE/mB | `TileEntityGasGenerator.java:83-105`, `GeneratorsConfig.java:136-137` | `fuel_generators.rs::gas_tick` | ✅ | — |
-| Gas-burning generator fuel item slot (chemical tank item fills tank, MINUS overlay) at 17,35 | `TileEntityGasGenerator.java:69-72` | gas generator has **only** the charge slot (`slot_positions`) | ⛔ | can't fill from hydrogen tank items |
+| Gas-burning generator fuel item slot (chemical tank item fills tank, MINUS overlay) at 17,35 | `TileEntityGasGenerator.java:69-72` | `fuel_generators.rs`: fuel slot 17,35 empties chemical items of hydrogen or ethene into the tank (the charge slot moved to slot 1, which also makes it charge again) | ✅ | Fixed |
 | Bio-generator: 576 mB tank, 64 mB per bio fuel, 1 mB/t → 25 FE only if all 25 fit | `GeneratorsConfig.java:110-115`, `TileEntityBioGenerator.java:88-93` | `fuel_generators.rs` Bio branch | ✅ | — |
 | Bio-generator fuel slot accepts bioethanol fluid containers | `FluidFuelInventorySlot.forFuel(..., BIOETHANOL)` `TileEntityBioGenerator.java:75` | only `mekanism:bio_fuel` item | 🟡 | buckets/tanks of bioethanol not accepted (minor) |
 | Solar production | `clampToInt(max × skyLightFactor × peak)` each tick (truncated, no carry); peak = max(0, 1 + 0.3(0.8−biomeTemp) − 0.3·downfall if biome can rain) (`TileEntitySolarGenerator.java:101-113`, `WorldUtils.java:704-719`); max 2 / 12 | `power.rs::solar_production`: `max × sun_brightness(time)` × 0.2 in rain, thousandths **carried** between ticks; no biome temp/humidity factor | ✅ | Fixed (`power::solar_production`): the sky light factor environment attribute, the biome peak (cached once), sky darken < 4, truncated, no carry. Adapted: the biome temperature's height falloff leaves out vanilla's noise |
