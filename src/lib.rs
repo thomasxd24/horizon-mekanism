@@ -45,6 +45,7 @@ mod generated {
 }
 mod advancements;
 mod bins;
+mod block_fx;
 mod component_recipes;
 mod facing;
 mod factories;
@@ -220,6 +221,7 @@ impl Hooks for Mekanism {
         security_tab::register(r);
         light::register(r);
         comparator::register(r);
+        block_fx::register(r);
         retrogen::register(r);
     }
 
@@ -408,6 +410,10 @@ impl Hooks for Mekanism {
 
     fn left_click_block(&self, host: &mut dyn ServerHost, event: &mut LeftClickBlockEvent) -> Flow {
         bins::left_click(host, event)
+    }
+
+    fn block_animate_tick(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::BlockAnimateTickEvent<'_>) {
+        block_fx::animate_tick(host, event);
     }
 
     fn submit_custom_geometry(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::SubmitCustomGeometryEvent<'_>) {
