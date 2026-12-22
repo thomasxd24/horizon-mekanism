@@ -32,7 +32,7 @@ button hover text; task #79 owns the Java-drawn looks (shields, wind blades, gei
 3. ~~Dynamic tank capacity (16,000,000 mB per block in this Mekanism, 16,000 in the port).~~
 4. Generators: ~~energy output faces (solar bottom, advanced solar and wind front and bottom), wind height formula and
    buffer, solar biome factor and no fractional carry~~, heat generator temperature model.
-5. Fission logic adapter output modes; fusion reactor heating its neighbours.
+5. ~~Fission logic adapter output modes; fusion reactor heating its neighbours~~.
 6. Transmitter networks with a shared buffer (cables, pipes, tubes), cable connection modes, pipe and tube input sides.
 7. Fluid tank: ~~on/off toggle~~, container slots and screen, ~~bucket clicks~~; resistive heater usage setting, screen and faces.
 8. ~~Tools module armour values, enchantability and repair items, shields' blocking~~; plastic roads (blocked, API gap 10); ~~transparent plastic

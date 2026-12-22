@@ -46,6 +46,8 @@ pub const ENERGY_PER_FUEL: f64 = 10_000_000.0;
 /// `PLASMA_HEAT_CAPACITY`, `CASE_HEAT_CAPACITY`, `PLASMA_CASE_CONDUCTIVITY`.
 const PLASMA_HEAT_CAPACITY: f64 = 100.0;
 const CASE_HEAT_CAPACITY: f64 = 1.0;
+/// `INVERSE_INSULATION`.
+const CASE_INVERSE_INSULATION: f64 = 100_000.0;
 const PLASMA_CASE_CONDUCTIVITY: f64 = 0.2;
 /// `fusionThermocoupleEfficiency`, `fusionCasingThermalConductivity`, `fusionWaterHeatingRatio`.
 const THERMOCOUPLE_EFFICIENCY: f64 = 0.02;
@@ -252,8 +254,16 @@ impl State {
         *self.plasma.get_or_insert(ambient) += if self.burning { added } else { added * 10.0 };
     }
 
-    /// One tick (`FusionReactorMultiblockData.tick`, `transferHeat`).
+    /// One tick (`FusionReactorMultiblockData.tick`, `transferHeat`) with nothing next to its
+    /// ports taking heat.
+    #[cfg(test)]
     pub fn run(&mut self, ambient: f64) {
+        self.run_with(ambient, |_| {});
+    }
+
+    /// One tick; `adjacent` is given the casing's temperature after the water boiled and
+    /// takes what the ports pass to their neighbours (`simulateAdjacent`), before the air.
+    pub fn run_with(&mut self, ambient: f64, adjacent: impl FnOnce(&mut f64)) {
         let laser = std::mem::take(&mut self.laser);
         self.heat_from_laser(laser, ambient);
         let mut plasma = self.plasma.unwrap_or(ambient);
@@ -314,6 +324,7 @@ impl State {
                 }
             }
         }
+        adjacent(&mut case);
         // Casing to air, some of it made into energy.
         let to_air = CASING_CONDUCTIVITY * (case - ambient);
         self.passive = 0;
@@ -595,7 +606,40 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         let mut s = State::read(&event.entity.nbt);
         let before = s.clone();
         let air = ambient(&*host, level, &reactor);
-        s.run(air);
+        // Every port's outside neighbour that holds heat (`updateEjectors`' heat handlers,
+        // `TileEntityMultiblock.getAdjacent`): the casing passes it heat as any heat holder.
+        let mut handlers = Vec::new();
+        let mut sinks = Vec::new();
+        for x in reactor.min[0]..=reactor.max[0] {
+            for y in reactor.min[1]..=reactor.max[1] {
+                for z in reactor.min[2]..=reactor.max[2] {
+                    let p = [x, y, z];
+                    let Some(side) = reactor.side(p) else { continue };
+                    if level.block(&*host, p) != Some(keys.port) {
+                        continue;
+                    }
+                    let Some(cap) = level.capability(host, &crate::heat::HEAT, crate::transfer::offset(p, side), Some(side.opposite())) else { continue };
+                    sinks.push(crate::heat::Sink { temperature: cap.temperature(host), capacity: cap.heat_capacity(host), inverse_conduction: cap.inverse_conduction(host) });
+                    handlers.push(cap);
+                }
+            }
+        }
+        let mut given = Vec::new();
+        s.run_with(air, |case| {
+            let spec = crate::heat::Spec { capacity: CASE_HEAT_CAPACITY, inverse_conduction: 1.0 / CASING_CONDUCTIVITY, inverse_insulation: CASE_INVERSE_INSULATION };
+            let mut c = crate::heat::Capacitor { heat: *case * CASE_HEAT_CAPACITY, spec };
+            for sink in &sinks {
+                let heat = crate::heat::to_neighbour(&c, sink);
+                c.handle(-heat);
+                given.push(heat);
+            }
+            *case = c.temperature();
+        });
+        for (cap, heat) in handlers.iter().zip(given) {
+            if heat > crate::heat::EPSILON {
+                let _: Result<bool, ()> = host.transaction(|h, tx| Ok(cap.handle_heat(h, tx, heat)));
+            }
+        }
         // Output ports push steam and energy out of their faces.
         let ports: Vec<([i32; 3], Direction)> = (reactor.min[0]..=reactor.max[0])
             .flat_map(|x| (reactor.min[1]..=reactor.max[1]).flat_map(move |y| (reactor.min[2]..=reactor.max[2]).map(move |z| [x, y, z])))
@@ -1259,6 +1303,21 @@ mod tests {
         let mut bad = world();
         bad.insert([2, 2, 2], Part::Other);
         assert_eq!(look(&bad), None);
+    }
+
+    #[test]
+    fn ports_pass_casing_heat_to_neighbours_before_the_air() {
+        let hot = State { case: Some(1_000.0), plasma: Some(1_000.0), ..State::default() };
+        let (mut alone, mut beside) = (hot.clone(), hot);
+        alone.run(300.0);
+        let mut seen = None;
+        beside.run_with(300.0, |case| {
+            seen = Some(*case);
+            *case -= 100.0;
+        });
+        // The neighbour sees the casing before the air cools it, and what it takes is gone.
+        assert_eq!(seen, Some(1_000.0));
+        assert!(beside.case.unwrap() < alone.case.unwrap() - 50.0);
     }
 
     #[test]
