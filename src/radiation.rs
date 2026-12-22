@@ -520,7 +520,92 @@ impl mod_api::ItemPart for Gauge {
     }
 }
 
+/// `ClientConfig.radiationParticleCount` and `radiationParticleRadius`.
+const PARTICLE_COUNT: u64 = 100;
+const PARTICLE_RADIUS: f64 = 30.0;
+/// `RadiationParticle`'s colour.
+const PARTICLE_RGB: [f32; 3] = [0.2, 0.66, 0.32];
+
+static PARTICLE: std::sync::OnceLock<mod_api::ParticleKey> = std::sync::OnceLock::new();
+static CLIENT_RANDOM: Mutex<u64> = Mutex::new(0x9E37_79B9_7F4A_7C15);
+
+fn client_random() -> u64 {
+    let mut x = CLIENT_RANDOM.lock().unwrap();
+    *x ^= *x << 13;
+    *x ^= *x >> 7;
+    *x ^= *x << 17;
+    *x
+}
+
+/// `ClientRadiation.tickClient`: every other tick, up to the dose rate's scale × 100 green
+/// motes drift around the player, within 30 blocks.
+pub fn client_tick(host: &mut dyn mod_api::ClientHost) {
+    let Some(player) = host.local_player().filter(|_| !host.is_paused()) else { return };
+    let Some(&key) = PARTICLE.get() else { return };
+    let level = scale(crate::helmet_hud::exposure().rate) as u64;
+    if level == 0 || client_random().is_multiple_of(2) {
+        return;
+    }
+    let Some(at) = player.entity().position(&*host) else { return };
+    let count = client_random() % (level * PARTICLE_COUNT);
+    let unit = |r: u64| (r >> 11) as f64 / (1u64 << 53) as f64;
+    for _ in 0..count {
+        let p = std::array::from_fn(|i| at[i] + unit(client_random()) * PARTICLE_RADIUS * 2.0 - PARTICLE_RADIUS);
+        let _ = host.add_particle(&mod_api::ParticleOptions::simple(key), p, [0.0; 3]);
+    }
+}
+
+/// `RadiationParticle`: vanilla smoke (`BaseAshSmokeParticle`) tinted green: it lives 8 to 40
+/// ticks, drifts and rises a little (gravity −0.1, friction 0.96), grows to its size in its first
+/// 32nd of life and walks its eight sprites by age.
+struct RadiationMote;
+
+impl RadiationMote {
+    /// A number in [0, 1) from the particle's spawn point and `salt` (a tick has no random).
+    fn roll(p: [f64; 3], salt: u64) -> f64 {
+        let mut x = p.iter().fold(salt.wrapping_mul(0x9E37_79B9_7F4A_7C15), |h, v| (h ^ v.to_bits()).wrapping_mul(0x100_0000_01B3));
+        x ^= x >> 33;
+        x = x.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+        x ^= x >> 33;
+        (x >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+impl mod_api::ParticleProvider for RadiationMote {
+    fn tick(&self, particle: &mut mod_api::ModParticle) {
+        if particle.state[3] == 0.0 {
+            // Spawn (`Particle` and `BaseAshSmokeParticle` constructors).
+            let p = particle.position;
+            let mut v: [f64; 3] = std::array::from_fn(|i| (Self::roll(p, i as u64) * 2.0 - 1.0) * 0.4);
+            let speed = (Self::roll(p, 3) + Self::roll(p, 4) + 1.0) * 0.15;
+            let length = v.iter().map(|c| c * c).sum::<f64>().sqrt().max(1e-6);
+            v = v.map(|c| c / length * speed * 0.4);
+            v[1] += 0.1;
+            particle.state = [v[0] * 0.1, v[1] * 0.1, v[2] * 0.1, 1.0];
+            particle.lifetime = ((8.0 / (Self::roll(p, 5) * 0.8 + 0.2)) as i32).max(1);
+            particle.rgba = [PARTICLE_RGB[0], PARTICLE_RGB[1], PARTICLE_RGB[2], 1.0];
+            particle.state[3] = 0.1 * (Self::roll(p, 6) * 0.5 + 0.5) * 2.0 * 0.75;
+        }
+        let full = particle.state[3] as f32;
+        let mut v = [particle.state[0], particle.state[1] + 0.004, particle.state[2]];
+        particle.position = std::array::from_fn(|i| particle.position[i] + v[i]);
+        v = v.map(|c| c * 0.96);
+        particle.state[0] = v[0];
+        particle.state[1] = v[1];
+        particle.state[2] = v[2];
+        let life = particle.lifetime.max(1) as f32;
+        particle.size = full * (particle.age as f32 / life * 32.0).clamp(0.0, 1.0);
+        particle.frame = (particle.age * 7 / particle.lifetime.max(1)).clamp(0, 7) as u32;
+    }
+}
+
+/// The `register_particle_providers` hook.
+pub fn register_particle_providers(event: &mut mod_api::RegisterParticleProvidersEvent<'_>) {
+    event.providers.register("mekanism:radiation".into(), std::sync::Arc::new(RadiationMote));
+}
+
 pub fn register(r: &mut dyn mod_api::Registrar) {
+    let _ = PARTICLE.set(r.particle_key("mekanism:radiation"));
     let geiger = r.item_key("mekanism:geiger_counter");
     r.item_part(geiger, Gauge { dosimeter: false });
     let dosimeter = r.item_key("mekanism:dosimeter");

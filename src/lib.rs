@@ -477,6 +477,11 @@ impl Hooks for Mekanism {
         machine_screen::client_tick(host);
         dropper::client_tick(host);
         looks::client_tick(&*host);
+        radiation::client_tick(host);
+    }
+
+    fn register_particle_providers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterParticleProvidersEvent<'_>) {
+        radiation::register_particle_providers(event);
     }
 
     fn standalone_models(&self, _: &RegistrationContext, event: &mut mod_api::StandaloneModelsEvent<'_>) {

@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 225 | 165 | 23 | 10 |
+| Now | 225 | 166 | 22 | 10 |
 
 ## Next (by priority)
 
@@ -786,7 +786,7 @@ Mekanism paths are relative to `refs/mekanism/src/`. Port paths are relative to 
 | Particle `laser` | `MekanismParticleTypes.java:18` (`LaserParticle`) | Beam drawn as a full-bright red box by the laser's block-entity renderer (`laser.rs:479`, Debt B68) | 🟡 | Looks different, same function. |
 | Particles `jetpack_flame`, `jetpack_smoke` | `MekanismParticleTypes.java:19-20`; spawned in `RenderTickHandler.java:269,384-385` | `gear.rs` `jetpack_particles`, `pilot_flame` | 🟡 | Done for the local player: flame and smoke from the three nozzles each tick (standing and crouching placement), and the idle flamethrower's pilot flame. Vanilla flame and smoke stand in for Mekanism's brighter copies. Left: other players (their jetpack state isn't synced), swimming and elytra placement |
 | Particle `scuba_bubble` | `MekanismParticleTypes.java:21`; `RenderTickHandler.java:177-181` | `gear.rs` `scuba_particles` | 🟡 | Done for the local player: a bubble in front of the mask every 4 ticks under water (vanilla bubble, which lives half as long). Left: other players |
-| Particle `radiation` (radioactive blocks) | `MekanismParticleTypes.java:22`; `BlockMekanism.java:277-290` `animateTick` | None | ⛔ | Could use `hook:block_animate_tick` plus `add_particle`. |
+| Particle `radiation` (radioactive blocks) | `MekanismParticleTypes.java:22`; `BlockMekanism.java:277-290` `animateTick` | `radiation.rs` `client_tick`, `RadiationMote` | 🟡 | Done: the ambient motes around a player standing in radiation (`ClientRadiation.tickClient`: every other tick up to scale × 100 within 30 blocks), as a green smoke particle with its own provider. Left: motes on blocks holding radioactive chemicals (`ITileRadioactive`), which needs their contents on the client |
 | Block animateTick smoke/flame while active (`AttributeParticleFX`) | `BlockTile.java:80-98`. Smoke at `MekanismBlockTypes.java:509` (fuelwood heater); smoke and flame at `GeneratorsBlockTypes.java:70-71` (heat generator?); smoke at `:84` (bio or gas generator?). Block names inferred from line order, not opened. | `block_fx.rs` (`hook:block_animate_tick`) for every block with `AttributeParticleFX` and an `active` state | ✅ | Fixed |
 | Portable teleporter portal particles (100 PORTAL a tick before the jump) | `ClientTickHandler.java:170-182` | None; the port teleports at once on use (Debt B79) | ⛔ | Cosmetic. |
 | Meka-Tool / flamethrower / laser-dig particles | (the port's substitutes) | `mekatool.rs:164` electric sparks and `weapons.rs:290` flame, both through `/particle` commands; `weapons.rs:406` smoke | 🟡 | Uses vanilla particles through commands. |
