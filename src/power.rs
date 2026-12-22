@@ -173,6 +173,7 @@ impl mod_api::BlockEntityPart for Holder {
         }
         let before = energy_of(&event.entity.nbt);
         let mut stored = before;
+        let mut touched = false;
         let (sides, rate): (Vec<Direction>, i64) = match self.kind {
             HolderKind::Cable { rate } => (Direction::ALL.to_vec(), rate),
             HolderKind::Cube { .. } => return,
@@ -180,7 +181,18 @@ impl mod_api::BlockEntityPart for Holder {
                 // The advanced panel sits on a pole: its 3×3 panel is two blocks up, so the
                 // sky is checked above the panel, not above the pole's bounding block.
                 let sky_at = if max > 2 { 3 } else { 1 };
-                stored += solar_production(host, level, pos, max, sky_at);
+                // Mekanism produces fractions of a unit (rain: 20% of 2 a tick); the remainder
+                // is kept in thousandths, or a basic panel would make nothing in the rain.
+                let left_before = match event.entity.nbt.get(&"solar_milli".into()) {
+                    Some(Tag::Int(v)) => i64::from(*v),
+                    _ => 0,
+                };
+                let milli = solar_production(host, level, pos, max, sky_at) + left_before;
+                stored += milli / 1000;
+                if milli % 1000 != left_before {
+                    event.entity.nbt.insert("solar_milli".into(), Tag::Int((milli % 1000) as i32));
+                    touched = true;
+                }
                 (generator_sides(host, level, pos), self.capacity)
             }
             HolderKind::Wind => {
@@ -207,7 +219,7 @@ impl mod_api::BlockEntityPart for Holder {
                 return;
             }
         }
-        if stored == before {
+        if stored == before && !touched {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {
             set_energy(&mut event.entity.nbt, stored);
@@ -386,6 +398,7 @@ pub fn sun_brightness(day_time: i64) -> f64 {
     brightness.clamp(0.0, 1.0)
 }
 
+/// What a panel makes this tick, in thousandths of a unit.
 fn solar_production(host: &dyn Host, level: LevelRef, pos: [i32; 3], max: i64, sky_at: i32) -> i64 {
     let above = [pos[0], pos[1] + sky_at, pos[2]];
     if level.can_see_sky(host, above) != Some(true) {
@@ -396,7 +409,7 @@ fn solar_production(host: &dyn Host, level: LevelRef, pos: [i32; 3], max: i64, s
         // Mekanism's `SolarCheck` lowers output in rain (to 20% outside dry biomes).
         factor *= 0.2;
     }
-    (max as f64 * factor) as i64
+    (max as f64 * factor * 1000.0) as i64
 }
 
 pub fn heat_production(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> i64 {
