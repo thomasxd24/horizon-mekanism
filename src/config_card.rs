@@ -4,7 +4,10 @@
 //! false).
 //!
 //! The configuration is the block entity's side configuration (`side_config`: items, energy and
-//! chemicals per face) and redstone control (`redstone_control`).
+//! chemicals per face), redstone control (`redstone_control`) and named frequency (`frequency`,
+//! `TileComponentFrequency.writeConfiguredFrequencies`: QIO blocks, teleporter, entangloporter).
+//! A pasted frequency is taken only if it is public or the player's own; a card without one
+//! clears the block's (`readConfiguredFrequencies`).
 //!
 //! Adapted: data is compatible only between blocks of the same id (Mekanism also lets some
 //! related blocks share it); the miner's filters and settings aren't copied.
@@ -14,7 +17,67 @@ use mod_api::{Compound, Hand, HostSide, InteractionResult, ItemStack, ServerHost
 /// The card's data component: `{name, type, config}` (`ConfigurationData`).
 pub const COMPONENT: &str = "mekanism:configuration_data";
 /// The block entity data keys a card carries.
-pub const KEYS: [&str; 2] = ["side_config", "redstone_control"];
+pub const KEYS: [&str; 3] = ["side_config", "redstone_control", FREQUENCY];
+const FREQUENCY: &str = "frequency";
+
+/// Blocks a card works on besides those with side configuration: every other block with
+/// redstone control or a frequency (`TileEntityMekanism` is `IConfigCardAccess`).
+const EXTRA: [&str; 20] = [
+    "mekanism:digital_miner",
+    "mekanism:teleporter",
+    "mekanism:logistical_sorter",
+    "mekanism:qio_drive_array",
+    "mekanism:qio_dashboard",
+    "mekanism:qio_importer",
+    "mekanism:qio_exporter",
+    "mekanism:qio_redstone_adapter",
+    "mekanism:electric_pump",
+    "mekanism:fluidic_plenisher",
+    "mekanism:seismic_vibrator",
+    "mekanism:dimensional_stabilizer",
+    "mekanism:modification_station",
+    "mekanism:resistive_heater",
+    "mekanismgenerators:heat_generator",
+    "mekanismgenerators:gas_burning_generator",
+    "mekanismgenerators:bio_generator",
+    "mekanismgenerators:solar_generator",
+    "mekanismgenerators:advanced_solar_generator",
+    "mekanismgenerators:wind_generator",
+];
+
+/// Blocks with a named frequency.
+const FREQUENCY_HOLDERS: [&str; 7] = [
+    "mekanism:teleporter",
+    "mekanism:quantum_entangloporter",
+    "mekanism:qio_drive_array",
+    "mekanism:qio_dashboard",
+    "mekanism:qio_importer",
+    "mekanism:qio_exporter",
+    "mekanism:qio_redstone_adapter",
+];
+
+/// The block data a card pastes onto `data` of block `id` by `player`: the copied keys, a
+/// frequency only if `player` may use it, and none when the card has none.
+pub fn paste(id: &str, data: &Compound, config: &Compound, player: u128) -> Compound {
+    let mut out = data.clone();
+    for (k, v) in config.iter() {
+        if k.to_string_lossy() != FREQUENCY {
+            out.insert(k.clone(), v.clone());
+        }
+    }
+    if FREQUENCY_HOLDERS.contains(&id) {
+        match crate::frequencies::of(config) {
+            Some(key) if key.usable_by(player) => {
+                out.insert(FREQUENCY.into(), Tag::String(key.encode().as_str().into()));
+            }
+            Some(_) => {}
+            None => {
+                out.remove(&FREQUENCY.into());
+            }
+        }
+    }
+    out
+}
 
 struct Raw;
 impl mod_api::Component for Raw {
@@ -112,12 +175,12 @@ impl mod_api::ItemPart for ConfigurationCard {
         let player = host.player(event.player)?;
         let level = player.level(&*host)?;
         let block = level.block(&*host, event.pos)?;
-        if !crate::sides::configurable(block) {
+        let id = block.id(&*host);
+        if !crate::sides::configurable(block) && !EXTRA.contains(&id.as_str()) && !FREQUENCY_HOLDERS.contains(&id.as_str()) {
             return None;
         }
         let entity = host.block_entity(level, event.pos)?;
         let data = entity.data(&*host)?;
-        let id = block.id(&*host);
         if player.entity().is_shift_key_down(&*host) == Some(true) {
             let card = Card { block: id.clone(), config: copy(&data) };
             let mut stack = event.stack.clone();
@@ -132,8 +195,10 @@ impl mod_api::ItemPart for ConfigurationCard {
             crate::configurator::actionbar(host, player, "{\"translate\":\"configuration_card.mekanism.unequal\",\"color\":\"red\"}");
             return Some(InteractionResult::Success);
         }
-        if !card.config.is_empty() {
-            let _ = entity.merge_data(host, card.config.clone());
+        let uuid = event.player;
+        let pasted = paste(&id, &data, &card.config, uuid);
+        if pasted != data {
+            let _ = entity.replace_data(host, pasted);
         }
         crate::configurator::actionbar(host, player, &text_with("configuration_card.mekanism.set", "dark_purple", &name_key(&card.block)));
         fire(host, player, false);
@@ -175,6 +240,23 @@ mod tests {
         let card = Card { block: "mekanism:crusher".into(), config: c };
         let Tag::Compound(t) = card.to_tag() else { panic!() };
         assert_eq!(string(&t, "name").as_deref(), Some("block.mekanism.crusher"));
+    }
+
+    #[test]
+    fn a_frequency_pastes_only_for_who_may_use_it() {
+        let mut config = Compound::new();
+        config.insert("frequency".into(), Tag::String(format!("{:032x}:base", 7u128).as_str().into()));
+        config.insert("redstone_control".into(), Tag::String("low".into()));
+        let block = Compound::new();
+        let qio = "mekanism:qio_importer";
+        assert_eq!(crate::frequencies::of(&paste(qio, &block, &config, 7)).map(|k| k.name), Some("base".into()));
+        let other = paste(qio, &block, &config, 8);
+        assert!(crate::frequencies::of(&other).is_none(), "someone else's private frequency");
+        assert_eq!(other.get(&"redstone_control".into()), Some(&Tag::String("low".into())));
+        let mut tuned = Compound::new();
+        tuned.insert("frequency".into(), Tag::String("public:x".into()));
+        assert!(crate::frequencies::of(&paste(qio, &tuned, &Compound::new(), 7)).is_none(), "a card without one clears it");
+        assert!(crate::frequencies::of(&paste("mekanism:crusher", &tuned, &Compound::new(), 7)).is_some());
     }
 
     #[test]
