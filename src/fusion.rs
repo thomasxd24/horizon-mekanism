@@ -525,6 +525,23 @@ impl EnergyHandler for Power {
 
 struct ReactorBlock;
 
+/// The plasma temperature the controller sends, and its unit (`RenderFusionReactor.SCALE`).
+const SHOWN: &str = "plasma_shown";
+const PLASMA_SCALE: f64 = 100_000_000.0;
+
+/// `RenderFusionReactor.submit`: each core's colour (`EnumColor` red, pink, orange), scale at
+/// `temp` (hundreds of millions of kelvin) and the multipliers and shifts of its two turns.
+pub fn plasma_parts(temp: f32) -> [(u32, f32, f32, f32, f32, f32); 3] {
+    let sin = |degrees: f32| (degrees % 360.0).to_radians().sin();
+    // Mekanism's own 3.14, not pi.
+    let k = 314.0 / 100.0;
+    [
+        (0xFF_FF_38_3C, 1.0 + 0.7 * sin(k * temp + 135.0), -6.0, -7.0, 0.0, 36.0),
+        (0xFF_D5_5E_CB, 1.0 + 0.8 * sin(3.0 * temp), 4.0, 4.0, 0.0, 36.0),
+        (0xFF_FF_A1_60, 1.0 - 0.9 * sin(4.0 * temp + 90.0), 5.0, -3.0, -35.0, 106.0),
+    ]
+}
+
 #[mod_api::horizon_part]
 impl mod_api::BlockPart for ReactorBlock {
     fn use_item_on(&self, host: &mut dyn ServerHost, event: &mut UseItemOnEvent<'_>) -> Option<InteractionResult> {
@@ -668,6 +685,13 @@ impl mod_api::BlockEntityPart for ReactorBlock {
                 let _ = e.hurt(host, "mekanismgenerators:fusion", 50_000.0, None, None);
             }
         }
+        // What the controller's clients draw (`RenderFusionReactor`): the plasma in hundreds of
+        // millions of kelvin while it burns, sent when it moves by one.
+        let shown = if s.burning { (s.plasma.unwrap_or(0.0) / PLASMA_SCALE).round() as i32 } else { -1 };
+        if !matches!(event.entity.nbt.get(&SHOWN.into()), Some(Tag::Int(v)) if *v == shown) {
+            event.entity.nbt.insert(SHOWN.into(), Tag::Int(shown));
+            *event.reply = mod_api::BlockEntityTickReply::Changed;
+        }
         let lit = if s.burning { "true" } else { "false" };
         if level.block_property(&*host, pos, "active").as_deref() != Some(lit) {
             host.set_block_property(pos, "active", lit);
@@ -677,6 +701,44 @@ impl mod_api::BlockEntityPart for ReactorBlock {
                 event.entity.nbt.insert(k.clone(), v.clone());
             }
             *event.reply = mod_api::BlockEntityTickReply::Changed;
+        }
+    }
+
+    fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
+        let mut tag = Compound::new();
+        if let Some(v) = event.entity.nbt.get(&SHOWN.into()) {
+            tag.insert(SHOWN.into(), v.clone());
+        }
+        Some(tag)
+    }
+
+    /// The burning plasma (`RenderFusionReactor`): three energy cores, red, magenta and orange,
+    /// spinning about the middle of the reactor and swelling with its temperature.
+    fn block_entity_submit(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
+        let temp = match event.entity.nbt.get(&SHOWN.into()) {
+            Some(Tag::Int(v)) if *v >= 0 => *v as f32,
+            _ => return,
+        };
+        let Some(core) = crate::visuals::core_model() else { return };
+        let draw = &mut *event.draw;
+        let t = draw.animation_time() as f32;
+        draw.push();
+        draw.translate([0.5, -1.5, 0.5]);
+        for (argb, scale, m1, m2, s1, s2) in plasma_parts(temp) {
+            draw.push();
+            draw.scale([scale; 3]);
+            draw.rotate_about([0.0, 1.0, 0.0], t * m1 + s1, [0.0; 3]);
+            let r = std::f32::consts::FRAC_1_SQRT_2;
+            draw.rotate_about([0.0, r, r], t * m2 + s2, [0.0; 3]);
+            let _ = draw.terrain_model_colored(core, mod_api::TerrainModelOptions::default(), argb);
+            draw.pop();
+        }
+        draw.pop();
+    }
+
+    fn block_entity_render_bounding_box(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntityRenderBoundingBoxEvent<'_>) {
+        if event.entity.nbt.contains_key(&SHOWN.into()) {
+            *event.bounds = [-2.0, -4.0, -2.0, 3.0, 1.0, 3.0];
         }
     }
 
@@ -1223,6 +1285,16 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_plasma_swells_with_its_temperature() {
+        let cold = plasma_parts(0.0);
+        assert!((cold[0].1 - (1.0 + 0.7 * 135f32.to_radians().sin())).abs() < 1e-5);
+        assert!((cold[1].1 - 1.0).abs() < 1e-6 && (cold[2].1 - 0.1).abs() < 1e-5);
+        assert_eq!([cold[0].0, cold[1].0, cold[2].0], [0xFF_FF_38_3C, 0xFF_D5_5E_CB, 0xFF_FF_A1_60]);
+        // 30 (3 billion K): the pink core at sin(90°).
+        assert!((plasma_parts(30.0)[1].1 - 1.8).abs() < 1e-5);
+    }
     use std::collections::HashMap;
 
     #[test]

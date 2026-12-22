@@ -227,6 +227,11 @@ fn facing_turn(facing: Option<&str>) -> (f32, f32) {
     }
 }
 
+/// The energy core model (`MekanismModelCache.ENERGY_CORE`), once models have baked.
+pub fn core_model() -> Option<ModelRef> {
+    MODELS.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(CORE).copied()
+}
+
 /// The energy cube's sides and core (`EnergyCubeModel`, `RenderEnergyCube`).
 pub fn cube_submit(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>, creative: bool) {
     let guard = MODELS.lock().unwrap_or_else(|e| e.into_inner());

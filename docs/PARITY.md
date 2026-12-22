@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 226 | 166 | 21 | 10 |
+| Now | 227 | 166 | 20 | 10 |
 
 ## Next (by priority)
 
@@ -225,7 +225,7 @@ Mekanism paths are relative to `refs/mekanism/src/generators/java/mekanism/gener
 | Fusion heat / fuel pages | Heat: number gauges for plasma and case temperature, progress arrows, water 120,84, steam 156,84, energy gauge 120,46 (GuiFusionReactorHeat.java:41-96). Fuel: deuterium 30,64 and tritium 138,64 small, D-T fuel 84,50 standard, burning arrows, injection-rate text field 103,115 (2 digits) (GuiFusionReactorFuel.java:30-56) | everything on one page: 5 gauges in a row (6/25/44/150/169 at y13), power bar 189,13, inner screen with status, plasma, case, rate, passive gen, hohlraum; -2/+2 buttons (fusion.rs:740-770) | 🟡 | layout flattened; temperatures as text not gauges; typed rate replaced by ±2 |
 | Fusion stats page | passive and active: min injection rate, ignition temp, max plasma temp, max casing temp, max passive rate, steam production; GuiFusionReactorStats.java:36-61 | readout tooltip shows only ignition and max plasma temp, for passive and active (fusion.rs:718-726) | 🟡 | min injection, max casing temp, passive rate and steam production missing |
 | Which fusion blocks open a screen | only controller (`withGui`) and logic adapter; frame, port, laser focus matrix have no GUI; GeneratorsBlockTypes.java:247-279 | frame, port and laser focus matrix also open the reactor screen (fusion.rs:1162-1167) | 🟡 | more permissive than Mekanism (harmless) |
-| Fusion formed rendering | RenderFusionReactor.java:36-73: while burning, three ENERGY_CORE models (red, pink, orange) spinning and pulsing in scale with plasma temp, full bright, at the centre | none | ⛔ | no plasma ball; API allows (`block_entity_submit` with spin/scale) |
+| Fusion formed rendering | RenderFusionReactor.java:36-73: while burning, three ENERGY_CORE models (red, pink, orange) spinning and pulsing in scale with plasma temp, full bright, at the centre | `fusion.rs` `plasma_parts`, `block_entity_submit` | ✅ | Fixed: while burning the controller draws three tinted energy cores (red, magenta, orange) spinning about the reactor's middle and swelling with the plasma temperature, synced when it moves by 100 MK |
 | Fusion sound | `.withSound(FUSION_REACTOR)` on the controller (`tile.machine.fusion_reactor`), GeneratorsBlockTypes.java:247-252 | `machine_sound.rs`: the controller loops `tile.machine.fusion_reactor` while burning (its `active` state) | ✅ | Fixed |
 | Port comparator on reactor ports | fission/fusion ports have no `Attributes.COMPARATOR` in GeneratorsBlockTypes (only the turbine valve) | fission and fusion ports give comparator output (comparator.rs:110-111; fusion D-T fill) | 🟡 | extra comparator output (unverified whether Mekanism gives it some other way) |
 
