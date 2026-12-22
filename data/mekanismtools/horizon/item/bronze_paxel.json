@@ -17,7 +17,13 @@
       }
     ],
     "minecraft:block_transformer": "minecraft:axe",
+    "minecraft:enchantable": {
+      "value": 10
+    },
     "minecraft:max_damage": 750,
+    "minecraft:repairable": {
+      "items": "#c:ingots/bronze"
+    },
     "minecraft:tool": {
       "can_destroy_blocks_in_creative": true,
       "damage_per_block": 1,

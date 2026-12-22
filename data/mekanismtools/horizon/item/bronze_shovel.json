@@ -16,7 +16,13 @@
         "type": "minecraft:attack_speed"
       }
     ],
+    "minecraft:enchantable": {
+      "value": 10
+    },
     "minecraft:max_damage": 375,
+    "minecraft:repairable": {
+      "items": "#c:ingots/bronze"
+    },
     "minecraft:tool": {
       "can_destroy_blocks_in_creative": true,
       "damage_per_block": 1,

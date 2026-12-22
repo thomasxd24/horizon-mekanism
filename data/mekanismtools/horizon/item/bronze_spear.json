@@ -1,6 +1,12 @@
 {
   "components": {
-    "minecraft:max_damage": 375
+    "minecraft:enchantable": {
+      "value": 10
+    },
+    "minecraft:max_damage": 375,
+    "minecraft:repairable": {
+      "items": "#c:ingots/bronze"
+    }
   },
   "template": "minecraft:iron_spear"
 }

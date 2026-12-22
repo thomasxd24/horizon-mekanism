@@ -1,10 +1,33 @@
 {
   "components": {
+    "minecraft:attribute_modifiers": [
+      {
+        "amount": 3.0,
+        "id": "minecraft:armor.leggings",
+        "operation": "add_value",
+        "slot": "legs",
+        "type": "minecraft:armor"
+      },
+      {
+        "amount": 0.0,
+        "id": "minecraft:armor.leggings",
+        "operation": "add_value",
+        "slot": "legs",
+        "type": "minecraft:armor_toughness"
+      }
+    ],
+    "minecraft:enchantable": {
+      "value": 35
+    },
     "minecraft:equippable": {
       "asset_id": "mekanismtools:lapis_lazuli",
+      "equip_sound": "minecraft:item.armor.equip_diamond",
       "slot": "legs"
     },
-    "minecraft:max_damage": 150
+    "minecraft:max_damage": 150,
+    "minecraft:repairable": {
+      "items": "#c:gems/lapis"
+    }
   },
   "template": "minecraft:chainmail_leggings"
 }

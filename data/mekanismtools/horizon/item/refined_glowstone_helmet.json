@@ -1,10 +1,33 @@
 {
   "components": {
+    "minecraft:attribute_modifiers": [
+      {
+        "amount": 3.0,
+        "id": "minecraft:armor.helmet",
+        "operation": "add_value",
+        "slot": "head",
+        "type": "minecraft:armor"
+      },
+      {
+        "amount": 0.0,
+        "id": "minecraft:armor.helmet",
+        "operation": "add_value",
+        "slot": "head",
+        "type": "minecraft:armor_toughness"
+      }
+    ],
+    "minecraft:enchantable": {
+      "value": 23
+    },
     "minecraft:equippable": {
       "asset_id": "mekanismtools:refined_glowstone",
+      "equip_sound": "minecraft:item.armor.equip_iron",
       "slot": "head"
     },
-    "minecraft:max_damage": 187
+    "minecraft:max_damage": 187,
+    "minecraft:repairable": {
+      "items": "#c:ingots/refined_glowstone"
+    }
   },
   "template": "minecraft:iron_helmet"
 }

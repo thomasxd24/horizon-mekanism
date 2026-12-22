@@ -1,3 +1,31 @@
 {
+  "components": {
+    "minecraft:attribute_modifiers": [
+      {
+        "amount": 25.0,
+        "id": "minecraft:armor.body",
+        "operation": "add_value",
+        "slot": "body",
+        "type": "minecraft:armor"
+      },
+      {
+        "amount": 5.0,
+        "id": "minecraft:armor.body",
+        "operation": "add_value",
+        "slot": "body",
+        "type": "minecraft:armor_toughness"
+      },
+      {
+        "amount": 0.2,
+        "id": "minecraft:armor.body",
+        "operation": "add_value",
+        "slot": "body",
+        "type": "minecraft:knockback_resistance"
+      }
+    ],
+    "minecraft:damage_resistant": {
+      "types": "#minecraft:is_fire"
+    }
+  },
   "template": "minecraft:diamond_horse_armor"
 }

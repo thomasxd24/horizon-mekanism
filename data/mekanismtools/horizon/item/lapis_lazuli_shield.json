@@ -1,6 +1,31 @@
 {
   "components": {
-    "minecraft:max_damage": 224
+    "minecraft:blocks_attacks": {
+      "block_delay_seconds": 0.1,
+      "block_sound": "minecraft:item.shield.block",
+      "bypassed_by": "#minecraft:bypasses_shield",
+      "damage_reductions": [
+        {
+          "base": 0.0,
+          "factor": 0.8,
+          "horizontal_blocking_angle": 90.0
+        }
+      ],
+      "disable_cooldown_scale": 1.0,
+      "disabled_sound": "minecraft:item.shield.break",
+      "item_damage": {
+        "base": 1.0,
+        "factor": 1.0,
+        "threshold": 1.0
+      }
+    },
+    "minecraft:enchantable": {
+      "value": 32
+    },
+    "minecraft:max_damage": 224,
+    "minecraft:repairable": {
+      "items": "#c:gems/lapis"
+    }
   },
   "template": "minecraft:shield"
 }

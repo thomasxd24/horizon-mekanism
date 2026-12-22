@@ -602,6 +602,10 @@ class Converter:
         props = dict(base)
         if light:
             props["light"] = light
+        # `BlockPlasticTransparent*`: no occlusion, so light and neighbours' faces pass (the
+        # stairs and slabs as well as the full block).
+        if "transparent" in name:
+            props["occludes"] = False
         if name.endswith("_slab"):
             return "plastic", {"template": "minecraft:smooth_stone_slab", "properties": props}
         if name.endswith("_stairs"):
@@ -611,7 +615,6 @@ class Converter:
         if name.endswith("_fence"):
             return "plastic", {"template": "minecraft:nether_brick_fence", "properties": props}
         if "transparent" in name:
-            props["occludes"] = False
             return "plastic", {"template": "minecraft:glass", "properties": props}
         if "slick" in name:
             props["friction"] = 0.98
@@ -784,6 +787,27 @@ class Converter:
             {"type": "minecraft:attack_speed", "id": "minecraft:base_attack_speed", "amount": round(speed, 4), "operation": "add_value", "slot": "mainhand"},
         ]
 
+    @staticmethod
+    def material_common(mat: dict, components: dict, armor: bool = False) -> dict:
+        """`ToolsItems.setCommonProperties` and the material's `toToolMaterial`/`toArmorMaterial`:
+        its own enchantability and repair items (not the vanilla template's), fire-proof when it
+        doesn't burn (refined obsidian)."""
+        components["minecraft:enchantable"] = {"value": mat["armor_enchantability" if armor else "enchantability"]}
+        components["minecraft:repairable"] = {"items": mat["repair"]}
+        if mat["vanilla"] == "netherite":
+            components["minecraft:damage_resistant"] = {"types": "#minecraft:is_fire"}
+        return components
+
+    @staticmethod
+    def armor_modifiers(mat: dict, kind: str, slot: str) -> list:
+        """`ArmorMaterial.createAttributes`: the piece's defense, the material's toughness and
+        knockback resistance (when above 0), under `minecraft:armor.<type>`."""
+        mid = f"minecraft:armor.{kind}"
+        out = [_modifier("armor", mid, float(mat["defense"][kind]), slot), _modifier("armor_toughness", mid, float(mat["toughness"]), slot)]
+        if mat["knockback_resistance"] > 0:
+            out.append(_modifier("knockback_resistance", mid, float(mat["knockback_resistance"]), slot))
+        return out
+
     def tool_item(self, name: str) -> dict:
         tools = self.stats["tools"]
         paxel_mines = ["pickaxe", "axe", "shovel"]
@@ -792,49 +816,73 @@ class Converter:
                 continue
             kind = name[len(material) + 1:]
             incorrect = self.incorrect_tag(f"mekanismtools:incorrect_for_{material}_tool")
+            common = lambda c, armor=False: self.material_common(mat, c, armor)  # noqa: E731
             if kind == "paxel":
                 # ToolsItems.paxel: the material's tool properties over the paxel tag, and the
                 # axe's block transformer (stripping); twice the durability (BaseMekanismMaterial).
                 return {
                     "template": f"minecraft:{mat['vanilla']}_pickaxe",
-                    "components": {
+                    "components": common({
                         "minecraft:max_damage": mat["durability"] * 2,
                         "minecraft:tool": self.tool_component(paxel_mines, mat["speed"], incorrect),
                         "minecraft:block_transformer": "minecraft:axe",
                         "minecraft:attribute_modifiers": self.attack(mat, kind),
-                    },
+                    }),
                 }
             if kind in ("pickaxe", "axe", "shovel", "hoe"):
                 return {
                     "template": f"minecraft:{mat['vanilla']}_{kind}",
-                    "components": {
+                    "components": common({
                         "minecraft:max_damage": mat["durability"],
                         "minecraft:tool": self.tool_component([kind], mat["speed"], incorrect),
                         "minecraft:attribute_modifiers": self.attack(mat, kind),
-                    },
+                    }),
                 }
             if kind == "sword":
                 return {
                     "template": f"minecraft:{mat['vanilla']}_{kind}",
-                    "components": {"minecraft:max_damage": mat["durability"], "minecraft:attribute_modifiers": self.attack(mat, kind)},
+                    "components": common({"minecraft:max_damage": mat["durability"], "minecraft:attribute_modifiers": self.attack(mat, kind)}),
                 }
             if kind in ("helmet", "chestplate", "leggings", "boots"):
                 slot = {"helmet": "head", "chestplate": "chest", "leggings": "legs", "boots": "feet"}[kind]
+                sound = "minecraft:item.armor.equip_diamond" if material == "lapis_lazuli" else "minecraft:item.armor.equip_iron"
                 return {
                     "template": f"minecraft:{mat['armor_vanilla']}_{kind}",
-                    "components": {
+                    "components": common({
                         "minecraft:max_damage": mat["armor"][kind],
-                        "minecraft:equippable": {"slot": slot, "asset_id": f"mekanismtools:{material}"},
-                    },
+                        "minecraft:equippable": {"slot": slot, "asset_id": f"mekanismtools:{material}", "equip_sound": sound},
+                        "minecraft:attribute_modifiers": self.armor_modifiers(mat, kind, slot),
+                    }, armor=True),
                 }
             if kind == "spear":
-                return {"template": f"minecraft:{mat['vanilla']}_spear", "components": {"minecraft:max_damage": mat["durability"]}}
+                return {"template": f"minecraft:{mat['vanilla']}_spear", "components": common({"minecraft:max_damage": mat["durability"]})}
             if kind in ("horse_armor", "nautilus_armor"):
                 vanilla = "diamond" if mat["armor_vanilla"] in ("diamond", "netherite") else "iron"
                 self.report.note("horse and nautilus armor drawn with the vanilla armor texture (an equippable asset needs the whole component)", name)
-                return {"template": f"minecraft:{vanilla}_{kind}"}
+                # `Item.Properties.horseArmor`/`nautilusArmor` with the material's BODY armour.
+                components = {"minecraft:attribute_modifiers": self.armor_modifiers(mat, "body", "body")}
+                if mat["vanilla"] == "netherite":
+                    components["minecraft:damage_resistant"] = {"types": "#minecraft:is_fire"}
+                return {"template": f"minecraft:{vanilla}_{kind}", "components": components}
             if kind == "shield":
-                return {"template": "minecraft:shield", "components": {"minecraft:max_damage": mat["shield_durability"]}}
+                # ToolCollection's shield: the material's `BlocksAttacks` (block delay, damage
+                # reduction factor, item damage threshold), repair items and enchantability.
+                sh = mat["shield"]
+                return {
+                    "template": "minecraft:shield",
+                    "components": common({
+                        "minecraft:max_damage": mat["shield_durability"],
+                        "minecraft:blocks_attacks": {
+                            "block_delay_seconds": sh["block_delay"],
+                            "disable_cooldown_scale": 1.0,
+                            "damage_reductions": [{"horizontal_blocking_angle": 90.0, "base": 0.0, "factor": sh["reduction_factor"]}],
+                            "item_damage": {"threshold": sh["threshold"], "base": 1.0, "factor": 1.0},
+                            "bypassed_by": "#minecraft:bypasses_shield",
+                            "block_sound": "minecraft:item.shield.block",
+                            "disabled_sound": "minecraft:item.shield.break",
+                        },
+                    }),
+                }
         # Vanilla-material paxels (wood, stone, iron, gold, diamond, netherite).
         m = re.match(r"(wood|stone|copper|iron|gold|diamond|netherite)_paxel$", name)
         if m:

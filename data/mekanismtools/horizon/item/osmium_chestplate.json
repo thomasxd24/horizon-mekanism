@@ -1,10 +1,40 @@
 {
   "components": {
+    "minecraft:attribute_modifiers": [
+      {
+        "amount": 8.0,
+        "id": "minecraft:armor.chestplate",
+        "operation": "add_value",
+        "slot": "chest",
+        "type": "minecraft:armor"
+      },
+      {
+        "amount": 3.0,
+        "id": "minecraft:armor.chestplate",
+        "operation": "add_value",
+        "slot": "chest",
+        "type": "minecraft:armor_toughness"
+      },
+      {
+        "amount": 0.1,
+        "id": "minecraft:armor.chestplate",
+        "operation": "add_value",
+        "slot": "chest",
+        "type": "minecraft:knockback_resistance"
+      }
+    ],
+    "minecraft:enchantable": {
+      "value": 9
+    },
     "minecraft:equippable": {
       "asset_id": "mekanismtools:osmium",
+      "equip_sound": "minecraft:item.armor.equip_iron",
       "slot": "chest"
     },
-    "minecraft:max_damage": 480
+    "minecraft:max_damage": 480,
+    "minecraft:repairable": {
+      "items": "#c:ingots/osmium"
+    }
   },
   "template": "minecraft:diamond_chestplate"
 }

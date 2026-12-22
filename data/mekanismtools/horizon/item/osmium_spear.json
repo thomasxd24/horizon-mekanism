@@ -1,6 +1,12 @@
 {
   "components": {
-    "minecraft:max_damage": 1024
+    "minecraft:enchantable": {
+      "value": 14
+    },
+    "minecraft:max_damage": 1024,
+    "minecraft:repairable": {
+      "items": "#c:ingots/osmium"
+    }
   },
   "template": "minecraft:diamond_spear"
 }

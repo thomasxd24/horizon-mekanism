@@ -1,10 +1,33 @@
 {
   "components": {
+    "minecraft:attribute_modifiers": [
+      {
+        "amount": 2.0,
+        "id": "minecraft:armor.boots",
+        "operation": "add_value",
+        "slot": "feet",
+        "type": "minecraft:armor"
+      },
+      {
+        "amount": 1.0,
+        "id": "minecraft:armor.boots",
+        "operation": "add_value",
+        "slot": "feet",
+        "type": "minecraft:armor_toughness"
+      }
+    ],
+    "minecraft:enchantable": {
+      "value": 5
+    },
     "minecraft:equippable": {
       "asset_id": "mekanismtools:bronze",
+      "equip_sound": "minecraft:item.armor.equip_iron",
       "slot": "feet"
     },
-    "minecraft:max_damage": 234
+    "minecraft:max_damage": 234,
+    "minecraft:repairable": {
+      "items": "#c:ingots/bronze"
+    }
   },
   "template": "minecraft:iron_boots"
 }

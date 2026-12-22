@@ -1,3 +1,21 @@
 {
+  "components": {
+    "minecraft:attribute_modifiers": [
+      {
+        "amount": 6.0,
+        "id": "minecraft:armor.body",
+        "operation": "add_value",
+        "slot": "body",
+        "type": "minecraft:armor"
+      },
+      {
+        "amount": 1.0,
+        "id": "minecraft:armor.body",
+        "operation": "add_value",
+        "slot": "body",
+        "type": "minecraft:armor_toughness"
+      }
+    ]
+  },
   "template": "minecraft:iron_horse_armor"
 }

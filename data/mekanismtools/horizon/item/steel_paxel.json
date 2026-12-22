@@ -17,7 +17,13 @@
       }
     ],
     "minecraft:block_transformer": "minecraft:axe",
+    "minecraft:enchantable": {
+      "value": 16
+    },
     "minecraft:max_damage": 1000,
+    "minecraft:repairable": {
+      "items": "#c:ingots/steel"
+    },
     "minecraft:tool": {
       "can_destroy_blocks_in_creative": true,
       "damage_per_block": 1,

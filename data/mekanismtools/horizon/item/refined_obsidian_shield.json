@@ -1,6 +1,34 @@
 {
   "components": {
-    "minecraft:max_damage": 1680
+    "minecraft:blocks_attacks": {
+      "block_delay_seconds": 0.6,
+      "block_sound": "minecraft:item.shield.block",
+      "bypassed_by": "#minecraft:bypasses_shield",
+      "damage_reductions": [
+        {
+          "base": 0.0,
+          "factor": 1.0,
+          "horizontal_blocking_angle": 90.0
+        }
+      ],
+      "disable_cooldown_scale": 1.0,
+      "disabled_sound": "minecraft:item.shield.break",
+      "item_damage": {
+        "base": 1.0,
+        "factor": 1.0,
+        "threshold": 6.0
+      }
+    },
+    "minecraft:damage_resistant": {
+      "types": "#minecraft:is_fire"
+    },
+    "minecraft:enchantable": {
+      "value": 18
+    },
+    "minecraft:max_damage": 1680,
+    "minecraft:repairable": {
+      "items": "#c:ingots/refined_obsidian"
+    }
   },
   "template": "minecraft:shield"
 }

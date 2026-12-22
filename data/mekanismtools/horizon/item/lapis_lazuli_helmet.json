@@ -1,10 +1,33 @@
 {
   "components": {
+    "minecraft:attribute_modifiers": [
+      {
+        "amount": 1.0,
+        "id": "minecraft:armor.helmet",
+        "operation": "add_value",
+        "slot": "head",
+        "type": "minecraft:armor"
+      },
+      {
+        "amount": 0.0,
+        "id": "minecraft:armor.helmet",
+        "operation": "add_value",
+        "slot": "head",
+        "type": "minecraft:armor_toughness"
+      }
+    ],
+    "minecraft:enchantable": {
+      "value": 35
+    },
     "minecraft:equippable": {
       "asset_id": "mekanismtools:lapis_lazuli",
+      "equip_sound": "minecraft:item.armor.equip_diamond",
       "slot": "head"
     },
-    "minecraft:max_damage": 110
+    "minecraft:max_damage": 110,
+    "minecraft:repairable": {
+      "items": "#c:gems/lapis"
+    }
   },
   "template": "minecraft:chainmail_helmet"
 }

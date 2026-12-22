@@ -1,10 +1,33 @@
 {
   "components": {
+    "minecraft:attribute_modifiers": [
+      {
+        "amount": 6.0,
+        "id": "minecraft:armor.leggings",
+        "operation": "add_value",
+        "slot": "legs",
+        "type": "minecraft:armor"
+      },
+      {
+        "amount": 1.0,
+        "id": "minecraft:armor.leggings",
+        "operation": "add_value",
+        "slot": "legs",
+        "type": "minecraft:armor_toughness"
+      }
+    ],
+    "minecraft:enchantable": {
+      "value": 5
+    },
     "minecraft:equippable": {
       "asset_id": "mekanismtools:bronze",
+      "equip_sound": "minecraft:item.armor.equip_iron",
       "slot": "legs"
     },
-    "minecraft:max_damage": 270
+    "minecraft:max_damage": 270,
+    "minecraft:repairable": {
+      "items": "#c:ingots/bronze"
+    }
   },
   "template": "minecraft:iron_leggings"
 }

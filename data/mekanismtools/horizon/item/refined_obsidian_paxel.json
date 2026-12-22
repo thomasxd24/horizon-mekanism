@@ -17,7 +17,16 @@
       }
     ],
     "minecraft:block_transformer": "minecraft:axe",
+    "minecraft:damage_resistant": {
+      "types": "#minecraft:is_fire"
+    },
+    "minecraft:enchantable": {
+      "value": 18
+    },
     "minecraft:max_damage": 8192,
+    "minecraft:repairable": {
+      "items": "#c:ingots/refined_obsidian"
+    },
     "minecraft:tool": {
       "can_destroy_blocks_in_creative": true,
       "damage_per_block": 1,

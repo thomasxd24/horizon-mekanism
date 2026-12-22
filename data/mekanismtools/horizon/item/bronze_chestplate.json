@@ -1,10 +1,33 @@
 {
   "components": {
+    "minecraft:attribute_modifiers": [
+      {
+        "amount": 7.0,
+        "id": "minecraft:armor.chestplate",
+        "operation": "add_value",
+        "slot": "chest",
+        "type": "minecraft:armor"
+      },
+      {
+        "amount": 1.0,
+        "id": "minecraft:armor.chestplate",
+        "operation": "add_value",
+        "slot": "chest",
+        "type": "minecraft:armor_toughness"
+      }
+    ],
+    "minecraft:enchantable": {
+      "value": 5
+    },
     "minecraft:equippable": {
       "asset_id": "mekanismtools:bronze",
+      "equip_sound": "minecraft:item.armor.equip_iron",
       "slot": "chest"
     },
-    "minecraft:max_damage": 288
+    "minecraft:max_damage": 288,
+    "minecraft:repairable": {
+      "items": "#c:ingots/bronze"
+    }
   },
   "template": "minecraft:iron_chestplate"
 }
