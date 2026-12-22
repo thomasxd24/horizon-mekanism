@@ -291,7 +291,9 @@ pub mod data {
     pub const ENERGY: usize = 2;
     pub const MAX_ENERGY: usize = 4;
     pub const TANKS: usize = 6;
-    pub const PER_TANK: usize = 3;
+    /// Each tank: fill in thousandths, tint (2), what it holds (`chemical::resource_index`),
+    /// amount in mB (2).
+    pub const PER_TANK: usize = 6;
 }
 
 pub fn data_count(def: &ChemDef) -> usize {
@@ -564,8 +566,12 @@ impl mod_api::BlockEntityPart for ChemMachine {
         tick(self.0, &self.1, host, event);
     }
 
-    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
+        if crate::machine_screen::press(host, &mut fields.items, self.0.layout.upgrades, event.context) {
+            *event.entity = fields;
+            return;
+        }
         if is_separator(self.0)
             && let Some(k) = dump::IDS.iter().position(|&id| id == event.context.id)
         {
@@ -590,6 +596,9 @@ impl mod_api::BlockEntityPart for ChemMachine {
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        if let Some(b) = crate::machine_screen::click(&spec(self.0), event.at, event.right) {
+            return Some(b);
+        }
         if let Some(b) = crate::side_screen::screen_click(host, event, data_count(self.0), 176.0) {
             return Some(b);
         }
@@ -603,6 +612,17 @@ impl mod_api::BlockEntityPart for ChemMachine {
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        let d = event.data;
+        if d.len() >= data_count(self.0) + crate::sides::MENU_SLOTS {
+            let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]);
+            let max = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]);
+            let running = u32::from(d[data::PROGRESS] > 0);
+            let redstone = crate::sides::shown_redstone(&d[data_count(self.0)..]);
+            event.lines.extend(crate::machine_screen::tooltip(host, &spec(self.0), running, energy, max, event.at, redstone));
+            if crate::machine_screen::window_covers(&spec(self.0), event.at) {
+                return;
+            }
+        }
         crate::side_screen::screen_tooltip(host, event, data_count(self.0), 176.0);
         if is_rotary(self.0) && crate::mb_screen::inside(event.at, rotary::BUTTON) {
             event.lines.push(crate::mb_screen::tr(host, "condensentrator.mekanism.toggle", &[]));
@@ -620,7 +640,9 @@ impl mod_api::BlockEntityPart for ChemMachine {
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
-        draw(self.0, event);
+        draw(host, self.0, event);
+        let redstone = crate::sides::shown_redstone(event.data.get(data_count(self.0)..).unwrap_or(&[]));
+        crate::machine_screen::draw(host, spec(self.0), &mut *event.draw, event.origin, redstone);
         let at = data_count(self.0) + crate::sides::MENU_SLOTS;
         if is_rotary(self.0) {
             // `ToggleButton`: flipped while decondensentrating.
@@ -843,12 +865,16 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
     let mut values = vec![state.progress.min(0xFFFF) as i32, ticks_required.min(0xFFFF) as i32, e0, e1, m0, m1];
     let permille = |amount: u64, capacity: u64| (amount.min(capacity) * 1000).checked_div(capacity).unwrap_or(0) as i32;
     for t in &inv.chems {
-        let [t0, t1] = machine::split_data(i64::from(t.chemical.as_deref().map_or(0, crate::chemical::tint)));
-        values.extend([permille(t.amount, t.capacity), t0, t1]);
+        let id = t.chemical.as_deref().filter(|_| t.amount > 0);
+        let [t0, t1] = machine::split_data(i64::from(id.map_or(0, crate::chemical::tint)));
+        let [a0, a1] = machine::split_data(t.amount.min(u64::from(u32::MAX)) as i64);
+        values.extend([permille(t.amount, t.capacity), t0, t1, crate::chemical::resource_index(id), a0, a1]);
     }
     for t in &inv.fluids {
-        let [t0, t1] = machine::split_data(i64::from(t.fluid.as_deref().map_or(0, fluid_tint)));
-        values.extend([permille(u64::from(t.amount), u64::from(t.capacity)), t0, t1]);
+        let id = t.fluid.as_deref().filter(|_| t.amount > 0);
+        let [t0, t1] = machine::split_data(i64::from(id.map_or(0, fluid_tint)));
+        let [a0, a1] = machine::split_data(i64::from(t.amount));
+        values.extend([permille(u64::from(t.amount), u64::from(t.capacity)), t0, t1, crate::chemical::resource_index(id), a0, a1]);
     }
     fields.data[..count].copy_from_slice(&values);
     let sides_end = count + crate::sides::MENU_SLOTS;
@@ -988,10 +1014,18 @@ fn slot_positions(def: &ChemDef) -> Vec<Option<[f32; 2]>> {
     if let Some(i) = l.energy {
         out[i] = Some([152.0, 62.0]);
     }
-    // Below the title Horizon draws, left of the gauges.
-    out[l.upgrades[0]] = Some([8.0, 26.0]);
-    out[l.upgrades[1]] = Some([8.0, 44.0]);
+    // In the upgrade window (`machine_screen.rs`), so off the screen; not `None`: Horizon
+    // refuses every click on a slot a screen hides.
+    out[l.upgrades[0]] = OFF_SCREEN;
+    out[l.upgrades[1]] = OFF_SCREEN;
     out
+}
+
+const OFF_SCREEN: Option<[f32; 2]> = Some([-10_000.0, -10_000.0]);
+
+/// The shared machine frame: title, inventory label, energy, upgrade and redstone tabs.
+fn spec(def: &'static ChemDef) -> crate::machine_screen::Spec {
+    crate::machine_screen::Spec::chemical(def, 176.0, HEIGHT)
 }
 
 /// The chemical item slots' row, under the gauges; the inventory moves down to make room.
@@ -1000,12 +1034,21 @@ const HEIGHT: f32 = 184.0;
 const INVENTORY_Y: f32 = 102.0;
 
 fn screen_for(def: &ChemDef) -> Screen {
-    Screen { width: 176.0, height: HEIGHT, slots: crate::machine::screen_slots(slot_positions(def)), inventory_y: INVENTORY_Y, inventory_x: 8.0, own_background: true, ..Default::default() }
+    Screen {
+        width: 176.0,
+        height: HEIGHT,
+        slots: crate::machine::screen_slots(slot_positions(def)),
+        inventory_y: INVENTORY_Y,
+        inventory_x: 8.0,
+        own_background: true,
+        own_labels: true,
+        ..Default::default()
+    }
 }
 
 /// Mekanism's panel and slots, gauges for chemical and fluid inputs on the left and outputs on
 /// the right, energy at the far right, a progress bar in the middle.
-fn draw(def: &ChemDef, event: &mut ScreenDrawEvent<'_>) {
+fn draw(host: &dyn mod_api::ClientHost, def: &ChemDef, event: &mut ScreenDrawEvent<'_>) {
     let d = event.data;
     if d.len() < data_count(def) {
         return;
@@ -1039,6 +1082,11 @@ fn draw(def: &ChemDef, event: &mut ScreenDrawEvent<'_>) {
     for (k, x) in gauge_xs(def).into_iter().enumerate() {
         let (fill, tint) = read(tank_at(k));
         bar(&mut *draw, x, fill, tint);
+        // `GuiChemicalGauge`/`GuiFluidGauge`: what it holds and how much.
+        let at = tank_at(k);
+        let amount = machine::join_data(d[at + 4], d[at + 5]).max(0) as u64;
+        let name = crate::chemical::resource_name(host, d[at + 3], k < l.chems.len());
+        crate::gui::retip(crate::gui::Tip::Amount { key: name, amount });
     }
     let progress = d[data::PROGRESS].max(0) as f32;
     let ticks = d[data::TICKS].max(1) as f32;
@@ -1094,8 +1142,8 @@ mod tests {
             assert_eq!(results, def.layout.item_out.into_iter().collect::<Vec<_>>(), "{}: results", def.id);
             let at = slot_positions(def);
             assert_eq!(at.iter().filter(|s| s.is_some()).count(), total_slots(def), "{}: every slot drawn", def.id);
-            // No two slots overlap.
-            let at: Vec<[f32; 2]> = at.into_iter().flatten().collect();
+            // No two slots on the screen overlap (the upgrade slots wait off it).
+            let at: Vec<[f32; 2]> = at.into_iter().flatten().filter(|p| Some(*p) != OFF_SCREEN).collect();
             for (i, a) in at.iter().enumerate() {
                 for b in &at[i + 1..] {
                     assert!((a[0] - b[0]).abs() >= 18.0 || (a[1] - b[1]).abs() >= 18.0, "{}: {a:?} and {b:?} overlap", def.id);

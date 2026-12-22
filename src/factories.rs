@@ -109,6 +109,7 @@ pub mod data {
     pub const MAX_ENERGY: usize = 3;
     pub const TANK: usize = 5;
     pub const TANK_MAX: usize = 6;
+    /// What the tank holds (`chemical::resource_index`), then an unused slot.
     pub const TINT: usize = 7;
     pub const PROGRESS: usize = 9;
     /// 1 while auto-sort is on.
@@ -320,7 +321,8 @@ impl mod_api::BlockEntityPart for Factory {
         state.write(&mut fields.nbt);
         let [e0, e1] = machine::split_data(state.energy);
         let [m0, m1] = machine::split_data(max);
-        let [t0, t1] = machine::split_data(i64::from(state.tank.chemical.as_deref().map_or(0, crate::chemical::tint)));
+        // What the tank holds, by its index (clients take the tint and name from it).
+        let [t0, t1] = [crate::chemical::resource_index(state.tank.chemical.as_deref().filter(|_| state.tank.amount > 0)), 0];
         let head = [
             ticks_required.min(0xFFFF) as i32,
             e0,
@@ -357,7 +359,10 @@ impl mod_api::BlockEntityPart for Factory {
             *event.entity = fields;
             return;
         }
-        if crate::factory_sort::press(&mut fields.nbt, event.context.id) || crate::sides::press(&mut fields.nbt, &self.1, event.context.id) {
+        if crate::machine_screen::press(host, &mut fields.items, self.0.layout.upgrades, event.context)
+            || crate::factory_sort::press(&mut fields.nbt, event.context.id)
+            || crate::sides::press(&mut fields.nbt, &self.1, event.context.id)
+        {
             *event.entity = fields;
         }
     }
@@ -393,7 +398,7 @@ impl mod_api::BlockEntityPart for Factory {
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
-        draw(self.0, event);
+        draw(host, self.0, event);
         let n = self.0.layout.processes;
         let redstone = crate::sides::shown_redstone(event.data.get(data::count(n)..).unwrap_or(&[]));
         crate::machine_screen::draw(host, spec(self.0), &mut *event.draw, event.origin, redstone);
@@ -441,11 +446,12 @@ fn spec(def: &'static FactoryDef) -> crate::machine_screen::Spec {
     let label_dy = if matches!(def.machine.layout, Layout::ItemChemical | Layout::Sawing) { 2.0 } else { 3.0 };
     crate::machine_screen::Spec {
         id: &def.id,
-        machine: def.machine,
+        base_usage: def.machine.base_usage,
         upgrades: def.layout.upgrades,
         width: width(def),
         title_y: 4.0,
         inventory_label: [8.0 + if def.layout.processes >= 9 { 18.0 } else { 0.0 }, height(def) - 94.0 + label_dy],
+        energy_tab: true,
     }
 }
 
@@ -496,7 +502,7 @@ fn screen_for(def: &FactoryDef) -> Screen {
     }
 }
 
-fn draw(def: &FactoryDef, event: &mut ScreenDrawEvent<'_>) {
+fn draw(host: &dyn mod_api::ClientHost, def: &FactoryDef, event: &mut ScreenDrawEvent<'_>) {
     let n = def.layout.processes;
     let d = event.data;
     if d.len() < data::count(n) {
@@ -548,11 +554,12 @@ fn draw(def: &FactoryDef, event: &mut ScreenDrawEvent<'_>) {
     crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max as u64));
     // `GuiChemicalBar` (7, 76), 138 (172) × 4, framed.
     if def.tank_capacity() > 0 {
-        let tint = machine::join_data(d[data::TINT], d[data::TINT + 1]) as u32;
+        let tint = crate::chemical::resource_at(d[data::TINT]).map_or(0, crate::chemical::tint);
         let frac = (d[data::TANK].max(0) as f32 / d[data::TANK_MAX].max(1) as f32).min(1.0);
         let r = [ox + 7.0, oy + 76.0, if n >= 9 { 174.0 } else { 140.0 }, 6.0];
         crate::gui::horizontal_bar(draw, r, frac, 0xFF00_0000 | (tint & 0x00FF_FFFF));
-        crate::gui::hover(r, crate::gui::Tip::Amount { key: None, amount: d[data::TANK].max(0) as u64 });
+        let name = crate::chemical::resource_name(host, d[data::TINT], true);
+        crate::gui::hover(r, crate::gui::Tip::Amount { key: name, amount: d[data::TANK].max(0) as u64 });
     }
 }
 

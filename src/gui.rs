@@ -59,6 +59,19 @@ fn sliced_tinted(draw: &mut dyn DrawContext, name: &str, size: [f32; 2], border:
     ok
 }
 
+/// `GuiScrollableElement.drawScrollBar`: the border around the track `track` (bar x, top,
+/// width 4, most height) and the 4 × 4 bar `scroll` (0 top, 1 bottom) down it.
+pub fn scroll_bar(draw: &mut dyn DrawContext, track: [f32; 4], scroll: f32) {
+    let [x, y, w, h] = track;
+    if !sliced(draw, "mekanism:scroll/list_border", [6.0, 6.0], 2.0, [x - 1.0, y - 1.0, w + 2.0, h + 2.0]) {
+        draw.fill([x - 1.0, y - 1.0, w + 2.0, h + 2.0], 0xFF_37_37_37);
+    }
+    let top = y + (h - 4.0).max(0.0) * scroll.clamp(0.0, 1.0);
+    if !draw.sprite("mekanism:scroll/list_bar", [0.0, 0.0, 4.0, 4.0], [x, top, 4.0, 4.0], None) {
+        draw.fill([x, top, 4.0, 4.0], 0xFF_8B_8B_8B);
+    }
+}
+
 /// Mekanism's tab colours (`SpecialColors`, from `colormap/gui_objects.png`).
 pub mod tab_color {
     pub const PLAIN: u32 = 0xFF_FF_FF_FF;

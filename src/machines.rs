@@ -475,7 +475,8 @@ impl mod_api::BlockEntityPart for Machine {
         state.write(&mut fields.nbt);
         let [e0, e1] = machine::split_data(state.energy);
         let [m0, m1] = machine::split_data(def.max_energy(&upgrades));
-        let [t0, t1] = machine::split_data(i64::from(state.tank.chemical.as_deref().map_or(0, crate::chemical::tint)));
+        // What the tank holds, by its index (clients take the tint and name from it).
+        let [t0, t1] = [crate::chemical::resource_index(state.tank.chemical.as_deref().filter(|_| state.tank.amount > 0)), 0];
         let values = [
             state.progress as i32,
             ticks_required.min(0xFFFF) as i32,
@@ -497,9 +498,10 @@ impl mod_api::BlockEntityPart for Machine {
         }
     }
 
-    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
-        if crate::sides::press(&mut fields.nbt, &self.1, event.context.id) {
+        let upgrades = self.0.layout.slots().upgrades;
+        if crate::machine_screen::press(host, &mut fields.items, upgrades, event.context) || crate::sides::press(&mut fields.nbt, &self.1, event.context.id) {
             *event.entity = fields;
         }
     }
@@ -527,7 +529,7 @@ impl mod_api::BlockEntityPart for Machine {
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
-        draw(self.0, event);
+        draw(host, self.0, event);
         let redstone = crate::sides::shown_redstone(&event.data[SIDE_DATA.min(event.data.len())..]);
         crate::machine_screen::draw(host, crate::machine_screen::Spec::machine(self.0), &mut *event.draw, event.origin, redstone);
         crate::side_screen::screen_draw(host, event, SIDE_DATA, 176.0);
@@ -663,7 +665,7 @@ fn screen_for(layout: Layout) -> Screen {
 
 /// Mekanism's look from its sprites: panel and coloured slots, a progress bar, the energy bar
 /// on the right and the chemical gauge on the left.
-fn draw(def: &MachineDef, event: &mut ScreenDrawEvent<'_>) {
+fn draw(host: &dyn mod_api::ClientHost, def: &MachineDef, event: &mut ScreenDrawEvent<'_>) {
     let d = event.data;
     if d.len() < data::COUNT {
         return;
@@ -704,9 +706,12 @@ fn draw(def: &MachineDef, event: &mut ScreenDrawEvent<'_>) {
     if def.chemical_capacity > 0 {
         let amount = d[data::CHEMICAL].max(0) as f32;
         let max = d[data::CHEMICAL_MAX].max(1) as f32;
-        let tint = machine::join_data(d[data::CHEMICAL_TINT], d[data::CHEMICAL_TINT + 1]) as u32;
+        let id = crate::chemical::resource_at(d[data::CHEMICAL_ID]);
+        let tint = id.map_or(0, crate::chemical::tint);
         crate::gui::gauge(draw, [ox + 30.0, oy + 8.0, 16.0, 42.0], amount / max, tint);
-        crate::gui::retip(crate::gui::Tip::Amount { key: None, amount: amount as u64 });
+        // `GuiChemicalGauge`: the chemical's name and amount.
+        let name = crate::chemical::resource_name(host, d[data::CHEMICAL_ID], true);
+        crate::gui::retip(crate::gui::Tip::Amount { key: name, amount: amount as u64 });
     }
 }
 

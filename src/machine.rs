@@ -181,7 +181,9 @@ pub mod data {
     pub const MAX_ENERGY: usize = 4; // and 5
     pub const CHEMICAL: usize = 6;
     pub const CHEMICAL_MAX: usize = 7;
-    pub const CHEMICAL_TINT: usize = 8; // and 9
+    /// What the tank holds (`chemical::resource_index`); clients take its tint from it.
+    pub const CHEMICAL_ID: usize = 8;
+    pub const CHEMICAL_UNUSED: usize = 9;
     pub const COUNT: usize = 10;
 }
 

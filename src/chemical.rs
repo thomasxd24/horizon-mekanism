@@ -43,6 +43,66 @@ pub fn tags() -> &'static BTreeMap<String, BTreeSet<String>> {
     })
 }
 
+/// Fluids a gauge can name besides the chemicals (vanilla's and Mekanism's own fluids that
+/// aren't chemical ids too).
+const FLUIDS: [&str; 26] = [
+    "minecraft:water",
+    "minecraft:lava",
+    "minecraft:milk",
+    "mekanism:brine",
+    "mekanism:chlorine",
+    "mekanism:ethene",
+    "mekanism:heavy_water",
+    "mekanism:hydrofluoric_acid",
+    "mekanism:hydrogen",
+    "mekanism:hydrogen_chloride",
+    "mekanism:lithium",
+    "mekanism:nutritional_paste",
+    "mekanism:oxygen",
+    "mekanism:sodium",
+    "mekanism:steam",
+    "mekanism:sulfur_dioxide",
+    "mekanism:sulfur_trioxide",
+    "mekanism:sulfuric_acid",
+    "mekanism:superheated_sodium",
+    "mekanism:uranium_hexafluoride",
+    "mekanism:uranium_oxide",
+    "mekanismgenerators:bioethanol",
+    "mekanismgenerators:deuterium",
+    "mekanismgenerators:fusion_fuel",
+    "mekanismgenerators:tritium",
+    "mekanism:spent_nuclear_waste",
+];
+
+/// Every chemical and known fluid id, in one order both sides share, so a screen's data can
+/// name what a gauge holds (`GuiChemicalGauge`, `GuiFluidGauge` tooltips) with one slot.
+fn resources() -> &'static [String] {
+    static ALL: OnceLock<Vec<String>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let json: serde_json::Value = serde_json::from_str(crate::generated::CHEMICALS_JSON).expect("chemicals.json");
+        let mut out: BTreeSet<String> = json["chemicals"].as_object().map(|c| c.keys().cloned().collect()).unwrap_or_default();
+        out.extend(FLUIDS.iter().map(|f| (*f).to_owned()));
+        out.into_iter().collect()
+    })
+}
+
+/// `id`'s menu data value: its place in [`resources`] plus one, 0 for none or unknown.
+pub fn resource_index(id: Option<&str>) -> i32 {
+    id.and_then(|id| resources().binary_search_by(|r| r.as_str().cmp(id)).ok()).map_or(0, |i| i as i32 + 1)
+}
+
+/// The id a [`resource_index`] value stands for.
+pub fn resource_at(index: i32) -> Option<&'static str> {
+    usize::try_from(index).ok()?.checked_sub(1).and_then(|i| resources().get(i)).map(String::as_str)
+}
+
+/// The name of the resource a [`resource_index`] value stands for, a chemical or a fluid.
+pub fn resource_name(host: &dyn mod_api::ClientHost, index: i32, chemical: bool) -> Option<String> {
+    let id = resource_at(index)?;
+    let tank = crate::mb_screen::Tank { kind: if chemical { 2 } else { 1 }, amount: 0, capacity: 0, tint: 0, id: id.to_owned() };
+    Some(tank.name(host))
+}
+
 /// The tint of a chemical as Mekanism's data gives it (`0xAARRGGBB`), for GUI bars.
 pub fn tint(chemical: &str) -> u32 {
     static TINTS: OnceLock<BTreeMap<String, u32>> = OnceLock::new();
@@ -206,6 +266,18 @@ impl ChemicalTank {
 mod tests {
     use super::*;
     use mod_api::serde_json::json;
+
+    #[test]
+    fn gauges_name_what_they_hold_by_one_index() {
+        for id in ["mekanism:hydrogen", "minecraft:water", "mekanism:nutritional_paste", "mekanism:antimatter"] {
+            let i = resource_index(Some(id));
+            assert!(i > 0 && i < 0x7FFF, "{id}: a short");
+            assert_eq!(resource_at(i), Some(id));
+        }
+        assert_eq!(resource_index(None), 0);
+        assert_eq!(resource_index(Some("othermod:goo")), 0);
+        assert_eq!(resource_at(0), None);
+    }
 
     #[test]
     fn ingredients_parse_ids_tags_and_lists() {

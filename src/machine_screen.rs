@@ -14,8 +14,9 @@
 //! `screen_render_post`, swallowing the clicks that land on it.
 //!
 //! Adapted: Mekanism installs an upgrade over time from its one input slot and uninstalls into an
-//! output slot; here both slots hold installed upgrades, and Uninstall moves the selected kind's
-//! stack back to the inventory (a shift-click). The redstone tab is `redstone.rs`'s: it shows
+//! output slot; here both slots hold installed upgrades (installed at once, so the install arrow
+//! stays empty), and Uninstall gives one of the selected kind back to the inventory, with shift
+//! its whole stack (a shift-click). The redstone tab is `redstone.rs`'s: it shows
 //! the saved mode (from the side data) and steps it. "Using" is the machine's energy per tick while
 //! it runs (`lastEnergyUsed`), worked out from its upgrades.
 
@@ -35,6 +36,10 @@ const LIST: [f32; 4] = [6.0, 18.0, 108.0, 50.0];
 const READOUT: [f32; 4] = [114.0, 18.0, 59.0, 50.0];
 const UNINSTALL: [f32; 4] = [115.0, 54.0, 56.0, 12.0];
 const SLOTS: [[f32; 2]; 2] = [[176.0, 19.0], [176.0, 73.0]];
+/// The install and uninstall arrows (`ProgressType.INSTALLING` 10 × 14, `UNINSTALLING` 12 × 12)
+/// right of the readout, between the slots.
+const INSTALLING: [f32; 4] = [176.0, 37.0, 10.0, 14.0];
+const UNINSTALLING: [f32; 4] = [176.0, 58.0, 12.0, 12.0];
 const ROW: f32 = 12.0;
 
 /// Upgrade kinds, their lang key and most installable (`Upgrade.getMax`).
@@ -45,13 +50,13 @@ const KINDS: [(&str, &str, u32); 4] = [
     ("mekanism:muffling", "upgrade.mekanism.muffling", 1),
 ];
 
-/// A screen with this frame: a basic machine or a factory.
+/// A screen with this frame: a basic machine, a factory or a chemical machine.
 #[derive(Clone, Copy)]
 pub struct Spec {
-    /// The block's path, for its title.
+    /// The block's path, for its title and the upgrades it takes.
     pub id: &'static str,
-    /// The machine it is (a factory's kind), for its upgrades and energy use.
-    pub machine: &'static MachineDef,
+    /// Joules a tick of one process at base (the factory's machine's), for the energy tab.
+    pub base_usage: u32,
     /// Its two upgrade menu slots.
     pub upgrades: [usize; 2],
     pub width: f32,
@@ -59,12 +64,19 @@ pub struct Spec {
     pub title_y: f32,
     /// `inventoryLabelX`/`inventoryLabelY` (8, imageHeight - 94).
     pub inventory_label: [f32; 2],
+    /// Whether it has the energy tab (not the solar neutron activator).
+    pub energy_tab: bool,
 }
 
 impl Spec {
     /// A basic machine (`GuiElectricMachine`, 176 × 166).
     pub fn machine(def: &'static MachineDef) -> Self {
-        Spec { id: def.id, machine: def, upgrades: def.layout.slots().upgrades, width: 176.0, title_y: 6.0, inventory_label: [8.0, 72.0] }
+        Spec { id: def.id, base_usage: def.base_usage, upgrades: def.layout.slots().upgrades, width: 176.0, title_y: 6.0, inventory_label: [8.0, 72.0], energy_tab: true }
+    }
+    /// A chemical machine (`GuiMekanismTile` of its own size).
+    pub fn chemical(def: &'static crate::chem_engine::ChemDef, width: f32, height: f32) -> Self {
+        let id = def.id.rsplit(':').next().unwrap_or(def.id);
+        Spec { id, base_usage: def.base_usage, upgrades: def.layout.upgrades, width, title_y: 6.0, inventory_label: [8.0, height - 94.0], energy_tab: def.power == crate::chem_engine::Power::Electric }
     }
     fn upgrade_tab(&self) -> [f32; 4] {
         [self.width, 6.0, 26.0, 26.0]
@@ -87,7 +99,40 @@ thread_local! {
     static THIS_FRAME: Cell<Option<Frame>> = const { Cell::new(None) };
     /// The machine screen the last frame showed (what clicks find).
     static SHOWN: Cell<Option<Frame>> = const { Cell::new(None) };
-    static PENDING: RefCell<Vec<MenuClick>> = const { RefCell::new(Vec::new()) };
+    static PENDING: RefCell<Vec<Pending>> = const { RefCell::new(Vec::new()) };
+}
+
+/// What the window sends from the next client tick: a slot click, or a menu button.
+enum Pending {
+    Click(MenuClick),
+    Button(i32),
+}
+
+/// Menu buttons that uninstall one upgrade from the first or second upgrade slot
+/// (`PacketRemoveUpgrade` without shift).
+pub const UNINSTALL_ONE: [i32; 2] = [9980, 9981];
+
+/// A press of [`UNINSTALL_ONE`] on the server: one upgrade leaves `items[upgrades[i]]` for the
+/// player's inventory (back if it is full). True when the block changed.
+pub fn press(host: &mut dyn mod_api::ServerHost, items: &mut [Option<ItemStack>], upgrades: [usize; 2], context: &mod_api::item::menu::MenuButtonContext) -> bool {
+    let Some(i) = UNINSTALL_ONE.iter().position(|&b| b == context.id) else { return false };
+    let Some(Some(stack)) = items.get(upgrades[i]) else { return false };
+    let Some(player) = host.player(context.player) else { return false };
+    let mut one = stack.clone();
+    if one.set_count(1).is_err() {
+        return false;
+    }
+    if player.give_stack(host, one).is_err() {
+        return false;
+    }
+    let slot = &mut items[upgrades[i]];
+    let left = slot.as_ref().map_or(0, ItemStack::count).saturating_sub(1);
+    if left == 0 {
+        *slot = None;
+    } else if let Some(s) = slot.as_mut() {
+        let _ = s.set_count(left);
+    }
+    true
 }
 
 fn inside(at: [f32; 2], r: [f32; 4]) -> bool {
@@ -98,10 +143,10 @@ fn tr(host: &dyn ClientHost, key: &str) -> String {
     host.translate(key).unwrap_or_else(|| key.to_owned())
 }
 
-/// The upgrade kinds `def` takes (`TileEntityElectricMachine`: speed, energy, muffling; and
+/// The upgrade kinds the block takes (`AttributeUpgradeSupport`: speed, energy, muffling; and
 /// chemical for the machines that use a chemical per tick).
-fn supported(def: &MachineDef) -> Vec<(&'static str, &'static str, u32)> {
-    KINDS.into_iter().filter(|(k, _, _)| *k != "mekanism:chemical" || def.chemical_upgrades).collect()
+fn supported(id: &str) -> Vec<(&'static str, &'static str, u32)> {
+    KINDS.into_iter().filter(|(k, _, _)| crate::machines::supports_upgrade(id, k)).collect()
 }
 
 /// The upgrade stacks in the machine's two upgrade slots, read from the open menu.
@@ -132,7 +177,7 @@ fn installed(host: &dyn ClientHost, spec: &Spec) -> Vec<(usize, u32, usize)> {
 /// The energy one process uses a tick while it runs, with the installed upgrades.
 fn usage(host: &dyn ClientHost, spec: &Spec) -> i64 {
     let [a, b] = upgrade_stacks(host, spec);
-    spec.machine.energy_per_tick(&crate::machines::upgrades_in(&[a, b], [0, 1], host))
+    crate::energy::energy_per_tick(spec.base_usage, &crate::machines::upgrades_in(&[a, b], [0, 1], host))
 }
 
 /// Draws the labels and the tabs (`screen_draw`, under the slots' items); `redstone` is the
@@ -146,7 +191,9 @@ pub fn draw(host: &dyn ClientHost, spec: Spec, draw: &mut dyn DrawContext, origi
     draw.text(&title, [ox + (spec.width - w) / 2.0, oy + spec.title_y], crate::gui::TEXT, false);
     let [lx, ly] = spec.inventory_label;
     draw.text(&tr(host, "container.inventory"), [ox + lx, oy + ly], crate::gui::TEXT, false);
-    crate::gui::energy_tab(draw, at(ENERGY_TAB));
+    if spec.energy_tab {
+        crate::gui::energy_tab(draw, at(ENERGY_TAB));
+    }
     crate::gui::side_tab(draw, at(spec.upgrade_tab()), false, crate::gui::tab_color::PLAIN, "mekanism:button/upgrade");
     crate::redstone::draw_tab(draw, origin, spec.width, redstone);
     crate::security_tab::machine_screen();
@@ -165,10 +212,17 @@ pub fn click(spec: &Spec, at: [f32; 2], right: bool) -> Option<i32> {
 /// Tooltip lines for the tabs (`screen_tooltip`): `running` processes, `energy` of `max`.
 pub fn tooltip(host: &dyn ClientHost, spec: &Spec, running: u32, energy: i64, max: i64, at: [f32; 2], redstone: usize) -> Vec<String> {
     if window_covers(spec, at) {
+        // `GuiCloseButton`'s and the uninstall button's tooltips (`GuiUpgradeWindow`).
+        if inside(at, spec.in_window(CLOSE)) {
+            return vec![tr(host, "gui.mekanism.close")];
+        }
+        if inside(at, spec.in_window(UNINSTALL)) {
+            return vec![tr(host, "gui.mekanism.upgrade.uninstall.tooltip")];
+        }
         return Vec::new();
     }
     let arg = |key: &str, v: &str| tr(host, key).replace("%1$s", v).replace("%s", v);
-    if inside(at, ENERGY_TAB) {
+    if spec.energy_tab && inside(at, ENERGY_TAB) {
         let using = usage(host, spec) * i64::from(running);
         return vec![
             arg("gui.mekanism.using", &crate::mb_screen::joules(using.max(0) as u64)),
@@ -223,6 +277,14 @@ pub fn render(host: &dyn ClientHost, event: &mut mod_api::ScreenRenderPostEvent<
         }
         draw.text_scaled(&tr(host, KINDS[*k].1), [r[0] + 13.0, r[1] + 2.5], crate::gui::TEXT, false, 0.8);
     }
+    // `GuiScrollList`'s bar, at its right edge (every kind fits, so it stays at the top).
+    crate::gui::scroll_bar(draw, [list[0] + list[2] - 6.0, list[1] + 2.0, 4.0, list[3] - 4.0], 0.0);
+    // The arrows: an upgrade put in the input slot is installed at once (`upgradeTicks` never
+    // shows), so they stay empty, as Mekanism's uninstall arrow does.
+    for (r, name) in [(INSTALLING, "installing"), (UNINSTALLING, "uninstalling")] {
+        let p = at(frame.in_window(r));
+        let _ = draw.sprite(&format!("mekanism:progress/{name}/empty"), [0.0, 0.0, r[2], r[3]], p, None);
+    }
     // The readout: the selected upgrade's name and amount, and the uninstall button.
     let lines = match installed.get(selected) {
         Some((k, n, _)) => {
@@ -234,7 +296,7 @@ pub fn render(host: &dyn ClientHost, event: &mut mod_api::ScreenRenderPostEvent<
     crate::mb_screen::inner_screen(draw, at(frame.in_window(READOUT)), &lines, 0.6);
     crate::mb_screen::button(draw, at(frame.in_window(UNINSTALL)), &tr(host, "gui.mekanism.upgrade.uninstall"), !installed.is_empty(), 0xFF_40_40_40);
     // The supported kinds, then the two slots with their items.
-    let names: Vec<String> = supported(frame.machine).iter().map(|(_, key, _)| tr(host, key)).collect();
+    let names: Vec<String> = supported(frame.id).iter().map(|(_, key, _)| tr(host, key)).collect();
     let supported_at = at(frame.in_window([6.0, 70.0, 0.0, 0.0]));
     draw.text_scaled(&tr(host, "gui.mekanism.upgrades.supported"), [supported_at[0], supported_at[1]], crate::gui::TEXT, false, 0.7);
     draw.text_scaled(&names.join(", "), [supported_at[0], supported_at[1] + 9.0], crate::gui::TEXT, false, 0.6);
@@ -276,7 +338,7 @@ pub fn clicked(host: &dyn ClientHost, event: &mut mod_api::ScreenMouseButtonPres
             } else {
                 MenuClick::Pickup { slot: Some(slots[i]), button: if event.button == 1 { MouseButton::Right } else { MouseButton::Left } }
             };
-            PENDING.with(|p| p.borrow_mut().push(click));
+            PENDING.with(|p| p.borrow_mut().push(Pending::Click(click)));
             return Flow::Cancel;
         }
     }
@@ -289,8 +351,11 @@ pub fn clicked(host: &dyn ClientHost, event: &mut mod_api::ScreenMouseButtonPres
         }
     } else if inside(at, frame.in_window(UNINSTALL)) {
         let selected = SELECTED.with(Cell::get).min(installed.len().saturating_sub(1));
+        // `PacketRemoveUpgrade`: one, or with shift every one of the kind.
         if let Some((_, _, slot)) = installed.get(selected) {
-            PENDING.with(|p| p.borrow_mut().push(MenuClick::QuickMove { slot: *slot }));
+            let index = frame.upgrades.iter().position(|s| s == slot).unwrap_or(0);
+            let pending = if sneak { Pending::Click(MenuClick::QuickMove { slot: *slot }) } else { Pending::Button(UNINSTALL_ONE[index]) };
+            PENDING.with(|p| p.borrow_mut().push(pending));
         }
     }
     Flow::Cancel
@@ -310,7 +375,18 @@ pub fn client_tick(host: &mut dyn ClientHost) {
         return;
     }
     if let Some(menu) = host.local_player().and_then(|p| p.container_menu(&*host)) {
-        menu.click(host, &clicks);
+        let mut slot_clicks = Vec::new();
+        for c in clicks {
+            match c {
+                Pending::Click(c) => slot_clicks.push(c),
+                Pending::Button(b) => {
+                    let _ = menu.click_button(host, b);
+                }
+            }
+        }
+        if !slot_clicks.is_empty() {
+            menu.click(host, &slot_clicks);
+        }
     }
 }
 
@@ -326,7 +402,7 @@ mod tests {
     fn the_window_holds_its_parts() {
         let window = chamber().window();
         let contains = |r: [f32; 4]| r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= window[2] && r[1] + r[3] <= window[3];
-        for r in [LIST, READOUT, UNINSTALL, CLOSE] {
+        for r in [LIST, READOUT, UNINSTALL, CLOSE, INSTALLING, UNINSTALLING] {
             assert!(contains(r), "{r:?}");
         }
         for [x, y] in SLOTS {
@@ -354,7 +430,7 @@ mod tests {
 
     #[test]
     fn chemical_upgrades_only_where_the_machine_takes_them() {
-        let names = |id: &str| supported(crate::machine::MACHINES.iter().find(|d| d.id == id).unwrap()).iter().map(|k| k.0).collect::<Vec<_>>();
+        let names = |id: &str| supported(id).iter().map(|k| k.0).collect::<Vec<_>>();
         assert_eq!(names("enrichment_chamber"), ["mekanism:speed", "mekanism:energy", "mekanism:muffling"]);
         assert!(names("purification_chamber").contains(&"mekanism:chemical"));
     }
