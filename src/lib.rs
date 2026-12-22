@@ -299,8 +299,22 @@ impl Hooks for Mekanism {
         world_data::clear();
     }
 
-    fn chunk_load(&self, _: &mut dyn ServerHost, event: &mut mod_api::ChunkLoadEvent<'_>) {
+    fn chunk_load(&self, host: &mut dyn ServerHost, event: &mut mod_api::ChunkLoadEvent<'_>) {
         retrogen::chunk_load(event);
+        mek_command::chunk_event(host, event.dimension, event.chunk, "command.mekanism.chunk.loaded", vec![]);
+    }
+
+    fn chunk_unload(&self, host: &mut dyn ServerHost, event: &mut mod_api::ChunkUnloadEvent<'_>) {
+        mek_command::chunk_event(host, event.dimension, event.chunk, "command.mekanism.chunk.unloaded", vec![]);
+    }
+
+    fn chunk_ticket_level_updated(&self, host: &mut dyn ServerHost, event: &mut mod_api::ChunkTicketLevelUpdatedEvent) {
+        let Some(dimension) = event.chunk.level().dimension().id(&*host) else { return };
+        let levels = vec![
+            mod_api::Text::literal(mek_command::ticket_level(event.old).to_string()),
+            mod_api::Text::literal(mek_command::ticket_level(event.new).to_string()),
+        ];
+        mek_command::chunk_event(host, &dimension, event.chunk.pos(), "command.mekanism.chunk.ticket_level_changed", levels);
     }
 
     fn level_tick_post(&self, host: mod_api::HostSide, event: &mut mod_api::LevelTickPostEvent) {

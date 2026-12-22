@@ -702,6 +702,26 @@ pub fn capacity(kind: Kind, c: &Container) -> i64 {
 static KEYS: OnceLock<Vec<(ItemKey, Kind)>> = OnceLock::new();
 static MODULE_KEY: OnceLock<ItemKey> = OnceLock::new();
 
+/// Every module holder with every module it takes at its most, charged full
+/// (`GiveGearCommand.createPrototypes`).
+pub fn full_gear() -> Vec<ItemStack> {
+    let Some(keys) = KEYS.get() else { return Vec::new() };
+    let mut out = Vec::new();
+    for kind in Kind::ALL {
+        let Some((key, _)) = keys.iter().find(|(_, k)| *k == kind) else { continue };
+        let Some(stack) = ItemStack::new(*key, 1) else { continue };
+        let mut c = Container::of(&stack);
+        for d in MODULES.iter().filter(|d| d.fits(kind)) {
+            if c.can_install(kind, d.id) {
+                c.install(kind, d.id, d.max);
+            }
+        }
+        let charged = crate::energy_items::with_stored(&rewrite(&stack, &c), capacity(kind, &c));
+        out.push(rewrite(&charged, &c));
+    }
+    out
+}
+
 /// Which module holder a stack is, if any.
 pub fn kind_of(stack: &ItemStack) -> Option<Kind> {
     KEYS.get()?.iter().find(|(k, _)| *k == stack.item()).map(|(_, kind)| *kind)

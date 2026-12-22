@@ -93,6 +93,21 @@ pub fn chunk_load(event: &mod_api::ChunkLoadEvent<'_>) {
     }
 }
 
+/// Chunks `/mek retrogen` asked for, done again whether marked or not (`QueuedRegenLevelData`).
+static FORCED: Mutex<VecDeque<[i32; 2]>> = Mutex::new(VecDeque::new());
+
+/// `/mek retrogen`: queues the loaded overworld chunks of `chunks`; how many. None when
+/// retrogen is off.
+pub fn force(host: &mut dyn ServerHost, chunks: &[[i32; 2]]) -> Option<Vec<[i32; 2]>> {
+    if !enabled(host.setting("mekanism", SETTING).as_deref()) {
+        return None;
+    }
+    let Some(level) = host.level(OVERWORLD).filter(|_| host.dimension() == OVERWORLD) else { return Some(Vec::new()) };
+    let queued: Vec<[i32; 2]> = chunks.iter().copied().filter(|c| host.chunk(level, *c).is_some()).collect();
+    FORCED.lock().unwrap_or_else(|e| e.into_inner()).extend(queued.iter().copied());
+    Some(queued)
+}
+
 /// `level_tick_post` on the server: a few queued chunks of the overworld.
 pub fn tick(host: &mut dyn ServerHost, level: mod_api::LevelRef) {
     if host.dimension() != OVERWORLD || host.level(OVERWORLD) != Some(level) {
@@ -100,11 +115,12 @@ pub fn tick(host: &mut dyn ServerHost, level: mod_api::LevelRef) {
     }
     let on = enabled(host.setting("mekanism", SETTING).as_deref());
     for _ in 0..PER_TICK {
-        let Some((chunk, new)) = QUEUE.lock().unwrap_or_else(|e| e.into_inner()).pop_front() else { return };
+        let forced = FORCED.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
+        let Some((chunk, new)) = forced.map(|c| (c, false)).or_else(|| QUEUE.lock().unwrap_or_else(|e| e.into_inner()).pop_front()) else { return };
         if host.chunk(level, chunk).is_none() {
             continue; // unloaded since: it queues again when it loads
         }
-        let marked = DONE.get_existing(host.attachments(), Holder::Chunk(chunk)).ok().flatten().unwrap_or(false);
+        let marked = forced.is_none() && DONE.get_existing(host.attachments(), Holder::Chunk(chunk)).ok().flatten().unwrap_or(false);
         match action(marked, new, on) {
             Action::Skip | Action::Leave => {}
             Action::Mark => {
@@ -124,7 +140,10 @@ pub fn tick(host: &mut dyn ServerHost, level: mod_api::LevelRef) {
                     }
                     if waiting {
                         // The 3×3 ring around it isn't loaded yet: try again later.
-                        QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push_back((chunk, new));
+                        match forced {
+                            Some(c) => FORCED.lock().unwrap_or_else(|e| e.into_inner()).push_back(c),
+                            None => QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push_back((chunk, new)),
+                        }
                         continue;
                     }
                 }
