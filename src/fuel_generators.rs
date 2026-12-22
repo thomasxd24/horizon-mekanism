@@ -111,8 +111,7 @@ impl Kind {
     /// Fuel slot, then the slot that charges an item from the generator.
     fn slots(self) -> usize {
         match self {
-            Kind::Gas => 1,
-            Kind::Heat | Kind::Bio => 2,
+            Kind::Heat | Kind::Gas | Kind::Bio => 2,
         }
     }
 }
@@ -232,6 +231,20 @@ impl mod_api::BlockEntityPart for Generator {
             }
             Kind::Gas => {
                 let mut tank = tanks::read_chemicals(&fields.nbt, &[GAS_TANK]).remove(0);
+                // The fuel slot empties a chemical item of a fuel into the tank.
+                if let Some(stack) = fields.items[0].clone()
+                    && let Some((id, _)) = crate::chem_items::contents(&stack)
+                    && gas_fuel(0, &id)
+                    && (tank.amount == 0 || tank.chemical.as_deref() == Some(id.as_str()))
+                {
+                    let room = tank.capacity.saturating_sub(tank.amount);
+                    if room > 0
+                        && let Some((id, took, emptied)) = crate::chem_items::drain(&stack, Some(&id), room)
+                    {
+                        tank.insert(&id, took, false);
+                        fields.items[0] = Some(emptied);
+                    }
+                }
                 if let Some(fuel) = tank.chemical.as_deref().and_then(|c| GAS_FUELS.iter().find(|f| f.chemical == c)) {
                     let (burnt, made) = gas_tick(fuel, tank.amount, tank.capacity, cap - energy);
                     if burnt > 0 {
@@ -325,11 +338,8 @@ impl mod_api::BlockEntityPart for Generator {
 }
 
 /// The generator's slots on its screen: fuel on the left, charge on the right (the gas-burning
-/// generator has only the charge slot).
+/// generator's fuel slot takes chemical tank items, `ChemicalInventorySlot.fillOrConvert`).
 fn slot_positions(kind: Kind) -> Vec<Option<[f32; 2]>> {
-    if matches!(kind, Kind::Gas) {
-        return vec![Some([138.0, 35.0])];
-    }
     let mut slots = vec![Some([17.0, 35.0])];
     if kind.slots() > 1 {
         slots.push(Some([138.0, 35.0]));
