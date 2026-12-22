@@ -100,6 +100,9 @@ pub const TESTS: &[Test] = &[
     // In rain (the `rain` environment) a basic panel makes 0.4 a tick, which once rounded to none.
     Test { id: "generator/solar_in_rain", structure: "solar_generator_rain", setup_ticks: 60, checks: &[Check::EnergyAtLeast { pos: [0, 0, 0], min: 1 }], known_failure: None },
     Test { id: "generator/heat", structure: "heat_generator", setup_ticks: 40, checks: &[Check::EnergyAtLeast { pos: M, min: 1 }], known_failure: None },
+    // `ResistiveHeater`: energy only on its left and right, buffering four ticks of its usage.
+    Test { id: "heater/resistive_side", structure: "resistive_heater_side", setup_ticks: 20, checks: &[Check::EnergyAtLeast { pos: [1, 0, 0], min: 100 }], known_failure: None },
+    Test { id: "heater/resistive_front", structure: "resistive_heater_front", setup_ticks: 20, checks: &[Check::EnergyBelow { pos: [1, 0, 0], max: 1 }], known_failure: None },
     Test { id: "energy_cube/charges", structure: "energy_cube_charges", setup_ticks: 20, checks: &[Check::EnergyAtLeast { pos: M, min: 1 }], known_failure: None },
     Test {
         id: "energy_cube/discharges",

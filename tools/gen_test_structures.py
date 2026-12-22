@@ -118,6 +118,10 @@ STRUCTURES = {
         ((1, 0, 0), "mekanismgenerators:heat_generator", {"facing": "north"}, be("mekanismgenerators:heat_generator")),
         ((2, 0, 0), "minecraft:lava", {"level": "0"}, None),
     ],
+    # A creative cube feeding a resistive heater: through its left side (facing north), and not
+    # through its front (facing west).
+    "resistive_heater_side": [CUBE, ((1, 0, 0), "mekanism:resistive_heater", {"facing": "north"}, be("mekanism:resistive_heater"))],
+    "resistive_heater_front": [CUBE, ((1, 0, 0), "mekanism:resistive_heater", {"facing": "west"}, be("mekanism:resistive_heater"))],
     # An empty basic energy cube charged by the creative one.
     "energy_cube_charges": [CUBE, ((1, 0, 0), "mekanism:basic_energy_cube", {"facing": "east"}, be("mekanism:basic_energy_cube"))],
     # A charged basic energy cube running an enrichment chamber.

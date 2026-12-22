@@ -202,6 +202,7 @@ impl Hooks for Mekanism {
             r,
             &[
                 (security::ID, security::add_trusted),
+                (heat::RESISTIVE_ID, heat::set_usage),
                 (entangloporter::ID, entangloporter::set_frequency),
                 (oredictionificator::ID, oredictionificator::add_filter),
                 (miner::ID, miner::set_filter_text),

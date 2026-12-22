@@ -16,7 +16,7 @@ use crate::machine::Stack;
 use crate::transfer;
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, BlockKey, BlockSide, CapabilityKey, Compound, Direction, Host, HostTransaction,
-    LevelRef, LevelSide, ModContainer, ModEnergyBuffer, Registrar, Screen, ScreenDrawEvent, ScreenEvent, ServerHost, Tag,
+    LevelRef, LevelSide, ModContainer, Registrar, Screen, ScreenDrawEvent, ScreenEvent, ServerHost, Tag,
     Transaction,
 };
 use std::sync::{Arc, OnceLock};
@@ -275,6 +275,88 @@ impl Kind {
 /// Fuelwood heater menu data: burn time left, burn time of the item, temperature in K.
 pub(crate) const DATA: usize = 3;
 
+/// The resistive heater's menu and text field id.
+pub const RESISTIVE_ID: &str = "mekanism:resistive_heater";
+/// Resistive heater menu data: energy (2), usage (2), temperature in K, energy used this tick
+/// (2), its position (6, for the usage field).
+pub(crate) const RESISTIVE_DATA: usize = 13;
+const R_POS: usize = 7;
+/// `GuiResistiveHeater`: the energy slot, the power bar, the inner screen and the usage field.
+const R_SLOT: [f32; 2] = [15.0, 35.0];
+const R_POWER: [f32; 4] = [164.0, 15.0, 6.0, 54.0];
+const R_FIELD: [f32; 4] = [50.0, 51.0, 76.0, 12.0];
+/// `setMaxLength(7)`: the most the field takes.
+const MAX_USAGE: i64 = 9_999_999;
+
+/// A resistive heater's energy per tick (`getEnergyPerTick`), saved as `usage`.
+pub fn usage(nbt: &Compound) -> i64 {
+    match nbt.get(&"usage".into()) {
+        Some(Tag::Int(v)) => i64::from(*v).clamp(0, MAX_USAGE),
+        Some(Tag::Long(v)) => (*v).clamp(0, MAX_USAGE),
+        _ => RESISTIVE_USAGE,
+    }
+}
+
+/// `updateEnergyUsage`: the buffer holds four ticks' worth.
+pub fn buffer_of(usage: i64) -> i64 {
+    usage * 4
+}
+
+/// A typed energy usage for the resistive heater at `pos` (`setEnergyUsageFromPacket`).
+pub fn set_usage(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text: &str) {
+    let Some(level) = crate::text_input::near(host, player, pos, RESISTIVE_ID) else { return };
+    let Ok(v) = text.trim().parse::<i64>() else { return };
+    let Some(be) = host.block_entity(level, pos) else { return };
+    let mut patch = Compound::new();
+    patch.insert("usage".into(), Tag::Int(v.clamp(0, MAX_USAGE) as i32));
+    let _ = be.merge_data(host, patch);
+}
+
+/// The resistive heater's energy as cables reach it: only on its left and right
+/// (`RelativeSide.LEFT`, `RIGHT`), up to four ticks of its usage.
+struct HeaterPower {
+    at: BlockSide,
+}
+
+impl HeaterPower {
+    fn open(&self, host: &mut dyn ServerHost) -> Option<(mod_api::BlockEntityRef, i64, i64)> {
+        let be = host.block_entity(self.at.level, self.at.pos)?;
+        let data = be.data(&*host)?;
+        Some((be, int(&data, "energy"), buffer_of(usage(&data))))
+    }
+
+    fn reachable(&self, host: &dyn Host) -> bool {
+        let Some(side) = self.at.side else { return true };
+        let Some(facing) = self.at.level.block_property(host, self.at.pos, "facing").and_then(|f| transfer::direction(&f)) else { return true };
+        matches!(crate::sides::relative(facing, side), crate::sides::Relative::Left | crate::sides::Relative::Right)
+    }
+}
+
+impl mod_api::EnergyHandler for HeaterPower {
+    fn amount(&self, host: &mut dyn ServerHost) -> u32 {
+        self.open(host).map_or(0, |(_, e, _)| e.clamp(0, i64::from(u32::MAX)) as u32)
+    }
+    fn capacity(&self, host: &mut dyn ServerHost) -> u32 {
+        self.open(host).map_or(0, |(_, _, c)| c.clamp(0, i64::from(u32::MAX)) as u32)
+    }
+    fn insert(&self, host: &mut dyn ServerHost, _: &Transaction, amount: u32) -> u32 {
+        if !self.reachable(&*host) {
+            return 0;
+        }
+        let Some((be, energy, cap)) = self.open(host) else { return 0 };
+        let went = i64::from(amount).min(cap - energy).max(0);
+        if went == 0 {
+            return 0;
+        }
+        let mut patch = Compound::new();
+        patch.insert("energy".into(), Tag::Int((energy + went).min(i64::from(i32::MAX)) as i32));
+        if be.merge_data(host, patch).is_ok() { went as u32 } else { 0 }
+    }
+    fn extract(&self, _: &mut dyn ServerHost, _: &Transaction, _: u32) -> u32 {
+        0
+    }
+}
+
 struct Holder(Kind);
 
 #[mod_api::horizon_part]
@@ -314,16 +396,33 @@ impl mod_api::BlockEntityPart for Holder {
         match self.0 {
             Kind::Conductor(_) => {}
             Kind::Resistive => {
-                let energy = match fields.nbt.get(&"energy".into()) {
-                    Some(Tag::Int(v)) => i64::from(*v),
-                    _ => 0,
-                };
-                let used = energy.clamp(0, RESISTIVE_USAGE);
+                // `onUpdateServer`: the energy slot charges it, then it turns its usage (or what
+                // it has) into heat. A lowered usage shrinks the buffer, voiding the rest
+                // (`setMaxEnergy` clamps).
+                let usage = usage(&fields.nbt);
+                let cap = buffer_of(usage);
+                let mut energy = int(&fields.nbt, "energy").clamp(0, cap);
+                fields.items.resize(fields.items.len().max(1), None);
+                crate::machines::charge_from_slot(&*host, &mut fields.items, 0, &mut energy, cap);
+                let used = energy.min(usage);
                 if used > 0 {
                     c.handle(used as f64 * RESISTIVE_EFFICIENCY);
-                    fields.nbt.insert("energy".into(), Tag::Int((energy - used) as i32));
                 }
+                energy -= used;
+                fields.nbt.insert("energy".into(), Tag::Int(energy as i32));
                 active = Some(used > 0);
+                if crate::mb_screen::viewed(host.dimension(), pos) {
+                    fields.data.resize(fields.data.len().max(RESISTIVE_DATA), 0);
+                    let [e0, e1] = crate::machine::split_data(energy);
+                    let [u0, u1] = crate::machine::split_data(usage);
+                    let [d0, d1] = crate::machine::split_data(used);
+                    let mut d = vec![e0, e1, u0, u1, 0, d0, d1];
+                    for v in pos {
+                        d.push(v >> 16);
+                        d.push(v & 0xFFFF);
+                    }
+                    fields.data[..RESISTIVE_DATA].copy_from_slice(&d);
+                }
             }
             Kind::Fuelwood => {
                 if fields.items.is_empty() {
@@ -361,6 +460,9 @@ impl mod_api::BlockEntityPart for Holder {
         }
         exchange(host, level, pos, &mut fields.nbt, &mut c, matches!(self.0, Kind::Conductor(_)));
         write(&mut fields.nbt, &c);
+        if matches!(self.0, Kind::Resistive) && fields.data.len() >= RESISTIVE_DATA {
+            fields.data[4] = c.temperature().clamp(0.0, f64::from(i32::MAX)) as i32;
+        }
         if matches!(self.0, Kind::Fuelwood) {
             fields.data[0] = int(&fields.nbt, "burn_time").clamp(0, 0xFFFF) as i32;
             fields.data[1] = int(&fields.nbt, "max_burn_time").clamp(0, 0xFFFF) as i32;
@@ -380,11 +482,36 @@ impl mod_api::BlockEntityPart for Holder {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
-        matches!(self.0, Kind::Fuelwood)
-            .then(|| Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(vec![Some([15.0, 29.0])]), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
+        let slot = match self.0 {
+            Kind::Fuelwood => [15.0, 29.0],
+            Kind::Resistive => R_SLOT,
+            Kind::Conductor(_) => return None,
+        };
+        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(vec![Some(slot)]), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
     }
 
-    fn screen_draw(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
+    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        if matches!(self.0, Kind::Resistive) {
+            crate::text_input::set_focus(RESISTIVE_ID, crate::mb_screen::inside(event.at, R_FIELD));
+        }
+        None
+    }
+
+    fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        if matches!(self.0, Kind::Resistive) && event.data.len() >= RESISTIVE_DATA && crate::mb_screen::inside(event.at, R_POWER) {
+            let d = event.data;
+            let energy = crate::machine::join_data(d[0], d[1]).max(0) as u64;
+            let cap = buffer_of(crate::machine::join_data(d[2], d[3])).max(0) as u64;
+            event.lines.push(format!("{} / {}", crate::mb_screen::joules(energy), crate::mb_screen::joules(cap)));
+        }
+        crate::gui::screen_tooltip(host, event);
+    }
+
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        if matches!(self.0, Kind::Resistive) {
+            draw_resistive(host, event);
+            return;
+        }
         let d = event.data;
         if d.len() < DATA {
             return;
@@ -403,6 +530,31 @@ impl mod_api::BlockEntityPart for Holder {
         draw.fill([x, y, w, h], 0xFF_37_37_37);
         draw.fill([x, y, w * t, h], 0xFF_D0_30_30);
     }
+}
+
+/// `GuiResistiveHeater`: energy slot, inner screen (temperature, usage), usage field, power bar.
+fn draw_resistive(host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
+    let [ox, oy] = event.origin;
+    crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &[Some(R_SLOT)], |_| crate::gui::SlotKind::Normal, [8.0, 84.0]);
+    let d = event.data;
+    if d.len() < RESISTIVE_DATA {
+        return;
+    }
+    let pos: [i32; 3] = std::array::from_fn(|i| (d[R_POS + 2 * i] << 16) | (d[R_POS + 2 * i + 1] & 0xFFFF));
+    crate::text_input::attach(RESISTIVE_ID, pos, 7, |c| c.is_ascii_digit());
+    let draw = &mut *event.draw;
+    let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+    draw.text_scaled(&tr("block.mekanism.resistive_heater", &[]), [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
+    let energy = crate::machine::join_data(d[0], d[1]);
+    let usage = crate::machine::join_data(d[2], d[3]);
+    let lines = [
+        tr("temperature.mekanism.long", &[&format!("{} K", d[4])]),
+        tr("gui.mekanism.usage", &[&crate::mb_screen::joules(usage.max(0) as u64)]),
+    ];
+    crate::mb_screen::inner_screen(draw, [ox + 48.0, oy + 23.0, 80.0, 26.0], &lines, 0.7);
+    crate::security::field(draw, [ox + R_FIELD[0], oy + R_FIELD[1], R_FIELD[2], R_FIELD[3]], RESISTIVE_ID);
+    let cap = buffer_of(usage).max(1);
+    crate::gui::power_bar(draw, [ox + R_POWER[0], oy + R_POWER[1], R_POWER[2], R_POWER[3]], (energy as f64 / cap as f64) as f32);
 }
 
 fn int(nbt: &Compound, key: &str) -> i64 {
@@ -432,11 +584,12 @@ pub fn register(r: &mut dyn Registrar) {
         let block = r.block_key(&id);
         match kind {
             Kind::Resistive => {
-                let cap = RESISTIVE_BUFFER as i32;
-                r.block_energy(
+                // The energy slot (`EnergyInventorySlot.fillOrConvert` at 15, 35).
+                r.block_container(
                     &block,
-                    ModEnergyBuffer { capacity: cap, max_insert: cap, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() },
+                    ModContainer { slots: 1, faces: std::array::from_fn(|_| vec![0]), inputs: vec![0], outputs: vec![], menu: Some(id.clone()), ..Default::default() },
                 );
+                crate::use_prediction::open_menu(r, block);
             }
             Kind::Fuelwood => {
                 r.block_container(
@@ -452,6 +605,9 @@ pub fn register(r: &mut dyn Registrar) {
         let spec = Arc::new(kind.spec());
         let spec = *spec;
         r.block_entity_capability(&HEAT, &be, crate::transfer::always(move |at| Box::new(SavedHeat { at, spec }) as Box<dyn HeatHandler>));
+        if matches!(kind, Kind::Resistive) {
+            r.block_entity_capability(&mod_api::ENERGY, &be, crate::transfer::always(|at| Box::new(HeaterPower { at }) as Box<dyn mod_api::EnergyHandler>));
+        }
         r.block_entity_part(&be, Holder(kind)).expect("mekanism heat type");
     }
 }
@@ -468,6 +624,21 @@ mod tests {
         assert!(near(ambient_for(0.8), 300.0));
         assert!(near(ambient_for(2.0), 330.0));
         assert!(near(ambient_for(99.0), 300.0 + 25.0 * 4.2));
+    }
+
+    #[test]
+    fn resistive_heater_usage_sets_its_buffer() {
+        let mut nbt = Compound::new();
+        assert_eq!((usage(&nbt), buffer_of(usage(&nbt))), (100, 400));
+        nbt.insert("usage".into(), Tag::Int(25_000));
+        assert_eq!(buffer_of(usage(&nbt)), 100_000);
+        nbt.insert("usage".into(), Tag::Int(i32::MAX));
+        assert_eq!(usage(&nbt), 9_999_999);
+        // Energy reaches it only on its left and right.
+        use crate::sides::{relative, Relative};
+        assert!(matches!(relative(Direction::North, Direction::West), Relative::Left | Relative::Right));
+        assert!(matches!(relative(Direction::North, Direction::East), Relative::Left | Relative::Right));
+        assert!(!matches!(relative(Direction::West, Direction::West), Relative::Left | Relative::Right));
     }
 
     #[test]
