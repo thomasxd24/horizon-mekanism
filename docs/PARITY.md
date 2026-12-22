@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 206 | 164 | 42 | 10 |
+| Now | 207 | 164 | 41 | 10 |
 
 ## Next (by priority)
 
@@ -261,7 +261,7 @@ Mekanism paths are relative to `refs/mekanism/src/main/java/mekanism/`. Port pat
 | Boiler main screen (B96) | `GuiThermoelectricBoiler.java:45-100`: inner screen 54,23 110×40, **boiler stats tab**, boil-rate bar 44,13 and max-boil bar 166,13, four standard gauges, **heat tab** (dissipated), **warning tab** | 218 wide, the four gauges with labelled tooltips, both bars, inner screen (temperature, boil rate, max boil) (`boiler.rs:523-580`) | 🟡 | No stats tab, no heat tab, no warning tab |
 | Boiler stats page | `GuiBoilerStats.java:30-58`: max water, max steam, heat transfer / superheaters count, boil capacity text; **two GuiLongGraphs** (boil rate 7,82; max boil 7,121, fixed scale = boil capacity); heat tab | none | ⛔ | Whole page missing |
 | Boiler valve modes | `AttributeStateBoilerValveMode` (input, output steam, output coolant) | Sneaking configurator click cycles and announces the mode (`boiler.rs:18-20,472-505,664`) | ✅ | — |
-| Superheating element lights while boiling | `Attributes.ACTIVE_LIGHT`, `BoilerMultiblockData.hotMap` (`MekanismBlockTypes.java:737-741`, `BoilerMultiblockData.java:62`) | Nothing sets an active state on the elements (`boiler.rs` only reads the element key) | ⛔ | Elements never glow or light up |
+| Superheating element lights while boiling | `Attributes.ACTIVE_LIGHT`, `BoilerMultiblockData.hotMap` (`MekanismBlockTypes.java:737-741`, `BoilerMultiblockData.java:62`) | `boiler.rs` `light_elements`: the running corner sets the elements' `active` state when the boiler crosses boiling (373.14 K, `hotMap`), so they light (`light.rs`, 8) and take their active texture | ✅ | Fixed. Adapted: elements of a boiler that unforms keep their last state until it forms again |
 | SPS screen (B98) | `GuiSPS.java:33-60`: gauges 7,17 and 151,17, inner screen 27,17 122×60, dynamic horizontal progress bar, 176×182 | `sps.rs:514-600`: same size, gauges, status / energy / rate lines, progress | ✅ | — |
 | SPS looping sound | `SPS_CASING`/`SPS_PORT` `.withSound(MekanismSounds.SPS)` (`MekanismBlockTypes.java:811,818`) | No sound anywhere for SPS (`play_local_sound` is only used in `alarm.rs`) | ⛔ | No hum while running. The API allows it (alarm.rs does it with `ClientHost.play_local_sound`) |
 | SPS death zone | 1-in-20 random roll, visual-only bolt `thunderHit` | Damage when game time % 20 == 0; real lightning (`sps.rs:311`; Debt B64) | 🟡/🚫 | Real lightning adds 5 damage and fire. NEW gap: no `Entity.thunderHit` / visual-only lightning (per Debt) |
@@ -280,13 +280,13 @@ Mekanism paths are relative to `refs/mekanism/src/main/java/mekanism/`. Port pat
 4. **Matrix stats page fidelity.** Add the input/output vertical rate bars (30,13 / 38,13, ÷ transfer cap) and the standard gauge at 6,13, and hide the slots and inventory on the stats page. Ref: `GuiMatrixStats.java:31-91`. Port: `induction.rs:387-428`. Size S–M. API: yes, if a screen can hide its slots; otherwise partial.
 5. **Warning tabs** on the evaporation and boiler screens (no matching recipe, no output space, input doesn't produce output). Size S. API: yes.
 6. **SPS looping sound** while processing (`MekanismSounds.SPS`), via `ClientHost.play_local_sound` as in `alarm.rs`. Size S. API: yes.
-7. **Superheating elements light up** while the boiler is hot (`hotMap` → `active` property, a light-emitting state). Port: `boiler.rs` tick. Size S. API: yes (`set_block_property`).
+7. ~~**Superheating elements light up**~~ (done) while the boiler is hot (`hotMap` → `active` property, a light-emitting state). Port: `boiler.rs` tick. Size S. API: yes (`set_block_property`).
 8. **Valve streams and smoothed fill** for the tank, evaporation and boiler renders (`ValveRenderData`, `prevScale`). Size M. API: yes (`fluid_box`).
 9. **SPS core, orbit and bolt effects** (`RenderSPS`). Size L. API: unverified; needs custom billboard and line geometry.
 10. **Armor side holder** (armor slots) on the dynamic tank and matrix screens. Size S–M. API: likely (extra menu slots).
 11. **Stale docs:** fix the Debt rows B63/B64/B65 ("no screen", "plain click says", "doesn't hurt") and the doc comments in `boiler.rs:18-22` and `sps.rs:16-19`. Size S.
 
-Counts: ✅ 8 · 🟡 10 · ⛔ 6 · 🚫 0
+Counts: ✅ 9 · 🟡 10 · ⛔ 5 · 🚫 0
 
 ## C2 — Transmitters (cables, pipes, tubes, logistical transporters, thermodynamic conductors)
 

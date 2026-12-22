@@ -29,8 +29,8 @@ use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, BlockKey, BlockSide, Compound, FluidResource, FluidStack, Host, InteractionResult, LevelRef,
     LevelSide, Registrar, ResourceHandler, ServerHost, Tag, Transaction, UseItemOnEvent, FLUIDS,
 };
-use std::collections::{HashSet, VecDeque};
-use std::sync::OnceLock;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Mutex, OnceLock};
 
 /// `HeatUtils.BASE_BOIL_TEMP`.
 pub const BOIL_TEMP: f64 = 373.15;
@@ -279,6 +279,39 @@ pub fn boiler_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<Boil
     })
 }
 
+/// Whether each boiler's elements glow, by dimension and lowest corner.
+type HotMap = HashMap<(String, [i32; 3]), bool>;
+static HOT: Mutex<Option<HotMap>> = Mutex::new(None);
+
+/// `BoilerMultiblockData.hotMap`: a boiler at or above boiling (less 0.01) lights its
+/// superheating elements (`TileEntitySuperheatingElement`, `ACTIVE_LIGHT`). The elements are
+/// set when that changes, and when the boiler is first seen.
+pub fn is_hot(temperature: f64) -> bool {
+    temperature >= BOIL_TEMP - 0.01
+}
+
+fn light_elements(host: &mut dyn ServerHost, level: LevelRef, boiler: &Boiler, temperature: f64) {
+    let hot = is_hot(temperature);
+    let key = (host.dimension().to_owned(), boiler.cuboid.min);
+    let was = HOT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_with(HashMap::new).insert(key, hot);
+    if was == Some(hot) {
+        return;
+    }
+    let Some(keys) = KEYS.get() else { return };
+    let (a, b) = (boiler.cuboid.min, boiler.cuboid.max);
+    let text = if hot { "true" } else { "false" };
+    for x in a[0] + 1..b[0] {
+        for y in a[1] + 1..b[1] {
+            for z in a[2] + 1..b[2] {
+                let p = [x, y, z];
+                if level.block(&*host, p) == Some(keys.element) && level.block_property(&*host, p, "active").is_some_and(|v| v != text) {
+                    host.set_block_property(p, "active", text);
+                }
+            }
+        }
+    }
+}
+
 fn open(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Option<(Boiler, mod_api::BlockEntityRef, State)> {
     let boiler = boiler_at(&*host, level, pos)?;
     let corner = host.block_entity(level, boiler.cuboid.min)?;
@@ -499,6 +532,7 @@ impl mod_api::BlockEntityPart for BoilerBlock {
         if own {
             let air = ambient(&*host, level, &boiler);
             s.run(&boiler, air);
+            light_elements(host, level, &boiler, s.temperature.unwrap_or(air));
         }
         if is_valve && let Some(side) = boiler.cuboid.side(pos) {
             let (id, have) = if valve_mode == "output_steam" { (STEAM, &mut s.steam) } else { (SODIUM, &mut s.cooled) };
@@ -699,6 +733,12 @@ pub fn register(r: &mut dyn Registrar) {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn elements_glow_from_boiling_less_a_hundredth() {
+        assert!(is_hot(373.14));
+        assert!(!is_hot(373.13));
+    }
 
     #[test]
     fn the_screen_reads_back_rates_and_four_tanks() {
