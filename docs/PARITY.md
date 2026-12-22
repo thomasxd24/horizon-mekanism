@@ -42,13 +42,15 @@ boiler, evaporation, SPS), bio generator fuel, digital miner, conductor heat col
    ~~factory dump button~~; ~~evaporation solar check~~; MekaSuit swim boost (blocked, API gap 11).
 8. ~~Tools module armour values, enchantability and repair items, shields' blocking~~; plastic roads (blocked, API gap 10); ~~transparent plastic
    slabs and stairs; mobs spawning with Mekanism gear~~.
-9. ~~Tier-up crafting keeping slot items and contents~~; ~~laser amplifier thresholds, delay and redstone output~~; multiblock
-   contents kept per structure, not in one block; ~~factory sorting~~; ~~separator dump modes~~; ~~`radiation_poisoning_death`~~.
-10. ~~`/mek` radiation, tp, tpop, testrules, debug~~ (build, chunk, retrogen, givegear left); gameplay config as settings.
+9. ~~Tier-up crafting keeping slot items and contents~~; ~~laser amplifier thresholds, delay and redstone output~~; ~~multiblock
+   contents surviving the keeper block breaking~~ (`mb_cache.rs`; merging caches when structures join left); ~~factory sorting~~; ~~separator dump modes~~; ~~`radiation_poisoning_death`~~.
+10. ~~`/mek` radiation, tp, tpop, testrules, debug, givegear, retrogen, chunk watch~~ (build and chunk flush left);
+    ~~config as settings: mode scroll, HUD and H key, machine sounds, radiation, world damage, alloy upgrades~~ (numbers left).
 11. Screens: tabs on chemical machine, factory and generator screens; item tooltips; generator, pump and plenisher
     layouts; boiler stats and heat tabs; portable teleporter screen.
-12. Looks and sounds: looping machine and gear sounds, ~~active block particles~~, gear body models, wind blades, multiblock
-    contents, Java-drawn item looks.
+12. Looks and sounds: ~~looping machine sounds~~ (`machine_sound.rs`; blocks without an `active` state on clients left),
+    gear sounds, ~~active block particles~~, ~~superheating elements lighting~~, gear body models, wind blades, multiblock
+    contents (~~boiler and evaporation~~; fission, fusion, turbine, SPS left), Java-drawn item looks.
 
 ## A1 — Basic machines (9), factories (36), shared machine screen
 
