@@ -98,6 +98,7 @@ mod liquifier;
 mod security;
 mod sorter;
 mod walkie;
+mod mob_gear;
 mod portable_qio;
 mod balloons;
 mod readers;
@@ -374,6 +375,11 @@ impl Hooks for Mekanism {
         bins::loot_drops(event);
         keep::loot_drops(event);
         cardboard::loot_drops(event);
+    }
+
+    fn finalize_spawn(&self, host: &dyn mod_api::Host, event: &mut mod_api::FinalizeSpawnEvent<'_>) -> Flow {
+        mob_gear::finalize_spawn(host, event);
+        Flow::Continue
     }
 
     fn player_logged_in(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedInEvent<'_>) {
