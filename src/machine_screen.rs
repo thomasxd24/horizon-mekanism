@@ -166,7 +166,7 @@ pub fn click(spec: &Spec, at: [f32; 2]) -> Option<i32> {
 
 /// Tooltip lines for the tabs (`screen_tooltip`): `running` processes, `energy` of `max`.
 pub fn tooltip(host: &dyn ClientHost, spec: &Spec, running: u32, energy: i64, max: i64, at: [f32; 2]) -> Vec<String> {
-    if OPEN.with(Cell::get) && inside(at, spec.window()) {
+    if window_covers(spec, at) {
         return Vec::new();
     }
     let arg = |key: &str, v: &str| tr(host, key).replace("%1$s", v).replace("%s", v);
@@ -184,6 +184,11 @@ pub fn tooltip(host: &dyn ClientHost, spec: &Spec, running: u32, energy: i64, ma
         return vec![tr(host, "redstone_control.mekanism.disabled")];
     }
     Vec::new()
+}
+
+/// Whether the open upgrade window is over `at` (then the tabs under it show no tooltip).
+pub fn window_covers(spec: &Spec, at: [f32; 2]) -> bool {
+    OPEN.with(Cell::get) && inside(at, spec.window())
 }
 
 /// Draws the upgrade window over the screen when it is open (`screen_render_post`).

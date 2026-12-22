@@ -73,9 +73,12 @@ impl Kept {
     }
 
     /// Whether there is anything worth carrying (an empty machine drops a plain item, so it
-    /// stacks with others).
+    /// stacks with others). A factory with auto-sort on carries it (`MekanismDataComponents.SORTING`).
     pub fn is_empty(&self) -> bool {
-        self.energy.unwrap_or(0) <= 0 && !self.saved.contains_key(&"items".into()) && !holds_something(&self.saved)
+        self.energy.unwrap_or(0) <= 0
+            && !self.saved.contains_key(&"items".into())
+            && !holds_something(&self.saved)
+            && !crate::factory_sort::is_on(&self.saved)
     }
 
     /// The data to merge into a placed block, and its items by slot.
@@ -291,6 +294,18 @@ mod tests {
         tank.insert("amount".into(), Tag::Long(250));
         d.insert("chemicals".into(), Tag::List(vec![Tag::Compound(tank)]));
         assert!(!Kept::of(&d, vec![]).is_empty());
+    }
+
+    #[test]
+    fn an_empty_factory_keeps_auto_sort_on_its_drop() {
+        let mut d = machine_data();
+        d.insert("energy".into(), Tag::Int(0));
+        crate::factory_sort::set(&mut d, false);
+        assert!(Kept::of(&d, vec![]).is_empty(), "off is the default: a plain item");
+        crate::factory_sort::set(&mut d, true);
+        let kept = Kept::of(&d, vec![]);
+        assert!(!kept.is_empty());
+        assert!(crate::factory_sort::is_on(&kept.restore().0), "placing it puts sorting back");
     }
 
     #[test]

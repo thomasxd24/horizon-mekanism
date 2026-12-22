@@ -48,6 +48,7 @@ mod bins;
 mod component_recipes;
 mod facing;
 mod factories;
+mod factory_sort;
 mod fuel_generators;
 mod installers;
 mod logistics;

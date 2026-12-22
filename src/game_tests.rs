@@ -82,6 +82,16 @@ pub const TESTS: &[Test] = &[
         setup_ticks: OPERATION,
         checks: &[out(3, "minecraft:stone", 1), out(4, "minecraft:stone", 1), out(5, "minecraft:stone", 1)], known_failure: None
     },
+    // Auto-sort: 8 iron ores in input 1 only spread 3/3/2 over the processes (`factory_sort.rs`),
+    // and with 8 speed upgrades (20 ticks an operation) all of them are enriched: 16 dust, which
+    // only a spread makes in outputs 3 and 5.
+    Test {
+        id: "factory/auto_sort",
+        structure: "factory_auto_sort",
+        setup_ticks: 120,
+        checks: &[out(3, "mekanism:dust_iron", 6), out(4, "mekanism:dust_iron", 6), out(5, "mekanism:dust_iron", 4)],
+        known_failure: None,
+    },
     // 8 speed upgrades: 20 ticks an operation, so 60 ticks make at least two (an unupgraded
     // chamber makes none).
     Test { id: "upgrade/speed", structure: "speed_upgrade", setup_ticks: 60, checks: &[out(1, "mekanism:dust_iron", 4)], known_failure: None },

@@ -102,7 +102,7 @@ pub fn all() -> Vec<FactoryDef> {
 }
 
 /// Menu data slots: ticks per operation, energy (2), max energy (2), tank amount, tank
-/// capacity, tank tint (2), then each process's progress.
+/// capacity, tank tint (2), then each process's progress, then auto-sort (`factory_sort.rs`).
 pub mod data {
     pub const TICKS: usize = 0;
     pub const ENERGY: usize = 1;
@@ -111,8 +111,12 @@ pub mod data {
     pub const TANK_MAX: usize = 6;
     pub const TINT: usize = 7;
     pub const PROGRESS: usize = 9;
-    pub const fn count(processes: usize) -> usize {
+    /// 1 while auto-sort is on.
+    pub const fn sorting(processes: usize) -> usize {
         PROGRESS + processes
+    }
+    pub const fn count(processes: usize) -> usize {
+        PROGRESS + processes + 1
     }
     /// With the side configuration's slots after the processes.
     pub const fn total(processes: usize) -> usize {
@@ -126,6 +130,7 @@ struct State {
     progress: Vec<u32>,
     used_so_far: Vec<u32>,
     tank: ChemicalTank,
+    sorting: bool,
 }
 
 fn ints(nbt: &Compound, key: &str, n: usize) -> Vec<u32> {
@@ -150,6 +155,7 @@ impl State {
             progress: ints(nbt, "progress", n),
             used_so_far: ints(nbt, "used_so_far", n),
             tank: crate::tanks::read_chemicals(nbt, &[def.tank_capacity()]).remove(0),
+            sorting: crate::factory_sort::is_on(nbt),
         }
     }
 
@@ -159,6 +165,59 @@ impl State {
         nbt.insert("progress".into(), arr(&self.progress));
         nbt.insert("used_so_far".into(), arr(&self.used_so_far));
         crate::tanks::write_chemicals(nbt, std::slice::from_ref(&self.tank));
+        crate::factory_sort::set(nbt, self.sorting);
+    }
+}
+
+type Recipe = crate::recipe::MachineRecipe<mod_api::Ingredient, mod_api::ItemStack>;
+
+/// The recipe questions auto-sort asks (`TileEntityFactory.getRecipeForInput`, `findRecipe`
+/// with the item's type only, and `isCachedRecipeValid`): the item matches a recipe's main
+/// input whatever the count, the combiner's extra slot and the chemical tank are empty or
+/// match, and the process's output slots are empty or hold what the recipe makes.
+struct SortLookup<'a> {
+    def: &'static FactoryDef,
+    recipes: &'a std::collections::HashMap<&'a str, Vec<Recipe>>,
+    host: &'a dyn Host,
+    tank: &'a ChemicalTank,
+}
+
+impl SortLookup<'_> {
+    fn recipe(&self, items: &[Option<mod_api::ItemStack>], p: usize, item: &mod_api::ItemStack) -> Option<&Recipe> {
+        use crate::machine::Stack;
+        let proc = self.def.layout.proc(p);
+        let holds = |slot: Option<usize>, out: &mod_api::ItemStack| slot.and_then(|i| items[i].as_ref()).is_none_or(|held| held.stacks_with(&out.with_count(held.count())));
+        self.def.machine.recipe_types.iter().flat_map(|k| self.recipes.get(k).into_iter().flatten()).find(|r| {
+            if !r.input().ingredient.test(self.host, item) {
+                return false;
+            }
+            match r {
+                Recipe::ItemToItem { output, .. } => holds(proc.outputs[0], output),
+                Recipe::ItemChemicalToItem { chemical, output, .. } => {
+                    (self.tank.amount == 0 || self.tank.holds(&chemical.ingredient)) && holds(proc.outputs[0], output)
+                }
+                Recipe::Combining { extra, output, .. } => {
+                    proc.extra.and_then(|i| items[i].as_ref()).is_none_or(|s| extra.ingredient.test(self.host, s)) && holds(proc.outputs[0], output)
+                }
+                Recipe::Sawing { main, secondary, .. } => {
+                    main.as_ref().is_none_or(|m| holds(proc.outputs[0], m)) && secondary.as_ref().is_none_or(|s| holds(proc.outputs[1], s))
+                }
+                Recipe::ItemToChemical { .. } => false,
+            }
+        })
+    }
+}
+
+impl crate::factory_sort::Lookup<mod_api::ItemStack> for SortLookup<'_> {
+    fn needed(&self, items: &[Option<mod_api::ItemStack>], p: usize, item: &mod_api::ItemStack) -> Option<u32> {
+        self.recipe(items, p, item).map(|r| r.input().count)
+    }
+    fn produces_output(&self, items: &[Option<mod_api::ItemStack>], p: usize, item: &mod_api::ItemStack) -> bool {
+        let out = self.def.layout.proc(p).outputs[0];
+        out.is_none_or(|o| items[o].is_none()) || self.recipe(items, p, item).is_some()
+    }
+    fn max_stack(&self, item: &mod_api::ItemStack) -> u32 {
+        self.host.max_stack_size(item.item()).unwrap_or(64)
     }
 }
 
@@ -207,6 +266,11 @@ impl mod_api::BlockEntityPart for Factory {
         let guard = RECIPES.read().unwrap();
         if let Some(recipes) = guard.as_ref() {
             machines::fill_tank(m, recipes, host, &mut fields.items, &mut state.tank, l.extra);
+            if state.sorting {
+                let inputs: Vec<usize> = (0..l.processes).map(|p| l.proc(p).input).collect();
+                let lookup = SortLookup { def, recipes, host, tank: &state.tank };
+                crate::factory_sort::sort(&mut fields.items, &inputs, &lookup);
+            }
             let base_total = energy::base_chemical_usage(m.base_ticks, &upgrades, m.chemical_upgrades);
             for p in 0..l.processes {
                 let proc = l.proc(p);
@@ -270,6 +334,7 @@ impl mod_api::BlockEntityPart for Factory {
         for (p, progress) in state.progress.iter().enumerate() {
             fields.data[data::PROGRESS + p] = (*progress).min(0xFFFF) as i32;
         }
+        fields.data[data::sorting(l.processes)] = i32::from(state.sorting);
         fields.data[count..data::total(l.processes)].copy_from_slice(&crate::sides::menu_data(&fields.nbt, &self.1));
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
@@ -280,7 +345,7 @@ impl mod_api::BlockEntityPart for Factory {
 
     fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
-        if crate::sides::press(&mut fields.nbt, &self.1, event.context.id) {
+        if crate::factory_sort::press(&mut fields.nbt, event.context.id) || crate::sides::press(&mut fields.nbt, &self.1, event.context.id) {
             *event.entity = fields;
         }
     }
@@ -291,7 +356,9 @@ impl mod_api::BlockEntityPart for Factory {
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
         let n = self.0.layout.processes;
-        crate::machine_screen::click(&spec(self.0), event.at).or_else(|| crate::side_screen::screen_click(host, event, data::count(n), width(self.0)))
+        crate::machine_screen::click(&spec(self.0), event.at)
+            .or_else(|| crate::side_screen::screen_click(host, event, data::count(n), width(self.0)))
+            .or_else(|| crate::factory_sort::click(event.at))
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
@@ -303,6 +370,9 @@ impl mod_api::BlockEntityPart for Factory {
             let running = (0..n).filter(|p| d[data::PROGRESS + p] > 0).count() as u32;
             let lines = crate::machine_screen::tooltip(host, &spec(self.0), running, energy, max, event.at);
             event.lines.extend(lines);
+            if !crate::machine_screen::window_covers(&spec(self.0), event.at) {
+                event.lines.extend(crate::factory_sort::tooltip(host, event.at));
+            }
         }
         crate::side_screen::screen_tooltip(host, event, data::count(n), width(self.0));
         crate::gui::screen_tooltip(host, event);
@@ -312,6 +382,8 @@ impl mod_api::BlockEntityPart for Factory {
         draw(self.0, event);
         let n = self.0.layout.processes;
         crate::machine_screen::draw(host, spec(self.0), &mut *event.draw, event.origin);
+        let on = event.data.get(data::sorting(n)).is_some_and(|v| *v != 0);
+        crate::factory_sort::draw(host, &mut *event.draw, event.origin, on);
         crate::side_screen::screen_draw(host, event, data::count(n), width(self.0));
     }
 }

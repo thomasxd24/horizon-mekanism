@@ -127,7 +127,8 @@ rest are written and unit-tested only. The row ids are those of PORT.md.
   use estimated speeds and costs.
 - B39: chemical machines push their outputs to every side.
 - B40, B43: pressurized tube capacities and fluid tank sizes and rates are estimates.
-- B46: factories have no auto-sort (Mekanism's is off by default).
+- B46: factory auto-sort (the left sorting tab) has no recipe cache to ask first: a stack's recipe
+  is the first its processes find, and it sorts every tick it is on.
 - B47: a bin keeps its contents when a player breaks it or it is blown up, not when a command,
   a piston or another mod destroys it.
 - B55: tier installers restart a factory's progress.

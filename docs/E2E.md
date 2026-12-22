@@ -68,6 +68,7 @@ To add one: a layout in `gen_test_structures.py`, a `Test` in `TESTS`, run the g
 | --- | --- |
 | machine/* (9) | each basic machine, powered by a creative energy cube, makes its recipe's output within 240 ticks |
 | factory/basic_smelting_factory | all three processes smelt |
+| factory/auto_sort | a basic enriching factory with auto-sort on spreads 8 iron ores from input 1 over all three processes (6/6/4 dust) and enriches them all |
 | upgrade/speed | 8 speed upgrades make 4+ dust in 60 ticks |
 | generator/solar, generator/advanced_solar, generator/heat | produce energy (day, open sky; lava beside the heat generator) |
 | generator/solar_in_rain | a basic panel still produces in rain (test environment `mekanism:rain`, written by the generator) |

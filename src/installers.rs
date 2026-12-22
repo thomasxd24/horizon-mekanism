@@ -172,7 +172,8 @@ fn install(host: &mut dyn ServerHost, pos: [i32; 3], from: &str, to: &str) -> Op
             }
         }
     } else {
-        for key in ["energy", "chemicals"] {
+        // A factory going up a tier keeps auto-sort (`MachineUpgradeData.sorting`).
+        for key in ["energy", "chemicals", crate::factory_sort::KEY] {
             if let Some(tag) = nbt.get(&key.into()) {
                 data.insert(key.into(), tag.clone());
             }

@@ -101,6 +101,13 @@ STRUCTURES = {
     "precision_sawmill": powered("precision_sawmill", [item(0, "minecraft:oak_log")]),
     # A basic smelting factory: three processes, inputs 0-2, outputs 3-5.
     "basic_smelting_factory": powered("basic_smelting_factory", [item(i, "minecraft:cobblestone") for i in range(3)]),
+    # A basic enriching factory with auto-sort on and 8 ores in input 1 only (upgrades in 7):
+    # sorting spreads them 3/3/2 over the three processes.
+    "factory_auto_sort": powered(
+        "basic_enriching_factory",
+        [item(1, "minecraft:iron_ore", 8), item(7, "mekanism:upgrade", 8, SPEED)],
+        sorting=Byte(1),
+    ),
     # Eight speed upgrades: 20 ticks an operation instead of 200.
     "speed_upgrade": powered("enrichment_chamber", [item(0, "minecraft:iron_ore", 8), item(3, "mekanism:upgrade", 8, SPEED)]),
     # Generators: open sky (the test sets the time to noon), lava beside the heat generator.
