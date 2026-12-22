@@ -484,6 +484,139 @@ fn client_player_tick(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> 
     crate::gear_sound::set(host, crate::gear_sound::Kind::Jetpack, flying);
     let scuba = scuba_mask_on(host, player);
     crate::gear_sound::set(host, crate::gear_sound::Kind::ScubaMask, scuba);
+    if flying {
+        jetpack_particles(host, player);
+    }
+    let e = player.entity();
+    if e.tick_count(&*host).unwrap_or(0) % 4 == 0 {
+        if scuba && e.is_in_water(&*host) == Some(true) {
+            scuba_particles(host, player);
+        }
+        // An idle flamethrower's pilot flame, in the hand not being used.
+        let used = host.living(e).and_then(|l| l.used_item_hand(&*host));
+        let hands = match used {
+            Some(mod_api::Hand::Main) => vec![mod_api::Hand::Off],
+            Some(mod_api::Hand::Off) => vec![mod_api::Hand::Main],
+            None => vec![mod_api::Hand::Main, mod_api::Hand::Off],
+        };
+        for hand in hands {
+            if pilot_flame(host, player, hand).is_some() {
+                break;
+            }
+        }
+    }
+    Some(())
+}
+
+/// `tryAddIdleFlamethrowerParticles`: a flamethrower holding hydrogen in `hand` shows a small
+/// flame at its nozzle (none while it fires: that hand is in use).
+fn pilot_flame(host: &mut dyn mod_api::ClientHost, player: PlayerRef, hand: mod_api::Hand) -> Option<()> {
+    let [flame, ..] = *PARTICLES.get()?;
+    let e = player.entity();
+    let living = host.living(e)?;
+    let slot = if hand == mod_api::Hand::Main { EquipmentSlot::MainHand } else { EquipmentSlot::OffHand };
+    let stack = living.equipment(&*host, slot)?;
+    if Some(stack.item()) != FLAMETHROWER.get().copied() || !matches!(crate::chem_items::contents(&stack), Some((ref c, n)) if c == HYDROGEN && n > 0) {
+        return None;
+    }
+    let right_arm = e.main_arm(&*host) != Some(mod_api::MainHand::Left);
+    let right = (hand == mod_api::Hand::Main) == right_arm;
+    let offset = if host.camera_type() == mod_api::CameraType::FirstPerson {
+        let view = e.view_vector(&*host)?;
+        let angle = if right { -15f64 } else { 15.0 }.to_radians();
+        let v = rotate(view, 0.0, angle);
+        [v[0], v[1] + e.eye_height(&*host).map_or(1.62, f64::from) - 0.5, v[2]]
+    } else {
+        let (mut x, mut y, mut z) = (if right { -0.35 } else { 0.35 }, 0.65, 1.35);
+        if e.is_crouching(&*host) == Some(true) {
+            x += if right { -0.05 } else { 0.05 };
+            y -= 0.7;
+            z -= 0.4;
+        }
+        rotate([x, y, z], 0.0, -f64::from(e.body_yaw(&*host).unwrap_or(0.0)).to_radians())
+    };
+    let feet = e.position(&*host)?;
+    let motion = e.velocity(&*host)?;
+    let grounded = e.on_ground(&*host) == Some(true);
+    let at = std::array::from_fn(|i| feet[i] + offset[i]);
+    let _ = host.add_particle(&mod_api::ParticleOptions::simple(flame), at, [motion[0], if grounded { 0.0 } else { motion[1] }, motion[2]]);
+    Some(())
+}
+
+/// The particles' keys: flame, smoke, bubble. Mekanism's own types are the vanilla flame, smoke
+/// and bubble drawn brighter (`JetpackFlameParticle`, `JetpackSmokeParticle`) or living twice
+/// as long (`ScubaBubbleParticle`).
+static PARTICLES: OnceLock<[mod_api::ParticleKey; 3]> = OnceLock::new();
+static FLAMETHROWER: OnceLock<ItemKey> = OnceLock::new();
+static FX_RANDOM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0x2545_F491_4F6C_DD1D);
+
+fn fx_random() -> f64 {
+    use std::sync::atomic::Ordering;
+    let mut x = FX_RANDOM.load(Ordering::Relaxed);
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    FX_RANDOM.store(x, Ordering::Relaxed);
+    (x >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// `Vec3.xRot` then `Vec3.yRot`.
+fn rotate(v: [f64; 3], x_angle: f64, y_angle: f64) -> [f64; 3] {
+    let (c, s) = (x_angle.cos(), x_angle.sin());
+    let v = [v[0], v[1] * c + v[2] * s, v[2] * c - v[1] * s];
+    let (c, s) = (y_angle.cos(), y_angle.sin());
+    [v[0] * c + v[2] * s, v[1], v[2] * c - v[0] * s]
+}
+
+/// Where `RenderTickHandler.doJetpackRender` puts the exhaust, from the player's feet: the left
+/// and right nozzles and the centre, with the angle it tilts by (standing or crouching).
+pub fn jetpack_nozzles(eye_height: f64, crouching: bool, body_yaw: f32, centre_x: f64) -> [[f64; 3]; 4] {
+    let y_angle = -f64::from(body_yaw).to_radians();
+    let (x_angle, base, side_z, centre_z) = if crouching {
+        (20f64.to_radians(), [0.0, eye_height + 0.5, 0.0], -0.8, -0.9)
+    } else {
+        (0.0, rotate([0.0, eye_height, 0.0], 0.0, y_angle), -0.54, -0.2)
+    };
+    [
+        base,
+        rotate([-0.43, -0.55, side_z], x_angle, y_angle),
+        rotate([0.43, -0.55, side_z], x_angle, y_angle),
+        rotate([centre_x, -0.86, centre_z], x_angle, y_angle),
+    ]
+}
+
+/// The local player's jetpack exhaust: a flame and a smoke from each nozzle every tick.
+fn jetpack_particles(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> Option<()> {
+    let [flame, smoke, _] = *PARTICLES.get()?;
+    let e = player.entity();
+    let feet = e.position(&*host)?;
+    let motion = e.velocity(&*host)?;
+    let crouching = e.is_crouching(&*host) == Some(true);
+    let eye = e.eye_height(&*host).map_or(1.62, f64::from);
+    let yaw = e.body_yaw(&*host).unwrap_or(0.0);
+    let random = (fx_random() - 0.5) * 0.1;
+    let [base, left, right, centre] = jetpack_nozzles(eye, crouching, yaw, (fx_random() - 0.5) * 0.4);
+    let at = |v: [f64; 3]| std::array::from_fn::<f64, 3, _>(|i| feet[i] + base[i] + v[i] + motion[i]);
+    for (v, jitter) in [(left, random), (right, random), (centre, 0.0)] {
+        let velocity = std::array::from_fn(|i| v[i] * 0.2 + motion[i] + v[i] * jitter);
+        for key in [flame, smoke] {
+            let _ = host.add_particle(&mod_api::ParticleOptions::simple(key), at(v), velocity);
+        }
+    }
+    Some(())
+}
+
+/// `doScubaRender`: a bubble in front of the mask.
+fn scuba_particles(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> Option<()> {
+    let [_, _, bubble] = *PARTICLES.get()?;
+    let e = player.entity();
+    let view = e.view_vector(&*host)?;
+    let eye = e.eye_position(&*host)?;
+    let motion = e.velocity(&*host)?;
+    let v = [0.4 * view[0], 0.4 * view[1] - 0.2, 0.4 * view[2]];
+    let at = std::array::from_fn(|i| eye[i] + v[i]);
+    let velocity = [v[0] * 0.2 + motion[0], v[1] * 0.2 + motion[1] + 0.2, v[2] * 0.2 + motion[2]];
+    let _ = host.add_particle(&mod_api::ParticleOptions::simple(bubble), at, velocity);
     Some(())
 }
 
@@ -700,6 +833,8 @@ pub fn register(r: &mut dyn Registrar) {
     let bodyarmor = r.item_key("mekanism:mekasuit_bodyarmor");
     r.item_part(bodyarmor, Tank { chemical: HYDROGEN, capacity: TANK_CAPACITY });
     let _ = KEYS.set(keys);
+    let _ = FLAMETHROWER.set(r.item_key(crate::weapons::FLAMETHROWER));
+    let _ = PARTICLES.set([r.particle_key("minecraft:flame"), r.particle_key("minecraft:smoke"), r.particle_key("minecraft:bubble")]);
     for (key, code) in [(HEAD_KEY, "key.keyboard.v"), (CHEST_KEY, "key.keyboard.g"), (LEGS_KEY, "key.keyboard.j"), (FEET_KEY, "key.keyboard.b")] {
         r.register_key_mapping(
             mod_api::KeyRegistration::new(key, code)
@@ -734,6 +869,18 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jetpack_exhaust_sits_behind_the_back() {
+        let [base, left, right, centre] = jetpack_nozzles(1.62, false, 0.0, 0.0);
+        assert_eq!(base, [0.0, 1.62, 0.0]);
+        assert_eq!(left, [-0.43, -0.55, -0.54]);
+        assert_eq!(right, [0.43, -0.55, -0.54]);
+        assert_eq!(centre, [0.0, -0.86, -0.2]);
+        // Facing west (yaw 90), the back is to the east.
+        let [_, left, ..] = jetpack_nozzles(1.62, false, 90.0, 0.0);
+        assert!((left[0] - 0.54).abs() < 1e-9 && (left[2] + 0.43).abs() < 1e-9);
+    }
 
     #[test]
     fn free_runners_absorb_a_fall_at_a_joule_a_half_heart() {
