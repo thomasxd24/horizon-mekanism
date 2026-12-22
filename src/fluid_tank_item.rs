@@ -30,6 +30,11 @@ fn tank_of(item: ItemKey) -> Option<(u32, bool)> {
     TANKS.get()?.iter().find(|(k, ..)| *k == item).map(|(_, c, creative)| (*c, *creative))
 }
 
+/// A fluid tank item's capacity and whether it is creative; none for another item.
+pub fn tank_info(item: ItemKey) -> Option<(u32, bool)> {
+    tank_of(item)
+}
+
 /// Whether `stack` is a fluid tank in bucket mode.
 pub fn bucket_mode(stack: &ItemStack) -> bool {
     tank_of(stack.item()).is_some()

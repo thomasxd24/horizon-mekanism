@@ -1867,6 +1867,7 @@ class Converter:
         all_facing = sorted(b for b, d in self.blocks.items() if len(d.get("state_properties", {}).get("facing", {}).get("values", [])) == 6)
         active = sorted(b for b, d in self.blocks.items() if "active" in d.get("state_properties", {}))
         keeps = self.blocks_keeping_contents()
+        kept_parts = self.kept_parts()
         rt = sorted(self.recipe_types)
         ct = sorted(self.component_types | set(self.stats.get("extra_components", [])))
         lines = [
@@ -1914,6 +1915,12 @@ class Converter:
             *[f"    \"{t}\"," for t in keeps],
             "];",
             "",
+            "/// What each block's drop carries over (its loot table's `copy_components`), as bits: 1",
+            "/// energy, 2 items, 4 chemicals, 8 fluids, 16 security, 32 upgrades (the item tooltips).",
+            f"pub const KEPT_PARTS: [(&str, u8); {len(kept_parts)}] = [",
+            *[f"    (\"{t}\", {bits})," for t, bits in kept_parts],
+            "];",
+            "",
         ]
         # Every tag the dictionary can name, by registry: vanilla's and the ones this mod ships.
         vanilla_tags = load(Path(__file__).parent / "vanilla_ids.json")["tags"]
@@ -1959,6 +1966,27 @@ class Converter:
                             copied |= set(f.get("include", []))
             if copied & held and "mekanism:lock" not in copied:
                 out.append(f"{m.group(1)}:{m.group(2)}")
+        return out
+
+    def kept_parts(self) -> list[tuple[str, int]]:
+        """Each block's copied components as bits (`KEPT_PARTS`)."""
+        bits = {"energy": 1, "items": 2, "chemicals": 4, "fluids": 8, "security": 16, "upgrades": 32}
+        out = []
+        for rel, src in sorted(self.data.items()):
+            m = re.match(r"(mekanism\w*)/loot_table/blocks/(\w+)\.json$", rel)
+            if not m or f"{m.group(1)}:{m.group(2)}" not in self.blocks:
+                continue
+            mask = 0
+            for pool in load(src).get("pools", []):
+                for entry in pool.get("entries", []):
+                    mods = entry.get("functions", [])
+                    mods = mods + (entry["modifier"] if isinstance(entry.get("modifier"), list) else [entry["modifier"]] if "modifier" in entry else [])
+                    for f in mods:
+                        if f.get("type") == "minecraft:copy_components":
+                            for c in f.get("include", []):
+                                mask |= bits.get(c.removeprefix("mekanism:"), 0) if c.startswith("mekanism:") else 0
+            if mask:
+                out.append((f"{m.group(1)}:{m.group(2)}", mask))
         return out
 
     def write_overrides(self) -> None:

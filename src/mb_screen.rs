@@ -118,16 +118,29 @@ pub fn join64(d: &[i32]) -> u64 {
     d.iter().take(4).enumerate().fold(0, |acc, (i, v)| acc | (u64::from((*v as u32) & 0xFFFF) << (16 * i)))
 }
 
-/// `UnitDisplayUtils.getDisplayShort` for joules: three significant decimals with an SI prefix.
+/// `UnitDisplayUtils.getEnergyDisplay`: below `compactEnergyThreshold` (10,000) the whole number
+/// with separators and ` FE`; above it cut (not rounded) to two decimals with an SI prefix
+/// (`1.5 MFE`, `256 kFE`). `Long.MAX_VALUE` (a creative store) is `Infinite`.
 pub fn joules(v: u64) -> String {
-    const PREFIXES: [&str; 7] = ["", "k", "M", "G", "T", "P", "E"];
-    let mut value = v as f64;
+    const PREFIXES: [&str; 6] = ["k", "M", "G", "T", "P", "E"];
+    if v >= i64::MAX as u64 {
+        return "Infinite".to_owned();
+    }
+    if v < 10_000 {
+        return format!("{} FE", format(v));
+    }
     let mut i = 0;
-    while value >= 1000.0 && i < PREFIXES.len() - 1 {
-        value /= 1000.0;
+    let mut scale = 1_000.0;
+    while i + 1 < PREFIXES.len() && v as f64 >= scale * 1_000.0 {
+        scale *= 1_000.0;
         i += 1;
     }
-    if i == 0 { format!("{v} J") } else { format!("{value:.2} {}J", PREFIXES[i]) }
+    let cut = ((v as f64 / scale) * 100.0).trunc() / 100.0;
+    let mut n = format!("{cut}");
+    if n.ends_with(".0") {
+        n.truncate(n.len() - 2);
+    }
+    format!("{n} {}FE", PREFIXES[i])
 }
 
 /// `TextUtils.format`: a number with thousands separators.
@@ -339,9 +352,12 @@ mod tests {
         let v = 4_000_000_000_123u64;
         assert_eq!(join64(&split64(v)), v);
         assert!(split64(u64::MAX).iter().all(|s| (0..0x1_0000).contains(s)));
-        assert_eq!(joules(999), "999 J");
-        assert_eq!(joules(8_000_000_000), "8.00 GJ");
-        assert_eq!(joules(256_000), "256.00 kJ");
+        assert_eq!(joules(999), "999 FE");
+        assert_eq!(joules(9_999), "9,999 FE");
+        assert_eq!(joules(8_000_000_000), "8 GFE");
+        assert_eq!(joules(256_000), "256 kFE");
+        assert_eq!(joules(1_234_567), "1.23 MFE");
+        assert_eq!(joules(i64::MAX as u64), "Infinite");
     }
 
     #[test]

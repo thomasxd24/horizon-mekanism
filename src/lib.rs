@@ -133,6 +133,7 @@ mod transmitter_model;
 mod visuals;
 mod looks;
 mod retrogen;
+mod tooltips;
 mod game_tests;
 
 use mod_api::{BreakBlockEvent, ServerTickEvent, ServerTickPhase, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
@@ -235,11 +236,16 @@ impl Hooks for Mekanism {
         comparator::register(r);
         block_fx::register(r);
         retrogen::register(r);
+        tooltips::register(r);
         settings::register(r);
     }
 
     fn register_game_tests(&self, _: &dyn mod_api::Host, event: &mut mod_api::RegisterGameTestsEvent<'_>) {
         game_tests::register(event);
+    }
+
+    fn item_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ItemTooltipEvent<'_>) {
+        tooltips::item_tooltip(host, event);
     }
 
     fn living_entity_use_item_finish(&self, host: HostSide<'_>, event: &mut mod_api::LivingEntityUseItemFinishEvent<'_>) {
