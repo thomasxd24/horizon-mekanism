@@ -383,6 +383,7 @@ impl ResourceHandler<FluidResource> for Fluids {
         if !save(host, corner, &s) {
             return 0;
         }
+        crate::mb_render::valve_used(&*host, self.at.level, self.at.pos);
         went as u32
     }
     fn extract(&self, host: &mut dyn ServerHost, _: &Transaction, index: usize, resource: &FluidResource, amount: u32) -> u32 {
@@ -403,6 +404,7 @@ impl ResourceHandler<FluidResource> for Fluids {
         if came == 0 || !save(host, corner, &s) {
             return 0;
         }
+        crate::mb_render::valve_used(&*host, self.at.level, self.at.pos);
         came as u32
     }
 }
@@ -592,6 +594,8 @@ impl mod_api::BlockEntityPart for TowerBlock {
         let from = [tower.min[0] + 1 - p[0], tower.min[1] + 1 - p[1], tower.min[2] + 1 - p[2]];
         let layer = crate::mb_render::Layer::of(from, [WIDTH - 2, tower.height() - 2, WIDTH - 2], s.input.as_deref(), false, s.input_amount, tower.input_capacity());
         crate::mb_render::write(&mut fields.nbt, &layer.into_iter().collect::<Vec<_>>());
+        let cuboid = crate::cuboid::Cuboid { min: tower.min, max: tower.max };
+        crate::mb_render::write_valves(&mut fields.nbt, &crate::mb_render::active_valves(&*host, level, &cuboid, p));
         if fields != before_fields {
             *event.entity = fields;
             *event.reply = mod_api::BlockEntityTickReply::Changed;

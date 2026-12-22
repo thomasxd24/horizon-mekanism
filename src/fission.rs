@@ -510,7 +510,11 @@ impl ResourceHandler<FluidResource> for Water {
         }
         s.coolant = Some(WATER.into());
         s.coolant_amount += went;
-        if save(host, corner, &s) { went as u32 } else { 0 }
+        if !save(host, corner, &s) {
+            return 0;
+        }
+        crate::mb_render::valve_used(&*host, level, self.at.pos);
+        went as u32
     }
     fn extract(&self, _: &mut dyn ServerHost, _: &Transaction, _: usize, _: &FluidResource, _: u32) -> u32 {
         0
@@ -748,7 +752,8 @@ impl mod_api::BlockEntityPart for ReactorBlock {
             host.block_entity_sync(pos);
         }
         // The fill goes out with the block entity's changes, as the boiler's does.
-        if crate::mb_render::write(&mut event.entity.nbt, &layers(&reactor, &s)) || shown {
+        let valves = crate::mb_render::active_valves(&*host, level, &reactor.cuboid, pos);
+        if crate::mb_render::write(&mut event.entity.nbt, &layers(&reactor, &s)) | crate::mb_render::write_valves(&mut event.entity.nbt, &valves) || shown {
             *event.reply = mod_api::BlockEntityTickReply::Changed;
         }
         if s != before {

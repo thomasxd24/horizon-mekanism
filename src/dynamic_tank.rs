@@ -246,6 +246,9 @@ impl ResourceHandler<FluidResource> for Fluids {
         if went > 0 && !save(host, corner, &c) {
             return 0;
         }
+        if went > 0 {
+            crate::mb_render::valve_used(&*host, self.at.level, self.at.pos);
+        }
         went as u32
     }
     fn extract(&self, host: &mut dyn ServerHost, _: &Transaction, _: usize, resource: &FluidResource, amount: u32) -> u32 {
@@ -255,6 +258,9 @@ impl ResourceHandler<FluidResource> for Fluids {
         let came = c.drain(Some(&id), false, u64::from(amount));
         if came > 0 && !save(host, corner, &c) {
             return 0;
+        }
+        if came > 0 {
+            crate::mb_render::valve_used(&*host, self.at.level, self.at.pos);
         }
         came as u32
     }
@@ -498,8 +504,16 @@ impl mod_api::BlockEntityPart for TankBlock {
         // A corner holding something keeps its clients' picture of it current.
         if Contents::read(&event.entity.nbt).amount > 0 || event.entity.nbt.contains_key(&RENDER.into()) {
             let level = host.level(host.dimension());
-            let want = level.and_then(|l| tank_at(&*host, l, pos)).filter(|t| t.min == pos).and_then(|t| Render::of(&t, &Contents::read(&event.entity.nbt)));
-            if want != Render::read(&event.entity.nbt) {
+            let mut want = level.and_then(|l| tank_at(&*host, l, pos)).filter(|t| t.min == pos).and_then(|t| Render::of(&t, &Contents::read(&event.entity.nbt)));
+            // The fill eases towards its target (`prevScale`, `MekanismUtils.getScale`).
+            let had = Render::read(&event.entity.nbt);
+            if let (Some(w), Some(h)) = (want.as_mut(), had.as_ref())
+                && w.id == h.id
+                && w.size == h.size
+            {
+                w.fill = crate::mb_render::ease(h.fill, w.fill).max(1);
+            }
+            if want != had {
                 match want {
                     Some(r) => r.write(&mut event.entity.nbt),
                     None => {
@@ -507,6 +521,16 @@ impl mod_api::BlockEntityPart for TankBlock {
                         event.entity.nbt.remove(&RENDER_ID.into());
                     }
                 }
+                *event.reply = mod_api::BlockEntityTickReply::Changed;
+            }
+        }
+        // The valves that moved fluid stream it (`IValveHandler.ValveData`).
+        if let Some(level) = host.level(host.dimension()) {
+            let valves = match tank_at(&*host, level, pos).filter(|t| t.min == pos) {
+                Some(t) => crate::mb_render::active_valves(&*host, level, &t, pos),
+                None => Vec::new(),
+            };
+            if crate::mb_render::write_valves(&mut event.entity.nbt, &valves) {
                 *event.reply = mod_api::BlockEntityTickReply::Changed;
             }
         }
@@ -572,6 +596,7 @@ impl mod_api::BlockEntityPart for TankBlock {
         if let Some(r) = Render::read(&event.entity.nbt) {
             r.write(&mut tag);
         }
+        crate::mb_render::write_valves(&mut tag, &crate::mb_render::read_valves(&event.entity.nbt));
         Some(tag)
     }
 
@@ -585,6 +610,23 @@ impl mod_api::BlockEntityPart for TankBlock {
             options = options.with_argb(r.argb());
         }
         let _ = event.draw.fluid_box(&FluidStack::new(key, 1), r.bounds(), options);
+        // Streams from the valves that moved fluid (`RenderResizableCuboid.renderValves`).
+        if !r.chemical {
+            let layer = crate::mb_render::Layer {
+                from: [1, 1, 1],
+                size: [r.size[0] - 2, r.size[1] - 2, r.size[2] - 2],
+                fill: r.fill,
+                id: r.id.clone(),
+                chemical: false,
+                gaseous: false,
+                shrunk: false,
+            };
+            for v in crate::mb_render::read_valves(&event.entity.nbt) {
+                if let Some(b) = crate::mb_render::valve_box(&layer, v) {
+                    let _ = event.draw.fluid_box(&FluidStack::new(key, 1), b, mod_api::FluidBoxOptions::new(true, 0.0));
+                }
+            }
+        }
     }
 
     fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {

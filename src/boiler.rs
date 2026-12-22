@@ -385,7 +385,11 @@ impl ResourceHandler<FluidResource> for Water {
             return 0;
         }
         s.water += went;
-        if save(host, corner, &s) { went as u32 } else { 0 }
+        if !save(host, corner, &s) {
+            return 0;
+        }
+        crate::mb_render::valve_used(&*host, level, self.at.pos);
+        went as u32
     }
     fn extract(&self, _: &mut dyn ServerHost, _: &Transaction, _: usize, _: &FluidResource, _: u32) -> u32 {
         0
@@ -554,7 +558,8 @@ impl mod_api::BlockEntityPart for BoilerBlock {
             let air = ambient(&*host, level, &boiler);
             s.run(&boiler, air);
             light_elements(host, level, &boiler, s.temperature.unwrap_or(air));
-            if crate::mb_render::write(&mut event.entity.nbt, &layers(&boiler, &s)) {
+            let valves = crate::mb_render::active_valves(&*host, level, &boiler.cuboid, pos);
+            if crate::mb_render::write(&mut event.entity.nbt, &layers(&boiler, &s)) | crate::mb_render::write_valves(&mut event.entity.nbt, &valves) {
                 *event.reply = mod_api::BlockEntityTickReply::Changed;
             }
         }

@@ -104,6 +104,15 @@ impl Turbine {
     }
 }
 
+/// What the corner draws (`RenderIndustrialTurbine`): the steam filling the inside from the floor
+/// as many blocks up as the rotor section is tall (`lowerVolume` over the footprint).
+pub fn layers(t: &Turbine, s: &State) -> Vec<crate::mb_render::Layer> {
+    let (length, width) = (t.size(0), t.size(2));
+    let height = (t.lower_volume as i64 / (length * width).max(1)) as i32;
+    let size = [length as i32 - 2, height, width as i32 - 2];
+    crate::mb_render::Layer::of([1, 1, 1], size, Some(STEAM), true, s.steam, t.steam_capacity()).into_iter().collect()
+}
+
 /// Checks the inside of `cuboid` as `TurbineValidator.postcheck` does, with `inner` telling what
 /// is inside and `vent` whether a wall block is a vent.
 pub fn shape(cuboid: Cuboid, mut inner: impl FnMut([i32; 3]) -> Inner, mut vent: impl FnMut([i32; 3]) -> bool) -> Option<Turbine> {
@@ -461,13 +470,22 @@ impl mod_api::BlockEntityPart for TurbineBlock {
         if part([pos[0] - 1, pos[1], pos[2]]) || part([pos[0], pos[1] - 1, pos[2]]) || part([pos[0], pos[1], pos[2] - 1]) {
             return;
         }
-        let Some(turbine) = turbine_at(&*host, level, pos) else { return };
+        let Some(turbine) = turbine_at(&*host, level, pos) else {
+            // No turbine any more: no steam to draw.
+            if crate::mb_render::write(&mut event.entity.nbt, &[]) {
+                *event.reply = mod_api::BlockEntityTickReply::Changed;
+            }
+            return;
+        };
         if turbine.cuboid.min != pos {
             return;
         }
         let mut s = State::read(&event.entity.nbt);
         let before = s.clone();
         s.run(&turbine);
+        if crate::mb_render::write(&mut event.entity.nbt, &layers(&turbine, &s)) {
+            *event.reply = mod_api::BlockEntityTickReply::Changed;
+        }
         // The rotors' spin follows the flow ratio (`clientFlowRatio`), sent on a change.
         let ratio = blade_ratio(s.flow, turbine.max_flow());
         let sent = match event.entity.nbt.get(&"sent_ratio".into()) {
@@ -515,6 +533,21 @@ impl mod_api::BlockEntityPart for TurbineBlock {
                 event.entity.nbt.insert(k.clone(), v.clone());
             }
             *event.reply = mod_api::BlockEntityTickReply::Changed;
+        }
+    }
+
+    fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
+        Some(crate::mb_render::update_tag(&event.entity.nbt))
+    }
+
+    /// The steam in the rotor section (`RenderIndustrialTurbine`), drawn by the corner.
+    fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
+        crate::mb_render::submit(host, &event.entity.nbt, &mut *event.draw);
+    }
+
+    fn block_entity_render_bounding_box(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntityRenderBoundingBoxEvent<'_>) {
+        if let Some(b) = crate::mb_render::render_box(&event.entity.nbt, []) {
+            *event.bounds = b;
         }
     }
 
