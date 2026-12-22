@@ -8,6 +8,12 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
+/// `MekanismModelCache`'s parts drawn by block entity renderers.
+const ALARM_BULB: &str = "mekanism:block/industrial_alarm_active_bulb";
+const PIGMENT_MIXER_SHAFT: &str = "mekanism:block/pigment_mixer_shaft";
+const VIBRATOR_SHAFT: &str = "mekanism:block/vibrator_shaft";
+const LIQUIFIER_BLADE: &str = "mekanism:block/liquifier_blade";
+
 /// `GeneratorsModelCache.WIND_GENERATOR_BLADES`.
 pub const WIND_BLADES: &str = "mekanismgenerators:block/wind_generator_blades";
 /// `GeneratorsBlocks.WIND_GENERATOR`'s block model.
@@ -18,7 +24,152 @@ const BLADE_OFFSET: [f32; 3] = [0.5, 4.5, 0.5];
 const ITEM_BLADE_SPEED: u32 = 16;
 
 fn model_ids() -> Vec<String> {
-    vec![WIND_BLADES.to_owned()]
+    [WIND_BLADES, ALARM_BULB, PIGMENT_MIXER_SHAFT, VIBRATOR_SHAFT, LIQUIFIER_BLADE].map(str::to_owned).to_vec()
+}
+
+fn active(host: &dyn ClientHost, event: &BlockEntitySubmitEvent<'_>) -> bool {
+    let states = mod_api::HostBlockStates::block_states(host);
+    event.state.property(&states, "active").ok().flatten() == Some("true")
+}
+
+fn facing(host: &dyn ClientHost, event: &BlockEntitySubmitEvent<'_>) -> Option<&'static str> {
+    let states = mod_api::HostBlockStates::block_states(host);
+    match event.state.property(&states, "facing").ok().flatten()? {
+        "down" => Some("down"),
+        "up" => Some("up"),
+        "north" => Some("north"),
+        "south" => Some("south"),
+        "west" => Some("west"),
+        "east" => Some("east"),
+        _ => None,
+    }
+}
+
+/// `RenderIndustrialAlarm`: while active, the bulb turns 10 degrees a tick about the alarm's
+/// axis, pulsing between 70% and full opacity with its turn.
+pub struct AlarmLook;
+
+/// `AlarmRenderState.setRotation`: the bulb's opacity at `rotation` degrees.
+pub fn alarm_alpha(rotation: f32) -> f32 {
+    0.7 + 0.3 * (((rotation * 2.0) % 360.0) - 180.0).abs() / 180.0
+}
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for AlarmLook {}
+
+#[mod_api::horizon_part]
+impl mod_api::BlockEntityPart for AlarmLook {
+    fn block_entity_submit(&self, host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
+        if !active(host, event) {
+            return;
+        }
+        let Some(bulb) = model(ALARM_BULB) else { return };
+        let face = facing(host, event);
+        let draw = &mut *event.draw;
+        let rotation = (draw.animation_time() * 10.0 % 360.0) as f32;
+        let alpha = (alarm_alpha(rotation) * 255.0) as u32;
+        draw.push();
+        // The bulb points out of the face the alarm hangs on: turn the block's +y to it.
+        let (axis, degrees) = match face {
+            Some("down") => ([1.0, 0.0, 0.0], 180.0),
+            Some("north") => ([1.0, 0.0, 0.0], -90.0),
+            Some("south") => ([1.0, 0.0, 0.0], 90.0),
+            Some("east") => ([0.0, 0.0, 1.0], -90.0),
+            Some("west") => ([0.0, 0.0, 1.0], 90.0),
+            _ => ([0.0, 1.0, 0.0], 0.0),
+        };
+        draw.rotate_about(axis, degrees, [0.5; 3]);
+        draw.translate([0.5, 0.0, 0.5]);
+        draw.rotate_about([0.0, 1.0, 0.0], rotation, [0.0; 3]);
+        let _ = draw.terrain_model_colored(bulb, TerrainModelOptions::default(), alpha << 24 | 0xFF_FFFF);
+        draw.pop();
+    }
+}
+
+/// `RenderPigmentMixer`: while active, the shaft turns 5 degrees a tick (clockwise from above)
+/// about its own axis, set off towards the back by the facing.
+pub struct PigmentMixerLook;
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for PigmentMixerLook {}
+
+#[mod_api::horizon_part]
+impl mod_api::BlockEntityPart for PigmentMixerLook {
+    fn block_entity_submit(&self, host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
+        let Some(shaft) = model(PIGMENT_MIXER_SHAFT) else { return };
+        let on = active(host, event);
+        let at = match facing(host, event) {
+            Some("north") => [7.0 / 16.0, 0.0, 6.0 / 16.0],
+            Some("south") => [7.0 / 16.0, 0.0, 0.5],
+            Some("west") => [6.0 / 16.0, 0.0, 7.0 / 16.0],
+            Some("east") => [0.5, 0.0, 7.0 / 16.0],
+            _ => [0.0; 3],
+        };
+        let draw = &mut *event.draw;
+        draw.push();
+        // Mekanism draws it only while active (`shouldRender`); the block model has no shaft.
+        if on {
+            draw.spin([0.0, 1.0, 0.0], [at[0] + 1.0 / 16.0, 0.0, at[2] + 1.0 / 16.0], -5.0, 0.0);
+            draw.translate(at);
+            let _ = draw.terrain_model(shaft, TerrainModelOptions::default());
+            draw.still();
+        }
+        draw.pop();
+        draw.keep();
+    }
+}
+
+/// `RenderSeismicVibrator`: the shaft rises and falls (`max(0, sin(t / 5))` of 0.625 blocks)
+/// while active, at rest when not (adapted: Mekanism leaves it where it stopped).
+pub struct VibratorLook;
+
+/// The shaft's lift at animation time `t` ticks.
+pub fn vibrator_lift(t: f64) -> f32 {
+    0.625 * (t / 5.0).sin().max(0.0) as f32
+}
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for VibratorLook {}
+
+#[mod_api::horizon_part]
+impl mod_api::BlockEntityPart for VibratorLook {
+    fn block_entity_submit(&self, host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
+        let Some(shaft) = model(VIBRATOR_SHAFT) else { return };
+        let on = active(host, event);
+        let draw = &mut *event.draw;
+        let lift = if on { vibrator_lift(draw.animation_time()) } else { 0.0 };
+        draw.push();
+        draw.translate([0.0, lift, 0.0]);
+        let _ = draw.terrain_model(shaft, TerrainModelOptions::default());
+        draw.pop();
+        if !on {
+            draw.keep();
+        }
+    }
+}
+
+/// `RenderNutritionalLiquifier`'s blade: while active, turning 25 degrees a tick about the
+/// block's vertical centre line.
+pub struct LiquifierLook;
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for LiquifierLook {}
+
+#[mod_api::horizon_part]
+impl mod_api::BlockEntityPart for LiquifierLook {
+    fn block_entity_submit(&self, host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
+        let Some(blade) = model(LIQUIFIER_BLADE) else { return };
+        let on = active(host, event);
+        let draw = &mut *event.draw;
+        if on {
+            draw.push();
+            draw.spin([0.0, 1.0, 0.0], [0.5; 3], 25.0, 0.0);
+            let _ = draw.terrain_model(blade, TerrainModelOptions::default());
+            draw.still();
+            draw.pop();
+        }
+        draw.keep();
+    }
 }
 
 static MODELS: Mutex<Option<HashMap<String, ModelRef>>> = Mutex::new(None);
@@ -242,6 +393,16 @@ pub fn register_special(event: &mut mod_api::RegisterSpecialModelRendererEvent<'
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_alarm_pulses_and_the_vibrator_lifts() {
+        assert!((alarm_alpha(0.0) - 1.0).abs() < 1e-6);
+        assert!((alarm_alpha(90.0) - 0.7).abs() < 1e-6);
+        assert_eq!(vibrator_lift(0.0), 0.0);
+        assert!((vibrator_lift(5.0 * std::f64::consts::FRAC_PI_2) - 0.625).abs() < 1e-6);
+        // Below zero the shaft rests.
+        assert_eq!(vibrator_lift(5.0 * 4.0), 0.0);
+    }
 
     #[test]
     fn blades_face_the_generators_front() {

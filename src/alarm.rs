@@ -80,6 +80,7 @@ impl mod_api::BlockEntityPart for Alarm {
 pub fn register(r: &mut dyn Registrar) {
     let kind = r.block_entity_type("industrial_alarm").blocks(&["mekanism:industrial_alarm"]).build();
     r.block_entity_part(&kind, Alarm).expect("mekanism industrial alarm type");
+    r.block_entity_part(&kind, crate::looks::AlarmLook).expect("mekanism industrial alarm look");
 }
 
 #[cfg(test)]

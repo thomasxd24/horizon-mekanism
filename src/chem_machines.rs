@@ -942,6 +942,9 @@ pub fn register(r: &mut dyn Registrar) {
         }
         let block_sides = crate::sides::BlockSides { items, fluid, chem: crate::sides::chem_config_of(def.id), energy: def.power == Power::Electric, qe: false };
         r.block_entity_part(&kind, ChemMachine(def, std::sync::Arc::new(block_sides))).expect("mekanism chemical machine type");
+        if def.id == "mekanism:pigment_mixer" {
+            r.block_entity_part(&kind, crate::looks::PigmentMixerLook).expect("mekanism pigment mixer look");
+        }
         let ins: Vec<usize> = l.chem_in.to_vec();
         let chem_sides = crate::sides::chem_config(def.id).expect("chemical machine side configuration");
         transfer::provide_sided(

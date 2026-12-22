@@ -428,6 +428,7 @@ pub fn register(r: &mut dyn Registrar) {
     }
     let _ = SIDES.set(std::sync::Arc::new(crate::sides::BlockSides { items: Some(items), chem: None, fluid, energy: true, qe: false }));
     r.block_entity_part(&be, Liquifier).expect("mekanism nutritional liquifier type");
+    r.block_entity_part(&be, crate::looks::LiquifierLook).expect("mekanism nutritional liquifier look");
     crate::use_prediction::open_menu(r, block);
     r.menu_part(ID, LiquifierSlots);
     let canteen = r.item_key(CANTEEN);
