@@ -3,8 +3,9 @@
 //!
 //! The shape is Mekanism's `CuboidStructureValidator`: 3 to 18 blocks along each axis, every
 //! edge a dynamic tank casing, every other wall block a casing, valve or structural glass, and
-//! air inside. It holds 16,000 mB per block of the whole cuboid, walls included
-//! (`setShape`, `dynamicTankFluidPerTank`), of one fluid or one chemical at a time
+//! air inside. It holds 16,000 buckets per block of the whole cuboid, walls included
+//! (`setShape`, `dynamicTankFluidPerTank` = `16_000L * BUCKET_VOLUME`), of one fluid or one
+//! chemical at a time
 //! (`MergedTank`).
 //!
 //! The tank finds its cuboid with `crate::cuboid`: casing is the frame, valves and glass the
@@ -36,8 +37,8 @@ use mod_api::{
 use crate::cuboid::{Cell, Cuboid};
 use std::sync::OnceLock;
 
-/// Millibuckets per block of the cuboid (`dynamicTankFluidPerTank`: 16 buckets).
-pub const PER_BLOCK: u64 = 16_000;
+/// Millibuckets per block of the cuboid (`dynamicTankFluidPerTank`: 16,000 buckets).
+pub const PER_BLOCK: u64 = 16_000_000;
 /// Where the corner keeps the contents.
 const KEY: &str = "dynamic_tank";
 
@@ -732,9 +733,9 @@ mod tests {
     }
 
     #[test]
-    fn a_tank_holds_sixteen_buckets_per_block() {
+    fn a_tank_holds_sixteen_thousand_buckets_per_block() {
         let tank = Cuboid { min: [0, 0, 0], max: [4, 3, 5] };
-        assert_eq!(capacity(&tank), 120 * 16_000);
+        assert_eq!(capacity(&tank), 120 * 16_000_000);
     }
 
     #[test]

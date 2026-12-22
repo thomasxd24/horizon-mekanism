@@ -27,7 +27,7 @@ Gameplay first, then screens, then looks. Struck-through items are done (the com
    signal today, while Mekanism's default ignores it.
 2. ~~Chemical machines' energy use (old wiki numbers, up to 100× Mekanism's), energy buffers and tank sizes; osmium
    compressor taking chemical upgrades; upgrades accepted per block (Mekanism's supported list; muffling max 1).~~
-3. Dynamic tank capacity (16,000,000 mB per block in this Mekanism, 16,000 in the port).
+3. ~~Dynamic tank capacity (16,000,000 mB per block in this Mekanism, 16,000 in the port).~~
 4. Generators: energy output faces (solar bottom, advanced solar and wind front and bottom), wind height formula and
    buffer, solar biome factor and no fractional carry, heat generator temperature model.
 5. Fission logic adapter output modes; fusion reactor heating its neighbours.
@@ -635,7 +635,7 @@ setting: `retrogen.rs:139` `SettingSpec::toggle("…Retrogen…", false)`. The H
 | Thermal evaporation: dissipation 0.02, solar 0.2, temp 0.4, heat cap 100, 64 000 per tank, output 10 000 (:287-297) | | evaporation.rs:37-47 same | 🟡 | not configurable |
 | SPS: 1 000 input per antimatter, output 1 000, 1 000 000 J per input (:302-306) | | sps.rs:42-48 same | 🟡 | not configurable |
 | QE buffers: energy = ultimate cube 75 000 (EnergyCubeTier.java:31), fluid 256 000, chemical 8 192 000 (:245-253) | | entangloporter.rs:32-36 same | 🟡 | not configurable |
-| **Dynamic tank mBPerTank** (:164) | `16_000L * FluidType.BUCKET_VOLUME` = **16 000 000 mB (16 000 B) per block**; used TankMultiblockData.java:151 `volume * dynamicTankFluidPerTank` | dynamic_tank.rs:40 `PER_BLOCK = 16_000` (comment says "16 buckets") | 🟡 | **1000× smaller capacity** than the pinned Mekanism default |
+| **Dynamic tank mBPerTank** (:164) | `16_000L * FluidType.BUCKET_VOLUME` = **16 000 000 mB (16 000 B) per block**; used TankMultiblockData.java:151 `volume * dynamicTankFluidPerTank` | dynamic_tank.rs `PER_BLOCK = 16_000_000` | ✅ | Fixed (was 16,000). Horizon's fluid capability reports at most `u32::MAX` mB of it (API gap 1) |
 | allowChunkloading true (:125) / allowProtection true, opsBypassRestrictions false (:257-259) | toggles anchor upgrade/stabilizer; security | always on / no op bypass (not checked in detail) | 🟡 | not configurable |
 | aestheticWorldDamage true (:129), transmitterAlloyUpgrade true (:131) | laser digs blocks, flamethrower sets fire; alloys upgrade | laser.rs:332 digs (comment cites the default), alloys.rs works | 🟡 | default ✅, not configurable |
 | strictUnboxing false, modBlacklist [] (:149-151) | cardboard box may pick up BucketPickup blocks | cardboard.rs uses tag `mekanism:cardboard_blacklist` only | 🟡 | no mod blacklist config (default empty, so default behaviour ≈ same); strictUnboxing behaviour unverified |
