@@ -1,6 +1,14 @@
 {
   "model": {
-    "model": "mekanism:block/cardboard_box",
-    "type": "minecraft:model"
+    "on_false": {
+      "model": "mekanism:block/cardboard_box",
+      "type": "minecraft:model"
+    },
+    "on_true": {
+      "model": "mekanism:block/cardboard_box_storage",
+      "type": "minecraft:model"
+    },
+    "property": "mekanism:block_data",
+    "type": "minecraft:condition"
   }
 }

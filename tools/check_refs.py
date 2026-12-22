@@ -39,8 +39,9 @@ import sys
 from pathlib import Path
 
 OWN = {"mekanism", "mekanismgenerators", "mekanismadditions", "mekanismtools"}
-_VISUALS = Path(__file__).resolve().parent.parent / "src" / "visuals.rs"
-VISUALS_SOURCE = _VISUALS.read_text(encoding="utf-8") if _VISUALS.exists() else ""
+# The client look modules that register item model properties, tint sources and special renderers.
+_SRC = Path(__file__).resolve().parent.parent / "src"
+VISUALS_SOURCE = "".join((_SRC / f).read_text(encoding="utf-8") for f in ("visuals.rs", "looks.rs") if (_SRC / f).exists())
 VANILLA_FLUIDS = ["empty", "water", "flowing_water", "lava", "flowing_lava"]
 ITEM_MODEL_TYPES = {
     "minecraft:empty", "minecraft:model", "minecraft:composite", "minecraft:condition", "minecraft:select",
@@ -53,8 +54,8 @@ SPECIAL_TYPES = {
     "minecraft:hanging_sign", "minecraft:trident",
 }
 # Special model types the mod registers itself (`register_special_model_renderer` in
-# `src/visuals.rs`); each must appear there.
-NATIVE_SPECIAL_TYPES = {"mekanism:energy_cube", "mekanism:fluid_tank"}
+# `src/visuals.rs` and `src/looks.rs`); each must appear there.
+NATIVE_SPECIAL_TYPES = {"mekanism:energy_cube", "mekanism:fluid_tank", "mekanismgenerators:wind_generator_model"}
 BIOME_MODIFIER_TYPES = {
     "neoforge:add_features", "neoforge:remove_features", "neoforge:add_spawns", "neoforge:remove_spawns",
     "neoforge:add_carvers", "neoforge:remove_carvers", "neoforge:add_spawn_costs", "neoforge:remove_spawn_costs",
@@ -290,6 +291,10 @@ def check_item_definitions(ids: Ids, errors: list[str]) -> None:
         if kind == "minecraft:model":
             if qualify(str(n.get("model", ""))) not in ids.models:
                 errors.append(f"item definition {where}: model {n.get('model')} doesn't exist")
+            for t in n.get("tints", []):
+                tint = qualify(str(t.get("type", ""))) if isinstance(t, dict) else ""
+                if tint.split(":")[0] in OWN and f'"{tint}"' not in VISUALS_SOURCE:
+                    errors.append(f"item definition {where}: tint source {tint} isn't registered in src/looks.rs")
         elif kind == "minecraft:special":
             special = qualify(str(n.get("model", {}).get("type", "")))
             native = special in NATIVE_SPECIAL_TYPES and f'"{special}"' in VISUALS_SOURCE

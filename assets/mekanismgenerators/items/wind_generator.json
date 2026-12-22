@@ -1,6 +1,9 @@
 {
   "model": {
-    "model": "mekanismgenerators:item/wind_generator",
-    "type": "minecraft:model"
+    "base": "mekanismgenerators:item/wind_generator",
+    "model": {
+      "type": "mekanismgenerators:wind_generator_model"
+    },
+    "type": "minecraft:special"
   }
 }

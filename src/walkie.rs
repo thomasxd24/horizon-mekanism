@@ -34,7 +34,7 @@ impl mod_api::Component for Data {
     }
 }
 
-fn data(stack: &ItemStack) -> (i32, bool) {
+pub(crate) fn data(stack: &ItemStack) -> (i32, bool) {
     stack.get(&Data).unwrap_or((1, false))
 }
 

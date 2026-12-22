@@ -43,7 +43,7 @@ pub fn send(host: &mut dyn mod_api::ServerHost, player: mod_api::PlayerRef, e: E
     }
 }
 
-fn exposure() -> Exposure {
+pub(crate) fn exposure() -> Exposure {
     CLIENT.lock().unwrap().unwrap_or(Exposure { rate: crate::radiation::BASELINE, max: crate::radiation::BASELINE, dose: crate::radiation::BASELINE })
 }
 

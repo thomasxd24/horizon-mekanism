@@ -1,6 +1,14 @@
 {
   "model": {
-    "model": "mekanism:item/configuration_card",
-    "type": "minecraft:model"
+    "on_false": {
+      "model": "mekanism:item/configuration_card",
+      "type": "minecraft:model"
+    },
+    "on_true": {
+      "model": "mekanism:item/configuration_card_encoded",
+      "type": "minecraft:model"
+    },
+    "property": "mekanism:config_card",
+    "type": "minecraft:condition"
   }
 }

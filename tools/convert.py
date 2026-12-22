@@ -203,16 +203,25 @@ VANILLA_SPECIAL_TYPES = {
     "minecraft:trident",
 }
 SUPPORTED_LOADERS = {"neoforge:composite", "neoforge:obj"}
-# Mekanism's special item model types this port draws natively (`src/visuals.rs` registers a
-# special model renderer for each), kept as they are.
-NATIVE_SPECIAL_TYPES = {"mekanism:energy_cube", "mekanism:fluid_tank"}
+# Mekanism's special item model types this port draws natively (`src/visuals.rs` and
+# `src/looks.rs` register a special model renderer for each), kept as they are.
+NATIVE_SPECIAL_TYPES = {"mekanism:energy_cube", "mekanism:fluid_tank", "mekanismgenerators:wind_generator_model"}
 # Mekanism's blockstate model types whose Java-drawn parts this port's block entity renderers
 # draw (energy cube sides and QIO drives in `src/visuals.rs`, transmitter arms in `src/transmitter_model.rs`).
 NATIVE_BLOCKSTATE_TYPES = {"mekanism:energy_cube_sided", "mekanism:special/transmitter", "mekanism:qio_drive"}
 # Item model select properties this port answers (`register_select_item_model_property` in
 # `src/visuals.rs`); a select on one of these Mekanism components becomes a select on the
 # property of the same name.
-NATIVE_SELECT_PROPERTIES = {"mekanism:configurator_mode", "mekanism:crafting_formula", "mekanism:upgrade_type", "mekanism:module_type"}
+NATIVE_SELECT_PROPERTIES = {
+    "mekanism:configurator_mode", "mekanism:crafting_formula", "mekanism:upgrade_type", "mekanism:module_type",
+    "mekanism:client_radiation", "mekanismadditions:walkie_data",
+}
+# Conditional item model properties this port answers (`item_model_property` in `src/looks.rs`):
+# Mekanism's own (`ConfigCardEncoded`), and a `minecraft:has_component` on a Mekanism component,
+# which becomes a condition on the property of the component's name.
+NATIVE_CONDITION_PROPERTIES = {"mekanism:config_card", "mekanism:block_data"}
+# Item tint sources this port computes (`item_tint_source` in `src/looks.rs`).
+NATIVE_TINT_SOURCES = {"mekanism:color_component", "mekanism:color_modulation_unit"}
 # Mekanism's energy cube sides (`RelativeSide`), as its base model names them.
 CUBE_SIDES = ["front", "left", "right", "back", "top", "bottom"]
 # Fill levels of the fluid tank item's contents (`RenderFluidTankItem`), one model each.
@@ -1016,8 +1025,25 @@ class Converter:
             node["property"] = component
             prop, component = component, None
             self.report.count("item_models.native_select")
+        if prop == "minecraft:has_component" and component in NATIVE_CONDITION_PROPERTIES:
+            node = {k: v for k, v in node.items() if k not in ("component", "ignore_default")}
+            node["property"] = component
+            prop, component = component, None
+        if prop in NATIVE_CONDITION_PROPERTIES:
+            self.report.count("item_models.native_condition")
+            for key in ("on_true", "on_false"):
+                node[key] = self.fix_item_model(node[key], rel)
+            return node
         if prop in NATIVE_SELECT_PROPERTIES:
-            node["cases"] = [dict(c, model=self.fix_item_model(c["model"], rel)) for c in node.get("cases", [])]
+            # A case on a component's fields (the walkie-talkie's `{channel, running}`) is told as
+            # `field=value,...` in name order, which the property answers the same way.
+            def when(w):
+                if isinstance(w, list):
+                    return [when(x) for x in w]
+                if isinstance(w, dict):
+                    return ",".join(f"{k}={json.dumps(v)}" for k, v in sorted(w.items()))
+                return w
+            node["cases"] = [dict(c, when=when(c["when"]), model=self.fix_item_model(c["model"], rel)) for c in node.get("cases", [])]
             if "fallback" in node:
                 node["fallback"] = self.fix_item_model(node["fallback"], rel)
             return node
@@ -1038,7 +1064,9 @@ class Converter:
         if kind == "minecraft:model" and isinstance(node.get("tints"), list):
             tints = []
             for t in node["tints"]:
-                if isinstance(t, dict) and str(t.get("type", "")).split(":")[0] in OWN:
+                if isinstance(t, dict) and t.get("type") in NATIVE_TINT_SOURCES:
+                    self.report.count("item_models.native_tint")
+                elif isinstance(t, dict) and str(t.get("type", "")).split(":")[0] in OWN:
                     self.report.note("item tints computed by Java code (untinted for now)", f"{rel} ({t['type']})")
                     t = {"type": "minecraft:constant", "value": -1}
                 tints.append(t)

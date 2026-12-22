@@ -152,6 +152,7 @@ impl mod_api::BlockEntityPart for Holder {
         match self.kind {
             HolderKind::Cable { .. } => Some(crate::transmitter_model::cable_update_tag(&event.entity.nbt)),
             HolderKind::Cube { creative, .. } => Some(crate::visuals::cube_update_tag(&event.entity.nbt, self.capacity, creative)),
+            HolderKind::Wind => Some(crate::looks::wind_update_tag(&event.entity.nbt)),
             _ => None,
         }
     }
@@ -160,7 +161,16 @@ impl mod_api::BlockEntityPart for Holder {
         match self.kind {
             HolderKind::Cable { .. } => crate::transmitter_model::submit_cable(host, event),
             HolderKind::Cube { creative, .. } => crate::visuals::cube_submit(host, event, creative),
+            HolderKind::Wind => crate::looks::wind_submit(host, event),
             _ => {}
+        }
+    }
+
+    /// The wind generator's blades reach 2.5 blocks round their hub, 4.5 blocks up
+    /// (`RenderWindGenerator.getRenderBoundingBox`).
+    fn block_entity_render_bounding_box(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntityRenderBoundingBoxEvent<'_>) {
+        if let HolderKind::Wind = self.kind {
+            *event.bounds = [-2.0, -1.0, -2.0, 3.0, 7.0, 3.0];
         }
     }
 
@@ -228,6 +238,20 @@ impl mod_api::BlockEntityPart for Holder {
                         if saved != Some(m) {
                             event.entity.nbt.insert("wind".into(), Tag::Double(m.to_bits()));
                             touched = true;
+                        }
+                        // The blades' speed clients see (`getActive`, `getHeightSpeedRatio`).
+                        let spin = match level.dimension_type(host) {
+                            Some(d) if m > 0.0 => blade_speed(pos[1], d.min_y, d.height),
+                            _ => 0.0,
+                        };
+                        let before = event.entity.nbt.get(&"spin".into()).cloned();
+                        let now = Tag::Float(spin.to_bits());
+                        if before.as_ref() != Some(&now) {
+                            event.entity.nbt.insert("spin".into(), now);
+                            touched = true;
+                            if before.is_some() || spin > 0.0 {
+                                host.block_entity_sync(pos);
+                            }
                         }
                         m
                     }
@@ -531,6 +555,15 @@ pub fn wind_at(top: i32, min_y: i32, height: i32, logical_height: i32) -> f64 {
     (WIND_MIN as f64 + slope * f64::from(y - low)) / WIND_MIN as f64
 }
 
+/// `TileEntityWindGenerator.SPEED`: the blades' degrees a tick at the top of the world.
+const BLADE_SPEED: f32 = 32.0;
+
+/// `getHeightSpeedRatio`: the blades' degrees a tick of a generator at `y` (its top is y + 4) in
+/// a level whose lowest block is `min_y` and that is `height` tall.
+pub fn blade_speed(y: i32, min_y: i32, height: i32) -> f32 {
+    BLADE_SPEED * (y + 4 - min_y) as f32 / height.max(1) as f32
+}
+
 /// The wind multiplier for a generator at `pos`: 0 unless its top is dry and under open sky.
 fn wind_multiplier(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> f64 {
     let top = [pos[0], pos[1] + 4, pos[2]];
@@ -632,6 +665,13 @@ mod tests {
         assert!((sun_brightness(6_000) - 1.0).abs() < 1e-9);
         assert_eq!(sun_brightness(18_000), 0.0);
         assert!(sun_brightness(1_000) > 0.5);
+    }
+
+    #[test]
+    fn blades_turn_faster_higher_up() {
+        // An overworld generator at y 60: its top at 64 is 128 of 384 blocks up.
+        assert!((blade_speed(60, -64, 384) - 32.0 * 128.0 / 384.0).abs() < 1e-5);
+        assert!((blade_speed(316, -64, 384) - 32.0).abs() < 1e-5);
     }
 
     #[test]

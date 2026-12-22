@@ -123,6 +123,7 @@ mod radial;
 mod paxel;
 mod transmitter_model;
 mod visuals;
+mod looks;
 mod retrogen;
 mod game_tests;
 
@@ -437,28 +438,50 @@ impl Hooks for Mekanism {
         security_tab::client_tick(host);
         machine_screen::client_tick(host);
         dropper::client_tick(host);
+        looks::client_tick(&*host);
     }
 
     fn standalone_models(&self, _: &RegistrationContext, event: &mut mod_api::StandaloneModelsEvent<'_>) {
         transmitter_model::standalone_models(event);
         visuals::standalone_models(event);
+        looks::standalone_models(event);
     }
 
     fn model_baking_completed(&self, host: &mut dyn mod_api::ClientHost, _: &mut mod_api::ModelBakingCompletedEvent) {
         transmitter_model::resolve(&*host);
         visuals::resolve(&*host);
+        looks::resolve(&*host);
     }
 
     fn register_special_model_renderer(&self, _: &RegistrationContext, event: &mut mod_api::RegisterSpecialModelRendererEvent<'_>) {
         visuals::register_special(event);
+        looks::register_special(event);
+    }
+
+    fn register_block_tint_sources(&self, _: &RegistrationContext, event: &mut mod_api::RegisterBlockTintSourcesEvent<'_>) {
+        looks::register_block_tints(event);
     }
 
     fn register_select_item_model_property(&self, _: &RegistrationContext, event: &mut mod_api::RegisterSelectItemModelPropertyEvent<'_>) {
         visuals::register_select(event);
+        event.properties.extend(looks::SELECTS.iter().map(|p| (*p).to_owned()));
+    }
+
+    fn item_model_property(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ItemModelPropertyEvent<'_>) {
+        looks::condition(event);
+    }
+
+    fn register_item_tint_sources(&self, _: &RegistrationContext, event: &mut mod_api::RegisterItemTintSourcesEvent<'_>) {
+        looks::register_tints(event);
+    }
+
+    fn item_tint_source(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ItemTintSourceEvent<'_>) {
+        looks::tint(event);
     }
 
     fn item_model_select_property(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ItemModelSelectPropertyEvent<'_>) {
         visuals::select(event);
+        looks::select(event);
     }
 
     fn register_gui_layers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterGuiLayersEvent<'_>) {

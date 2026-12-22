@@ -253,7 +253,7 @@ struct Look {
 }
 
 /// `getColor`: the colour modulation unit's colour, white without one.
-fn colour_of(stack: &mod_api::ItemStack) -> u32 {
+pub(crate) fn colour_of(stack: &mod_api::ItemStack) -> u32 {
     let c = crate::modules::Container::of(stack);
     match c.get("mekanism:color_modulation_unit").and_then(|m| m.config.get("color")) {
         Some(crate::modules::Value::Int(v)) => *v as u32 & 0xFF_FF_FF,
