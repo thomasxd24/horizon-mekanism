@@ -66,6 +66,8 @@ const KEY: &str = "boiler";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Boiler {
     pub cuboid: Cuboid,
+    /// The height of the dispersers' layer.
+    pub disperser_y: i32,
     pub elements: u32,
     pub water_volume: u64,
     pub steam_volume: u64,
@@ -146,7 +148,7 @@ pub fn shape(cuboid: Cuboid, mut inner: impl FnMut([i32; 3]) -> Inner) -> Option
         return None;
     }
     let steam_volume = ((max[0] - min[0] + 1) * (max[2] - min[2] + 1) * (max[1] - y)) as u64;
-    Some(Boiler { cuboid, elements: elements.len() as u32, water_volume: water_volume as u64, steam_volume })
+    Some(Boiler { cuboid, disperser_y: y, elements: elements.len() as u32, water_volume: water_volume as u64, steam_volume })
 }
 
 /// How many blocks for which `ok` holds are connected to `start` (`FormationProtocol.explore`).
@@ -277,6 +279,19 @@ pub fn boiler_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<Boil
         Some(k) if k == keys.element => Inner::Element,
         _ => Inner::Air,
     })
+}
+
+/// What the corner draws (`RenderThermoelectricBoiler`): the water below the dispersers, the
+/// steam above them.
+pub fn layers(boiler: &Boiler, s: &State) -> Vec<crate::mb_render::Layer> {
+    let (min, max) = (boiler.cuboid.min, boiler.cuboid.max);
+    let (length, width) = (max[0] - min[0] - 1, max[2] - min[2] - 1);
+    let water_height = boiler.disperser_y - min[1] - 1;
+    let steam_from = boiler.disperser_y + 1 - min[1];
+    let steam_height = max[1] - 1 - boiler.disperser_y;
+    let water = crate::mb_render::Layer::of([1, 1, 1], [length, water_height, width], Some("minecraft:water"), false, s.water, boiler.water_capacity());
+    let steam = crate::mb_render::Layer::of([1, steam_from, 1], [length, steam_height, width], Some(STEAM), true, s.steam, boiler.steam_capacity());
+    water.into_iter().chain(steam).collect()
 }
 
 /// Whether each boiler's elements glow, by dimension and lowest corner.
@@ -518,7 +533,13 @@ impl mod_api::BlockEntityPart for BoilerBlock {
         if !is_valve && (part([pos[0] - 1, pos[1], pos[2]]) || part([pos[0], pos[1] - 1, pos[2]]) || part([pos[0], pos[1], pos[2] - 1])) {
             return;
         }
-        let Some(boiler) = boiler_at(&*host, level, pos) else { return };
+        let Some(boiler) = boiler_at(&*host, level, pos) else {
+            if crate::mb_render::has(&event.entity.nbt) {
+                crate::mb_render::write(&mut event.entity.nbt, &[]);
+                *event.reply = mod_api::BlockEntityTickReply::Changed;
+            }
+            return;
+        };
         let own = pos == boiler.cuboid.min;
         // The ticking corner reads its own data from the tick, not through the host.
         let (corner, mut s) = if own {
@@ -533,6 +554,9 @@ impl mod_api::BlockEntityPart for BoilerBlock {
             let air = ambient(&*host, level, &boiler);
             s.run(&boiler, air);
             light_elements(host, level, &boiler, s.temperature.unwrap_or(air));
+            if crate::mb_render::write(&mut event.entity.nbt, &layers(&boiler, &s)) {
+                *event.reply = mod_api::BlockEntityTickReply::Changed;
+            }
         }
         if is_valve && let Some(side) = boiler.cuboid.side(pos) {
             let (id, have) = if valve_mode == "output_steam" { (STEAM, &mut s.steam) } else { (SODIUM, &mut s.cooled) };
@@ -558,6 +582,15 @@ impl mod_api::BlockEntityPart for BoilerBlock {
                 save(host, corner, &s);
             }
         }
+    }
+
+    fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
+        Some(crate::mb_render::update_tag(&event.entity.nbt))
+    }
+
+    /// The water and steam inside (`RenderThermoelectricBoiler`), drawn by the corner.
+    fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
+        crate::mb_render::submit(host, &event.entity.nbt, &mut *event.draw);
     }
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {

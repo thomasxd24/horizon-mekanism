@@ -516,7 +516,13 @@ impl mod_api::BlockEntityPart for TowerBlock {
             crate::comparator::report(host, level, event.pos, signal);
             return;
         }
-        let Some((tower, corner, mut s)) = open(host, level, event.pos) else { return };
+        let Some((tower, corner, mut s)) = open(host, level, event.pos) else {
+            if crate::mb_render::has(&event.entity.nbt) {
+                crate::mb_render::write(&mut event.entity.nbt, &[]);
+                *event.reply = mod_api::BlockEntityTickReply::Changed;
+            }
+            return;
+        };
         let original = s.clone();
         // `EvaporationMultiblockData.tick`: the output slot pair first, then the input pair.
         let before_fields = (*event.entity).clone();
@@ -581,10 +587,23 @@ impl mod_api::BlockEntityPart for TowerBlock {
         values.extend(tank(true, &s.input, s.input_amount, tower.input_capacity()).write());
         values.extend(tank(true, &s.output, s.output_amount, OUTPUT_CAPACITY).write());
         fields.data[..DATA].copy_from_slice(&values);
+        // The input fluid inside (`RenderThermalEvaporationPlant`), drawn by the controller.
+        let p = event.pos;
+        let from = [tower.min[0] + 1 - p[0], tower.min[1] + 1 - p[1], tower.min[2] + 1 - p[2]];
+        let layer = crate::mb_render::Layer::of(from, [WIDTH - 2, tower.height() - 2, WIDTH - 2], s.input.as_deref(), false, s.input_amount, tower.input_capacity());
+        crate::mb_render::write(&mut fields.nbt, &layer.into_iter().collect::<Vec<_>>());
         if fields != before_fields {
             *event.entity = fields;
             *event.reply = mod_api::BlockEntityTickReply::Changed;
         }
+    }
+
+    fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
+        Some(crate::mb_render::update_tag(&event.entity.nbt))
+    }
+
+    fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
+        crate::mb_render::submit(host, &event.entity.nbt, &mut *event.draw);
     }
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {

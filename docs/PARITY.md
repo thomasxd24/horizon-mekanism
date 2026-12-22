@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 207 | 164 | 41 | 10 |
+| Now | 207 | 166 | 39 | 10 |
 
 ## Next (by priority)
 
@@ -266,8 +266,8 @@ Mekanism paths are relative to `refs/mekanism/src/main/java/mekanism/`. Port pat
 | SPS looping sound | `SPS_CASING`/`SPS_PORT` `.withSound(MekanismSounds.SPS)` (`MekanismBlockTypes.java:811,818`) | No sound anywhere for SPS (`play_local_sound` is only used in `alarm.rs`) | ⛔ | No hum while running. The API allows it (alarm.rs does it with `ClientHost.play_local_sound`) |
 | SPS death zone | 1-in-20 random roll, visual-only bolt `thunderHit` | Damage when game time % 20 == 0; real lightning (`sps.rs:311`; Debt B64) | 🟡/🚫 | Real lightning adds 5 damage and fire. NEW gap: no `Entity.thunderHit` / visual-only lightning (per Debt) |
 | Dynamic tank contents render (B130) | `client/render/tileentity/RenderDynamicTank.java`: box 0.01 in from the walls, `ModelRenderer.getMaxY` stages, still texture + tint, gaseous chemicals fill the whole inside with alpha min(1, fill + 0.2); smoothed `prevScale`; **valve streams** (`ValveRenderData`, `renderValves` :49-50,72-73) while a valve is moving fluid | Corner draws a `fluid_box` with the same bounds and gaseous alpha (`dynamic_tank.rs:48-100,569-579`) | 🟡 | No falling stream from active valves. The fill jumps instead of easing |
-| Evaporation contents render | `RenderThermalEvaporationPlant.java:36-66`: input fluid cuboid to `getMaxY`, plus valve streams | none | ⛔ | Tower looks empty. API allows it (same `fluid_box` as the tank) |
-| Boiler contents render | `RenderThermoelectricBoiler.java:53-81`: water below the dispersers (smoothed `prevWaterScale`) with valve streams, steam above (`prevSteamScale`, gaseous) | none (Debt B65) | ⛔ | Same `fluid_box` approach works |
+| Evaporation contents render | `RenderThermalEvaporationPlant.java:36-66`: input fluid cuboid to `getMaxY`, plus valve streams | `mb_render.rs`: the controller draws the input fluid inside, 0.01 in from the walls, to `getMaxY` of its fill | 🟡 | No valve streams; the fill jumps instead of easing |
+| Boiler contents render | `RenderThermoelectricBoiler.java:53-81`: water below the dispersers (smoothed `prevWaterScale`) with valve streams, steam above (`prevSteamScale`, gaseous) | `mb_render.rs`: the corner draws the water below the dispersers and the steam above them (gaseous: all of it, fading in with its fill) | 🟡 | No valve streams; the fill jumps instead of easing |
 | SPS effect render | `RenderSPS.java:60-164`: billboarded energy core at the centre (`render/energy_effect.png`), orbit effects, electricity bolts from each active coil to the centre and random bolts | none (Debt B64: "coils don't light up") | ⛔ | Needs billboard quads + bolt geometry. Grep surface.json for custom quads in `BlockEntitySubmit` before calling this possible |
 | Formed look / block states | No "formed" block state. Casings keep their look and nothing is hidden (only attribute states: induction/SPS port `ACTIVE` = output, boiler valve mode, evaporation controller `ACTIVE` + facing, superheating `ACTIVE_LIGHT`). Structural glass is plain, `AttributeMobSpawn.NEVER` (`MekanismBlockTypes.java:803-806`) | Port/valve modes use the `active` property (`induction.rs:181`, `sps.rs:379-381,644`) | ✅ (except the superheating and controller active states, see rows above / not checked) | Evaporation controller `ACTIVE` texture not verified |
 | Comparators (tank valve, boiler valve water fill, evaporation valve input fill, matrix, SPS port) | `Attributes.COMPARATOR`, `getMultiblockRedstoneLevel` | `dynamic_tank.rs:505-515`, `boiler.rs:468-471`, `evaporation.rs:~507`; matrix/SPS not re-checked | ✅ | — |
@@ -276,7 +276,7 @@ Mekanism paths are relative to `refs/mekanism/src/main/java/mekanism/`. Port pat
 ### Fix list
 1. ~~**Multiblock data survives any block breaking.**~~ Done (`mb_cache.rs`); merge on join left. Move contents from the "lowest corner" block entity to a per-level store (level attachment / saved data) keyed by a multiblock id, like `MultiblockManager`/`MultiblockCache`. Each block records the id. Touches `dynamic_tank.rs` (`open`/`save`), `induction.rs`, `evaporation.rs` (`open`/`save`), `boiler.rs` (`open`/`save`) and `sps.rs`. Size L. API: yes (level attachments are already used by radiation, B76).
 2. **Boiler stats page + heat tabs.** Add a `GuiBoilerStats` page: max water and steam, superheater count, boil capacity, and the two long graphs of `lastBoilRate`/`lastMaxBoil` (a ring buffer in menu data). Add a heat tab showing `lastEnvironmentLoss` to the boiler and evaporation screens. Port: `boiler.rs` `screen_*`, `State::run` (expose the loss), `evaporation.rs` `environment`. Ref: `GuiBoilerStats.java:30-58`, `GuiThermoelectricBoiler.java:84`, `GuiThermalEvaporationController.java:79`. Size M. API: yes.
-3. **Evaporation and boiler contents rendering.** Reuse the dynamic tank's `Render` + `fluid_box`: the evaporation input fluid; boiler water below the dispersers and steam above as a gaseous tint. Ref: `RenderThermalEvaporationPlant.java`, `RenderThermoelectricBoiler.java`. Size M. API: yes.
+3. ~~**Evaporation and boiler contents rendering.**~~ (done, `mb_render.rs`; streams and easing left) Reuse the dynamic tank's `Render` + `fluid_box`: the evaporation input fluid; boiler water below the dispersers and steam above as a gaseous tint. Ref: `RenderThermalEvaporationPlant.java`, `RenderThermoelectricBoiler.java`. Size M. API: yes.
 4. **Matrix stats page fidelity.** Add the input/output vertical rate bars (30,13 / 38,13, ÷ transfer cap) and the standard gauge at 6,13, and hide the slots and inventory on the stats page. Ref: `GuiMatrixStats.java:31-91`. Port: `induction.rs:387-428`. Size S–M. API: yes, if a screen can hide its slots; otherwise partial.
 5. **Warning tabs** on the evaporation and boiler screens (no matching recipe, no output space, input doesn't produce output). Size S. API: yes.
 6. **SPS looping sound** while processing (`MekanismSounds.SPS`), via `ClientHost.play_local_sound` as in `alarm.rs`. Size S. API: yes.
@@ -286,7 +286,7 @@ Mekanism paths are relative to `refs/mekanism/src/main/java/mekanism/`. Port pat
 10. **Armor side holder** (armor slots) on the dynamic tank and matrix screens. Size S–M. API: likely (extra menu slots).
 11. **Stale docs:** fix the Debt rows B63/B64/B65 ("no screen", "plain click says", "doesn't hurt") and the doc comments in `boiler.rs:18-22` and `sps.rs:16-19`. Size S.
 
-Counts: ✅ 9 · 🟡 10 · ⛔ 5 · 🚫 0
+Counts: ✅ 9 · 🟡 12 · ⛔ 3 · 🚫 0
 
 ## C2 — Transmitters (cables, pipes, tubes, logistical transporters, thermodynamic conductors)
 

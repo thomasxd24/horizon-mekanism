@@ -104,6 +104,7 @@ mod mob_gear;
 mod fluid_tank_item;
 mod machine_sound;
 mod mb_cache;
+mod mb_render;
 mod net_fill;
 mod settings;
 mod networks;
