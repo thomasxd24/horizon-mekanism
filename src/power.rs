@@ -360,6 +360,8 @@ impl mod_api::BlockEntityPart for Holder {
         draw.text_scaled(&format!("{} / {}", crate::mb_screen::joules(energy), crate::mb_screen::joules(cap)), [ox + 55.0, oy + 70.0], 0xFF_40_40_40, false, 0.6);
         draw.text_scaled(&max, [ox + 55.0, oy + 76.0], 0xFF_40_40_40, false, 0.6);
         crate::redstone::draw_tab(draw, event.origin, 176.0, crate::sides::shown_redstone(&d[CUBE_SIDE_DATA..]));
+        // `GuiMekanismTile.addSecurityTab`: the security tab at y 34 on the right edge.
+        crate::security_tab::machine_screen();
         crate::side_screen::screen_draw(host, event, CUBE_SIDE_DATA, 176.0);
     }
 }
@@ -568,6 +570,8 @@ fn generator_draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDra
     let title = tr(&format!("block.{}", event.block.replacen(':', ".", 1)), &[]);
     draw.text_scaled(&title, [ox + (176.0 - draw.text_width(&title)) / 2.0, oy + 6.0], 0xFF_40_40_40, false, 1.0);
     crate::redstone::draw_tab(draw, event.origin, 176.0, crate::redstone::shown(d[GEN_REDSTONE]));
+    // `GuiMekanismTile.addSecurityTab`: the security tab at y 34 on the right edge.
+    crate::security_tab::machine_screen();
 }
 
 /// The solar and wind generators' slot takes only items that hold energy.

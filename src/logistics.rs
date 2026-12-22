@@ -327,6 +327,8 @@ impl mod_api::BlockEntityPart for Holder {
         draw.text("+", [ox + 30.0, oy + 20.0], 0xFF_00_80_00, false);
         draw.text("-", [ox + 30.0, oy + 52.0], 0xFF_A0_00_00, false);
         crate::redstone::draw_tab(draw, event.origin, 176.0, crate::sides::shown_redstone(&d[TANK_SIDE_DATA..]));
+        // `GuiMekanismTile.addSecurityTab`: the security tab at y 34 on the right edge.
+        crate::security_tab::machine_screen();
         crate::side_screen::screen_draw(host, event, TANK_SIDE_DATA, 176.0);
     }
 }
