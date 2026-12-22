@@ -161,6 +161,66 @@ pub fn shape(cuboid: Cuboid, mut inner: impl FnMut([i32; 3]) -> Inner) -> Option
     Some(Reactor { cuboid, assemblies: fuel.len() as u32, surface: surface as u32 })
 }
 
+/// The fuel columns inside `cuboid`: each `[x, y, z, height]` of its lowest assembly, in blocks
+/// from the cuboid's corner, and how many assemblies tall (`FormedAssembly`).
+pub fn columns(cuboid: Cuboid, mut inner: impl FnMut([i32; 3]) -> Inner) -> Vec<[i32; 4]> {
+    let mut cols: BTreeMap<(i32, i32), (i32, i32)> = BTreeMap::new();
+    for p in cuboid.inside() {
+        if inner(p) == Inner::Fuel {
+            let e = cols.entry((p[0], p[2])).or_insert((p[1], 0));
+            e.0 = e.0.min(p[1]);
+            e.1 += 1;
+        }
+    }
+    let m = cuboid.min;
+    cols.into_iter().map(|((x, z), (y, h))| [x - m[0], y - m[1], z - m[2], h]).collect()
+}
+
+const GLOW: &str = "glow";
+/// `RenderFissionReactor.GLOW_ARGB`: 0.6 alpha of 0x76E0EC.
+const GLOW_ARGB: u32 = 0x99_76_E0_EC;
+
+fn glow_of(nbt: &Compound) -> Vec<[i32; 4]> {
+    match nbt.get(&GLOW.into()) {
+        Some(Tag::IntArray(v)) => v.as_chunks::<4>().0.to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+/// Sets the glowing columns in `nbt`; whether they changed.
+fn set_glow(nbt: &mut Compound, cols: &[[i32; 4]]) -> bool {
+    if glow_of(nbt) == cols {
+        return false;
+    }
+    if cols.is_empty() {
+        nbt.remove(&GLOW.into());
+    } else {
+        nbt.insert(GLOW.into(), Tag::IntArray(cols.iter().flatten().copied().collect()));
+    }
+    true
+}
+
+/// The corners of `c` (`getBounds().isOnCorner`): the casings that play the reactor's sound.
+fn corners(c: &Cuboid) -> [[i32; 3]; 8] {
+    let (a, b) = (c.min, c.max);
+    let mut out = [a; 8];
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = [if i & 1 == 0 { a[0] } else { b[0] }, if i & 2 == 0 { a[1] } else { b[1] }, if i & 4 == 0 { a[2] } else { b[2] }];
+    }
+    out
+}
+
+/// What the corner draws (`RenderFissionReactor`): the coolant filling the inside, the heated
+/// coolant over it a little further in.
+pub fn layers(reactor: &Reactor, s: &State) -> Vec<crate::mb_render::Layer> {
+    let (a, b) = (reactor.cuboid.min, reactor.cuboid.max);
+    let size = [b[0] - a[0] - 1, b[1] - a[1] - 1, b[2] - a[2] - 1];
+    let water = s.coolant.as_deref() == Some(WATER);
+    let coolant = crate::mb_render::Layer::of([1, 1, 1], size, s.coolant.as_deref(), !water, s.coolant_amount, reactor.coolant_capacity());
+    let heated = crate::mb_render::Layer::of([1, 1, 1], size, s.heated.as_deref(), true, s.heated_amount, reactor.heated_capacity()).map(crate::mb_render::Layer::shrunk);
+    coolant.into_iter().chain(heated).collect()
+}
+
 /// The reactor's tanks, heat and switches.
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
@@ -579,11 +639,30 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         if KEYS.get().is_none_or(|k| level.block(&*host, pos) != Some(k.casing)) {
             return;
         }
+        // A corner left playing by a reactor that broke or stopped burning falls silent.
+        if crate::machine_sound::flagged(&event.entity.nbt) && level.game_time(&*host).unwrap_or(0) % 20 == 0 {
+            let still = reactor_at(&*host, level, pos).is_some_and(|r| {
+                let data = if r.cuboid.min == pos { Some(event.entity.nbt.clone()) } else { host.block_entity(level, r.cuboid.min).and_then(|be| be.data(&*host)) };
+                corners(&r.cuboid).contains(&pos) && data.is_some_and(|d| State::read(&d).burn_rate > 0.0)
+            });
+            if !still && crate::machine_sound::set_flag_in(&mut event.entity.nbt, false) {
+                host.block_entity_sync(pos);
+                *event.reply = mod_api::BlockEntityTickReply::Changed;
+            }
+        }
         let part = |p: [i32; 3]| matches!(cell_at(&*host, level, p), Cell::Frame | Cell::Face);
         if part([pos[0] - 1, pos[1], pos[2]]) || part([pos[0], pos[1] - 1, pos[2]]) || part([pos[0], pos[1], pos[2] - 1]) {
             return;
         }
-        let Some(reactor) = reactor_at(&*host, level, pos) else { return };
+        let Some(reactor) = reactor_at(&*host, level, pos) else {
+            // No reactor any more: nothing inside to draw.
+            let drawn = crate::mb_render::write(&mut event.entity.nbt, &[]);
+            if set_glow(&mut event.entity.nbt, &[]) || drawn {
+                *event.reply = mod_api::BlockEntityTickReply::Changed;
+                host.block_entity_sync(pos);
+            }
+            return;
+        };
         if reactor.cuboid.min != pos {
             return;
         }
@@ -644,11 +723,74 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         if s.heated_amount == 0 {
             s.heated = None;
         }
+        // Clients: the corners play the reactor's sound while it burns, the corner draws its
+        // coolant and, while burning, its glowing fuel columns (`RenderFissionReactor`).
+        let burning = s.burn_rate > 0.0;
+        let mut shown = crate::machine_sound::set_flag_in(&mut event.entity.nbt, burning);
+        for c in corners(&reactor.cuboid) {
+            if c != pos {
+                crate::machine_sound::set_flag(host, level, c, burning);
+            }
+        }
+        let glowing = !glow_of(&event.entity.nbt).is_empty();
+        if burning != glowing || (burning && now.is_multiple_of(20)) {
+            let cols = if burning {
+                columns(reactor.cuboid, |p| match level.block(&*host, p) {
+                    Some(b) if b == keys.fuel => Inner::Fuel,
+                    _ => Inner::Air,
+                })
+            } else {
+                Vec::new()
+            };
+            shown |= set_glow(&mut event.entity.nbt, &cols);
+        }
+        if shown {
+            host.block_entity_sync(pos);
+        }
+        // The fill goes out with the block entity's changes, as the boiler's does.
+        if crate::mb_render::write(&mut event.entity.nbt, &layers(&reactor, &s)) || shown {
+            *event.reply = mod_api::BlockEntityTickReply::Changed;
+        }
         if s != before {
             for (k, v) in s.write().iter() {
                 event.entity.nbt.insert(k.clone(), v.clone());
             }
             *event.reply = mod_api::BlockEntityTickReply::Changed;
+        }
+    }
+
+    fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
+        let mut tag = crate::mb_render::update_tag(&event.entity.nbt);
+        crate::machine_sound::copy_flag(&event.entity.nbt, &mut tag);
+        set_glow(&mut tag, &glow_of(&event.entity.nbt));
+        Some(tag)
+    }
+
+    /// The coolant inside and, while it burns, a full-bright glow round each fuel column up to
+    /// the lower part of its control rod (`RenderFissionReactor`).
+    fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
+        let draw = &mut *event.draw;
+        let cols = glow_of(&event.entity.nbt);
+        if !cols.is_empty()
+            && let Some(key) = host.fluid_key("mekanism:hydrogen")
+        {
+            let light = draw.light();
+            draw.set_light(0xF0F0);
+            for [x, y, z, h] in cols {
+                let top = (h as f32 + 0.625) * 0.99;
+                let (x, y, z) = (x as f32, y as f32, z as f32);
+                let bounds = [x + 0.05, y + 0.01, z + 0.05, x + 0.95, y + top, z + 0.95];
+                let _ = draw.fluid_box(&FluidStack::new(key, 1), bounds, mod_api::FluidBoxOptions::new(true, 0.0).with_argb(GLOW_ARGB));
+            }
+            draw.set_light(light);
+        }
+        crate::mb_render::submit(host, &event.entity.nbt, draw);
+    }
+
+    fn block_entity_render_bounding_box(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntityRenderBoundingBoxEvent<'_>) {
+        let cols = glow_of(&event.entity.nbt).into_iter().map(|[x, y, z, h]| [x as f32, y as f32, z as f32, x as f32 + 1.0, y as f32 + h as f32 + 1.0, z as f32 + 1.0]);
+        if let Some(b) = crate::mb_render::render_box(&event.entity.nbt, cols) {
+            *event.bounds = b;
         }
     }
 
@@ -1056,6 +1198,7 @@ pub fn register(r: &mut dyn Registrar) {
         r.block_container(&block, mod_api::ModContainer { slots: 1, menu: Some("mekanismgenerators:fission_reactor".to_owned()), ..Default::default() });
         let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, ReactorBlock).expect("mekanism fission type");
+        crate::machine_sound::attach(r, &kind, &id);
         if name == "fission_reactor_port" {
             r.block_entity_capability(&FLUIDS, &kind, crate::transfer::always(|at| Box::new(Water { at }) as Box<dyn ResourceHandler<FluidResource>>));
             r.block_entity_capability(&CHEMICAL, &kind, crate::transfer::always(|at| Box::new(Chemicals { at }) as Box<dyn ChemicalHandler>));

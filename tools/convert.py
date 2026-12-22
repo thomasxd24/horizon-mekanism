@@ -226,6 +226,19 @@ NATIVE_TINT_SOURCES = {"mekanism:color_component", "mekanism:color_modulation_un
 CUBE_SIDES = ["front", "left", "right", "back", "top", "bottom"]
 # Fill levels of the fluid tank item's contents (`RenderFluidTankItem`), one model each.
 TANK_FILL_LEVELS = 16
+# Blocks Mekanism gives an `active` state (`AttributeStateActive`: every `Machine` and
+# `Generator`, and the blocks `with(Attributes.ACTIVE...)`) whose blockstate files don't name it,
+# since their model doesn't change. The state is how a client knows the block runs: it lights,
+# sounds and smokes from it.
+EXTRA_ACTIVE_BLOCKS = {
+    "mekanism:metallurgic_infuser", "mekanism:pressurized_reaction_chamber", "mekanism:chemical_crystallizer",
+    "mekanism:chemical_dissolution_chamber", "mekanism:chemical_infuser", "mekanism:chemical_oxidizer", "mekanism:chemical_washer",
+    "mekanism:rotary_condensentrator", "mekanism:electrolytic_separator", "mekanism:formulaic_assemblicator", "mekanism:electric_pump",
+    "mekanism:fluidic_plenisher", "mekanism:seismic_vibrator", "mekanism:isotopic_centrifuge", "mekanism:antiprotonic_nucleosynthesizer",
+    "mekanism:chargepad", "mekanism:laser", "mekanism:oredictionificator", "mekanism:radioactive_waste_barrel",
+    "mekanismgenerators:bio_generator", "mekanismgenerators:solar_generator", "mekanismgenerators:advanced_solar_generator",
+    "mekanismgenerators:wind_generator", "mekanismgenerators:gas_burning_generator",
+}
 # Biome modifier types Horizon reads (others are skipped with a warning).
 SUPPORTED_BIOME_MODIFIERS = {
     "neoforge:add_features", "neoforge:remove_features", "neoforge:add_spawns", "neoforge:remove_spawns",
@@ -667,6 +680,8 @@ class Converter:
                 if full in self.fluids_by_block:
                     continue
                 props, variants = self.blockstate_info(ns, name)
+                if full in EXTRA_ACTIVE_BLOCKS:
+                    props.setdefault("active", ["false", "true"])
                 cls, decl = self.classify_block(ns, name, props)
                 template = decl["template"]
                 inherited = set(template_props.get(template, []))

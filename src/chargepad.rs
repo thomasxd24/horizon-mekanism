@@ -81,6 +81,8 @@ impl mod_api::BlockEntityPart for Chargepad {
             };
             let at = [f64::from(pos[0]) + 0.5, f64::from(pos[1]) + 0.1, f64::from(pos[2]) + 0.5];
             let _ = level.play_sound(host, sound, at, mod_api::SoundSource::Blocks, 0.3, pitch);
+            // The `active` state: clients light the pad and play its sound from it.
+            host.set_block_property(pos, "active", if active { "true" } else { "false" });
             *event.reply = mod_api::BlockEntityTickReply::Changed;
         }
         if stored != crate::power::energy_of(&event.entity.nbt) {
@@ -98,6 +100,7 @@ pub fn register(r: &mut dyn Registrar) {
     );
     let kind = r.block_entity_type("chargepad").blocks(&["mekanism:chargepad"]).build();
     r.block_entity_part(&kind, Chargepad).expect("mekanism chargepad type");
+    crate::machine_sound::attach(r, &kind, "mekanism:chargepad");
 }
 
 #[cfg(test)]

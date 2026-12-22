@@ -3,6 +3,7 @@
     "facing": "north"
   },
   "properties": {
+    "dynamic_light": true,
     "explosion_resistance": 16.0,
     "hardness": 3.5,
     "occludes": false,
@@ -29,6 +30,9 @@
     ]
   },
   "state_properties": {
+    "active": {
+      "type": "boolean"
+    },
     "facing": {
       "type": "enum",
       "values": [

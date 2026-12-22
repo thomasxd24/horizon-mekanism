@@ -6,10 +6,10 @@
 //! (`getVolume`). A client with Mekanism's machine sounds turned off (the `machine_sounds`
 //! setting, `enableMachineSounds`) plays none.
 //!
-//! Only blocks whose `active` state reaches the client sound here: the machines, factories,
-//! heater, sorter, liquifier, pigment machines, painting machine, heat generator and fusion
-//! controller. Blocks with no `active` state (the chemical machines without one, the SPS,
-//! the other generators, laser, chargepad) stay silent: their activity isn't sent to clients.
+//! A block sounds while its `active` state is on (every machine, factory and generator, the
+//! laser, chargepad and fusion controller), or while its block entity tells clients it handles
+//! a multiblock's sound (`sound` in its update tag: the fission reactor's corners while it burns,
+//! two SPS casings while it processes, `handlesSound`).
 
 use mod_api::{ClientHost, ItemStack, SoundPlay, SoundRef, SoundState};
 use std::collections::HashMap;
@@ -17,6 +17,48 @@ use std::sync::Mutex;
 
 /// `ClientConfig.enableMachineSounds`.
 pub const SETTING: &str = "machine_sounds";
+/// The update-tag flag of a multiblock block that plays its structure's sound (`HANDLE_SOUND`).
+pub const FLAG: &str = "sound";
+
+/// Whether `nbt` says its block plays its multiblock's sound.
+pub fn flagged(nbt: &mod_api::Compound) -> bool {
+    matches!(nbt.get(&FLAG.into()), Some(mod_api::Tag::Byte(1)))
+}
+
+/// Copies the sound flag of `nbt` into the update tag `tag`.
+pub fn copy_flag(nbt: &mod_api::Compound, tag: &mut mod_api::Compound) {
+    if flagged(nbt) {
+        tag.insert(FLAG.into(), mod_api::Tag::Byte(1));
+    }
+}
+
+/// Sets the sound flag in `nbt` (a block entity's own data in its tick); whether it changed.
+pub fn set_flag_in(nbt: &mut mod_api::Compound, on: bool) -> bool {
+    if flagged(nbt) == on {
+        return false;
+    }
+    if on {
+        nbt.insert(FLAG.into(), mod_api::Tag::Byte(1));
+    } else {
+        nbt.remove(&FLAG.into());
+    }
+    true
+}
+
+/// Sets the sound flag of the block entity at `pos` (not the one ticking) and sends it to
+/// clients when it changes.
+pub fn set_flag(host: &mut dyn mod_api::ServerHost, level: mod_api::LevelRef, pos: [i32; 3], on: bool) {
+    let Some(be) = host.block_entity(level, pos) else { return };
+    let data = be.data(&*host).unwrap_or_default();
+    if flagged(&data) == on {
+        return;
+    }
+    let mut patch = mod_api::Compound::new();
+    patch.insert(FLAG.into(), mod_api::Tag::Byte(i8::from(on)));
+    if be.merge_data(host, patch).is_ok() {
+        host.block_entity_sync(pos);
+    }
+}
 /// `Upgrade.MUFFLING.max()`.
 const MUFFLING_MAX: u32 = 4;
 
@@ -69,6 +111,7 @@ pub fn sound_of(id: &str) -> Option<String> {
         | "chemical_oxidizer" | "chemical_washer" | "rotary_condensentrator" | "electrolytic_separator" | "chargepad" | "laser" | "resistive_heater"
         | "logistical_sorter" | "isotopic_centrifuge" | "nutritional_liquifier" | "antiprotonic_nucleosynthesizer" | "pigment_extractor"
         | "pigment_mixer" | "painting_machine" => path,
+        "sps_casing" => "sps",
         _ => return None,
     };
     Some(format!("mekanism:tile.machine.{machine}"))
@@ -112,7 +155,7 @@ impl mod_api::BlockEntityPart for Loop {
     fn block_entity_client_tick(&self, host: &mut dyn ClientHost, event: &mut mod_api::BlockEntityClientTickEvent<'_>) {
         let states = mod_api::HostBlockStates::block_states(&*host);
         let id = event.state.block().id(&*host);
-        let active = event.state.property(&states, "active").ok().flatten() == Some("true")
+        let active = (event.state.property(&states, "active").ok().flatten() == Some("true") || flagged(&event.entity.nbt))
             && crate::settings::client_bool(&*host, SETTING, true);
         let heater = match event.entity.nbt.get(&"usage".into()) {
             Some(mod_api::Tag::Int(u)) => Some(i64::from(*u)),

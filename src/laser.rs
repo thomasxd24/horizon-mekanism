@@ -550,6 +550,13 @@ impl mod_api::BlockEntityPart for Laser {
         } else {
             0
         };
+        if !amplifier && !tractor {
+            // The laser's `active` state (`setActive`): clients play its hum from it.
+            let want = if firing > 0 { "true" } else { "false" };
+            if level.block_property(&*host, pos, "active").is_some_and(|v| v != want) {
+                host.set_block_property(pos, "active", want);
+            }
+        }
         if firing > 0 {
             crate::power::set_energy(&mut event.entity.nbt, stored - firing);
             *event.reply = mod_api::BlockEntityTickReply::Changed;
@@ -947,6 +954,7 @@ pub fn register(r: &mut dyn Registrar) {
         let id = format!("mekanism:{name}");
         let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, Laser).expect("mekanism laser type");
+        crate::machine_sound::attach(r, &kind, &id);
     }
 }
 

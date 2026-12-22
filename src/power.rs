@@ -177,6 +177,7 @@ impl mod_api::BlockEntityPart for Holder {
         let can = crate::redstone::check(&*host, level, pos, &mut event.entity.nbt);
         let mut touched = crate::redstone::powered(&event.entity.nbt) != was;
         if !can {
+            show_active(host, level, pos, false);
             if !touched {
                 *event.reply = mod_api::BlockEntityTickReply::Unchanged;
             }
@@ -201,7 +202,10 @@ impl mod_api::BlockEntityPart for Holder {
                         peaks
                     }
                 };
-                stored += solar_production(host, level, &checks, &peaks, max);
+                let made = solar_production(host, level, &checks, &peaks, max);
+                // `setActive(lastProductionAmount > 0)`.
+                show_active(host, level, pos, made > 0);
+                stored += made;
                 let mut out = vec![Direction::Down];
                 if max > 2 {
                     out.extend(front_of(host, level, pos));
@@ -240,6 +244,8 @@ impl mod_api::BlockEntityPart for Holder {
                         m
                     }
                 };
+                // `setActive(canFunction() && currentMultiplier != 0)`.
+                show_active(host, level, pos, multiplier != 0.0);
                 // `getCurrentGeneration`: the minimum (1) times the multiplier, cut to a whole unit.
                 stored += (WIND_MIN as f64 * multiplier) as i64;
                 let mut out = vec![Direction::Down];
@@ -498,6 +504,15 @@ pub fn peak_for(temperature: f32, downfall: f32, rains: bool, y: i32, sea_level:
 /// mean of its checks' peaks (0 for a check that can't see the sun), cut to a whole unit. A
 /// panel makes nothing unless it sees the sun (`canSeeSun`: sky light in the dimension, the sky
 /// darkened by less than 4, open sky; for the advanced one at more than 4 of its 9 checks).
+/// Sets the generator's `active` state (`TileEntityMekanism.setActive`), which clients light,
+/// sound and animate from.
+fn show_active(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], on: bool) {
+    let want = if on { "true" } else { "false" };
+    if level.block_property(&*host, pos, "active").is_some_and(|v| v != want) {
+        host.set_block_property(pos, "active", want);
+    }
+}
+
 fn solar_production(host: &dyn Host, level: LevelRef, checks: &[[i32; 3]], peaks: &[f32], max: i64) -> i64 {
     let lit = level.dimension_type(host).is_none_or(|d| d.has_skylight) && level.get_sky_darken(host).is_some_and(|d| d < 4);
     if !lit {
@@ -638,6 +653,7 @@ pub fn register(r: &mut dyn Registrar) {
             r.menu_part(&id, CubeSlots);
         }
         r.block_entity_part(&be, Holder { kind, capacity }).expect("mekanism energy type");
+        crate::machine_sound::attach(r, &be, &id);
     }
 }
 

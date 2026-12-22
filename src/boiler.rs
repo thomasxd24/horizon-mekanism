@@ -593,6 +593,13 @@ impl mod_api::BlockEntityPart for BoilerBlock {
         crate::mb_render::submit(host, &event.entity.nbt, &mut *event.draw);
     }
 
+    /// The contents reach across the structure, not only the corner block.
+    fn block_entity_render_bounding_box(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntityRenderBoundingBoxEvent<'_>) {
+        if let Some(b) = crate::mb_render::render_box(&event.entity.nbt, []) {
+            *event.bounds = b;
+        }
+    }
+
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
         Some(mod_api::Screen { width: WIDTH, height: 166.0, slots: Vec::new(), inventory_y: 84.0, inventory_x: 29.0, own_background: true, ..Default::default() })
     }

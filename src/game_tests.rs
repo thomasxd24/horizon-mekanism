@@ -37,6 +37,8 @@ pub enum Check {
     Chemical { pos: [i32; 3], min: u64 },
     /// The block at `pos` is part of a formed multiblock.
     Formed { pos: [i32; 3], kind: Multiblock },
+    /// The block at `pos` has `property` set to `value` (its `active` state reaching clients).
+    State { pos: [i32; 3], property: &'static str, value: &'static str },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -99,7 +101,15 @@ pub const TESTS: &[Test] = &[
     // 8 speed upgrades: 20 ticks an operation, so 60 ticks make at least two (an unupgraded
     // chamber makes none).
     Test { id: "upgrade/speed", structure: "speed_upgrade", setup_ticks: 60, checks: &[out(1, "mekanism:dust_iron", 4)], known_failure: None },
-    Test { id: "generator/solar", structure: "solar_generator", setup_ticks: 40, checks: &[Check::EnergyAtLeast { pos: [0, 0, 0], min: 1 }], known_failure: None },
+    // A panel making energy shows it (`setActive(lastProductionAmount > 0)`), which is how its
+    // clients hear it.
+    Test {
+        id: "generator/solar",
+        structure: "solar_generator",
+        setup_ticks: 40,
+        checks: &[Check::EnergyAtLeast { pos: [0, 0, 0], min: 1 }, Check::State { pos: [0, 0, 0], property: "active", value: "true" }],
+        known_failure: None,
+    },
     Test { id: "generator/advanced_solar", structure: "advanced_solar_generator", setup_ticks: 40, checks: &[Check::EnergyAtLeast { pos: [0, 0, 0], min: 1 }], known_failure: None },
     // In rain (the `rain` environment) a basic panel makes 0.4 a tick, which once rounded to none.
     Test { id: "generator/solar_in_rain", structure: "solar_generator_rain", setup_ticks: 60, checks: &[Check::EnergyAtLeast { pos: [0, 0, 0], min: 1 }], known_failure: None },
@@ -206,9 +216,14 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::NoItem { pos, .. }
         | Check::Fluid { pos, .. }
         | Check::Chemical { pos, .. }
-        | Check::Formed { pos, .. } => *pos,
+        | Check::Formed { pos, .. }
+        | Check::State { pos, .. } => *pos,
     };
     let pos = context.absolute_pos(rel);
+    if let Check::State { property, value, .. } = check {
+        let found = context.level.block_property(host, pos, property);
+        return if found.as_deref() == Some(*value) { Ok(()) } else { Err(format!("{property} at {rel:?} is {found:?}, expected {value}")) };
+    }
     if let Check::Formed { kind, .. } = check {
         let level = context.level;
         let formed = match kind {
@@ -229,7 +244,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
             .unwrap_or_default()
     };
     match check {
-        Check::Formed { .. } => unreachable!(),
+        Check::Formed { .. } | Check::State { .. } => unreachable!(),
         Check::AnyItem { item, min, .. } => {
             let slots: u32 = (0..27).map(slot_of).filter(|(id, _)| id == item).map(|(_, c)| c).sum();
             let count = slots.max(via_items.unwrap_or(0));

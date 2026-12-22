@@ -182,6 +182,8 @@ pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], player: u128) -> Opti
     let mut patch = Compound::new();
     patch.insert("active".into(), Tag::Byte(i8::from(on)));
     be.merge_data(host, patch).ok()?;
+    // Mekanism keeps the mode in the `active` state, which lights the barrel (`ACTIVE_LIGHT`).
+    host.set_block_property(pos, "active", if on { "true" } else { "false" });
     let at = [f64::from(pos[0]), f64::from(pos[1]), f64::from(pos[2])];
     let _ = level.play_sound(host, "minecraft:ui.button.click", at, mod_api::SoundSource::Blocks, 0.3, 1.0);
     Some(InteractionResult::Success)

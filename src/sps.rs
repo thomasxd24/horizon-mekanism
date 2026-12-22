@@ -482,6 +482,14 @@ impl mod_api::BlockEntityPart for SpsBlock {
             if crate::mb_screen::viewed(host.dimension(), pos) && let Some((_, _, s)) = open(host, level, pos) {
                 show(&s, event);
             }
+            // A casing left playing by an SPS that broke or stopped falls silent.
+            if crate::machine_sound::flagged(&event.entity.nbt) && level.game_time(&*host).unwrap_or(0) % 20 == 0 {
+                let still = open(host, level, pos).is_some_and(|(sps, _, s)| s.last_processed > 0.0 && sound_spots(&sps).contains(&pos));
+                if !still && crate::machine_sound::set_flag_in(&mut event.entity.nbt, false) {
+                    host.block_entity_sync(pos);
+                    *event.reply = mod_api::BlockEntityTickReply::Changed;
+                }
+            }
             return;
         }
         let opened = open(host, level, pos);
@@ -500,6 +508,10 @@ impl mod_api::BlockEntityPart for SpsBlock {
         if index == Some(0) {
             let could_operate = s.can_operate();
             s.run();
+            // Two casings hum while it processes (`handlesSound`, `lastProcessed > 0`).
+            for spot in sound_spots(&sps) {
+                crate::machine_sound::set_flag(host, level, spot, s.last_processed > 0.0);
+            }
             if could_operate && s.last_received > 0 && level.game_time(&*host).unwrap_or(0) % 20 == 0 {
                 kill(host, level, &sps, s.last_received);
             }
@@ -518,6 +530,12 @@ impl mod_api::BlockEntityPart for SpsBlock {
         if crate::mb_screen::viewed(host.dimension(), pos) {
             show(&s, event);
         }
+    }
+
+    fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
+        let mut tag = Compound::new();
+        crate::machine_sound::copy_flag(&event.entity.nbt, &mut tag);
+        Some(tag)
     }
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
@@ -629,6 +647,13 @@ fn show(s: &State, event: &mut BlockEntityTickEvent<'_>) {
     }
 }
 
+/// The casings that play the SPS's sound (`SPSMultiblockData.handlesSound`: the minimum
+/// corner moved 3 along x, and the maximum moved back 3).
+fn sound_spots(sps: &Sps) -> [[i32; 3]; 2] {
+    let m = sps.min;
+    [[m[0] + 3, m[1], m[2]], [m[0] + SIZE - 4, m[1] + SIZE - 1, m[2] + SIZE - 1]]
+}
+
 /// How many of `sps.ports` (the first ones) have a coil behind them.
 fn find_coiled(sps: &Sps, host: &dyn Host, level: LevelRef) -> usize {
     sps.ports
@@ -678,6 +703,7 @@ pub fn register(r: &mut dyn Registrar) {
         r.block_container(&block, mod_api::ModContainer { slots: 1, menu: Some("mekanism:sps".to_owned()), ..Default::default() });
         let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, SpsBlock).expect("mekanism sps type");
+        crate::machine_sound::attach(r, &kind, &id);
         if name == "sps_port" {
             r.block_entity_capability(&CHEMICAL, &kind, crate::transfer::always(|at| Box::new(Port { at }) as Box<dyn ChemicalHandler>));
         }

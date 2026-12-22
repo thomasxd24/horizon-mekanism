@@ -1,8 +1,7 @@
 //! Active blocks' particles (`AttributeParticleFX`, drawn by `BlockTile.animateTick`): while a
 //! block's `active` state is on, each random display tick adds its particles around it, turned
 //! with the way it faces. Machines smoke and spark at the front, factories smoke on top, the
-//! fuelwood heater and heat generator at the back. (The chargepad has no `active` state, so its
-//! effect never shows through `animateTick`.)
+//! fuelwood heater and heat generator at the back, the chargepad sparks over its plate.
 
 use mod_api::{BlockKey, ClientHost, ParticleKey, ParticleOptions, RandomSource, Registrar};
 use std::collections::HashMap;
@@ -18,6 +17,8 @@ pub enum Spot {
     Top,
     /// A fixed point (the bio-generator's 0, 0.3, -0.25).
     At([f64; 3]),
+    /// `rand - 0.5`, `-0.35`, `rand - 0.5`: over the chargepad's plate.
+    Pad,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,6 +38,7 @@ pub fn effects(id: &str) -> Option<Vec<(Kind, Spot)>> {
         "heat_generator" => vec![(Kind::Smoke, back), (Kind::Flame, back)],
         "bio_generator" => vec![(Kind::Smoke, Spot::At([0.0, 0.3, -0.25]))],
         "fuelwood_heater" => vec![(Kind::Smoke, back), (Kind::Redstone, back)],
+        "chargepad" => vec![(Kind::Redstone, Spot::Pad)],
         // `.without(AttributeParticleFX)`.
         "solar_neutron_activator" | "teleporter" | "seismic_vibrator" | "dimensional_stabilizer" => return None,
         _ if name.ends_with("_factory") => vec![(Kind::Smoke, Spot::Top); 5],
@@ -85,6 +87,7 @@ pub fn place(spot: Spot, facing: Option<&str>, r: &mut impl FnMut() -> f64) -> [
         Spot::Face { z } => [r() * 0.6 - 0.3, r() * 6.0 / 16.0, z],
         Spot::Top => [r() * 0.7 - 0.3, r() * 0.1 + 0.7, r() * 0.7 - 0.3],
         Spot::At(p) => p,
+        Spot::Pad => [r() - 0.5, -0.35, r() - 0.5],
     };
     match facing {
         Some("west") => [z, y, -x],
@@ -107,7 +110,7 @@ static KEYS: OnceLock<Keys> = OnceLock::new();
 fn ids() -> Vec<String> {
     let mut out: Vec<String> = MACHINES.iter().map(|m| format!("mekanism:{m}")).collect();
     out.extend(crate::factories::all().into_iter().map(|f| format!("mekanism:{}", f.id)));
-    out.extend(["mekanism:fuelwood_heater", "mekanismgenerators:heat_generator", "mekanismgenerators:bio_generator"].map(String::from));
+    out.extend(["mekanism:chargepad", "mekanism:fuelwood_heater", "mekanismgenerators:heat_generator", "mekanismgenerators:bio_generator"].map(String::from));
     out
 }
 
