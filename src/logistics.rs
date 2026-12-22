@@ -41,6 +41,10 @@ pub const FLUID_TANKS: [(&str, u32, u32); 5] = [
     ("creative", i32::MAX as u32, i32::MAX as u32),
 ];
 
+/// `readers::family` of pipes and tubes.
+const PIPE_FAMILY: usize = 1;
+const TUBE_FAMILY: usize = 2;
+
 static TUBE_BLOCKS: OnceLock<Vec<BlockKey>> = OnceLock::new();
 static PIPE_BLOCKS: OnceLock<Vec<BlockKey>> = OnceLock::new();
 
@@ -48,16 +52,12 @@ static PIPE_BLOCKS: OnceLock<Vec<BlockKey>> = OnceLock::new();
 /// contents, a fluid tank's fluid in hundredths of its capacity.
 fn client_tag(kind: Kind, nbt: &Compound) -> Option<Compound> {
     match kind {
-        Kind::Tube { capacity, .. } => {
+        // The line's shared scale (`net_fill.rs`), as a network's `currentScale`.
+        Kind::Tube { .. } | Kind::Pipe { .. } => {
             let mut tag = crate::transmitter_model::update_tag(nbt);
-            let t = tanks::read_chemicals(nbt, &[capacity]).remove(0);
-            crate::transmitter_model::contents_tag(&mut tag, t.chemical.as_deref(), t.amount, t.capacity, true);
-            Some(tag)
-        }
-        Kind::Pipe { capacity, .. } => {
-            let mut tag = crate::transmitter_model::update_tag(nbt);
-            let t = tanks::read_fluids(nbt, &[capacity]).remove(0);
-            crate::transmitter_model::contents_tag(&mut tag, t.fluid.as_deref(), u64::from(t.amount), u64::from(t.capacity), false);
+            if let Some((fill, id)) = crate::net_fill::read(nbt) {
+                crate::transmitter_model::contents_tag(&mut tag, Some(&id), fill, crate::net_fill::UNIT, matches!(kind, Kind::Tube { .. }));
+            }
             Some(tag)
         }
         Kind::FluidTank { capacity, .. } => {
@@ -142,6 +142,12 @@ impl mod_api::BlockEntityPart for Holder {
                 pull_chemical(host, level, pos, &pulls, &mut tank, pull);
                 push_chemical(host, level, pos, &push, &mut tank, capacity);
                 tanks::write_chemicals(&mut nbt, &[tank]);
+                let (fill, id) = crate::net_fill::of(&*host, level, pos, TUBE_FAMILY, |data, block| {
+                    let t = tanks::read_chemicals(data, &[u64::MAX]).into_iter().next();
+                    let (id, amount) = t.map_or((None, 0), |t| (t.chemical.filter(|_| t.amount > 0), t.amount));
+                    (id, amount, crate::readers::capacity_of(block, TUBE_FAMILY))
+                });
+                crate::net_fill::save(&mut nbt, fill, id.as_deref());
             }
             Kind::ChemicalTank { capacity, rate, creative } => {
                 chemical_tank_tick(host, level, event, capacity, rate, creative);
@@ -153,6 +159,12 @@ impl mod_api::BlockEntityPart for Holder {
                 pull_fluid(host, level, pos, &pulls, &mut tank, rate);
                 push_fluid(host, level, pos, &push, &mut tank, rate);
                 tanks::write_fluids(&mut nbt, &[tank]);
+                let (fill, id) = crate::net_fill::of(&*host, level, pos, PIPE_FAMILY, |data, block| {
+                    let t = tanks::read_fluids(data, &[u32::MAX]).into_iter().next();
+                    let (id, amount) = t.map_or((None, 0), |t| (t.fluid.filter(|_| t.amount > 0), u64::from(t.amount)));
+                    (id, amount, crate::readers::capacity_of(block, PIPE_FAMILY))
+                });
+                crate::net_fill::save(&mut nbt, fill, id.as_deref());
             }
             Kind::FluidTank { capacity, rate, creative } => {
                 let mut tank = tanks::read_fluids(&nbt, &[capacity]).remove(0);

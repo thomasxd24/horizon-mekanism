@@ -101,6 +101,7 @@ mod security;
 mod sorter;
 mod walkie;
 mod mob_gear;
+mod net_fill;
 mod portable_qio;
 mod balloons;
 mod readers;
