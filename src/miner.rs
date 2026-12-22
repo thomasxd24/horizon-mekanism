@@ -960,6 +960,20 @@ impl mod_api::BlockEntityPart for Miner {
             event.lines.push(format!("{} XP", machine::join_data(d[data::XP], d[data::XP + 1])));
             event.lines.push(tr("tab.mekanism.xp_containment", ""));
         }
+        // `GuiDigitalSwitch` / `MekanismImageButton` tooltips (`AUTO_EJECT`, `AUTO_PULL`,
+        // `MINER_SILK`, `MINER_INVERSE`).
+        match button_at(event.at) {
+            Some(button::EJECT) => event.lines.push(tr("auto.mekanism.eject", "")),
+            Some(button::PULL) => event.lines.push(tr("auto.mekanism.pull", "")),
+            Some(button::SILK) => event.lines.push(tr("miner.mekanism.silk_touch", "")),
+            Some(button::INVERSE) => event.lines.push(tr("miner.mekanism.inverse", "")),
+            _ => {}
+        }
+        // `TooltipToggleButton` (`MINER_REQUIRE_REPLACE_INVERSE` with yes or no).
+        if WINDOW.is_open() && inside(event.at, WINDOW.footer()) {
+            let yes = if d[data::INVERSE_REQUIRES] != 0 { tr("boolean.mekanism.yes", "yes") } else { tr("boolean.mekanism.no", "no") };
+            event.lines.push(tr("miner.mekanism.require_replace.inverse", &yes));
+        }
         WINDOW.tooltip(host, &d[data::FILTER_FLAGS..], event.at, event.lines);
         event.lines.extend(crate::redstone::tooltip(host, SCREEN_W, event.at, crate::redstone::shown(d[data::REDSTONE])));
         crate::gui::screen_tooltip(host, event);

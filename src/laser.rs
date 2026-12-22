@@ -687,6 +687,20 @@ impl mod_api::BlockEntityPart for Laser {
                 let e = crate::mb_screen::join64(&event.data[..4]);
                 event.lines.push(format!("{} / {}", crate::mb_screen::joules(e), crate::mb_screen::joules(AMPLIFIER_STORAGE as u64)));
             }
+            if event.data.len() >= AMP_DATA {
+                let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+                // `GuiAmplifierTab` (`MekanismLang.REDSTONE_OUTPUT`) and `GuiRedstoneControlTab`.
+                if crate::mb_screen::inside(event.at, AMP_BUTTONS[6]) {
+                    let output = match OUTPUTS[(event.data[7].max(0) as usize).min(2)] {
+                        "off" => tr("boolean.mekanism.off", &[]),
+                        mode => tr(&format!("laser_amplifier.mekanism.{mode}"), &[]),
+                    };
+                    event.lines.push(tr("laser_amplifier.mekanism.redstone_output", &[&output]));
+                }
+                if crate::mb_screen::inside(event.at, AMP_BUTTONS[7]) {
+                    event.lines.push(tr(&format!("redstone_control.mekanism.{}", CONTROLS[(event.data[8].max(0) as usize).min(3)]), &[]));
+                }
+            }
             crate::gui::screen_tooltip(host, event);
             return;
         }
@@ -697,6 +711,8 @@ impl mod_api::BlockEntityPart for Laser {
         if event.data.get(4) == Some(&1) && crate::mb_screen::inside(event.at, XP_BUTTON) {
             let xp = event.data.get(5..7).map_or(0, |d| crate::machine::join_data(d[0], d[1]));
             event.lines.push(format!("{xp} XP"));
+            // `GuiXpContainmentTab` (`MekanismLang.XP_CONTAINMENT_TAB`).
+            event.lines.push(crate::mb_screen::tr(host, "tab.mekanism.xp_containment", &[]));
         }
         crate::gui::screen_tooltip(host, event);
     }
