@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 133 | 185 | 93 | 8 |
+| Now | 134 | 185 | 92 | 8 |
 
 ## Next (by priority)
 
@@ -36,7 +36,7 @@ Gameplay first, then screens, then looks. Struck-through items are done (the com
 8. Tools module armour values, enchantability and repair items, shields' blocking; plastic roads; transparent plastic
    slabs and stairs; mobs spawning with Mekanism gear.
 9. Tier-up crafting keeping slot items and contents; laser amplifier thresholds, delay and redstone output; multiblock
-   contents kept per structure, not in one block; factory sorting; separator dump modes; `radiation_poisoning_death`.
+   contents kept per structure, not in one block; ~~factory sorting~~; separator dump modes; `radiation_poisoning_death`.
 10. `/mek` commands; gameplay config as settings.
 11. Screens: tabs on chemical machine, factory and generator screens; item tooltips; generator, pump and plenisher
     layouts; boiler stats and heat tabs; portable teleporter screen.
@@ -64,7 +64,7 @@ Mekanism root: `refs/mekanism/src/main/java/mekanism/` (abbrev. `mek/`). Port ro
 | Comparator | `Attributes.COMPARATOR`, inventory-based | `comparator::from_items` over non-upgrade slots, per-tick report (gap 6) (`machines.rs:422-424`) | ✅ | (workaround for gap 6) |
 | Side config | ELECTRIC_MACHINE / ADVANCED_ELECTRIC_MACHINE presets; sawmill & combiner ITEM+ENERGY (`MekanismBlockTypes.java:171-252`) | `sides.rs` presets per machine, side tab (needs play-test per PORT_STATUS) | ✅ | not re-verified in depth (other slice) |
 | Factory tiers / processes | 3/5/7/9 (`FactoryTier`) | `TIERS` 3/5/7/9 (`factories.rs:18`) | ✅ | — |
-| Factory sorting | `GuiSortingTab` (`GuiFactory.java:66`); auto-sort toggle saved as `sorting` (`TileEntityFactory.java:113,234-250,407`) spreads inputs across processes | No sorting logic, no tab (no `sort` in `factories.rs`) | ⛔ | Gameplay: one stack in slot 1 runs on one process only |
+| Factory sorting | `GuiSortingTab` (`GuiFactory.java:66`); auto-sort toggle saved as `sorting` (`TileEntityFactory.java:113,234-250,407`) spreads inputs across processes | Done in 7aa8f36: left tab at (-26, 62) with on/off and the Auto-sort tooltip, `sorting` saved, kept on the drop and through a tier installer; `sortInventory`'s split (empty processes whose outputs take the item, multiples of the recipe input) every tick it is on (`factory_sort.rs`); no recipe cache, so a stack's recipe is the first its processes find. Game test `factory/auto_sort` | ✅ | — |
 | Factory dump button | `GuiDumpButton` on chemical factories (compressing, purifying, injecting, infusing) dumps the shared tank (`GuiFactory.java:75`) | None | ⛔ | — |
 | Factory energy tab "using" | `GuiEnergyTab(tile::getLastUsage)` = actual J used last tick (`TileEntityFactory.java:274`) | Computed J/t × running processes (`machine_screen.rs` tooltip `running`) | ✅ | equivalent while steady |
 | Factory chemical bar | Horizontal `GuiChemicalBar` at (7,76) (`GuiFactory.java:72`) | Drawn from tint (factories.rs draw) ; gauges tinted, not textured (PORT_STATUS GUI row) | 🟡 | Tint instead of chemical texture |
@@ -77,7 +77,7 @@ Mekanism root: `refs/mekanism/src/main/java/mekanism/` (abbrev. `mek/`). Port ro
 ### Fix list
 1. **Redstone control on machines and factories** — store `redstone_control` (disabled/high/low/pulse) + last-tick power in NBT, gate `machine::process` via `can_run` in `machines.rs` / `factories.rs` tick using the laser's `can_fire` (`laser.rs:47-69`) and `try_best_neighbor_signal`; make the redstone tab clickable (menu button → step mode) and draw the current mode icon/tooltip (`machine_screen.rs:153,183`). Ref `TileEntityMekanism.java:1122-1133`. Size M. API: yes.
 2. **Osmium compressor chemical use** — set `chemical_upgrades: false` for `osmium_compressor` (`machine.rs:69`) so speed upgrades don't multiply osmium use; drops "chemical" from its window list too. Ref `UpgradeUtils.java:49-57`, `MekanismBlockTypes.java:208`. Size S. API: yes.
-3. **Factory sorting** — add the sorting toggle (tab + `sorting` NBT, default per `DEFAULT_SORTING`) and the spread-inputs algorithm in `factories.rs`. Ref `TileEntityFactory.java:234-250,407`, `GuiSortingTab`. Size M. API: yes.
+3. ~~**Factory sorting** — add the sorting toggle (tab + `sorting` NBT, default per `DEFAULT_SORTING`) and the spread-inputs algorithm in `factories.rs`. Ref `TileEntityFactory.java:234-250,407`, `GuiSortingTab`. Size M. API: yes.~~ Done (7aa8f36).
 4. **Per-block upgrade validation** — in `MachineSlots::menu_slot_rules` (`machines.rs:662-676`) and the factory equivalent, accept only the block's supported kinds (default: speed, energy, muffling, xp_containment; + chemical for purification/injection); clamp muffling to max 1 (`machine_screen.rs:45`). Size S. API: yes.
 5. **Upgrade component model** — replace the two "installed" slots with Mekanism's input slot → 20-tick install into a per-type count (NBT), uninstall into an output slot; lifts the 2-type limit. Ref `TileComponentUpgrade.java:53,79-108,167`. Size L. API: yes.
 6. **Factory dump button** for chemical factories (`GuiFactory.java:75`). Size S. API: yes.
