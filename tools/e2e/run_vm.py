@@ -144,6 +144,8 @@ def main():
     p.add_argument("--wait-minutes", type=float, default=13)
     a = p.parse_args()
     sha = sh("git rev-parse --short=10 HEAD", a.repo).stdout.strip()
+    if sh("git status --porcelain --untracked-files=no", a.repo).stdout.strip():
+        sha += "-dirty"
     if a.phase in ("all", "start"):
         st = start(a.repo, sha, not a.load_only)
         if a.phase == "start":

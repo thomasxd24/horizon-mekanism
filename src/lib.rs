@@ -119,6 +119,7 @@ mod paxel;
 mod transmitter_model;
 mod visuals;
 mod retrogen;
+mod game_tests;
 
 use mod_api::{BreakBlockEvent, ServerTickEvent, ServerTickPhase, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
 
@@ -127,7 +128,8 @@ struct Mekanism;
 
 #[mod_api::horizon_mod]
 impl Hooks for Mekanism {
-    fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+    fn register(&self, r: &mut dyn Registrar, ctx: &RegistrationContext) {
+        game_tests::set_enabled(ctx.game_tests_enabled());
         // Mekanism's recipe types: registered so their recipes load; the machines read the
         // JSON themselves (`recipe.rs`). Each type is its own serializer, as in Mekanism.
         for kind in generated::RECIPE_TYPES {
@@ -216,6 +218,10 @@ impl Hooks for Mekanism {
         light::register(r);
         comparator::register(r);
         retrogen::register(r);
+    }
+
+    fn register_game_tests(&self, _: &dyn mod_api::Host, event: &mut mod_api::RegisterGameTestsEvent<'_>) {
+        game_tests::register(event);
     }
 
     fn living_entity_use_item_finish(&self, host: HostSide<'_>, event: &mut mod_api::LivingEntityUseItemFinishEvent<'_>) {

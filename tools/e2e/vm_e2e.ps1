@@ -190,16 +190,18 @@ if ($GameTests -and $result.failures.Count -eq 0) {
     if ($r.info.crashReports.Count -gt 0) { Fail "gametests" "crash report: $($r.info.crashReports -join ', ')" }
     # The mod's own result lines ([mekanism-e2e] <id> PASS|FAIL <why>) and the runner's.
     $tests = [ordered]@{}
-    foreach ($mm in [regex]::Matches($r.log, '\[mekanism-e2e\] (\S+) (PASS|FAIL|SKIP) ?([^\r\n]*)')) {
+    foreach ($mm in [regex]::Matches($r.log, '\[mekanism-e2e\] (\S+) (PASS|FAIL|XFAIL|SKIP) ?([^\r\n]*)')) {
         $tests[$mm.Groups[1].Value] = @{ id = $mm.Groups[1].Value; status = $mm.Groups[2].Value; message = $mm.Groups[3].Value }
     }
     foreach ($mm in [regex]::Matches($r.log, '(\S+:\S+) passed!')) {
         $id = $mm.Groups[1].Value
         if (-not $tests.Contains($id)) { $tests[$id] = @{ id = $id; status = "PASS"; message = "" } }
     }
-    foreach ($mm in [regex]::Matches($r.log, '(?:\(optional\) )?(\S+:\S+) failed! ([^\r\n]*)')) {
-        $id = $mm.Groups[1].Value
-        $tests[$id] = @{ id = $id; status = "FAIL"; message = $mm.Groups[2].Value }
+    foreach ($mm in [regex]::Matches($r.log, '(\(optional\) )?(\S+:\S+) failed! ([^\r\n]*)')) {
+        $id = $mm.Groups[2].Value
+        if ($tests.Contains($id) -and $tests[$id].status -ne "PASS") { continue }
+        $status = if ($mm.Groups[1].Success) { "XFAIL" } else { "FAIL" }
+        $tests[$id] = @{ id = $id; status = $status; message = $mm.Groups[3].Value }
     }
     $result.tests = @($tests.Values)
     if (-not (& $finished $r.log)) { Fail "gametests" "the runner never printed its summary (timeout ${TestTimeout}s)" }

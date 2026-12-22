@@ -1,0 +1,246 @@
+//! In-world game tests (docs/E2E.md), registered only when the game runs with `--game-tests`.
+//!
+//! Horizon's runner places each test's structure (data/mekanism/structure/test/, written by
+//! tools/gen_test_structures.py), lets the world run for the test's setup ticks, then calls its
+//! function once: so a test here is a setup in a structure plus the checks below. Each result is
+//! also printed as `[mekanism-e2e] <id> PASS|FAIL <why>` for tools/e2e/vm_e2e.ps1.
+
+use mod_api::{GameTestContext, GameTestDefinition, GameTestFunction, GameTestResult, Host, ServerHost, Tag};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+static ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// Called from `register` with `RegistrationContext::game_tests_enabled`.
+pub fn set_enabled(on: bool) {
+    ENABLED.store(on, Ordering::Relaxed);
+}
+
+/// One thing a test expects once its setup ticks have run, at a structure-relative position.
+pub enum Check {
+    /// The block entity's slot holds at least `min` of `item`.
+    Item { pos: [i32; 3], slot: u32, item: &'static str, min: u32 },
+    /// The block entity's `energy` is at least `min`.
+    EnergyAtLeast { pos: [i32; 3], min: i64 },
+    /// The block entity's `energy` is below `max` (it gave energy away).
+    EnergyBelow { pos: [i32; 3], max: i64 },
+    /// Some slot of the first 27 holds at least `min` of `item` (a chest).
+    AnyItem { pos: [i32; 3], item: &'static str, min: u32 },
+    /// The block entity's first fluid tank holds at least `min` mB.
+    Fluid { pos: [i32; 3], min: u32 },
+    /// The block entity's first chemical tank holds at least `min` mB.
+    Chemical { pos: [i32; 3], min: u64 },
+    /// The block at `pos` is part of a formed multiblock.
+    Formed { pos: [i32; 3], kind: Multiblock },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Multiblock {
+    DynamicTank,
+    InductionMatrix,
+    FissionReactor,
+}
+
+pub struct Test {
+    /// `mekanism:<id>`, its structure `mekanism:test/<structure>`.
+    pub id: &'static str,
+    pub structure: &'static str,
+    /// Ticks the world runs before the checks (the solar tests rely on the e2e script's
+    /// `time set day`).
+    pub setup_ticks: i32,
+    pub checks: &'static [Check],
+    /// Why a known failure is accepted for now: the test still runs, is optional for the
+    /// runner and reports `XFAIL` (docs/E2E.md, Known failures).
+    pub known_failure: Option<&'static str>,
+}
+
+const M: [i32; 3] = [1, 0, 0];
+const OPERATION: i32 = 200 + 40;
+
+const fn out(slot: u32, item: &'static str, min: u32) -> Check {
+    Check::Item { pos: M, slot, item, min }
+}
+
+pub const TESTS: &[Test] = &[
+    Test { id: "machine/enrichment_chamber", structure: "enrichment_chamber", setup_ticks: OPERATION, checks: &[out(1, "mekanism:dust_iron", 2)], known_failure: None },
+    Test { id: "machine/crusher", structure: "crusher", setup_ticks: OPERATION, checks: &[out(1, "mekanism:dust_osmium", 1)], known_failure: None },
+    Test { id: "machine/energized_smelter", structure: "energized_smelter", setup_ticks: OPERATION, checks: &[out(1, "minecraft:stone", 1)], known_failure: None },
+    Test { id: "machine/metallurgic_infuser", structure: "metallurgic_infuser", setup_ticks: OPERATION, checks: &[out(2, "mekanism:enriched_iron", 1)], known_failure: None },
+    Test { id: "machine/osmium_compressor", structure: "osmium_compressor", setup_ticks: OPERATION, checks: &[out(2, "mekanism:ingot_refined_obsidian", 1)], known_failure: None },
+    Test { id: "machine/combiner", structure: "combiner", setup_ticks: OPERATION, checks: &[out(2, "minecraft:deepslate_iron_ore", 1)], known_failure: None },
+    Test { id: "machine/purification_chamber", structure: "purification_chamber", setup_ticks: OPERATION, checks: &[out(2, "mekanism:clump_iron", 3)], known_failure: None },
+    Test { id: "machine/chemical_injection_chamber", structure: "chemical_injection_chamber", setup_ticks: OPERATION, checks: &[out(2, "mekanism:shard_iron", 1)], known_failure: None },
+    Test { id: "machine/precision_sawmill", structure: "precision_sawmill", setup_ticks: OPERATION, checks: &[out(1, "minecraft:oak_planks", 6)], known_failure: None },
+    Test {
+        id: "factory/basic_smelting_factory",
+        structure: "basic_smelting_factory",
+        setup_ticks: OPERATION,
+        checks: &[out(3, "minecraft:stone", 1), out(4, "minecraft:stone", 1), out(5, "minecraft:stone", 1)], known_failure: None
+    },
+    // 8 speed upgrades: 20 ticks an operation, so 60 ticks make at least two (an unupgraded
+    // chamber makes none).
+    Test { id: "upgrade/speed", structure: "speed_upgrade", setup_ticks: 60, checks: &[out(1, "mekanism:dust_iron", 4)], known_failure: None },
+    Test { id: "generator/solar", structure: "solar_generator", setup_ticks: 40, checks: &[Check::EnergyAtLeast { pos: [0, 0, 0], min: 1 }], known_failure: None },
+    Test { id: "generator/advanced_solar", structure: "advanced_solar_generator", setup_ticks: 40, checks: &[Check::EnergyAtLeast { pos: [0, 0, 0], min: 1 }], known_failure: None },
+    Test { id: "generator/heat", structure: "heat_generator", setup_ticks: 40, checks: &[Check::EnergyAtLeast { pos: M, min: 1 }], known_failure: None },
+    Test { id: "energy_cube/charges", structure: "energy_cube_charges", setup_ticks: 20, checks: &[Check::EnergyAtLeast { pos: M, min: 1 }], known_failure: None },
+    Test {
+        id: "energy_cube/discharges",
+        structure: "energy_cube_discharges",
+        setup_ticks: OPERATION,
+        checks: &[Check::EnergyBelow { pos: [0, 0, 0], max: 1_000_000 }, out(1, "mekanism:dust_iron", 2)], known_failure: None
+    },
+    // Systems: what the transmitters carry, and multiblocks forming.
+    Test { id: "system/universal_cable", structure: "universal_cable", setup_ticks: OPERATION, checks: &[Check::Item { pos: [3, 0, 0], slot: 1, item: "mekanism:dust_iron", min: 2 }], known_failure: None },
+    Test { id: "system/mechanical_pipe", structure: "mechanical_pipe", setup_ticks: 60, checks: &[Check::Fluid { pos: [0, 0, 0], min: 1 }], known_failure: None },
+    Test { id: "system/pressurized_tube", structure: "pressurized_tube", setup_ticks: 60, checks: &[Check::Chemical { pos: [2, 0, 0], min: 1 }], known_failure: None },
+    Test {
+        id: "system/logistical_transporter",
+        structure: "logistical_transporter",
+        setup_ticks: 160,
+        checks: &[Check::AnyItem { pos: [2, 0, 0], item: "minecraft:cobblestone", min: 1 }],
+        known_failure: Some("hopper -> transporter -> chest moved nothing on the VM (2026-12-22): not yet known whether the hopper's push, the transporter or the chest read is at fault"),
+    },
+    Test { id: "multiblock/dynamic_tank", structure: "dynamic_tank", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::DynamicTank }], known_failure: None },
+    Test { id: "multiblock/induction_matrix", structure: "induction_matrix", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::InductionMatrix }], known_failure: None },
+    Test { id: "multiblock/fission_reactor", structure: "fission_reactor", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::FissionReactor }], known_failure: None },
+];
+
+struct Run(&'static Test);
+
+impl GameTestFunction for Run {
+    fn run(&self, host: &mut dyn ServerHost, context: &GameTestContext) -> GameTestResult {
+        let failures: Vec<String> = self.0.checks.iter().filter_map(|c| check(&*host, context, c).err()).collect();
+        let id = format!("mekanism:{}", self.0.id);
+        if failures.is_empty() {
+            eprintln!("[mekanism-e2e] {id} PASS");
+            GameTestResult::Pass
+        } else {
+            let why = failures.join("; ");
+            let status = if self.0.known_failure.is_some() { "XFAIL" } else { "FAIL" };
+            eprintln!("[mekanism-e2e] {id} {status} {why}");
+            GameTestResult::Fail(why)
+        }
+    }
+}
+
+fn energy(nbt: &mod_api::Compound) -> i64 {
+    crate::power::energy_of(nbt)
+}
+
+fn check(host: &dyn Host, context: &GameTestContext, check: &Check) -> Result<(), String> {
+    let rel = match check {
+        Check::Item { pos, .. }
+        | Check::EnergyAtLeast { pos, .. }
+        | Check::EnergyBelow { pos, .. }
+        | Check::AnyItem { pos, .. }
+        | Check::Fluid { pos, .. }
+        | Check::Chemical { pos, .. }
+        | Check::Formed { pos, .. } => *pos,
+    };
+    let pos = context.absolute_pos(rel);
+    if let Check::Formed { kind, .. } = check {
+        let level = context.level;
+        let formed = match kind {
+            Multiblock::DynamicTank => crate::dynamic_tank::tank_at(host, level, pos).is_some(),
+            Multiblock::InductionMatrix => crate::induction::matrix_at(host, level, pos).is_some(),
+            Multiblock::FissionReactor => crate::fission::reactor_at(host, level, pos).is_some(),
+        };
+        return if formed { Ok(()) } else { Err(format!("{kind:?} at {rel:?} did not form")) };
+    }
+    let entity = host.block_entity(context.level, pos).ok_or_else(|| format!("no block entity at {rel:?}"))?;
+    let slot_of = |slot: u32| -> (String, u32) {
+        entity
+            .item_slot(host, slot)
+            .ok()
+            .flatten()
+            .and_then(|s| s.to_nbt(host).map(|n| (n, s.count())))
+            .map(|(n, c)| (if let Some(Tag::String(id)) = n.get(&"id".into()) { id.to_string_lossy() } else { String::new() }, c))
+            .unwrap_or_default()
+    };
+    match check {
+        Check::Formed { .. } => unreachable!(),
+        Check::AnyItem { item, min, .. } => {
+            let count: u32 = (0..27).map(slot_of).filter(|(id, _)| id == item).map(|(_, c)| c).sum();
+            if count >= *min { Ok(()) } else { Err(format!("{rel:?} holds {count}x {item}, expected at least {min}")) }
+        }
+        Check::Fluid { min, .. } => {
+            let amount = entity.data(host).map_or(0, |n| crate::tanks::read_fluids(&n, &[u32::MAX]).remove(0).amount);
+            if amount >= *min { Ok(()) } else { Err(format!("fluid at {rel:?} is {amount} mB, expected at least {min}")) }
+        }
+        Check::Chemical { min, .. } => {
+            let amount = entity.data(host).map_or(0, |n| crate::tanks::read_chemicals(&n, &[u64::MAX]).remove(0).amount);
+            if amount >= *min { Ok(()) } else { Err(format!("chemical at {rel:?} is {amount} mB, expected at least {min}")) }
+        }
+        Check::Item { slot, item, min, .. } => {
+            let (id, count) = slot_of(*slot);
+            if id == *item && count >= *min {
+                Ok(())
+            } else {
+                Err(format!("slot {slot} at {rel:?}: expected {min}x {item}, found {count}x {id}"))
+            }
+        }
+        Check::EnergyAtLeast { min, .. } => {
+            let e = entity.data(host).map_or(0, |n| energy(&n));
+            if e >= *min {
+                return Ok(());
+            }
+            // What a generator sees, to tell a missing sun from a broken generator.
+            let level = context.level;
+            let sky: Vec<_> = (1..=4).map(|dy| level.can_see_sky(host, [pos[0], pos[1] + dy, pos[2]])).collect();
+            Err(format!(
+                "energy at {rel:?} is {e}, expected at least {min} (sky above +1..+4: {sky:?}, day time {:?}, raining {:?})",
+                level.day_time(host),
+                level.is_raining(host)
+            ))
+        }
+        Check::EnergyBelow { max, .. } => {
+            let e = entity.data(host).map_or(i64::MAX, |n| energy(&n));
+            if e < *max { Ok(()) } else { Err(format!("energy at {rel:?} is {e}, expected below {max}")) }
+        }
+    }
+}
+
+/// The `register_game_tests` hook: nothing at all unless the game runs with game tests on.
+pub fn register(event: &mut mod_api::RegisterGameTestsEvent<'_>) {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
+    for test in TESTS {
+        let function = format!("mekanism:e2e/{}", test.id);
+        if let Err(e) = event.functions.register(&function, Arc::new(Run(test))) {
+            eprintln!("[mekanism-e2e] mekanism:{} FAIL function refused: {e}", test.id);
+            continue;
+        }
+        let mut def = GameTestDefinition::new(format!("mekanism:test/{}", test.structure), function);
+        def.setup_ticks = test.setup_ticks;
+        def.max_ticks = test.setup_ticks + 20;
+        def.required = test.known_failure.is_none();
+        if let Err(e) = event.functions.register_test(&format!("mekanism:{}", test.id), def) {
+            eprintln!("[mekanism-e2e] mekanism:{} FAIL test refused: {e}", test.id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_test_has_its_structure() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/mekanism/structure/test");
+        for t in TESTS {
+            assert!(dir.join(format!("{}.nbt", t.structure)).exists(), "{} has no structure; run tools/gen_test_structures.py", t.id);
+        }
+    }
+
+    #[test]
+    fn test_ids_are_unique() {
+        let mut ids: Vec<_> = TESTS.iter().map(|t| t.id).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), TESTS.len());
+    }
+}

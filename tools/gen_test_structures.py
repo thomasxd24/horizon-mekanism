@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""Writes the game test structures (vanilla structure template NBT, gzipped) into
+data/mekanism/structure/test/. Each one is a small setup the matching test in
+src/game_tests.rs checks after its setup ticks (docs/E2E.md). Run it after changing a layout;
+the files are committed.
+
+A block is (pos, block id, properties, block entity data). Block entity data uses the save
+format Horizon reads for mod block entities: `Items` as vanilla containers write it (Slot,
+id, count, components), every other key the mod's own data (`energy`, `chemicals`, ...).
+"""
+import gzip
+import os
+import struct
+
+DATA_VERSION = 5023  # horizon_core::version::DATA_VERSION for 26.3
+OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data/mekanism/structure/test")
+
+# ---- a minimal NBT writer ------------------------------------------------------------------
+class Byte(int): pass
+class Int(int): pass
+class Long(int): pass
+class IntList(list): pass
+
+
+def _str(s):
+    b = s.encode("utf-8")
+    return struct.pack(">H", len(b)) + b
+
+
+def _tag_id(v):
+    if isinstance(v, Byte): return 1
+    if isinstance(v, Long): return 4
+    if isinstance(v, (Int, int)) and not isinstance(v, bool): return 3
+    if isinstance(v, str): return 8
+    if isinstance(v, (list, IntList)): return 9
+    if isinstance(v, dict): return 10
+    raise TypeError(v)
+
+
+def _payload(v):
+    t = _tag_id(v)
+    if t == 1: return struct.pack(">b", v)
+    if t == 3: return struct.pack(">i", v)
+    if t == 4: return struct.pack(">q", v)
+    if t == 8: return _str(v)
+    if t == 9:
+        inner = _tag_id(v[0]) if v else 0
+        if isinstance(v, IntList): inner = 3
+        return struct.pack(">bi", inner, len(v)) + b"".join(_payload(x) for x in v)
+    if t == 10:
+        return b"".join(struct.pack(">b", _tag_id(x)) + _str(k) + _payload(x) for k, x in v.items()) + b"\x00"
+
+
+def write_nbt(path, root):
+    data = b"\x0a" + _str("") + _payload(root)
+    with open(path, "wb") as f:
+        # mtime 0: the same layout always writes the same bytes.
+        with gzip.GzipFile(fileobj=f, mode="wb", mtime=0) as g:
+            g.write(data)
+
+
+# ---- layouts -------------------------------------------------------------------------------
+def item(slot, id, count=1, components=None):
+    s = {"Slot": Byte(slot), "id": id, "count": Int(count)}
+    if components:
+        s["components"] = components
+    return s
+
+
+def be(id, items=(), **extra):
+    d = {"id": id, "Items": list(items)}
+    d.update(extra)
+    return d
+
+
+def chemicals(*pairs):
+    return [{"id": c, "amount": Long(a)} for c, a in pairs]
+
+
+CUBE = ((0, 0, 0), "mekanism:creative_energy_cube", {"facing": "east"}, be("mekanism:creative_energy_cube"))
+
+
+def powered(machine, items, **extra):
+    """A creative energy cube facing east into the machine at (1, 0, 0)."""
+    return [CUBE, ((1, 0, 0), f"mekanism:{machine}", {"facing": "north"}, be(f"mekanism:{machine}", items, **extra))]
+
+
+SPEED = {"mekanism:upgrade_type": "mekanism:speed"}
+
+STRUCTURES = {
+    # The nine basic machines, each with one recipe's input (src/machine.rs slot layouts).
+    "enrichment_chamber": powered("enrichment_chamber", [item(0, "minecraft:iron_ore")]),
+    "crusher": powered("crusher", [item(0, "mekanism:ingot_osmium")]),
+    "energized_smelter": powered("energized_smelter", [item(0, "minecraft:cobblestone")]),
+    "metallurgic_infuser": powered("metallurgic_infuser", [item(0, "minecraft:iron_ingot"), item(1, "minecraft:coal", 4)]),
+    "osmium_compressor": powered("osmium_compressor", [item(0, "mekanism:dust_refined_obsidian"), item(1, "mekanism:ingot_osmium", 2)]),
+    "combiner": powered("combiner", [item(0, "minecraft:raw_iron", 8), item(1, "minecraft:cobbled_deepslate")]),
+    "purification_chamber": powered("purification_chamber", [item(0, "minecraft:iron_ore"), item(1, "minecraft:flint", 32)]),
+    "chemical_injection_chamber": powered("chemical_injection_chamber", [item(0, "minecraft:iron_ore")], chemicals=chemicals(("mekanism:hydrogen_chloride", 210))),
+    "precision_sawmill": powered("precision_sawmill", [item(0, "minecraft:oak_log")]),
+    # A basic smelting factory: three processes, inputs 0-2, outputs 3-5.
+    "basic_smelting_factory": powered("basic_smelting_factory", [item(i, "minecraft:cobblestone") for i in range(3)]),
+    # Eight speed upgrades: 20 ticks an operation instead of 200.
+    "speed_upgrade": powered("enrichment_chamber", [item(0, "minecraft:iron_ore", 8), item(3, "mekanism:upgrade", 8, SPEED)]),
+    # Generators: open sky (the test sets the time to noon), lava beside the heat generator.
+    "solar_generator": [((0, 0, 0), "mekanismgenerators:solar_generator", {"facing": "north"}, be("mekanismgenerators:solar_generator"))],
+    "advanced_solar_generator": [((0, 0, 0), "mekanismgenerators:advanced_solar_generator", {"facing": "north"}, be("mekanismgenerators:advanced_solar_generator"))],
+    "heat_generator": [
+        ((0, 0, 0), "minecraft:lava", {"level": "0"}, None),
+        ((1, 0, 0), "mekanismgenerators:heat_generator", {"facing": "north"}, be("mekanismgenerators:heat_generator")),
+        ((2, 0, 0), "minecraft:lava", {"level": "0"}, None),
+    ],
+    # An empty basic energy cube charged by the creative one.
+    "energy_cube_charges": [CUBE, ((1, 0, 0), "mekanism:basic_energy_cube", {"facing": "east"}, be("mekanism:basic_energy_cube"))],
+    # A charged basic energy cube running an enrichment chamber.
+    "energy_cube_discharges": [
+        ((0, 0, 0), "mekanism:basic_energy_cube", {"facing": "east"}, be("mekanism:basic_energy_cube", energy=Int(1_000_000))),
+        ((1, 0, 0), "mekanism:enrichment_chamber", {"facing": "north"}, be("mekanism:enrichment_chamber", [item(0, "minecraft:iron_ore")])),
+    ],
+}
+
+
+def shell(size, casing, inner=None):
+    """A hollow cuboid of `casing` with `inner` inside (one block id, or {pos: id}, else air):
+    a multiblock's smallest form."""
+    sx, sy, sz = size
+    out = []
+    for x in range(sx):
+        for y in range(sy):
+            for z in range(sz):
+                edge = x in (0, sx - 1) or y in (0, sy - 1) or z in (0, sz - 1)
+                if edge:
+                    out.append(((x, y, z), casing, {}, None))
+                elif isinstance(inner, dict):
+                    if (x, y, z) in inner:
+                        out.append(((x, y, z), inner[(x, y, z)], {}, None))
+                elif inner:
+                    out.append(((x, y, z), inner, {}, None))
+    return out
+
+
+# Systems: transmitters between two blocks, and multiblocks that must form.
+STRUCTURES.update({
+    # Creative cube -> two basic universal cables -> enrichment chamber.
+    "universal_cable": [
+        CUBE,
+        ((1, 0, 0), "mekanism:basic_universal_cable", {}, be("mekanism:basic_universal_cable")),
+        ((2, 0, 0), "mekanism:basic_universal_cable", {}, be("mekanism:basic_universal_cable")),
+        ((3, 0, 0), "mekanism:enrichment_chamber", {"facing": "north"}, be("mekanism:enrichment_chamber", [item(0, "minecraft:iron_ore")])),
+    ],
+    # A fluid tank outputs downwards: water tank -> mechanical pipe -> empty tank.
+    "mechanical_pipe": [
+        ((0, 2, 0), "mekanism:basic_fluid_tank", {}, be("mekanism:basic_fluid_tank", fluids=[{"Fluid": "minecraft:water", "Amount": Int(8000)}])),
+        ((0, 1, 0), "mekanism:basic_mechanical_pipe", {}, be("mekanism:basic_mechanical_pipe")),
+        ((0, 0, 0), "mekanism:basic_fluid_tank", {}, be("mekanism:basic_fluid_tank")),
+    ],
+    # A chemical tank outputs from its front: hydrogen tank facing east -> tube -> empty tank.
+    "pressurized_tube": [
+        ((0, 0, 0), "mekanism:basic_chemical_tank", {"facing": "east"}, be("mekanism:basic_chemical_tank", chemicals=chemicals(("mekanism:hydrogen", 8000)))),
+        ((1, 0, 0), "mekanism:basic_pressurized_tube", {}, be("mekanism:basic_pressurized_tube")),
+        ((2, 0, 0), "mekanism:basic_chemical_tank", {"facing": "east"}, be("mekanism:basic_chemical_tank")),
+    ],
+    # A hopper pushes into a logistical transporter, which carries the items into a chest.
+    "logistical_transporter": [
+        ((0, 0, 0), "minecraft:hopper", {"facing": "east"}, {"id": "minecraft:hopper", "Items": [item(0, "minecraft:cobblestone", 4)]}),
+        ((1, 0, 0), "mekanism:basic_logistical_transporter", {}, be("mekanism:basic_logistical_transporter")),
+        ((2, 0, 0), "minecraft:chest", {"facing": "west"}, {"id": "minecraft:chest", "Items": []}),
+    ],
+    "dynamic_tank": shell((3, 3, 3), "mekanism:dynamic_tank"),
+    # A matrix forms only with a cell and a provider inside (`MatrixValidator.postcheck`).
+    "induction_matrix": shell((4, 3, 3), "mekanism:induction_casing", {(1, 1, 1): "mekanism:basic_induction_cell", (2, 1, 1): "mekanism:basic_induction_provider"}),
+    # A reactor needs a fuel column under one control rod.
+    "fission_reactor": shell((3, 4, 3), "mekanismgenerators:fission_reactor_casing", {(1, 1, 1): "mekanismgenerators:fission_fuel_assembly", (1, 2, 1): "mekanismgenerators:control_rod_assembly"}),
+})
+
+
+# The solar tests need open sky: a tall box of air clears whatever terrain stands above the spot
+# the runner picks (the basic panel's test once landed under it: no sky at +1..+4).
+TALL = {"solar_generator": 24, "advanced_solar_generator": 24}
+
+
+def template(blocks, height=4):
+    palette, index, out = [], {}, []
+    size = [1, 1, 1]
+    for pos, name, props, nbt in blocks:
+        key = (name, tuple(sorted(props.items())))
+        if key not in index:
+            index[key] = len(palette)
+            entry = {"Name": name}
+            if props:
+                entry["Properties"] = dict(props)
+            palette.append(entry)
+        b = {"pos": IntList([Int(c) for c in pos]), "state": Int(index[key])}
+        if nbt is not None:
+            b["nbt"] = nbt
+        out.append(b)
+        size = [max(s, c + 1) for s, c in zip(size, pos)]
+    # Room above for the sky checks and the advanced solar generator's panel.
+    size[1] = max(size[1], height)
+    # Air everywhere else: a template leaves positions it doesn't list as they were (terrain).
+    taken = {tuple(pos) for pos, *_ in blocks}
+    air = None
+    for x in range(size[0]):
+        for y in range(size[1]):
+            for z in range(size[2]):
+                if (x, y, z) in taken:
+                    continue
+                if air is None:
+                    air = len(palette)
+                    palette.append({"Name": "minecraft:air"})
+                out.append({"pos": IntList([Int(x), Int(y), Int(z)]), "state": Int(air)})
+    return {"DataVersion": Int(DATA_VERSION), "size": IntList([Int(s) for s in size]), "palette": palette, "blocks": out, "entities": []}
+
+
+def main(out=OUT):
+    """Also called by tools/convert.py, which rewrites data/."""
+    os.makedirs(out, exist_ok=True)
+    for name, blocks in STRUCTURES.items():
+        write_nbt(os.path.join(out, f"{name}.nbt"), template(blocks, TALL.get(name, 4)))
+    print(f"wrote {len(STRUCTURES)} structures to {out}")
+
+
+if __name__ == "__main__":
+    main()
