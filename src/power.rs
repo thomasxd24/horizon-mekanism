@@ -178,12 +178,13 @@ impl mod_api::BlockEntityPart for Holder {
         let mut touched = crate::redstone::powered(&event.entity.nbt) != was;
         if !can {
             show_active(host, level, pos, false);
+            touched |= generator_screen(host, level, pos, event, stored, self.capacity, 0, 0);
             if !touched {
                 *event.reply = mod_api::BlockEntityTickReply::Unchanged;
             }
             return;
         }
-        let (sides, rate): (Vec<Direction>, i64) = match self.kind {
+        let (sides, rate, production, flags): (Vec<Direction>, i64, i64, i32) = match self.kind {
             HolderKind::Cable | HolderKind::Cube { .. } => return,
             HolderKind::Solar { max } => {
                 // The advanced panel sits on a pole: its 3×3 panel is two blocks up, so the
@@ -206,11 +207,12 @@ impl mod_api::BlockEntityPart for Holder {
                 // `setActive(lastProductionAmount > 0)`.
                 show_active(host, level, pos, made > 0);
                 stored += made;
+                let flags = i32::from(sees_sky(host, level, &checks));
                 let mut out = vec![Direction::Down];
                 if max > 2 {
                     out.extend(front_of(host, level, pos));
                 }
-                (out, self.capacity)
+                (out, self.capacity, made, flags)
             }
             HolderKind::Wind => {
                 // `TileEntityWindGenerator`: the multiplier is worked out again once a second.
@@ -247,15 +249,26 @@ impl mod_api::BlockEntityPart for Holder {
                 // `setActive(canFunction() && currentMultiplier != 0)`.
                 show_active(host, level, pos, multiplier != 0.0);
                 // `getCurrentGeneration`: the minimum (1) times the multiplier, cut to a whole unit.
-                stored += (WIND_MIN as f64 * multiplier) as i64;
+                let production = (WIND_MIN as f64 * multiplier) as i64;
+                stored += production;
                 let mut out = vec![Direction::Down];
                 out.extend(front_of(host, level, pos));
-                (out, self.capacity)
+                (out, self.capacity, production, i32::from(multiplier != 0.0))
             }
         };
         stored = stored.min(self.capacity);
+        // `EnergyInventorySlot.drainContainer`: the slot's item is charged from the generator.
+        if let Some(stack) = event.entity.items.first().cloned().flatten() {
+            let (went, charged) = crate::energy_items::charge(&*host, &stack, stored);
+            if went > 0 {
+                event.entity.items[0] = Some(charged);
+                stored -= went;
+                touched = true;
+            }
+        }
         let moved = push(host, level, pos, &sides, stored, rate);
         stored -= moved;
+        touched |= generator_screen(host, level, pos, event, stored, self.capacity, production, flags);
         if stored == before && !touched {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {
@@ -273,6 +286,17 @@ impl mod_api::BlockEntityPart for Holder {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
+        if matches!(self.kind, HolderKind::Solar { .. } | HolderKind::Wind) {
+            return Some(mod_api::Screen {
+                width: 176.0,
+                height: 166.0,
+                slots: crate::machine::screen_slots(GEN_SLOTS.to_vec()),
+                inventory_x: 8.0,
+                inventory_y: 84.0,
+                own_background: true,
+                ..Default::default()
+            });
+        }
         matches!(self.kind, HolderKind::Cube { .. }).then(|| mod_api::Screen {
             width: 176.0,
             height: 166.0,
@@ -285,10 +309,17 @@ impl mod_api::BlockEntityPart for Holder {
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        if matches!(self.kind, HolderKind::Solar { .. } | HolderKind::Wind) {
+            return crate::redstone::click(176.0, event.at, event.right);
+        }
         crate::side_screen::screen_click(host, event, CUBE_SIDE_DATA, 176.0).or_else(|| crate::redstone::click(176.0, event.at, event.right))
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        if matches!(self.kind, HolderKind::Solar { .. } | HolderKind::Wind) {
+            generator_tooltip(host, event, matches!(self.kind, HolderKind::Wind));
+            return;
+        }
         crate::side_screen::screen_tooltip(host, event, CUBE_SIDE_DATA, 176.0);
         let d = event.data;
         if d.len() < CUBE_DATA {
@@ -303,6 +334,10 @@ impl mod_api::BlockEntityPart for Holder {
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
+        if matches!(self.kind, HolderKind::Solar { .. } | HolderKind::Wind) {
+            generator_draw(host, event, matches!(self.kind, HolderKind::Wind));
+            return;
+        }
         let d = event.data;
         if d.len() < CUBE_DATA {
             return;
@@ -433,6 +468,116 @@ impl mod_api::MenuPart for CubeSlots {
             cube_slot::CHARGE => event.may_place &= crate::energy_items::capacity(host, event.stack).is_some(),
             cube_slot::DISCHARGE => event.may_place &= crate::machines::charges(host, event.stack),
             _ => {}
+        }
+    }
+}
+
+/// The solar and wind generators' one slot, charging an item (`EnergyInventorySlot.drain` at
+/// 143, 35).
+const GEN_SLOTS: [Option<[f32; 2]>; 1] = [Some([143.0, 35.0])];
+/// Menu data: energy (4), capacity (4), production a tick (4), flags (1: sees the sun or the
+/// wind blows), the redstone control.
+pub(crate) const GEN_DATA: usize = 14;
+const GEN_REDSTONE: usize = 13;
+/// `GuiEnergyTab` at -26, 137; `GuiVerticalPowerBar` at 164, 15; `GuiStateTexture` at 18, 35.
+const GEN_ENERGY_TAB: [f32; 4] = [-26.0, 137.0, 26.0, 26.0];
+const GEN_POWER_BAR: [f32; 4] = [164.0, 15.0, 6.0, 54.0];
+const GEN_STATE: [f32; 4] = [18.0, 35.0, 18.0, 18.0];
+
+/// Whether a panel sees the sun (`canSeeSun`): sky light, the sky darkened by less than 4, and
+/// open sky over more than half its checks.
+fn sees_sky(host: &dyn Host, level: LevelRef, checks: &[[i32; 3]]) -> bool {
+    let lit = level.dimension_type(host).is_none_or(|d| d.has_skylight) && level.get_sky_darken(host).is_some_and(|d| d < 4);
+    lit && checks.iter().filter(|p| level.can_see_sky(host, **p) == Some(true)).count() * 2 > checks.len()
+}
+
+/// Fills a solar or wind generator's menu data while someone looks; whether it changed.
+#[allow(clippy::too_many_arguments)]
+fn generator_screen(host: &dyn Host, _: LevelRef, pos: [i32; 3], event: &mut BlockEntityTickEvent<'_>, stored: i64, capacity: i64, production: i64, flags: i32) -> bool {
+    if !crate::mb_screen::viewed(host.dimension(), pos) {
+        return false;
+    }
+    let mut d = Vec::with_capacity(GEN_DATA);
+    d.extend(crate::mb_screen::split64(stored.max(0) as u64));
+    d.extend(crate::mb_screen::split64(capacity.max(0) as u64));
+    d.extend(crate::mb_screen::split64(production.max(0) as u64));
+    d.push(flags);
+    d.push(crate::redstone::data(&event.entity.nbt));
+    if event.entity.data.len() < GEN_DATA {
+        event.entity.data.resize(GEN_DATA, 0);
+    }
+    if event.entity.data[..GEN_DATA] == d[..] {
+        return false;
+    }
+    event.entity.data[..GEN_DATA].copy_from_slice(&d);
+    true
+}
+
+fn generator_tooltip(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>, wind: bool) {
+    let d = event.data;
+    if d.len() < GEN_DATA {
+        return;
+    }
+    event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(d[GEN_REDSTONE])));
+    if crate::mb_screen::inside(event.at, GEN_ENERGY_TAB) {
+        let active = !wind || d[12] & 1 != 0;
+        let made = if active { crate::mb_screen::join64(&d[8..12]) } else { 0 };
+        event.lines.push(crate::mb_screen::tr(host, "gui.mekanismgenerators.producing.amount", &[&crate::mb_screen::joules(made)]));
+    }
+    crate::gui::screen_tooltip(host, event);
+}
+
+/// `GuiSolarGenerator` and `GuiWindGenerator`: an inner screen with the energy and what it makes,
+/// the sun or wind state, the power bar, the energy tab and the redstone tab.
+fn generator_draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>, wind: bool) {
+    let d = event.data;
+    if d.len() < GEN_DATA {
+        return;
+    }
+    let [ox, oy] = event.origin;
+    crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &GEN_SLOTS, |_| crate::gui::SlotKind::Power, [8.0, 84.0]);
+    let draw = &mut *event.draw;
+    let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+    let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+    let j = |v: u64| crate::mb_screen::joules(v);
+    let (energy, cap, made) = (crate::mb_screen::join64(&d[0..4]), crate::mb_screen::join64(&d[4..8]), crate::mb_screen::join64(&d[8..12]));
+    let on = d[12] & 1 != 0;
+    let energy_line = tr("generic.mekanism.fraction", &[&j(energy), &j(cap)]);
+    let (rect, lines) = if wind {
+        let mut lines = vec![energy_line, tr("gui.mekanismgenerators.power", &[&j(made)])];
+        if !on {
+            // "No wind" is for dimension types tagged `c:no_wind`, which none is by default.
+            lines.push(tr("wind_generator.mekanismgenerators.sky_blocked", &[]));
+        }
+        ([48.0, 21.0, 80.0, 44.0], lines)
+    } else {
+        ([40.0, 23.0, 96.0, 40.0], vec![energy_line, tr("gui.mekanismgenerators.producing.amount", &[&j(made)])])
+    };
+    crate::mb_screen::inner_screen(draw, at(rect), &lines, 0.8);
+    let state = match (wind, on) {
+        (true, true) => "mekanismgenerators:state/wind_on",
+        (true, false) => "mekanismgenerators:state/wind_off",
+        (false, true) => "mekanismgenerators:state/sees_sun",
+        (false, false) => "mekanismgenerators:state/no_sun",
+    };
+    draw.sprite(state, [0.0, 0.0, 18.0, 18.0], at(GEN_STATE), None);
+    let fill = if cap == 0 { 0.0 } else { (energy as f64 / cap as f64) as f32 };
+    crate::gui::power_bar(draw, at(GEN_POWER_BAR), fill);
+    crate::gui::retip(crate::gui::Tip::Energy(energy, cap));
+    crate::gui::energy_tab(draw, at(GEN_ENERGY_TAB));
+    let title = tr(&format!("block.{}", event.block.replacen(':', ".", 1)), &[]);
+    draw.text_scaled(&title, [ox + (176.0 - draw.text_width(&title)) / 2.0, oy + 6.0], 0xFF_40_40_40, false, 1.0);
+    crate::redstone::draw_tab(draw, event.origin, 176.0, crate::redstone::shown(d[GEN_REDSTONE]));
+}
+
+/// The solar and wind generators' slot takes only items that hold energy.
+struct GeneratorSlot;
+
+#[mod_api::horizon_part]
+impl mod_api::MenuPart for GeneratorSlot {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
+        if event.container == mod_api::MenuContainer::Main && event.slot == 0 {
+            event.may_place &= crate::energy_items::capacity(host, event.stack).is_some();
         }
     }
 }
@@ -651,6 +796,14 @@ pub fn register(r: &mut dyn Registrar) {
             let _ = CUBE_SIDES.set(std::sync::Arc::new(crate::sides::BlockSides { items: Some(items), ..Default::default() }));
             crate::use_prediction::open_menu(r, block);
             r.menu_part(&id, CubeSlots);
+        }
+        if matches!(kind, HolderKind::Solar { .. } | HolderKind::Wind) {
+            r.block_container(
+                &block,
+                mod_api::ModContainer { slots: 1, faces: std::array::from_fn(|_| vec![0]), inputs: vec![0], outputs: vec![0], menu: Some(id.clone()), ..Default::default() },
+            );
+            crate::use_prediction::open_menu(r, block);
+            r.menu_part(&id, GeneratorSlot);
         }
         r.block_entity_part(&be, Holder { kind, capacity }).expect("mekanism energy type");
         crate::machine_sound::attach(r, &be, &id);

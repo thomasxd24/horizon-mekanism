@@ -48,6 +48,9 @@ mod tests {
         for cube in crate::energy::ENERGY_CUBES {
             out.push((format!("mekanism:{}_energy_cube", cube.name), crate::power::cube_slot::COUNT, crate::power::CUBE_DATA));
         }
+        for g in ["solar_generator", "advanced_solar_generator", "wind_generator"] {
+            out.push((format!("mekanismgenerators:{g}"), 1, crate::power::GEN_DATA));
+        }
         for (tier, _, _) in crate::logistics::CHEMICAL_TANKS {
             out.push((format!("mekanism:{tier}_chemical_tank"), crate::logistics::tank_slot::COUNT, crate::logistics::TANK_DATA));
         }
