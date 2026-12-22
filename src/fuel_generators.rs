@@ -79,6 +79,41 @@ pub fn gas_tick(fuel: &GasFuel, stored: u64, capacity: u64, energy_room: i64) ->
     (used, made)
 }
 
+/// `FluidInventorySlot.fillTank` on a one-item stack in a fuel slot: the item's own fluid
+/// handler gives up to `room` mB of a fluid `accepts` takes, and the emptied item stays in the
+/// slot. `(fluid, mB)` moved, or `None` (not a container, wrong fluid, a stack of several).
+fn drain_container(host: &mut dyn ServerHost, slot: &mut Option<ItemStack>, accepts: impl Fn(&str) -> bool, room: u32) -> Option<(String, u32)> {
+    use mod_api::HostTransaction;
+    let stack = slot.clone().filter(|s| s.count() == 1)?;
+    if room == 0 {
+        return None;
+    }
+    let outcome: Result<(String, u32, Option<ItemStack>), ()> = host.transaction(|h, tx| {
+        let place = h.scratch_stack(tx, stack.clone()).ok().flatten().ok_or(())?;
+        let cap = place.capability(h, &mod_api::ITEM_FLUIDS).ok_or(())?;
+        for i in 0..cap.size(h) {
+            if cap.amount(h, i) == 0 {
+                continue;
+            }
+            let Some(resource) = cap.resource(h, i) else { continue };
+            let Some(key) = resource.fluid().key() else { continue };
+            let id = key.id(&*h);
+            if !accepts(&id) {
+                continue;
+            }
+            let took = cap.extract(h, tx, i, &resource, room);
+            if took > 0 {
+                let after = h.scratch_take(tx, &place);
+                return Ok((id, took, after));
+            }
+        }
+        Err(())
+    });
+    let (id, took, after) = outcome.ok()?;
+    *slot = after;
+    Some((id, took))
+}
+
 /// Lava a furnace fuel with burn time `burn` turns into, mB.
 pub fn lava_for(burn: i32) -> u32 {
     (i64::from(LAVA_TANK) * i64::from(burn.max(0)) / LAVA_BUCKET_BURN) as u32
@@ -167,6 +202,12 @@ impl mod_api::BlockEntityPart for Generator {
         let (fuel_fill, signal) = match kind {
             Kind::Heat => {
                 let mut tank = tanks::read_fluids(&fields.nbt, &[LAVA_TANK]).remove(0);
+                // A lava container (a Mekanism tank, a modded bucket) fills the tank first
+                // (`FluidFuelInventorySlot.fillOrBurn`).
+                let room = LAVA_TANK.saturating_sub(tank.amount);
+                if let Some((id, took)) = drain_container(host, &mut fields.items[0], |f| f == "minecraft:lava" || f == "minecraft:flowing_lava", room) {
+                    tank.insert(&id, took, false);
+                }
                 // Furnace fuel becomes lava when all of it fits.
                 if let Some(stack) = fields.items[0].clone()
                     && let Some(burn) = host.item_burn_time(stack.item()).filter(|t| *t > 0)
@@ -261,6 +302,12 @@ impl mod_api::BlockEntityPart for Generator {
             Kind::Bio => {
                 let mut tank = tanks::read_fluids(&fields.nbt, &[BIO_TANK]).remove(0);
                 let is_bio = |s: &ItemStack| BIO_FUEL.get().is_some_and(|k| *k == s.item());
+                // A bioethanol container fills the tank (`FluidFuelInventorySlot.forFuel`'s
+                // fluid side).
+                let room = BIO_TANK.saturating_sub(tank.amount);
+                if let Some((id, took)) = drain_container(host, &mut fields.items[0], |f| f == "mekanismgenerators:bioethanol", room) {
+                    tank.insert(&id, took, false);
+                }
                 if fields.items[0].as_ref().is_some_and(is_bio) && tank.insert("mekanismgenerators:bioethanol", BIO_PER_ITEM, true) == BIO_PER_ITEM {
                     tank.insert("mekanismgenerators:bioethanol", BIO_PER_ITEM, false);
                     machine::take(&mut fields.items[0], 1);
