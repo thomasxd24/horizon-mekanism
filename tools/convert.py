@@ -274,6 +274,30 @@ def dump(path: Path, value) -> None:
         f.write("\n")
 
 
+def shield_element(origin, size, tex, texture_size=64) -> dict:
+    """A `ModelPart` box (`CubeListBuilder.addBox(origin, size)` at texture offset `tex`) as a
+    block model element after `scale(1, -1, -1)`: y and z turned over, each face with the part of
+    the texture `ModelPart.Cube` gives it, laid out as `FaceBakery` reads a face's UV."""
+    (x0, y0, z0), (dx, dy, dz), (u, v) = origin, size, tex
+    f4, f5, f6, f7, f8, f9 = u, u + dz, u + dz + dx, u + dz + 2 * dx, u + 2 * dz + dx, u + 2 * dz + 2 * dx
+    f10, f11, f12 = v, v + dz, v + dz + dy
+    k = 16 / texture_size
+    uv = lambda a, b, c, d: [a * k, b * k, c * k, d * k]  # noqa: E731
+    return {
+        "from": [x0, -(y0 + dy), -(z0 + dz)],
+        "to": [x0 + dx, -y0, -z0],
+        "faces": {
+            # The model's front (-z, `ModelPart`'s north) faces +z once turned, and so on.
+            "south": {"texture": "#shield", "uv": uv(f5, f11, f6, f12)},
+            "north": {"texture": "#shield", "uv": uv(f8, f11, f9, f12)},
+            "west": {"texture": "#shield", "uv": uv(f4, f11, f5, f12)},
+            "east": {"texture": "#shield", "uv": uv(f6, f11, f8, f12)},
+            "up": {"texture": "#shield", "uv": uv(f5, f10, f6, f11)},
+            "down": {"texture": "#shield", "uv": uv(f6, f11, f7, f10)},
+        },
+    }
+
+
 def split_or(value) -> list:
     """`value` once per alternative of its first `neoforge:or` ingredient (recursively, so
     every combination), or `[value]` without one."""
@@ -498,6 +522,8 @@ class Converter:
         if path is None:
             return {}, []
         d = load(path)
+        if any(isinstance(v, dict) and v.get("type") == "mekanism:special/qio_redstone_adapter" for v in d.get("variants", {}).values()):
+            d = self.qio_redstone_adapter_states(d)
         props: dict[str, list[str]] = {}
         variants = []
 
@@ -1004,6 +1030,11 @@ class Converter:
             return node
         kind = node.get("type")
         node = dict(node)
+        if kind == "minecraft:condition" and all(self.is_shield(node.get(k)) for k in ("on_true", "on_false")):
+            # The shield model below is already in the item's space (`scale(1, -1, -1)` applied).
+            node.pop("transformation", None)
+        if self.is_shield(node):
+            return self.shield_model(node)
         if kind == "minecraft:special":
             special = node.get("model", {}).get("type")
             if special in NATIVE_SPECIAL_TYPES:
@@ -1167,6 +1198,9 @@ class Converter:
         return None
 
     def fix_blockstate(self, d, rel):
+        if any(isinstance(v, dict) and v.get("type") == "mekanism:special/qio_redstone_adapter" for v in d.get("variants", {}).values()):
+            d = self.qio_redstone_adapter_states(d)
+            self.report.count("blockstates.qio_redstone_adapter")
         for key, v in list(d.get("variants", {}).items()):
             vs = v if isinstance(v, list) else [v]
             fixed = []
@@ -1189,6 +1223,24 @@ class Converter:
                 fixed.append(var)
             d["variants"][key] = fixed if isinstance(v, list) else fixed[0]
         return d
+
+    def qio_redstone_adapter_states(self, d):
+        """`QIORedstoneAdapterModel`: an online adapter shows its lit model while it emits
+        (`TileEntityQIORedstoneAdapter.EMITTING`, model data) and its unlit one otherwise. Horizon
+        models have no block entity data, so this is an `emitting` block state property the
+        adapter sets (`src/qio.rs`)."""
+        variants = {}
+        for key, var in d["variants"].items():
+            props = dict(p.split("=", 1) for p in key.split(",") if p)
+            for emitting in ("false", "true"):
+                k = ",".join(f"{n}={v}" for n, v in sorted(dict(props, emitting=emitting).items()))
+                if isinstance(var, dict) and var.get("type") == "mekanism:special/qio_redstone_adapter":
+                    model = var["lit"] if emitting == "true" else var["unlit"]
+                    inner = {n: val for n, val in var.items() if n in ("x", "y", "uvlock")}
+                    variants[k] = dict(inner, model=model)
+                else:
+                    variants[k] = var
+        return dict(d, variants=variants)
 
     def fix_model(self, d, rel):
         loader = d.get("loader")
@@ -1232,6 +1284,34 @@ class Converter:
                 self.extra_models[f"{ns}/models/block/energy_cube/side/{part}_{side}.json"] = {"textures": textures, "elements": elements}
         self.report.count("energy_cube_side_models", 3 * len(CUBE_SIDES))
         return {"parent": d.get("parent", "block/block"), "textures": textures, "elements": d["frame"]}
+
+    @staticmethod
+    def is_shield(node) -> bool:
+        return isinstance(node, dict) and node.get("type") == "minecraft:special" and node.get("model", {}).get("type") == "mekanismtools:shield"
+
+    def shield_model(self, node) -> dict:
+        """`RenderMekanismShieldItem`: vanilla's `ShieldModel` (a 12x22x1 plate at texture 0,0 and a
+        2x6x6 handle at 26,0, 64x64) with the material's `entity/shield/<material>` texture. Here
+        it is a model of two elements, in the item's space (the model's +y down and front -z
+        turned by the item definition's `scale(1, -1, -1)`), with the texture copied under
+        `item/shield/` so models can use it."""
+        base = node["base"]
+        bns, bpath = base.split(":", 1)
+        tns, tpath = node["model"]["texture"].split(":", 1)
+        src = self.assets.get(f"{tns}/textures/entity/shield/{tpath}.png")
+        if src:
+            dst = self.out / "assets" / tns / "textures/item/shield" / f"{tpath}.png"
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+        elements = [shield_element((-6, -11, -2), (12, 22, 1), (0, 0)), shield_element((-1, -3, -1), (2, 6, 6), (26, 0))]
+        name = bpath.split("/")[-1]
+        self.extra_models[f"{bns}/models/item/shield/{name}.json"] = {
+            "parent": base,
+            "textures": {"shield": f"{tns}:item/shield/{tpath}", "particle": f"{tns}:item/shield/{tpath}"},
+            "elements": elements,
+        }
+        self.report.count("item_models.shield_models")
+        return {"type": "minecraft:model", "model": f"{bns}:item/shield/{name}"}
 
     def fluid_tank_fill_models(self) -> None:
         """The fluid tank item's contents (`RenderFluidTankItem`, `RenderFluidTank`'s box from

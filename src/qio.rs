@@ -1168,7 +1168,7 @@ impl mod_api::BlockPart for RedstoneAdapter {
     }
 
     fn block_signal(&self, level: &dyn mod_api::LevelHost, event: &mut mod_api::BlockSignalEvent) {
-        if level.state_property(event.state, "active") == Some("true") {
+        if level.state_property(event.state, "emitting") == Some("true") {
             event.signal = 15;
         }
     }
@@ -1195,6 +1195,7 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
         let mut fields = before.clone();
         resize(&mut fields, 2, crate::frequencies::WINDOW_DATA);
         let freq = freq_in(&*host, &fields.nbt, &fields.items, RA_FREQ);
+        let online = freq.is_some();
         window(&*host, &mut fields, event.pos, 0);
         let on = match (freq, fields.items[TARGET].as_ref()) {
             (Some(freq), Some(target)) => {
@@ -1205,7 +1206,13 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
             }
             _ => false,
         };
-        set_active(host, level, event.pos, on);
+        // `TileEntityQIOComponent`: online with a frequency; `EMITTING` picks the lit model
+        // (`QIORedstoneAdapterModel`), an `emitting` state here.
+        set_active(host, level, event.pos, online);
+        let want = if on { "true" } else { "false" };
+        if level.block_property(&*host, event.pos, "emitting").as_deref() != Some(want) {
+            host.set_block_property(event.pos, "emitting", want);
+        }
         finish(&before, fields, event);
     }
 
