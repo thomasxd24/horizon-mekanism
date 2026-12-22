@@ -181,23 +181,49 @@ impl mod_api::BlockEntityPart for Holder {
                 // The advanced panel sits on a pole: its 3×3 panel is two blocks up, so the
                 // sky is checked above the panel, not above the pole's bounding block.
                 let sky_at = if max > 2 { 3 } else { 1 };
-                // Mekanism produces fractions of a unit (rain: 20% of 2 a tick); the remainder
-                // is kept in thousandths, or a basic panel would make nothing in the rain.
-                let left_before = match event.entity.nbt.get(&"solar_milli".into()) {
-                    Some(Tag::Int(v)) => i64::from(*v),
-                    _ => 0,
+                // `SolarCheck`'s peak multipliers, worked out once per panel (Mekanism: when
+                // the block entity loads).
+                let checks = solar_checks(pos, sky_at, max > 2);
+                let peaks = match event.entity.nbt.get(&"solar_peaks".into()) {
+                    Some(Tag::IntArray(v)) if v.len() == checks.len() => v.iter().map(|b| f32::from_bits(*b as u32)).collect(),
+                    _ => {
+                        let peaks: Vec<f32> = checks.iter().map(|p| solar_peak(host, level, *p)).collect();
+                        event.entity.nbt.insert("solar_peaks".into(), Tag::IntArray(peaks.iter().map(|p| p.to_bits() as i32).collect()));
+                        event.entity.nbt.remove(&"solar_milli".into());
+                        touched = true;
+                        peaks
+                    }
                 };
-                let milli = solar_production(host, level, pos, max, sky_at) + left_before;
-                stored += milli / 1000;
-                if milli % 1000 != left_before {
-                    event.entity.nbt.insert("solar_milli".into(), Tag::Int((milli % 1000) as i32));
-                    touched = true;
+                stored += solar_production(host, level, &checks, &peaks, max);
+                let mut out = vec![Direction::Down];
+                if max > 2 {
+                    out.extend(front_of(host, level, pos));
                 }
-                (generator_sides(host, level, pos), self.capacity)
+                (out, self.capacity)
             }
             HolderKind::Wind => {
-                stored += wind_production(host, level, pos);
-                (generator_sides(host, level, pos), self.capacity)
+                // `TileEntityWindGenerator`: the multiplier is worked out again once a second.
+                let due = level.game_time(host).is_none_or(|t| t % 20 == 0);
+                let saved = match event.entity.nbt.get(&"wind".into()) {
+                    Some(Tag::Double(v)) => Some(f64::from_bits(*v)),
+                    _ => None,
+                };
+                let multiplier = match saved {
+                    Some(m) if !due => m,
+                    _ => {
+                        let m = wind_multiplier(host, level, pos);
+                        if saved != Some(m) {
+                            event.entity.nbt.insert("wind".into(), Tag::Double(m.to_bits()));
+                            touched = true;
+                        }
+                        m
+                    }
+                };
+                // `getCurrentGeneration`: the minimum (1) times the multiplier, cut to a whole unit.
+                stored += (WIND_MIN as f64 * multiplier) as i64;
+                let mut out = vec![Direction::Down];
+                out.extend(front_of(host, level, pos));
+                (out, self.capacity)
             }
         };
         stored = stored.min(self.capacity);
@@ -371,13 +397,11 @@ impl mod_api::MenuPart for CubeSlots {
     }
 }
 
-/// Generators give energy out of their back (Mekanism's `RelativeSide.BACK` default), or any
-/// side when the block has no facing.
-fn generator_sides(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Vec<Direction> {
-    match level.block_property(host, pos, "facing").and_then(|f| direction(&f)) {
-        Some(front) => vec![front.opposite()],
-        None => Direction::ALL.to_vec(),
-    }
+/// A generator's front (its `facing`), if it has one. Solar generators give energy out of their
+/// bottom (`TileEntitySolarGenerator.ENERGY_SIDES`), the advanced solar and wind generators out
+/// of their front and bottom.
+fn front_of(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<Direction> {
+    level.block_property(host, pos, "facing").and_then(|f| direction(&f))
 }
 
 /// Whether an advanced solar generator at `pos` sees the sun: open sky above its panel
@@ -398,18 +422,64 @@ pub fn sun_brightness(day_time: i64) -> f64 {
     brightness.clamp(0.0, 1.0)
 }
 
-/// What a panel makes this tick, in thousandths of a unit.
-fn solar_production(host: &dyn Host, level: LevelRef, pos: [i32; 3], max: i64, sky_at: i32) -> i64 {
-    let above = [pos[0], pos[1] + sky_at, pos[2]];
-    if level.can_see_sky(host, above) != Some(true) {
+/// Where a panel checks the sky: above a basic panel; for the advanced one the middle of its
+/// 3×3 panel and the eight around it (`TileEntityAdvancedSolarGenerator.recheckSettings`).
+fn solar_checks(pos: [i32; 3], sky_at: i32, advanced: bool) -> Vec<[i32; 3]> {
+    let top = [pos[0], pos[1] + sky_at, pos[2]];
+    if !advanced {
+        return vec![top];
+    }
+    let mut out = vec![top];
+    for dx in -1..=1 {
+        for dz in -1..=1 {
+            if (dx, dz) != (0, 0) {
+                out.push([top[0] + dx, top[1], top[2] + dz]);
+            }
+        }
+    }
+    out
+}
+
+/// `WorldUtils.calculateSolarProduction`: 1, plus 0.3 × (0.8 − the biome's temperature), less
+/// 0.3 × its downfall where it can rain; never below 0.
+fn solar_peak(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> f32 {
+    let Some(p) = level.biome_at(host, pos).and_then(|b| level.biome_properties(host, &b)) else { return 1.0 };
+    let sea = level.sea_level(host).unwrap_or(63);
+    peak_for(p.temperature, p.downfall, p.has_precipitation, pos[1], sea)
+}
+
+/// [`solar_peak`] from a biome's numbers. The temperature falls above the snow line as
+/// `Biome.getHeightAdjustedTemperature` has it, without its noise.
+pub fn peak_for(temperature: f32, downfall: f32, rains: bool, y: i32, sea_level: i32) -> f32 {
+    let snow_line = sea_level + 17;
+    let t = if y > snow_line { temperature - (y - snow_line) as f32 * 0.05 / 40.0 } else { temperature };
+    let temp_eff = 0.3 * (0.8 - t);
+    let humidity_eff = if rains { -0.3 * downfall } else { 0.0 };
+    (1.0 + temp_eff + humidity_eff).max(0.0)
+}
+
+/// What a panel makes this tick (`TileEntitySolarGenerator.getProduction`): its most times the
+/// sky's light factor (`LightLevelUtils.getSunBrightness`, lower in rain and at dusk) times the
+/// mean of its checks' peaks (0 for a check that can't see the sun), cut to a whole unit. A
+/// panel makes nothing unless it sees the sun (`canSeeSun`: sky light in the dimension, the sky
+/// darkened by less than 4, open sky; for the advanced one at more than 4 of its 9 checks).
+fn solar_production(host: &dyn Host, level: LevelRef, checks: &[[i32; 3]], peaks: &[f32], max: i64) -> i64 {
+    let lit = level.dimension_type(host).is_none_or(|d| d.has_skylight) && level.get_sky_darken(host).is_some_and(|d| d < 4);
+    if !lit {
         return 0;
     }
-    let mut factor = level.day_time(host).map_or(0.0, sun_brightness);
-    if level.is_raining(host) == Some(true) {
-        // Mekanism's `SolarCheck` lowers output in rain (to 20% outside dry biomes).
-        factor *= 0.2;
+    let sees: Vec<bool> = checks.iter().map(|p| level.can_see_sky(host, *p) == Some(true)).collect();
+    let seen = sees.iter().filter(|s| **s).count();
+    if seen * 2 <= checks.len() {
+        return 0;
     }
-    (max as f64 * factor * 1000.0) as i64
+    let multiplier: f32 = sees.iter().zip(peaks).map(|(s, p)| if *s { *p } else { 0.0 }).sum::<f32>() / checks.len() as f32;
+    let first = checks[0];
+    let brightness = level
+        .environment_float(host, "visual/sky_light_factor", [f64::from(first[0]) + 0.5, f64::from(first[1]) + 0.5, f64::from(first[2]) + 0.5])
+        .unwrap_or(0.0)
+        .max(0.0);
+    (max as f32 * (brightness * multiplier)) as i64
 }
 
 pub fn heat_production(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> i64 {
@@ -424,24 +494,39 @@ pub fn heat_production(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> i64 {
     sides * LAVA_PER_SIDE + nether
 }
 
-/// `TileEntityWindGenerator`: more output higher up, between y 24 and the build limit.
-pub fn wind_at(y: i32) -> i64 {
-    const MIN: f64 = 1.0;
-    const MAX: f64 = 5.0;
-    const MIN_Y: f64 = 24.0;
-    const MAX_Y: f64 = 320.0;
-    let f = ((f64::from(y) - MIN_Y) / (MAX_Y - MIN_Y)).clamp(0.0, 1.0);
-    (MIN + (MAX - MIN) * f).round() as i64
+/// `generators.windGenerationMin`, `Max`, `MinY` (the most is the level's top).
+const WIND_MIN: i64 = 1;
+const WIND_MAX: i64 = 5;
+const WIND_MIN_Y: i32 = 24;
+
+/// `TileEntityWindGenerator.getMultiplier` at height `top` (the generator's top block, y + 4)
+/// in a level whose lowest block is `min_y`, `height` tall with `logical_height`: from 1 at
+/// y 24 up to 5 at the top of the logical world, as a multiple of the minimum.
+pub fn wind_at(top: i32, min_y: i32, height: i32, logical_height: i32) -> f64 {
+    let max_level = (min_y + height).min(min_y + logical_height) - 1;
+    let low = WIND_MIN_Y.max(min_y);
+    let high = max_level;
+    if high <= low {
+        return 1.0;
+    }
+    let y = top.clamp(low, high);
+    let slope = (WIND_MAX - WIND_MIN) as f64 / f64::from(high - low);
+    (WIND_MIN as f64 + slope * f64::from(y - low)) / WIND_MIN as f64
 }
 
-fn wind_production(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> i64 {
-    // The wind generator is five blocks tall (bounding blocks up to y+4); it needs open
-    // sky above its top.
-    let top = [pos[0], pos[1] + 5, pos[2]];
-    if level.can_see_sky(host, top) != Some(true) {
-        return 0;
+/// The wind multiplier for a generator at `pos`: 0 unless its top is dry and under open sky.
+fn wind_multiplier(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> f64 {
+    let top = [pos[0], pos[1] + 4, pos[2]];
+    if level.fluid_state(host, top).is_some_and(|f| !f.is_empty()) {
+        return 0.0;
     }
-    wind_at(pos[1])
+    // Adapted: the sky is checked one block above the top bounding block (Mekanism: at it), as
+    // the port always has.
+    if level.can_see_sky(host, [top[0], top[1] + 1, top[2]]) != Some(true) {
+        return 0.0;
+    }
+    let Some(d) = level.dimension_type(host) else { return 0.0 };
+    wind_at(top[1], d.min_y, d.height, d.logical_height)
 }
 
 pub fn register(r: &mut dyn Registrar) {
@@ -461,7 +546,8 @@ pub fn register(r: &mut dyn Registrar) {
     }
     holders.push(("mekanismgenerators:solar_generator".into(), "solar_generator", HolderKind::Solar { max: 2 }, 40));
     holders.push(("mekanismgenerators:advanced_solar_generator".into(), "advanced_solar_generator", HolderKind::Solar { max: 12 }, 240));
-    holders.push(("mekanismgenerators:wind_generator".into(), "wind_generator", HolderKind::Wind, 200));
+    // `GeneratorsStorageConfig.windGenerator`: 5 a tick for a second.
+    holders.push(("mekanismgenerators:wind_generator".into(), "wind_generator", HolderKind::Wind, 100));
 
     for (id, family, kind, capacity) in holders {
         let block = r.block_key(&id);
@@ -533,8 +619,24 @@ mod tests {
 
     #[test]
     fn wind_grows_with_height() {
-        assert_eq!(wind_at(0), 1);
-        assert_eq!(wind_at(320), 5);
-        assert!(wind_at(170) >= 2 && wind_at(170) <= 4);
+        // The overworld: -64, 384 tall; the multiplier runs from y 24 to 319.
+        assert_eq!(wind_at(0, -64, 384, 384), 1.0);
+        assert_eq!(wind_at(319, -64, 384, 384), 5.0);
+        assert_eq!(wind_at(400, -64, 384, 384), 5.0);
+        // A generator at y 64 (top 68) makes one unit a tick, as Mekanism's does.
+        let m = wind_at(68, -64, 384, 384);
+        assert!(m > 1.5 && m < 2.0, "{m}");
+        assert_eq!((WIND_MIN as f64 * m) as i64, 1);
+    }
+
+    #[test]
+    fn solar_peak_follows_temperature_and_rain() {
+        // Plains (0.8, downfall 0.4): 0.88; a desert (2.0, no rain): 0.64; snowy (0.0, 0.5): 1.09.
+        assert!((peak_for(0.8, 0.4, true, 64, 63) - 0.88).abs() < 1e-5);
+        assert!((peak_for(2.0, 0.0, false, 64, 63) - 0.64).abs() < 1e-5);
+        assert!((peak_for(0.0, 0.5, true, 64, 63) - 1.09).abs() < 1e-5);
+        // Never below 0, and cooler (so better) high up.
+        assert_eq!(peak_for(9.0, 1.0, true, 64, 63), 0.0);
+        assert!(peak_for(0.8, 0.4, true, 200, 63) > peak_for(0.8, 0.4, true, 64, 63));
     }
 }

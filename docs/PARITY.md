@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 145 | 174 | 92 | 8 |
+| Now | 151 | 168 | 92 | 8 |
 
 ## Next (by priority)
 
@@ -28,8 +28,8 @@ Gameplay first, then screens, then looks. Struck-through items are done (the com
 2. ~~Chemical machines' energy use (old wiki numbers, up to 100× Mekanism's), energy buffers and tank sizes; osmium
    compressor taking chemical upgrades; upgrades accepted per block (Mekanism's supported list; muffling max 1).~~
 3. ~~Dynamic tank capacity (16,000,000 mB per block in this Mekanism, 16,000 in the port).~~
-4. Generators: energy output faces (solar bottom, advanced solar and wind front and bottom), wind height formula and
-   buffer, solar biome factor and no fractional carry, heat generator temperature model.
+4. Generators: ~~energy output faces (solar bottom, advanced solar and wind front and bottom), wind height formula and
+   buffer, solar biome factor and no fractional carry~~, heat generator temperature model.
 5. Fission logic adapter output modes; fusion reactor heating its neighbours.
 6. Transmitter networks with a shared buffer (cables, pipes, tubes), cable connection modes, pipe and tube input sides.
 7. Fluid tank: on/off toggle, container slots and screen, bucket clicks; resistive heater usage setting, screen and faces.
@@ -140,7 +140,7 @@ Java root: `refs/mekanism/src/generators/java/mekanism/generators/` (abbrev. `G/
 | Thing | Mekanism (exact numbers/features, file:line) | Port (what it does, file) | Status | Gap |
 |---|---|---|---|---|
 | Energy buffers: heat 240, bio 600, solar 40, adv. solar 240, gas 2,000 (1,000 × hydrogen 2) | `G/common/config/GeneratorsStorageConfig.java:22-29` (12/30/2/12 ×20), `GeneratorsBlockTypes.java:127` | `fuel_generators.rs` `Kind::capacity`, `power.rs:462-463` | ✅ | — |
-| Wind generator buffer | 5 × 20 = **100** FE (`GeneratorsStorageConfig.java:30-31`) | **200** (`power.rs:464`) | 🟡 | buffer doubled |
+| Wind generator buffer | 5 × 20 = **100** FE (`GeneratorsStorageConfig.java:30-31`) | **200** (`power.rs:464`) | ✅ | Fixed: 100 |
 | Heat generator: lava tank 1,000 mB, 100 mB/t → +100 heat, passive +7 per lava side (+1 if lava-logged), +10 in Nether, cap 159/t; burns only if energy not full | `GeneratorsConfig.java:121-130`, `TileEntityHeatGenerator.java:66-71,131-160` | `fuel_generators.rs` Heat branch, `power.rs::heat_production` (lava *block* on 6 sides; no lava-logged side) | ✅ (numbers) | lava-logged +1 side missing (minor) |
 | Heat generator temperature model | heat capacitor C=10, inv. conduction 5, insulation 100, bottom insulated; each tick loses 0.5×(T−T_amb), energy = min(|loss| × Carnot(1−Tc/Th), 159) with fractional carry (`TileEntityHeatGenerator.java:66-69,118-128,183-215`) | heat → FE 1:1 instantly, `made.min(HEAT_MAX)` (`fuel_generators.rs`); Debt row B20 | 🟡 | output ramps/decays wrong; no temperature; no lastTransferLoss/EnvironmentLoss |
 | Heat generator as heat block (conductors can pull/push heat; bottom insulated) | `getInitialHeatCapacitor` (`TileEntityHeatGenerator.java:118-128`) | not registered as a `mekanism:heat` capability holder | ⛔ | heat pipes/conductors ignore it |
@@ -149,10 +149,10 @@ Java root: `refs/mekanism/src/generators/java/mekanism/generators/` (abbrev. `G/
 | Gas-burning generator fuel item slot (chemical tank item fills tank, MINUS overlay) at 17,35 | `TileEntityGasGenerator.java:69-72` | gas generator has **only** the charge slot (`slot_positions`) | ⛔ | can't fill from hydrogen tank items |
 | Bio-generator: 576 mB tank, 64 mB per bio fuel, 1 mB/t → 25 FE only if all 25 fit | `GeneratorsConfig.java:110-115`, `TileEntityBioGenerator.java:88-93` | `fuel_generators.rs` Bio branch | ✅ | — |
 | Bio-generator fuel slot accepts bioethanol fluid containers | `FluidFuelInventorySlot.forFuel(..., BIOETHANOL)` `TileEntityBioGenerator.java:75` | only `mekanism:bio_fuel` item | 🟡 | buckets/tanks of bioethanol not accepted (minor) |
-| Solar production | `clampToInt(max × skyLightFactor × peak)` each tick (truncated, no carry); peak = max(0, 1 + 0.3(0.8−biomeTemp) − 0.3·downfall if biome can rain) (`TileEntitySolarGenerator.java:101-113`, `WorldUtils.java:704-719`); max 2 / 12 | `power.rs::solar_production`: `max × sun_brightness(time)` × 0.2 in rain, thousandths **carried** between ticks; no biome temp/humidity factor | 🟡 | port yields fractional output Mekanism discards (basic panel in rain/dawn makes power Java doesn't); hot/dry vs humid biomes not modelled; rain factor is a flat 0.2 instead of sky-light factor |
-| Advanced solar: sees sun via 8 `SolarCheck`s on the 3×3 panel | `TileEntityAdvancedSolarGenerator.java:20,36-…` | one sky check 3 above (`power.rs` `sky_at`) | 🟡 | partial shading not modelled |
-| Wind production | multiplier recomputed every 20 t at `top = pos+4` (must be fluid-free & see sky), y clamped to [24, min(cfg 320?, logicalHeight−1)], gen = **trunc**(1 × (1+4·(y−24)/(maxY−24))); blacklist `mekanism:no_wind` dimension tag (`TileEntityWindGenerator.java:59-83,106-127,135`) | `power.rs::wind_at(pos.y)` **rounded**, at the base y not y+4, sky checked at y+5, every tick, no fluid or NO_WIND check | 🟡 | port gives more FE (e.g. base y 64: Java 1, port 2); works in End/Nether-type dims tagged no_wind |
-| Energy output faces | base generators FRONT (`TileEntityGenerator.java:31`); solar **BOTTOM** (`TileEntitySolarGenerator.java:34`); adv. solar FRONT+BOTTOM (`TileEntityAdvancedSolarGenerator.java:19`); wind FRONT+BOTTOM (`TileEntityWindGenerator.java:34`) | heat/gas/bio: front ✅ (`fuel_generators.rs`); solar/adv/wind: `generator_sides` = `front.opposite()` only (`power.rs:376`) | 🟡 | solar should push down; adv. solar & wind front+down; port pushes out of the back |
+| Solar production | `clampToInt(max × skyLightFactor × peak)` each tick (truncated, no carry); peak = max(0, 1 + 0.3(0.8−biomeTemp) − 0.3·downfall if biome can rain) (`TileEntitySolarGenerator.java:101-113`, `WorldUtils.java:704-719`); max 2 / 12 | `power.rs::solar_production`: `max × sun_brightness(time)` × 0.2 in rain, thousandths **carried** between ticks; no biome temp/humidity factor | ✅ | Fixed (`power::solar_production`): the sky light factor environment attribute, the biome peak (cached once), sky darken < 4, truncated, no carry. Adapted: the biome temperature's height falloff leaves out vanilla's noise |
+| Advanced solar: sees sun via 8 `SolarCheck`s on the 3×3 panel | `TileEntityAdvancedSolarGenerator.java:20,36-…` | one sky check 3 above (`power.rs` `sky_at`) | ✅ | Fixed: 9 checks (middle + 8 around), sees the sun at more than 4, the mean of their peaks. Adapted: checked every tick, not every 10-20 ticks, one block higher as before |
+| Wind production | multiplier recomputed every 20 t at `top = pos+4` (must be fluid-free & see sky), y clamped to [24, min(cfg 320?, logicalHeight−1)], gen = **trunc**(1 × (1+4·(y−24)/(maxY−24))); blacklist `mekanism:no_wind` dimension tag (`TileEntityWindGenerator.java:59-83,106-127,135`) | `power.rs::wind_at(pos.y)` **rounded**, at the base y not y+4, sky checked at y+5, every tick, no fluid or NO_WIND check | ✅ | Fixed (`power::wind_at`, `wind_multiplier`): top = y + 4, dry, the level's logical top, recomputed once a second, truncated. `c:no_wind` has no dimension types by default, so it isn't read; adapted: the sky is checked one block above the top |
+| Energy output faces | base generators FRONT (`TileEntityGenerator.java:31`); solar **BOTTOM** (`TileEntitySolarGenerator.java:34`); adv. solar FRONT+BOTTOM (`TileEntityAdvancedSolarGenerator.java:19`); wind FRONT+BOTTOM (`TileEntityWindGenerator.java:34`) | heat/gas/bio: front ✅ (`fuel_generators.rs`); solar/adv/wind: `generator_sides` = `front.opposite()` only (`power.rs:376`) | ✅ | Fixed: solar down, advanced solar and wind front and down |
 | Charge (energy) slot at 143,35 on all six | `EnergyInventorySlot.drain(…,143,35)` in every tile | heat/bio/gas: charge slot at **138**,35; solar/adv/wind: **no inventory at all** | 🟡 / ⛔ | slot x off by 5; solar & wind can't charge items |
 | Redstone control (DISABLED/HIGH/LOW/PULSE gating `canFunction`, incl. output) | `Attributes.REDSTONE` in `G/common/content/blocktype/Generator.java:15`; `canFunction` in all tiles | none: generators always run, no tab | ⛔ | — |
 | Security (owner, private/trusted) | `Attributes.SECURITY` (`Generator.java:15`) | fuel generators open via `use_prediction::open_menu`, no `security_tab::own/may_open` (machines.rs does); solar/wind no screen | ⛔ | generators can't be locked (B107 claims "generators" but code doesn't wire it) |
