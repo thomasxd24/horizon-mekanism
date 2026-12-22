@@ -428,7 +428,9 @@ pub fn player_tick(host: &mut dyn ServerHost, player: PlayerRef) {
     {
         let (damage, exhaustion) = effect(d, roll(), roll() < 0.5);
         if damage > 0.0 && player.entity().hurt(host, "mekanism:radiation", damage, None, None) == Some(true) {
-            crate::advancements::fire_damage(host, uuid, "mekanism:radiation", false);
+            // `radiation_poisoning_death` asks for the hit that killed.
+            let killed = player.entity().is_alive(&*host) == Some(false) || host.living(player.entity()).and_then(|l| l.health(&*host)).is_some_and(|h| h <= 0.0);
+            crate::advancements::fire_damage(host, uuid, "mekanism:radiation", killed);
         }
         if exhaustion > 0.0 {
             let _ = player.add_exhaustion(host, exhaustion);
