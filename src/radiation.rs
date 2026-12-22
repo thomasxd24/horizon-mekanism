@@ -267,6 +267,40 @@ pub fn radiate(host: &mut dyn ServerHost, pos: [i32; 3], magnitude: f64) {
     set_sources(host, s);
 }
 
+/// `getRadiationLevel`: the dose rate at `pos` in the host's level.
+pub fn level_at(host: &mut dyn ServerHost, pos: [i32; 3]) -> f64 {
+    sources(host).level_at(pos).0
+}
+
+/// `clearSources`: every source in the host's level goes.
+pub fn clear_sources(host: &mut dyn ServerHost) {
+    set_sources(host, Sources::default());
+}
+
+/// A living entity's dose (`RADIATION_ENTITY`'s `getRadiation`): a player's or a mob's.
+pub fn dose_of(host: &mut dyn ServerHost, e: mod_api::EntityRef) -> f64 {
+    let holder = match e.uuid(host).filter(|u| host.player(*u).is_some()) {
+        Some(u) => Holder::Player(u),
+        None => Holder::Entity(e.id()),
+    };
+    DOSE.get_existing(host.attachments(), holder).ok().flatten().unwrap_or(BASELINE)
+}
+
+/// `RADIATION_ENTITY`'s `set`: a mob given a dose is tracked so it decays and hurts.
+pub fn set_dose(host: &mut dyn ServerHost, e: mod_api::EntityRef, dose: f64) {
+    let dose = dose.max(BASELINE);
+    let holder = match e.uuid(host).filter(|u| host.player(*u).is_some()) {
+        Some(u) => Holder::Player(u),
+        None => {
+            if dose > BASELINE {
+                DOSED.lock().unwrap().entry(host.dimension().to_owned()).or_default().insert(e.id());
+            }
+            Holder::Entity(e.id())
+        }
+    };
+    let _ = if dose <= BASELINE { DOSE.remove(host.attachments(), holder).map(|_| ()) } else { DOSE.set(host.attachments(), holder, dose) };
+}
+
 /// `dumpRadiation` of a saved `chemicals` list: radiates what is radioactive and empties it.
 pub fn dump_chemicals(host: &mut dyn ServerHost, pos: [i32; 3], saved: &mut Compound) {
     let Some(Tag::List(list)) = saved.get_mut(&"chemicals".into()) else { return };

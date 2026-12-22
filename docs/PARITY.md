@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 172 | 167 | 71 | 9 |
+| Now | 172 | 168 | 70 | 9 |
 
 ## Next (by priority)
 
@@ -39,7 +39,7 @@ button hover text; task #79 owns the Java-drawn looks (shields, wind blades, gei
    slabs and stairs; mobs spawning with Mekanism gear~~.
 9. Tier-up crafting keeping slot items and contents; ~~laser amplifier thresholds, delay and redstone output~~; multiblock
    contents kept per structure, not in one block; ~~factory sorting~~; ~~separator dump modes~~; ~~`radiation_poisoning_death`~~.
-10. `/mek` commands; gameplay config as settings.
+10. ~~`/mek` radiation, tp, tpop, testrules, debug~~ (build, chunk, retrogen, givegear left); gameplay config as settings.
 11. Screens: tabs on chemical machine, factory and generator screens; item tooltips; generator, pump and plenisher
     layouts; boiler stats and heat tabs; portable teleporter screen.
 12. Looks and sounds: looping machine and gear sounds, active particles, gear body models, wind blades, multiblock
@@ -675,7 +675,7 @@ Note on hand mode key: port uses `KeyConflictContext::InGame`, Mekanism uses `Ra
 ### Commands (common/command/**)
 | Thing + Mekanism | Port | Status | Gap |
 |---|---|---|---|
-| `/mek` tree: `debug`, `testrules`, `tp`, `tpop` (CommandMek.java:41-130); `chunk watch/unwatch/clear/flush` (ChunkCommand.java:49-132); `radiation add/addEntity/get/heal/reduce/removeAll` (RadiationCommand.java:47-179); `build <structure>` / `build remove` / `empty` (builders/BuildCommand.java:44-57); `retrogen` (ForceRetrogenCommand.java:29); `givegear` (GiveGearCommand.java:42) | no command registered anywhere in src/ (grep `register_command`/`commands` → none) | ⛔ | API allows: surface.json `hook:register_commands` (server, `Vec<Command>`, args word/integer/player/block_pos/vec3…, per-usage permission level) |
+| `/mek` tree: `debug`, `testrules`, `tp`, `tpop` (CommandMek.java:41-130); `chunk watch/unwatch/clear/flush` (ChunkCommand.java:49-132); `radiation add/addEntity/get/heal/reduce/removeAll` (RadiationCommand.java:47-179); `build <structure>` / `build remove` / `empty` (builders/BuildCommand.java:44-57); `retrogen` (ForceRetrogenCommand.java:29); `givegear` (GiveGearCommand.java:42) | `mek_command.rs`: `radiation add/addEntity/get/heal/reduce/removeAll`, `tp`, `tpop`, `testrules`, `debug` at op level 2, Mekanism's messages; `add`/`get` take no dimension argument (the source's level); `build`, `chunk`, `retrogen`, `givegear` not ported | 🟡 | Most of the tree works; the four builder/debug-world commands are missing |
 
 ### Fix list
 1. **Dynamic tank capacity**: check `dynamic_tank.rs:40` `PER_BLOCK = 16_000` against the pinned GeneralConfig.java:164 `16_000L * FluidType.BUCKET_VOLUME` (= 16 000 000 mB/block, used at TankMultiblockData.java:151). If the pinned value is intended, set it to 16_000_000 (and update PORT.md B61). S, API yes.

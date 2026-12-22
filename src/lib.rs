@@ -84,6 +84,7 @@ mod comparator;
 mod mb_screen;
 mod side_screen;
 mod sps;
+mod mek_command;
 mod mekasuit;
 mod mekasuit_model;
 mod mekatool;
@@ -410,6 +411,14 @@ impl Hooks for Mekanism {
 
     fn left_click_block(&self, host: &mut dyn ServerHost, event: &mut LeftClickBlockEvent) -> Flow {
         bins::left_click(host, event)
+    }
+
+    fn register_commands(&self, _: &mut dyn ServerHost, event: &mut mod_api::RegisterCommandsEvent<'_>) {
+        event.commands.extend(mek_command::usages());
+    }
+
+    fn run_mod_command(&self, host: &mut dyn ServerHost, event: &mut mod_api::RunModCommandEvent<'_>) -> Flow {
+        mek_command::run(host, event.source, event.command)
     }
 
     fn block_animate_tick(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::BlockAnimateTickEvent<'_>) {
