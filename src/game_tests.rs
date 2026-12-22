@@ -28,6 +28,9 @@ pub enum Check {
     EnergyBelow { pos: [i32; 3], max: i64 },
     /// Some slot of the first 27 holds at least `min` of `item` (a chest).
     AnyItem { pos: [i32; 3], item: &'static str, min: u32 },
+    /// No slot of the first 27 holds `item`, and nothing is in transit there (a transporter):
+    /// everything moved on. The failure says what is left, and where a transporter's stacks head.
+    NoItem { pos: [i32; 3], item: &'static str },
     /// The block entity's first fluid tank holds at least `min` mB.
     Fluid { pos: [i32; 3], min: u32 },
     /// The block entity's first chemical tank holds at least `min` mB.
@@ -84,6 +87,8 @@ pub const TESTS: &[Test] = &[
     Test { id: "upgrade/speed", structure: "speed_upgrade", setup_ticks: 60, checks: &[out(1, "mekanism:dust_iron", 4)], known_failure: None },
     Test { id: "generator/solar", structure: "solar_generator", setup_ticks: 40, checks: &[Check::EnergyAtLeast { pos: [0, 0, 0], min: 1 }], known_failure: None },
     Test { id: "generator/advanced_solar", structure: "advanced_solar_generator", setup_ticks: 40, checks: &[Check::EnergyAtLeast { pos: [0, 0, 0], min: 1 }], known_failure: None },
+    // In rain (the `rain` environment) a basic panel makes 0.4 a tick, which once rounded to none.
+    Test { id: "generator/solar_in_rain", structure: "solar_generator_rain", setup_ticks: 60, checks: &[Check::EnergyAtLeast { pos: [0, 0, 0], min: 1 }], known_failure: None },
     Test { id: "generator/heat", structure: "heat_generator", setup_ticks: 40, checks: &[Check::EnergyAtLeast { pos: M, min: 1 }], known_failure: None },
     Test { id: "energy_cube/charges", structure: "energy_cube_charges", setup_ticks: 20, checks: &[Check::EnergyAtLeast { pos: M, min: 1 }], known_failure: None },
     Test {
@@ -100,8 +105,14 @@ pub const TESTS: &[Test] = &[
         id: "system/logistical_transporter",
         structure: "logistical_transporter",
         setup_ticks: 160,
-        checks: &[Check::AnyItem { pos: [2, 0, 0], item: "minecraft:cobblestone", min: 1 }],
-        known_failure: Some("hopper -> transporter -> chest moved nothing on the VM (2026-12-22): not yet known whether the hopper's push, the transporter or the chest read is at fault"),
+        // A vanilla chest's slots are read through its items capability: `item_slot` found none
+        // there, which made this test fail although the line delivered.
+        checks: &[
+            Check::NoItem { pos: [0, 0, 0], item: "minecraft:cobblestone" },
+            Check::NoItem { pos: [1, 0, 0], item: "minecraft:cobblestone" },
+            Check::AnyItem { pos: [2, 0, 0], item: "minecraft:cobblestone", min: 4 },
+        ],
+        known_failure: None,
     },
     Test { id: "multiblock/dynamic_tank", structure: "dynamic_tank", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::DynamicTank }], known_failure: None },
     Test { id: "multiblock/induction_matrix", structure: "induction_matrix", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::InductionMatrix }], known_failure: None },
@@ -112,7 +123,18 @@ struct Run(&'static Test);
 
 impl GameTestFunction for Run {
     fn run(&self, host: &mut dyn ServerHost, context: &GameTestContext) -> GameTestResult {
-        let failures: Vec<String> = self.0.checks.iter().filter_map(|c| check(&*host, context, c).err()).collect();
+        let failures: Vec<String> = self
+            .0
+            .checks
+            .iter()
+            .filter_map(|c| {
+                let via_items = match c {
+                    Check::AnyItem { pos, item, .. } | Check::NoItem { pos, item } => held(host, context, *pos, item),
+                    _ => None,
+                };
+                check(&*host, context, c, via_items).err()
+            })
+            .collect();
         let id = format!("mekanism:{}", self.0.id);
         if failures.is_empty() {
             eprintln!("[mekanism-e2e] {id} PASS");
@@ -130,12 +152,33 @@ fn energy(nbt: &mod_api::Compound) -> i64 {
     crate::power::energy_of(nbt)
 }
 
-fn check(host: &dyn Host, context: &GameTestContext, check: &Check) -> Result<(), String> {
+/// How much of `item` the block at `rel` holds through its items capability (unsided): a
+/// vanilla container's slots as the game keeps them, which `item_slot` may not reach.
+fn held(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], item: &str) -> Option<u32> {
+    let pos = context.absolute_pos(rel);
+    let cap = context.level.capability(host, &mod_api::ITEMS, pos, None)?;
+    let mut count = 0;
+    for slot in 0..cap.size(host) {
+        let Some(resource) = cap.resource(host, slot) else { continue };
+        let id = resource.as_stack().to_nbt(&*host).and_then(|n| match n.get(&"id".into()) {
+            Some(Tag::String(id)) => Some(id.to_string_lossy()),
+            _ => None,
+        });
+        if id.as_deref() == Some(item) {
+            count += cap.amount(host, slot);
+        }
+    }
+    Some(count)
+}
+
+/// `via_items`: what [`held`] found for an item check, counted besides `item_slot`.
+fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: Option<u32>) -> Result<(), String> {
     let rel = match check {
         Check::Item { pos, .. }
         | Check::EnergyAtLeast { pos, .. }
         | Check::EnergyBelow { pos, .. }
         | Check::AnyItem { pos, .. }
+        | Check::NoItem { pos, .. }
         | Check::Fluid { pos, .. }
         | Check::Chemical { pos, .. }
         | Check::Formed { pos, .. } => *pos,
@@ -163,8 +206,18 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check) -> Result<()
     match check {
         Check::Formed { .. } => unreachable!(),
         Check::AnyItem { item, min, .. } => {
-            let count: u32 = (0..27).map(slot_of).filter(|(id, _)| id == item).map(|(_, c)| c).sum();
-            if count >= *min { Ok(()) } else { Err(format!("{rel:?} holds {count}x {item}, expected at least {min}")) }
+            let slots: u32 = (0..27).map(slot_of).filter(|(id, _)| id == item).map(|(_, c)| c).sum();
+            let count = slots.max(via_items.unwrap_or(0));
+            if count >= *min { Ok(()) } else { Err(format!("{rel:?} holds {slots}x {item} (items capability: {via_items:?}), expected at least {min}")) }
+        }
+        Check::NoItem { item, .. } => {
+            let count: u32 = (0..27).map(slot_of).filter(|(id, _)| id == item).map(|(_, c)| c).sum::<u32>().max(via_items.unwrap_or(0));
+            let transit = entity.data(host).map(|n| crate::transporters::read_transit(&n)).unwrap_or_default();
+            if count == 0 && transit.is_empty() {
+                return Ok(());
+            }
+            let moving: Vec<String> = transit.iter().map(|s| format!("{}x {:?} at {} via {:?}", s.count, s.heading, s.progress, s.path)).collect();
+            Err(format!("{rel:?} still holds {count}x {item}, in transit {moving:?}"))
         }
         Check::Fluid { min, .. } => {
             let amount = entity.data(host).map_or(0, |n| crate::tanks::read_fluids(&n, &[u32::MAX]).remove(0).amount);
@@ -218,6 +271,9 @@ pub fn register(event: &mut mod_api::RegisterGameTestsEvent<'_>) {
         def.setup_ticks = test.setup_ticks;
         def.max_ticks = test.setup_ticks + 20;
         def.required = test.known_failure.is_none();
+        if test.structure.ends_with("_rain") {
+            def.environment = "mekanism:rain".into();
+        }
         if let Err(e) = event.functions.register_test(&format!("mekanism:{}", test.id), def) {
             eprintln!("[mekanism-e2e] mekanism:{} FAIL test refused: {e}", test.id);
         }

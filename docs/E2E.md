@@ -70,9 +70,10 @@ To add one: a layout in `gen_test_structures.py`, a `Test` in `TESTS`, run the g
 | factory/basic_smelting_factory | all three processes smelt |
 | upgrade/speed | 8 speed upgrades make 4+ dust in 60 ticks |
 | generator/solar, generator/advanced_solar, generator/heat | produce energy (day, open sky; lava beside the heat generator) |
+| generator/solar_in_rain | a basic panel still produces in rain (test environment `mekanism:rain`, written by the generator) |
 | energy_cube/charges, energy_cube/discharges | a basic cube fills from a creative one; a charged one runs a machine and loses energy |
 | system/universal_cable, system/mechanical_pipe, system/pressurized_tube | energy, water and hydrogen arrive through two cables, a pipe, a tube |
-| system/logistical_transporter | hopper -> transporter -> chest (**known failure**, optional) |
+| system/logistical_transporter | hopper -> transporter -> chest: the hopper and the transporter end empty, the chest holds all 4 |
 | multiblock/dynamic_tank, multiblock/induction_matrix, multiblock/fission_reactor | form (smallest valid shape) |
 
 Not covered, because a game test can't reach it: QIO storing and returning an item (needs a
@@ -82,15 +83,16 @@ stands in for "a multiblock forms").
 
 ## Known failures
 
-- `system/logistical_transporter`: nothing reached the chest on the VM (2026-12-22). Not yet known
-  whether the hopper's push into the transporter, the transporter, or reading a vanilla chest
-  through the mod API is at fault. It runs as optional and reports `XFAIL`.
+None. (`system/logistical_transporter` was one until 2026-12-22: the line delivered, but the test
+read the chest with `BlockEntityRef::item_slot`, which finds no slots in a vanilla container.
+Item checks now also count through the items capability, which reads the game's own slots.)
 
 ## Bugs the tests found
 
 - Coal and charcoal never turned into carbon (metallurgic infuser): Horizon's ingredients don't
   read `neoforge:or`; the converter now splits such recipes (12 files, also gasification and biofuel).
 - A basic solar panel made nothing in the rain (0.4 a tick rounded to 0); the remainder is now kept.
+  `generator/solar_in_rain` covers it; the infuser test covers coal → carbon.
 
 ## Gotchas
 

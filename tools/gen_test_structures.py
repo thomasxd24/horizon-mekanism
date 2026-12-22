@@ -9,6 +9,7 @@ format Horizon reads for mod block entities: `Items` as vanilla containers write
 id, count, components), every other key the mod's own data (`energy`, `chemicals`, ...).
 """
 import gzip
+import json
 import os
 import struct
 
@@ -177,6 +178,13 @@ STRUCTURES.update({
 # The solar tests need open sky: a tall box of air clears whatever terrain stands above the spot
 # the runner picks (the basic panel's test once landed under it: no sky at +1..+4).
 TALL = {"solar_generator": 24, "advanced_solar_generator": 24}
+# A copy of the basic panel's test run in rain: it still makes 0.4 a tick there (fixed 0f4fe11).
+STRUCTURES["solar_generator_rain"] = STRUCTURES["solar_generator"]
+TALL["solar_generator_rain"] = 24
+
+# Test environments (`test_environment`), by id under mekanism: the rain one sets rain while its
+# tests run (src/game_tests.rs, `environment`).
+ENVIRONMENTS = {"rain": {"type": "minecraft:weather", "weather": "rain"}}
 
 
 def template(blocks, height=4):
@@ -217,7 +225,13 @@ def main(out=OUT):
     os.makedirs(out, exist_ok=True)
     for name, blocks in STRUCTURES.items():
         write_nbt(os.path.join(out, f"{name}.nbt"), template(blocks, TALL.get(name, 4)))
-    print(f"wrote {len(STRUCTURES)} structures to {out}")
+    envs = os.path.join(out, "..", "..", "test_environment")
+    os.makedirs(envs, exist_ok=True)
+    for name, env in ENVIRONMENTS.items():
+        with open(os.path.join(envs, f"{name}.json"), "w") as f:
+            json.dump(env, f, indent=2)
+            f.write("\n")
+    print(f"wrote {len(STRUCTURES)} structures and {len(ENVIRONMENTS)} test environments under {out}")
 
 
 if __name__ == "__main__":
