@@ -30,7 +30,9 @@
 //! slot; taking the result uses one of each ingredient and refills the grid from the frequency.
 //!
 //! Adapted: one crafting grid (Mekanism: three windows); search matches item ids, not
-//! translated names or tooltips; no sorting choice; only loaded drive arrays count. The portable
+//! translated names or tooltips; the view is sorted by name A to Z (Mekanism's default) with no
+//! choice of order, and names are custom names or item ids (the server knows no translations);
+//! only loaded drive arrays count. The portable
 //! dashboard is `portable_qio.rs`.
 
 use mod_api::{
@@ -137,10 +139,30 @@ pub fn merge(into: &mut Vec<(Compound, u64)>, list: &[(Compound, u64)]) {
     }
 }
 
-/// The dashboard's order: most first, then by saved form.
-pub fn sorted(mut list: Vec<(Compound, u64)>) -> Vec<(Compound, u64)> {
-    list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| format!("{:?}", a.0).cmp(&format!("{:?}", b.0))));
-    list
+/// The dashboard's order: by name, A to Z (`ListSortType.NAME`, Mekanism's default), then by
+/// id, most first. `name` gives an item's name: here, on the server, its custom name or its id's
+/// path, since the client's translated names aren't known.
+pub fn sorted(mut list: Vec<(Compound, u64)>, name: impl Fn(&Compound) -> String) -> Vec<(Compound, u64)> {
+    let mut keyed: Vec<(String, String, (Compound, u64))> = list
+        .drain(..)
+        .map(|e| (name(&e.0).to_lowercase(), format!("{:?}", e.0), e))
+        .collect();
+    keyed.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.2.1.cmp(&a.2.1)).then_with(|| a.1.cmp(&b.1)));
+    keyed.into_iter().map(|(_, _, e)| e).collect()
+}
+
+/// What the dashboard sorts an item by: its custom name, else its id's path
+/// (`minecraft:iron_ingot` reads `iron ingot`).
+pub fn sort_name(host: &dyn Host, item: &Compound) -> String {
+    let stack = ItemStack::from_nbt(host, item);
+    if let Some(name) = stack.as_ref().and_then(|s| s.display_name_plain(host)) {
+        return name;
+    }
+    let id = match item.get(&"id".into()) {
+        Some(Tag::String(id)) => id.to_string_lossy(),
+        _ => String::new(),
+    };
+    id.split(':').next_back().unwrap_or_default().replace('_', " ")
 }
 
 struct Raw(&'static str);
@@ -744,7 +766,7 @@ impl mod_api::BlockEntityPart for Dashboard {
             Some(Tag::String(q)) => q.to_string_lossy(),
             _ => String::new(),
         };
-        let list: Vec<(Compound, u64)> = sorted(all)
+        let list: Vec<(Compound, u64)> = sorted(all, |i| sort_name(&*host, i))
             .into_iter()
             .filter(|(item, _)| {
                 query.is_empty()
@@ -1301,10 +1323,14 @@ mod tests {
     }
 
     #[test]
-    fn the_view_lists_most_first_and_merges_drives() {
-        let mut all = vec![(item("a"), 5)];
-        merge(&mut all, &[(item("b"), 9), (item("a"), 1)]);
-        assert_eq!(sorted(all), vec![(item("b"), 9), (item("a"), 6)]);
+    fn the_view_lists_by_name_and_merges_drives() {
+        let mut all = vec![(item("b"), 5)];
+        merge(&mut all, &[(item("a"), 9), (item("b"), 1)]);
+        let name = |c: &Compound| match c.get(&"id".into()) {
+            Some(Tag::String(id)) => id.to_string_lossy(),
+            _ => String::new(),
+        };
+        assert_eq!(sorted(all, name), vec![(item("a"), 9), (item("b"), 6)]);
     }
 
     #[test]

@@ -667,7 +667,7 @@ setting: `retrogen.rs:139` `SettingSpec::toggle("…Retrogen…", false)`. The H
 | Client HUD: enabled true, scale 0.6, reverse false, opacity 0.4, colors 0x40F5F0/0xFFDD4F/0xFF383C, jitter 6, mekaSuitHelmetCompass true (ClientConfig.java:107-123) | hud.rs:13-22 fixed scale 0.6, left-aligned; helmet_hud.rs compass; `enable_hud` setting (and the H key) hides the HUD | 🟡 | Can be turned off now; scale, reverse, opacity and colours are not settable |
 | Client allowModeScroll true (ClientConfig.java:71): shift+scroll cycles the held item's mode | `configurator::mouse_scrolling`: sneaking, scrolling with a mode item in the main hand sends mode changes (whole steps, as `ScrollIncrementer`) and skips the hotbar; `allow_mode_scroll` setting | ✅ | Fixed |
 | Client sounds baseVolume 1.0, enablePlayer/enableMachine true; particles multiblockFormation/machineEffects/radiationParticleRadius 30/Count 100/magneticAttraction/toolAOE (ClientConfig.java:76-101) | | fixed (not checked per effect) | 🟡 | not configurable |
-| Client QIO sortType NAME asc, slotsWide 8 / slotsTall 4, autoFocusSearchBar, rejectsToInventory (ClientConfig.java:132-142) | name sort, user choice | qio.rs:33,141 sorts by count desc then id, "no sorting choice" | 🟡 | default sort differs (count vs NAME); not configurable |
+| Client QIO sortType NAME asc, slotsWide 8 / slotsTall 4, autoFocusSearchBar, rejectsToInventory (ClientConfig.java:132-142) | name sort, user choice | Dashboard sorted by name A to Z (custom name or item id: the server knows no translations); the portable dashboard starts on name ascending and keeps its sort buttons | 🟡 | The block dashboard has no sort choice; names are ids, not translated; slotsWide/Tall and autoFocus not settable |
 | Client opaqueTransmitters false, whiteRadialText false, energyColor 0x3CFE9A, berRange 256 (ClientConfig.java:66-87) | | not checked | 🟡 | not configurable |
 
 ### Keybinds (client/key/MekanismKeyHandler.java:33-108)
@@ -694,7 +694,7 @@ Note on hand mode key: port uses `KeyConflictContext::InGame`, Mekanism uses `Ra
 4. **Module tweaker key `\`**: open the module tweaker screen when a modular item is held or worn (MekanismKeyHandler.java:82-91). Uses `register_key_mapping` + a payload, as in mekasuit.rs:865. Check first whether the port has a module tweaker screen; if it doesn't, this is L. S–L, API yes.
 5. ~~**HUD toggle key `H`**~~ (done, `settings.rs`) plus a client setting `enableHUD` (MekanismKeyHandler.java:99-106; ClientConfig.java:107), checked in hud.rs/helmet_hud.rs. Optional HUD scale/reverse settings. S, API yes.
 6. ~~**Shift+scroll mode change**~~ (done) (`allowModeScroll`, default on): handle `hook:mouse_scrolling` while sneaking with a mode item, and send the existing `mekanism:mode_change` / `armor_mode_change` payloads with the direction. S, API yes.
-7. **QIO default sort**: Mekanism sorts by NAME ascending by default (ClientConfig.java:132-134). The port sorts by count descending (qio.rs:141). Also add the sort-type/direction choice. S, API yes.
+7. ~~**QIO default sort**~~ (done: name ascending): Mekanism sorts by NAME ascending by default (ClientConfig.java:132-134). The port sorts by count descending (qio.rs:141). Also add the sort-type/direction choice. S, API yes.
 8. Details/description keys (LShift/LAlt) as rebindable key mappings in a GUI context, used by tooltips. S, API yes. Make the hand-mode key conflict context match Radial (minor).
 
 Counts: ✅ 7 · 🟡 24 · ⛔ 1 · 🚫 0

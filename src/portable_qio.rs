@@ -240,7 +240,7 @@ fn open(host: &mut dyn ServerHost, player: PlayerRef, freq: String) {
     let title = Text::translate("item.mekanism.portable_qio_dashboard", vec![]);
     let Ok(Some(window)) = player.open_mod_menu(host, key, title, Vec::new(), None, MenuReplace::CloseFirst) else { return };
     if let Ok(mut o) = OPEN.lock() {
-        o.get_or_insert_with(HashMap::new).insert(uuid, Open { window, freq, page: 0, search: String::new(), sort: 0, descending: true, shown: vec![None; VIEW], grid: vec![None; 9] });
+        o.get_or_insert_with(HashMap::new).insert(uuid, Open { window, freq, page: 0, search: String::new(), sort: 1, descending: false, shown: vec![None; VIEW], grid: vec![None; 9] });
     }
     refresh(host, uuid);
 }
