@@ -559,15 +559,21 @@ impl mod_api::BlockEntityPart for Holder {
             Kind::Resistive => R_SLOT,
             Kind::Conductor(_) => return None,
         };
-        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(vec![Some(slot)]), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
+        let mut slots = vec![Some(slot)];
+        if matches!(self.0, Kind::Resistive) {
+            // The muffling upgrade lives in the upgrade window: its real slot sits off the screen.
+            slots.push(Some([-10_000.0, -10_000.0]));
+        }
+        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slots), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
     }
 
-    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         if !matches!(self.0, Kind::Resistive) {
             return;
         }
         let mut fields = (*event.entity).clone();
-        if crate::redstone::press(&mut fields.nbt, event.context.id) {
+        fields.items.resize(fields.items.len().max(R_UPGRADE + 1), None);
+        if crate::machine_screen::press(host, &mut fields.items, [R_UPGRADE; 2], event.context) || crate::redstone::press(&mut fields.nbt, event.context.id) {
             *event.entity = fields;
         }
     }
@@ -575,7 +581,7 @@ impl mod_api::BlockEntityPart for Holder {
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
         if matches!(self.0, Kind::Resistive) {
             crate::text_input::set_focus(RESISTIVE_ID, crate::mb_screen::inside(event.at, R_FIELD));
-            return crate::redstone::click(176.0, event.at, event.right);
+            return crate::machine_screen::click(&resistive_spec(), event.at, event.right);
         }
         None
     }
@@ -583,7 +589,10 @@ impl mod_api::BlockEntityPart for Holder {
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         if matches!(self.0, Kind::Resistive) && event.data.len() >= RESISTIVE_DATA {
             let d = event.data;
-            event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(d[R_REDSTONE])));
+            event.lines.extend(crate::machine_screen::tooltip(host, &resistive_spec(), 0, 0, 0, event.at, crate::redstone::shown(d[R_REDSTONE])));
+            if crate::machine_screen::window_covers(&resistive_spec(), event.at) || !event.lines.is_empty() {
+                return;
+            }
             event.lines.extend(heater_tab_tooltip(host, event.at, f64::from(d[4]), rate_of(&d[R_TRANSFER..]), rate_of(&d[R_TRANSFER + 2..])));
             event.lines.extend(crate::gui::warning_tooltip(host, event.at, 176.0, &resistive_warnings(d)));
             if crate::mb_screen::inside(event.at, crate::machine_screen::ENERGY_TAB) {
@@ -644,7 +653,7 @@ impl mod_api::BlockEntityPart for Holder {
 /// `GuiResistiveHeater`: energy slot, inner screen (temperature, usage), usage field, power bar.
 fn draw_resistive(host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
     let [ox, oy] = event.origin;
-    crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &[Some(R_SLOT)], |_| crate::gui::SlotKind::Normal, [8.0, 84.0]);
+    crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &[Some(R_SLOT)], |_| crate::gui::SlotKind::Power, [8.0, 84.0]);
     let d = event.data;
     if d.len() < RESISTIVE_DATA {
         return;
@@ -653,7 +662,6 @@ fn draw_resistive(host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_
     crate::text_input::attach(RESISTIVE_ID, pos, 7, |c| c.is_ascii_digit());
     let draw = &mut *event.draw;
     let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
-    draw.text_scaled(&tr("block.mekanism.resistive_heater", &[]), [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
     let energy = crate::machine::join_data(d[0], d[1]);
     let usage = crate::machine::join_data(d[2], d[3]);
     let lines = [
@@ -664,11 +672,31 @@ fn draw_resistive(host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_
     crate::security::field(draw, [ox + R_FIELD[0], oy + R_FIELD[1], R_FIELD[2], R_FIELD[3]], RESISTIVE_ID);
     let cap = buffer_of(usage).max(1);
     crate::gui::power_bar(draw, [ox + R_POWER[0], oy + R_POWER[1], R_POWER[2], R_POWER[3]], (energy as f64 / cap as f64) as f32);
-    crate::redstone::draw_tab(draw, event.origin, 176.0, crate::redstone::shown(d[R_REDSTONE]));
+    // The title, inventory label, upgrade window (muffling), redstone and security tabs.
+    crate::machine_screen::draw(host, resistive_spec(), draw, event.origin, crate::redstone::shown(d[R_REDSTONE]));
     // `GuiEnergyTab`, `GuiHeatTab` and `GuiWarningTab` (right, by the heat tab).
     crate::gui::energy_tab(draw, [ox + crate::machine_screen::ENERGY_TAB[0], oy + crate::machine_screen::ENERGY_TAB[1], 26.0, 26.0]);
     crate::gui::heat_tab(draw, event.origin);
     crate::gui::warning_tab(draw, event.origin, 176.0, &resistive_warnings(d));
+}
+
+/// The resistive heater's upgrade slot (`AttributeUpgradeSupport.MUFFLING_ONLY`).
+const R_UPGRADE: usize = 1;
+
+fn resistive_spec() -> crate::machine_screen::Spec {
+    crate::machine_screen::Spec::single("resistive_heater", 0, R_UPGRADE, false)
+}
+
+/// Only a muffling upgrade goes in the resistive heater's upgrade slot.
+struct HeaterUpgradeSlot;
+
+#[mod_api::horizon_part]
+impl mod_api::MenuPart for HeaterUpgradeSlot {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
+        if event.container == mod_api::MenuContainer::Main && event.slot == R_UPGRADE {
+            event.may_place &= crate::machines::upgrade_fits(host, RESISTIVE_ID, event.stack);
+        }
+    }
 }
 
 /// `GuiResistiveHeater`'s power bar warnings: empty while it should use energy, or holding less
@@ -713,11 +741,13 @@ pub fn register(r: &mut dyn Registrar) {
         let block = r.block_key(&id);
         match kind {
             Kind::Resistive => {
-                // The energy slot (`EnergyInventorySlot.fillOrConvert` at 15, 35).
+                // The energy slot (`EnergyInventorySlot.fillOrConvert` at 15, 35), then the
+                // upgrade (out of automation's reach).
                 r.block_container(
                     &block,
-                    ModContainer { slots: 1, faces: std::array::from_fn(|_| vec![0]), inputs: vec![0], outputs: vec![], menu: Some(id.clone()), ..Default::default() },
+                    ModContainer { slots: 2, faces: std::array::from_fn(|_| vec![0]), inputs: vec![0], outputs: vec![], menu: Some(id.clone()), ..Default::default() },
                 );
+                r.menu_part(&id, HeaterUpgradeSlot);
                 crate::use_prediction::open_menu(r, block);
             }
             Kind::Fuelwood => {
