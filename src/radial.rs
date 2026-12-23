@@ -7,7 +7,10 @@
 //! (excavation speed, blasting power, vein mining) and picking one opens a ring of its values.
 //! A tap of the key still steps the mode (`configurator.rs`).
 //!
-//! Adapted: the ring is drawn with flat wedges and text, without Mekanism's icons; the
+//! Each wedge shows its mode's icon (`IRadialMode.icon`, 24 pixels over the label) as
+//! Mekanism's do.
+//!
+//! Adapted: the ring is drawn with flat wedges; the
 //! selection follows the cursor over a free pointer (Mekanism also frees it); the key's release
 //! is read from the screen's key events, so a key bound to a mouse button picks only by click.
 
@@ -50,6 +53,45 @@ pub struct Entry {
     pub label: String,
     pub pick: Pick,
     pub current: bool,
+    /// The GUI sprite of its icon (`IRadialMode.icon`), if it has one.
+    pub icon: Option<String>,
+}
+
+/// The configurator modes' icons (`ConfiguratorMode`: the transmission type's, else its own).
+pub fn configurator_icon(mode: &str) -> Option<String> {
+    let id = match mode {
+        "configurate_items" => "transmission/items",
+        "configurate_fluids" => "transmission/fluids",
+        "configurate_chemicals" => "transmission/chemicals",
+        "configurate_energy" => "transmission/energy",
+        "configurate_heat" => "transmission/heat",
+        "empty" => "radial/empty",
+        "rotate" => "radial/rotate",
+        "wrench" => "radial/wrench",
+        _ => return None,
+    };
+    Some(format!("mekanism:{id}"))
+}
+
+/// The atomic disassembler's (`DisassemblerMode`: fast shares the extreme icon).
+pub fn disassembler_icon(mode: &str) -> String {
+    let speed = if mode == "fast" { "extreme" } else { mode };
+    format!("mekanism:radial/speed_{speed}")
+}
+
+/// A Meka-Tool module setting's value icon (`ExcavationMode`, `BlastRadius`, the vein modes),
+/// or the module's own (`value` none: its nested ring's, `NestedRadialMode`).
+pub fn tool_icon(setting: &str, value: Option<usize>) -> Option<String> {
+    let id = match (setting, value) {
+        ("efficiency", None) => "speed_normal".to_owned(),
+        ("efficiency", Some(v)) => format!("speed_{}", modules::EXCAVATION.get(v)?.replace("super_fast", "super")),
+        ("blast_radius", None) => "blasting_low".to_owned(),
+        ("blast_radius", Some(v)) => format!("blasting_{}", modules::RADIUS.get(v)?),
+        ("extended_mode", None | Some(0)) => "vein_normal".to_owned(),
+        ("extended_mode", Some(1)) => "vein_extended".to_owned(),
+        _ => return None,
+    };
+    Some(format!("mekanism:radial/{id}"))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -94,8 +136,8 @@ fn component(stack: &ItemStack, id: &str) -> Option<String> {
     }
 }
 
-fn own(label: String, value: usize, current: bool) -> Entry {
-    Entry { label, pick: Pick::Set { module: String::new(), setting: String::new(), value: value as u32 }, current }
+fn own(label: String, value: usize, current: bool, icon: Option<String>) -> Entry {
+    Entry { label, pick: Pick::Set { module: String::new(), setting: String::new(), value: value as u32 }, current, icon }
 }
 
 /// The ring for `stack`: its modes, or the Meka-Tool's modules (`module`: one module's values).
@@ -104,15 +146,15 @@ fn entries(host: &dyn ClientHost, stack: &ItemStack, module: Option<(&str, &str)
     Some(match id.as_str() {
         "mekanism:configurator" => {
             let now = crate::configurator::mode(stack);
-            crate::configurator::MODES.iter().enumerate().map(|(i, m)| own(crate::hud::configurator_label(host, m), i, *m == now)).collect()
+            crate::configurator::MODES.iter().enumerate().map(|(i, m)| own(crate::hud::configurator_label(host, m), i, *m == now, configurator_icon(m))).collect()
         }
         crate::disassembler::ID => {
             let now = crate::disassembler::mode(stack);
-            crate::disassembler::Mode::ALL.iter().enumerate().map(|(i, m)| own(tr(host, &format!("radial.mekanism.excavation_speed.{}", m.name())), i, *m == now)).collect()
+            crate::disassembler::Mode::ALL.iter().enumerate().map(|(i, m)| own(tr(host, &format!("radial.mekanism.excavation_speed.{}", m.name())), i, *m == now, Some(disassembler_icon(m.name())))).collect()
         }
         crate::weapons::FLAMETHROWER => {
             let now = component(stack, crate::weapons::FLAMETHROWER_MODE).unwrap_or_else(|| "combat".into());
-            crate::weapons::Mode::ALL.iter().enumerate().map(|(i, m)| own(tr(host, &format!("flamethrower.mekanism.{}", m.name())), i, m.name() == now)).collect()
+            crate::weapons::Mode::ALL.iter().enumerate().map(|(i, m)| own(tr(host, &format!("flamethrower.mekanism.{}", m.name())), i, m.name() == now, None)).collect()
         }
         _ if modules::kind_of(stack) == Some(modules::Kind::Tool) => {
             let c = Container::of(stack);
@@ -120,14 +162,14 @@ fn entries(host: &dyn ClientHost, stack: &ItemStack, module: Option<(&str, &str)
                 None => TOOL_MODULES
                     .iter()
                     .filter(|(m, s, _)| c.enabled(m).is_some() && c.setting(m, s).is_some())
-                    .map(|(m, s, label)| Entry { label: tr(host, label), pick: Pick::Open { module: (*m).into(), setting: (*s).into() }, current: false })
+                    .map(|(m, s, label)| Entry { label: tr(host, label), pick: Pick::Open { module: (*m).into(), setting: (*s).into() }, current: false, icon: tool_icon(s, None) })
                     .collect(),
                 Some((m, s)) => {
                     let now = c.setting(m, s)?;
                     tool_values(m, s, c.count(m))
                         .into_iter()
                         .enumerate()
-                        .map(|(i, key)| Entry { label: tr(host, &key), pick: Pick::Set { module: m.into(), setting: s.into(), value: i as u32 }, current: i == now })
+                        .map(|(i, key)| Entry { label: tr(host, &key), pick: Pick::Set { module: m.into(), setting: s.into(), value: i as u32 }, current: i == now, icon: tool_icon(s, Some(i)) })
                         .collect()
                 }
             }
@@ -229,9 +271,12 @@ pub fn render(host: &dyn ClientHost, event: &mut mod_api::ScreenRenderPostEvent<
             draw.quad([point(a0, INNER), point(a0, OUTER), point(a1, OUTER), point(a1, INNER)], colour);
         }
         let mid = point(i as f32 * step, (INNER + OUTER) / 2.0);
-        let scale = 0.7;
+        // `GuiRadialSelector`: the icon 24 pixels wide above the middle, the label under it.
+        let icon = e.icon.as_deref().is_some_and(|id| draw.sprite(id, [0.0, 0.0, 18.0, 18.0], [(mid[0] - 12.0).round(), (mid[1] - 20.0).round(), 24.0, 24.0], None));
+        let scale = if icon { 0.8 } else { 0.7 };
         let w = draw.text_width(&e.label) * scale;
-        draw.text_scaled(&e.label, [mid[0] - w / 2.0, mid[1] - 3.0], 0xFF_FF_FF_FF, true, scale);
+        let y = if icon { mid[1] + 9.0 * scale } else { mid[1] - 3.0 };
+        draw.text_scaled(&e.label, [mid[0] - w / 2.0, y], 0xCC_FF_FF_FF, true, scale);
     }
 }
 
@@ -352,6 +397,23 @@ mod tests {
         assert_eq!(sector([100.0, 40.0], c, 0), None);
         // Three wedges: just left of the top is still the first.
         assert_eq!(sector([95.0, 40.0], c, 3), Some(0));
+    }
+
+    #[test]
+    fn every_wedge_icon_is_a_converted_sprite() {
+        let mut icons: Vec<String> = crate::configurator::MODES.iter().map(|m| configurator_icon(m).unwrap()).collect();
+        icons.extend(crate::disassembler::Mode::ALL.iter().map(|m| disassembler_icon(m.name())));
+        for (setting, n) in [("efficiency", 6), ("blast_radius", 5), ("extended_mode", 2)] {
+            icons.push(tool_icon(setting, None).unwrap());
+            icons.extend((0..n).map(|v| tool_icon(setting, Some(v)).unwrap()));
+        }
+        assert_eq!(tool_icon("efficiency", Some(4)).as_deref(), Some("mekanism:radial/speed_super"));
+        assert_eq!(disassembler_icon("fast"), "mekanism:radial/speed_extreme");
+        let root = env!("CARGO_MANIFEST_DIR");
+        for id in icons {
+            let path = id.strip_prefix("mekanism:").unwrap();
+            assert!(std::path::Path::new(root).join(format!("assets/mekanism/textures/gui/sprites/{path}.png")).exists(), "{id}");
+        }
     }
 
     #[test]

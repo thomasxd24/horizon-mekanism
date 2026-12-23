@@ -135,6 +135,7 @@ mod settings;
 mod server_config;
 mod networks;
 mod portable_qio;
+mod portal_fx;
 mod balloons;
 mod readers;
 mod redstone;
@@ -264,6 +265,7 @@ impl Hooks for Mekanism {
         light::register(r);
         comparator::register(r);
         block_fx::register(r);
+        portal_fx::register(r);
         retrogen::register(r);
         tooltips::register(r);
         settings::register(r);

@@ -596,6 +596,8 @@ fn teleport(host: &mut dyn ServerHost, event: &mod_api::UseItemEvent<'_>, c: &Co
         return None;
     }
     entity.reset_fall_distance(host);
+    // `PacketPortalFX(pos.above())`: the two blocks the player now stands in.
+    crate::portal_fx::send(host, level, [pos[0], pos[1] + 1, pos[2]], [0, 1, 0]);
     let _ = level.play_sound(host, "minecraft:entity.player.teleport", target, mod_api::SoundSource::Players, 1.0, 1.0);
     if !creative {
         write_hand(host, player, event.hand, crate::energy_items::with_stored(event.stack, held - needed));

@@ -89,6 +89,14 @@ fn set_color(key: &crate::entangloporter::Key, color: usize) {
     crate::world_data::set_section(COLOR_SECTION, c);
 }
 
+/// Full block and sky light, as `draw.light` packs it.
+const FULL_BRIGHT: u32 = 0xF0F0;
+
+/// The portal's colour: the frequency's RGB at 75% alpha (`MekanismRenderer.getColorARGB`).
+pub fn portal_argb(rgb: u32) -> u32 {
+    (((0.75f32 * 255.0) as u32) << 24) | (rgb & 0xFF_FF_FF)
+}
+
 /// The box the portal fills, from the teleporter (`RenderTeleporter.setBounds`): two blocks
 /// along the frame's side, one across, 0.46 to 0.54 on the third axis.
 pub fn portal_bounds(dir: [i32; 3], rotated: bool) -> ([f32; 3], [f32; 3]) {
@@ -161,6 +169,15 @@ pub fn frame_of(is_frame: impl Fn([i32; 3]) -> bool) -> Option<([i32; 3], bool)>
 }
 
 /// `getTeleporterTargetPos`: where entities arrive, from the teleporter.
+/// The second block of the portal particles (`sendTeleportParticles`): up for a frame above,
+/// below or missing, else the frame's side.
+pub fn particle_side(frame: Option<[i32; 3]>) -> [i32; 3] {
+    match frame {
+        Some(d) if d[1] == 0 => d,
+        _ => [0, 1, 0],
+    }
+}
+
 pub fn target_offset(frame: Option<[i32; 3]>) -> [i32; 3] {
     match frame {
         None => [0, 1, 0],
@@ -360,6 +377,8 @@ fn tick(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], energy: &mut 
             let _ = level.play_sound(host, sound, from, mod_api::SoundSource::Neutral, 1.0, 1.0);
         }
         let _ = dest_level.play_sound(host, sound, at, mod_api::SoundSource::Neutral, 1.0, 1.0);
+        // `sendTeleportParticles`: at the arrival spot and the frame's next one.
+        crate::portal_fx::send(host, dest_level, to, particle_side(dest_frame));
         if let Some(u) = uuid
             && player.is_some()
         {
@@ -483,12 +502,26 @@ impl mod_api::BlockEntityPart for Teleporter {
         Some(tag)
     }
 
-    /// The portal across the frame (`RenderTeleporter`), lit fully, both sides.
+    /// The portal across the frame (`RenderTeleporter`): a translucent cuboid in the frequency's
+    /// colour at 75% alpha (`getColorARGB(color, 0.75F)`), lit fully. Two flat faces when the
+    /// portal model isn't baked.
     fn block_entity_submit(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
         let Some(Tag::IntArray(v)) = event.entity.nbt.get(&PORTAL.into()) else { return };
         let &[d, r, rgb] = v.as_slice() else { return };
         let Some(dir) = DIRECTIONS.get(d.max(0) as usize).copied() else { return };
         let (min, max) = portal_bounds(dir, r != 0);
+        if let Some(model) = crate::visuals::portal_model() {
+            let draw = &mut *event.draw;
+            let light = draw.light();
+            draw.set_light(FULL_BRIGHT);
+            draw.push();
+            draw.translate(min);
+            draw.scale([0, 1, 2].map(|i| max[i] - min[i]));
+            let _ = draw.terrain_model_colored(model, mod_api::TerrainModelOptions::default(), portal_argb(rgb as u32));
+            draw.pop();
+            draw.set_light(light);
+            return;
+        }
         let thin = (0..3).find(|i| max[*i] - min[*i] < 0.5).unwrap_or(2);
         let (u, w) = match thin {
             0 => (2, 1),
@@ -696,10 +729,13 @@ impl mod_api::ItemPart for Portable {
         if entity.is_passenger(&*host).unwrap_or(false) {
             let _ = entity.stop_riding(host);
         }
+        let left = at.map(|v| v.floor() as i32);
         let moved = if dest.0 == dim { entity.teleport_to(host, target, rotation) } else { entity.teleport_to_level(host, &dest.0, target, rotation) };
         if !moved {
             return Some(mod_api::InteractionResult::Fail);
         }
+        // `PacketPortalFX(player.blockPosition())`: where the player left.
+        crate::portal_fx::send(host, level, left, [0, 1, 0]);
         {
             let mut arrivals = ARRIVALS.lock().unwrap();
             let theirs = arrivals.entry(dest.clone()).or_default();

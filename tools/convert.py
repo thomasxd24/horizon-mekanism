@@ -1044,6 +1044,7 @@ class Converter:
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, dst)
         self.fluid_tank_fill_models()
+        self.teleporter_portal_model()
         for rel, model in sorted(self.extra_models.items()):
             dump(self.out / "assets" / rel, model)
             self.report.count("assets.generated_models")
@@ -1341,6 +1342,23 @@ class Converter:
         }
         self.report.count("item_models.shield_models")
         return {"type": "minecraft:model", "model": f"{bns}:item/shield/{name}"}
+
+    def teleporter_portal_model(self) -> None:
+        """The teleporter's portal (`RenderTeleporter`: a cuboid of `teleporter_portal` on every
+        face, the frequency's colour at 75% alpha): a unit cube with that sprite, tinted, scaled to
+        the portal's box and drawn translucent by `src/teleporter.rs`."""
+        sprite = "mekanism:block/teleporter_portal"
+        face = {"texture": "#portal", "tintindex": 0, "uv": [0, 0, 16, 16]}
+        self.extra_models["mekanism/models/block/teleporter_portal.json"] = {
+            "textures": {"portal": sprite, "particle": sprite},
+            "elements": [{
+                "from": [0, 0, 0],
+                "to": [16, 16, 16],
+                "shade": False,
+                "faces": {f: dict(face) for f in ("up", "down", "north", "south", "west", "east")},
+            }],
+        }
+        self.report.count("teleporter_portal_model")
 
     def fluid_tank_fill_models(self) -> None:
         """The fluid tank item's contents (`RenderFluidTankItem`, `RenderFluidTank`'s box from

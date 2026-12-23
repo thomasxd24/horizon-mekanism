@@ -171,8 +171,11 @@ pub fn drives_submit(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'
     draw.keep();
 }
 
+/// The teleporter's portal cuboid (`tools/convert.py teleporter_portal_model`).
+pub const PORTAL: &str = "mekanism:block/teleporter_portal";
+
 fn all_model_ids() -> Vec<String> {
-    let mut out = vec![CORE.to_owned()];
+    let mut out = vec![CORE.to_owned(), PORTAL.to_owned()];
     out.extend((1..=4).filter_map(drive_model).map(str::to_owned));
     for side in CUBE_SIDE_NAMES {
         for part in ["led", "led_lit", "port"] {
@@ -230,6 +233,11 @@ fn facing_turn(facing: Option<&str>) -> (f32, f32) {
 /// The energy core model (`MekanismModelCache.ENERGY_CORE`), once models have baked.
 pub fn core_model() -> Option<ModelRef> {
     MODELS.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(CORE).copied()
+}
+
+/// The teleporter portal model, once models have baked.
+pub fn portal_model() -> Option<ModelRef> {
+    MODELS.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(PORTAL).copied()
 }
 
 /// The energy cube's sides and core (`EnergyCubeModel`, `RenderEnergyCube`).
