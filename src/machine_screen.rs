@@ -70,21 +70,23 @@ pub struct Spec {
     pub inventory_label: [f32; 2],
     /// Whether it has the energy tab (not the solar neutron activator).
     pub energy_tab: bool,
+    /// Whether it has the redstone control tab (`supportsRedstone`; not the tractor beam).
+    pub redstone: bool,
 }
 
 impl Spec {
     /// A basic machine (`GuiElectricMachine`, 176 × 166).
     pub fn machine(def: &'static MachineDef) -> Self {
-        Spec { id: def.id, base_usage: def.base_usage, upgrades: def.layout.slots().upgrades, width: 176.0, title_y: 6.0, inventory_label: [8.0, 72.0], energy_tab: true }
+        Spec { id: def.id, base_usage: def.base_usage, upgrades: def.layout.slots().upgrades, width: 176.0, title_y: 6.0, inventory_label: [8.0, 72.0], energy_tab: true, redstone: true }
     }
     /// A chemical machine (`GuiMekanismTile` of its own size).
     pub fn chemical(def: &'static crate::chem_engine::ChemDef, width: f32, height: f32) -> Self {
         let id = def.id.rsplit(':').next().unwrap_or(def.id);
-        Spec { id, base_usage: def.base_usage, upgrades: def.layout.upgrades, width, title_y: 6.0, inventory_label: [8.0, height - 94.0], energy_tab: def.power == crate::chem_engine::Power::Electric }
+        Spec { id, base_usage: def.base_usage, upgrades: def.layout.upgrades, width, title_y: 6.0, inventory_label: [8.0, height - 94.0], energy_tab: def.power == crate::chem_engine::Power::Electric, redstone: true }
     }
     /// A block with one upgrade slot, shown as the window's first.
     pub fn single(id: &'static str, base_usage: u32, slot: usize, energy_tab: bool) -> Self {
-        Spec { id, base_usage, upgrades: [slot, slot], width: 176.0, title_y: 6.0, inventory_label: [8.0, 72.0], energy_tab }
+        Spec { id, base_usage, upgrades: [slot, slot], width: 176.0, title_y: 6.0, inventory_label: [8.0, 72.0], energy_tab, redstone: true }
     }
     /// How many of the window's slots it uses.
     fn slot_count(&self) -> usize {
@@ -219,7 +221,9 @@ pub fn draw(host: &dyn ClientHost, spec: Spec, draw: &mut dyn DrawContext, origi
         crate::gui::energy_tab(draw, at(ENERGY_TAB));
     }
     crate::gui::side_tab(draw, at(spec.upgrade_tab()), false, crate::gui::tab_color::PLAIN, "mekanism:button/upgrade");
-    crate::redstone::draw_tab(draw, origin, spec.width, redstone);
+    if spec.redstone {
+        crate::redstone::draw_tab(draw, origin, spec.width, redstone);
+    }
     crate::security_tab::machine_screen();
     THIS_FRAME.with(|f| f.set(Some(spec)));
 }
@@ -229,6 +233,9 @@ pub fn click(spec: &Spec, at: [f32; 2], right: bool) -> Option<i32> {
     if inside(at, spec.upgrade_tab()) {
         OPEN.with(|o| o.set(!o.get()));
         return Some(crate::sides::button::NOTHING);
+    }
+    if !spec.redstone {
+        return None;
     }
     crate::redstone::click(spec.width, at, right)
 }
@@ -255,6 +262,9 @@ pub fn tooltip(host: &dyn ClientHost, spec: &Spec, running: u32, energy: i64, ma
     }
     if inside(at, spec.upgrade_tab()) {
         return vec![tr(host, "gui.mekanism.upgrades")];
+    }
+    if !spec.redstone {
+        return Vec::new();
     }
     crate::redstone::tooltip(host, spec.width, at, redstone).into_iter().collect()
 }

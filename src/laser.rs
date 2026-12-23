@@ -37,7 +37,17 @@ const XP_UPGRADE: &str = "mekanism:xp_containment";
 /// The tractor beam's menu data: energy (4), whether the upgrade is in, stored experience (2).
 pub(crate) const TRACTOR_DATA: usize = 7;
 /// The screen's button that gives the stored experience (`GuiXpContainmentTab`).
-const XP_BUTTON: [f32; 4] = [146.0, 3.0, 22.0, 11.0];
+/// `GuiXpContainmentTab(false, 90, false)`: on the right edge at 90 - 28 (no recipe book),
+/// 26 × 18.
+const XP_TAB: [f32; 4] = [176.0, 62.0, 26.0, 18.0];
+/// `SpecialColors.TAB_XP_CONTAINMENT`.
+const XP_TAB_COLOR: u32 = 0xFF_80_FF_20;
+/// The menu button that collects the stored experience (`GuiInteraction.COLLECT_XP`).
+const XP_COLLECT: i32 = 0;
+
+fn tractor_spec() -> crate::machine_screen::Spec {
+    crate::machine_screen::Spec { redstone: false, ..crate::machine_screen::Spec::single("laser_tractor_beam", 0, UPGRADE_SLOT, false) }
+}
 /// `general.laserRange`.
 pub const RANGE: i32 = 64;
 /// `general.laserEnergyPerHardness`, `general.laserEnergyPerDamage`.
@@ -656,7 +666,15 @@ impl mod_api::BlockEntityPart for Laser {
             }
             return;
         }
-        if event.context.id != 0 {
+        {
+            let mut fields = (*event.entity).clone();
+            fields.items.resize(fields.items.len().max(UPGRADE_SLOT + 1), None);
+            if crate::machine_screen::press(host, &mut fields.items, [UPGRADE_SLOT; 2], event.context) {
+                *event.entity = fields;
+                return;
+            }
+        }
+        if event.context.id != XP_COLLECT {
             return;
         }
         let stored = experience_of(&event.entity.nbt);
@@ -673,7 +691,10 @@ impl mod_api::BlockEntityPart for Laser {
         if event.block == AMPLIFIER {
             return AMP_BUTTONS.iter().position(|r| crate::mb_screen::inside(event.at, *r)).map(|i| AMP_BUTTON_ID + i as i32);
         }
-        (event.data.get(4) == Some(&1) && crate::mb_screen::inside(event.at, XP_BUTTON)).then_some(0)
+        if let Some(b) = crate::machine_screen::click(&tractor_spec(), event.at, event.right) {
+            return Some(b);
+        }
+        (event.data.get(4) == Some(&1) && crate::mb_screen::inside(event.at, XP_TAB)).then_some(XP_COLLECT)
     }
 
     fn screen(&self, _: &dyn Host, event: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
@@ -714,13 +735,11 @@ impl mod_api::BlockEntityPart for Laser {
             crate::gui::screen_tooltip(host, event);
             return;
         }
-        if crate::mb_screen::inside(event.at, [165.0, 16.0, 6.0, 52.0]) && event.data.len() >= 4 {
-            let e = crate::mb_screen::join64(&event.data[..4]);
-            event.lines.push(format!("{} / {}", crate::mb_screen::joules(e), crate::mb_screen::joules(TRACTOR_STORAGE as u64)));
+        event.lines.extend(crate::machine_screen::tooltip(host, &tractor_spec(), 0, 0, 0, event.at, 0));
+        if crate::machine_screen::window_covers(&tractor_spec(), event.at) || !event.lines.is_empty() {
+            return;
         }
-        if event.data.get(4) == Some(&1) && crate::mb_screen::inside(event.at, XP_BUTTON) {
-            let xp = event.data.get(5..7).map_or(0, |d| crate::machine::join_data(d[0], d[1]));
-            event.lines.push(format!("{xp} XP"));
+        if event.data.get(4) == Some(&1) && crate::mb_screen::inside(event.at, XP_TAB) {
             // `GuiXpContainmentTab` (`MekanismLang.XP_CONTAINMENT_TAB`).
             event.lines.push(crate::mb_screen::tr(host, "tab.mekanism.xp_containment", &[]));
         }
@@ -733,18 +752,16 @@ impl mod_api::BlockEntityPart for Laser {
             return;
         }
         let [ox, oy] = event.origin;
-        crate::gui::background(&mut *event.draw, event.origin, TRACTOR_SCREEN, &tractor_slots(), |_| crate::gui::SlotKind::Normal, [8.0, 84.0]);
+        let slots: Vec<Option<[f32; 2]>> = tractor_slots().into_iter().map(|s| s.filter(|p| p[0] >= 0.0)).collect();
+        crate::gui::background(&mut *event.draw, event.origin, TRACTOR_SCREEN, &slots, |_| crate::gui::SlotKind::Normal, [8.0, 84.0]);
         let draw = &mut *event.draw;
-        if event.data.len() >= 4 {
-            let e = crate::mb_screen::join64(&event.data[..4]);
-            crate::gui::power_bar(draw, [ox + 165.0, oy + 16.0, 6.0, 52.0], (e as f64 / TRACTOR_STORAGE as f64) as f32);
-        }
-        let title = crate::mb_screen::tr(host, "block.mekanism.laser_tractor_beam", &[]);
-        draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
+        // `GuiMekanismTile`: title, inventory label, the upgrade window (XP containment) and the
+        // security tab; no power bar or redstone tab, as in Mekanism.
+        crate::machine_screen::draw(host, tractor_spec(), draw, event.origin, 0);
+        // `GuiXpContainmentTab` (right, 62, tinted) while the upgrade is in.
         if event.data.get(4) == Some(&1) {
-            let [x, y, w, h] = XP_BUTTON;
-            draw.fill([ox + x, oy + y, w, h], 0xFF_3A_8F_2E);
-            draw.text_scaled("XP", [ox + x + 6.0, oy + y + 2.0], 0xFF_FF_FF_FF, false, 0.8);
+            let [x, y, w, h] = XP_TAB;
+            crate::gui::side_tab(draw, [ox + x, oy + y, w, h], false, XP_TAB_COLOR, "mekanism:tab/xp_containment");
         }
     }
 }
@@ -857,8 +874,8 @@ const TRACTOR_SCREEN: [f32; 2] = [176.0, 166.0];
 
 fn tractor_slots() -> Vec<Option<[f32; 2]>> {
     let mut slots: Vec<Option<[f32; 2]>> = (0..TRACTOR_SLOTS).map(|i| Some([8.0 + (i % 9) as f32 * 18.0, 16.0 + (i / 9) as f32 * 18.0])).collect();
-    // The upgrade slot, outside the panel's right edge where Mekanism's upgrade tab is.
-    slots.push(Some([180.0, 4.0]));
+    // The upgrade lives in the upgrade window, so its real slot sits off the screen.
+    slots.push(Some([-10_000.0, -10_000.0]));
     slots
 }
 
