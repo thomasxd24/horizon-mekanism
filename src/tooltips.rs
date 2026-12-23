@@ -407,6 +407,11 @@ pub fn lines(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Text> {
         let (key, rgb) = if on { ("boolean.mekanism.yes", color::BRIGHT_GREEN) } else { ("boolean.mekanism.no", color::RED) };
         out.push(line(host, "tooltip.mekanism.bucket_mode", color::INDIGO, &[Arg(tr(host, key), rgb)]));
     }
+    // CONFIGURATION_DATA (`ConfigurationData.addToTooltip`): the block the card copied, or none.
+    if id == "mekanism:configuration_card" {
+        let name = crate::config_card::Card::of(stack).map_or_else(|| tr(host, "gui.mekanism.none"), |c| tr(host, &crate::config_card::name_key(&c.block)));
+        out.push(line(host, "configuration_card.mekanism.has_data", color::GRAY, &[Arg(name, color::INDIGO)]));
+    }
     // CONFIGURATOR_MODE, DISASSEMBLER_MODE, ELECTRIC_BOW_MODE, FLAMETHROWER_MODE,
     // FREE_RUNNER_MODE, JETPACK_MODE, SCUBA_TANK_MODE: the item's mode.
     out.extend(mode_lines(host, &id, &components));
