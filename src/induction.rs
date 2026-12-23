@@ -356,7 +356,7 @@ impl mod_api::BlockEntityPart for MatrixBlock {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
-        Some(crate::gui::ARMOR_MATRIX.place(mod_api::Screen {
+        Some(mod_api::Screen {
             width: 176.0,
             height: 166.0,
             slots: crate::machine::screen_slots(vec![Some([146.0, 21.0]), Some([146.0, 51.0])]),
@@ -365,7 +365,7 @@ impl mod_api::BlockEntityPart for MatrixBlock {
             own_background: true,
             own_labels: true,
             ..Default::default()
-        }))
+        })
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
@@ -562,6 +562,7 @@ pub fn register(r: &mut dyn Registrar) {
     let providers = PROVIDERS.iter().map(|(t, c)| (r.block_key(&format!("mekanism:{t}_induction_provider")), *c)).collect();
     crate::mb_cache::add_family("induction", vec![casing], &[KEY]);
     let _ = KEYS.set(Keys { casing, port, glass, air, cells, providers });
+    crate::gui::ARMOR_MATRIX.declare(r, "mekanism:induction_matrix");
     for (name, block) in [("induction_casing", casing), ("induction_port", port)] {
         let id = format!("mekanism:{name}");
         r.block_container(
@@ -571,7 +572,7 @@ pub fn register(r: &mut dyn Registrar) {
         let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, MatrixBlock).expect("mekanism induction matrix type");
         if name == "induction_port" {
-            r.block_entity_capability(&ENERGY, &kind, crate::transfer::always(|at| Box::new(Port { at }) as Box<dyn EnergyHandler>));
+            r.block_entity_capability_offer(&ENERGY, &kind, crate::transfer::always(|at| Box::new(Port { at }) as Box<dyn EnergyHandler>));
         }
     }
 }

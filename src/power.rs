@@ -297,7 +297,7 @@ impl mod_api::BlockEntityPart for Holder {
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
         if matches!(self.kind, HolderKind::Solar { .. } | HolderKind::Wind) {
-            return Some(crate::gui::ARMOR_GENERATOR.place(mod_api::Screen {
+            return Some(mod_api::Screen {
                 width: 176.0,
                 height: 166.0,
                 slots: crate::machine::screen_slots(GEN_SLOTS.to_vec()),
@@ -306,10 +306,10 @@ impl mod_api::BlockEntityPart for Holder {
                 own_background: true,
                 own_labels: true,
                 ..Default::default()
-            }));
+            });
         }
         matches!(self.kind, HolderKind::Cube { .. }).then(|| {
-            crate::gui::ARMOR_CUBE.place(mod_api::Screen {
+            mod_api::Screen {
                 width: 176.0,
                 height: 166.0,
                 slots: crate::machine::screen_slots(CUBE_SLOTS.to_vec()),
@@ -318,7 +318,7 @@ impl mod_api::BlockEntityPart for Holder {
                 own_background: true,
                 own_labels: true,
                 ..Default::default()
-            })
+            }
         })
     }
 
@@ -855,6 +855,7 @@ pub fn register(r: &mut dyn Registrar) {
             crate::use_prediction::open_menu(r, block);
             crate::security_tab::secured(&be);
             r.menu_part(&id, CubeSlots);
+            crate::gui::ARMOR_CUBE.declare(r, &id);
         }
         if matches!(kind, HolderKind::Solar { .. } | HolderKind::Wind) {
             r.block_container(
@@ -864,6 +865,7 @@ pub fn register(r: &mut dyn Registrar) {
             crate::use_prediction::open_menu(r, block);
             crate::security_tab::secured(&be);
             r.menu_part(&id, GeneratorSlot(id.clone()));
+            crate::gui::ARMOR_GENERATOR.declare(r, &id);
         }
         r.block_entity_part(&be, Holder { kind, capacity }).expect("mekanism energy type");
         crate::machine_sound::attach(r, &be, &id);

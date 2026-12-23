@@ -428,13 +428,13 @@ fn accepts(host: &dyn Host, at: BlockSide) -> bool {
 /// takes nothing in; otherwise the game's own buffer answers.
 pub fn provide_sided(r: &mut dyn Registrar, medium: Medium, kind: &mod_api::BlockEntityTypeKey) {
     match medium {
-        Medium::Energy => r.block_entity_capability_before_game(&ENERGY, kind, |_, _, side, offer| {
+        Medium::Energy => r.block_entity_capability_offer_before_game(&ENERGY, kind, |_, _, side, offer| {
             if side.is_none() || INNER.with(Cell::get) {
                 return;
             }
             offer.offer(|_, at| Box::new(SidedEnergy(at)) as Box<dyn EnergyHandler>);
         }),
-        Medium::Fluid => r.block_entity_capability_before_game(&FLUIDS, kind, |_, _, side, offer| {
+        Medium::Fluid => r.block_entity_capability_offer_before_game(&FLUIDS, kind, |_, _, side, offer| {
             if side.is_none() || INNER.with(Cell::get) {
                 return;
             }

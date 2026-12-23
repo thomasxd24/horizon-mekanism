@@ -1016,8 +1016,8 @@ pub fn register(r: &mut dyn Registrar) {
         let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, TurbineBlock).expect("mekanism turbine type");
         if name == "turbine_valve" {
-            r.block_entity_capability(&CHEMICAL, &kind, crate::transfer::always(|at| Box::new(Steam { at }) as Box<dyn ChemicalHandler>));
-            r.block_entity_capability(&ENERGY, &kind, crate::transfer::always(|at| Box::new(Power { at }) as Box<dyn EnergyHandler>));
+            r.block_entity_capability_offer(&CHEMICAL, &kind, crate::transfer::always(|at| Box::new(Steam { at }) as Box<dyn ChemicalHandler>));
+            r.block_entity_capability_offer(&ENERGY, &kind, crate::transfer::always(|at| Box::new(Power { at }) as Box<dyn EnergyHandler>));
         }
     }
     let kind = r.block_entity_type(&crate::mek_id("turbine_rotor")).blocks(&["mekanismgenerators:turbine_rotor"]).build();

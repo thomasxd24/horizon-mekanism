@@ -1532,8 +1532,8 @@ pub fn register(r: &mut dyn Registrar) {
         r.block_entity_part(&kind, ReactorBlock).expect("mekanism fission type");
         crate::machine_sound::attach(r, &kind, &id);
         if name == "fission_reactor_port" {
-            r.block_entity_capability(&FLUIDS, &kind, crate::transfer::always(|at| Box::new(Water { at }) as Box<dyn ResourceHandler<FluidResource>>));
-            r.block_entity_capability(&CHEMICAL, &kind, crate::transfer::always(|at| Box::new(Chemicals { at }) as Box<dyn ChemicalHandler>));
+            r.block_entity_capability_offer(&FLUIDS, &kind, crate::transfer::always(|at| Box::new(Water { at }) as Box<dyn ResourceHandler<FluidResource>>));
+            r.block_entity_capability_offer(&CHEMICAL, &kind, crate::transfer::always(|at| Box::new(Chemicals { at }) as Box<dyn ChemicalHandler>));
         }
     }
 }

@@ -234,13 +234,10 @@ pub const ARMOR_MATRIX: ArmorBar = ArmorBar { slots: [-20.0, 41.0], holder: [-26
 pub const ARMOR_CUBE: ArmorBar = ArmorBar { slots: [180.0, 41.0], holder: [176.0, 36.0], left: false };
 
 impl ArmorBar {
-    /// Places the equipment slots of `screen`.
-    pub fn place(&self, mut screen: mod_api::Screen) -> mod_api::Screen {
-        screen.armor_x = self.slots[0];
-        screen.armor_y = self.slots[1];
-        screen.offhand_x = self.slots[0];
-        screen.offhand_y = self.slots[1] + 4.0 * 18.0;
-        screen
+    /// Places the equipment slots on the screens of `menu`.
+    pub fn declare(&self, r: &mut dyn mod_api::Registrar, menu: &str) {
+        let [x, y] = self.slots;
+        r.menu_screen_extras(menu, mod_api::ScreenExtras::new().equipment([x, y], [x, y + 4.0 * 18.0]));
     }
 
     /// Draws the holder and its five slot frames.
