@@ -641,3 +641,35 @@ impl Hooks for Mekanism {
         }
     }
 }
+
+#[cfg(test)]
+mod mod_id_tests {
+    /// Host calls keyed by the mod's id must use `MOD_ID`: `"mekanism"` there names another
+    /// author's mod on the registry, so a setting, key or screen asked for under it reads nothing.
+    #[test]
+    fn mod_id_calls_use_mod_id() {
+        let calls = [
+            "setting", "set_setting", "consume_click", "is_down", "mod_key", "mod_input_glyph", "mod_screen_open",
+            "mod_screen_open_over_menu", "mod_screen_close", "mod_screen_grab_pointer", "mod_screen_mouse_motion",
+            "open_mod_settings", "touch_buttons", "panel_items", "panel_search", "panel_style", "claim_items",
+        ];
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut bad = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (n, line) in text.lines().enumerate() {
+                if calls.iter().any(|c| line.contains(&format!(".{c}(\"mekanism\""))) {
+                    bad.push(format!("{}:{}", path.display(), n + 1));
+                }
+                if line.contains("block_entity_type(") && line.contains("r.block_entity_type(\"") && !line.contains("r.block_entity_type(\"mekanism") {
+                    bad.push(format!("{}:{} (bare block entity type: use crate::mek_id)", path.display(), n + 1));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "use crate::MOD_ID / crate::mek_id at {bad:?}");
+    }
+}

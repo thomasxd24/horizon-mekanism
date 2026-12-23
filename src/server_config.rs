@@ -98,7 +98,7 @@ pub fn refresh(host: &dyn Host) {
     if !TICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed).is_multiple_of(20) {
         return;
     }
-    let values = parse(|key| host.setting("mekanism", key));
+    let values = parse(|key| host.setting(crate::MOD_ID, key));
     if let Ok(mut v) = VALUES.write() {
         *v = values;
     }
