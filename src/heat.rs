@@ -230,8 +230,10 @@ pub fn provide(r: &mut dyn Registrar, be: &mod_api::BlockEntityTypeKey, spec: Sp
 }
 
 /// One tick of a heat holder at `pos` with saved compound `nbt`: heat to the cooler neighbours
-/// holding heat, then to the air.
-fn exchange(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], nbt: &mut Compound, c: &mut Capacitor, conductor: bool) {
+/// holding heat, then to the air. Returns the kelvin passed on to neighbours and lost to the air
+/// (`HeatTransfer`: `lastTransferLoss`, `lastEnvironmentLoss`, the air counted only when it
+/// cooled the holder).
+fn exchange(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], nbt: &mut Compound, c: &mut Capacitor, conductor: bool) -> (f64, f64) {
     let ambient = match double(nbt, "ambient") {
         Some(a) => a,
         None => {
@@ -254,12 +256,41 @@ fn exchange(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], nbt: &mut
         c.handle(-heat);
         given.push(heat);
     }
+    let transfer = given.iter().sum::<f64>() / c.spec.capacity;
     for (cap, heat) in handlers.iter().zip(given) {
         if heat > EPSILON {
             let _: Result<bool, ()> = host.transaction(|h, tx| Ok(cap.handle_heat(h, tx, heat)));
         }
     }
-    simulate(c, &[], ambient);
+    let mut environment = 0.0;
+    for _ in 0..6 {
+        let heat = to_air(c, ambient);
+        c.handle(-heat);
+        environment += (heat / c.spec.capacity).max(0.0);
+    }
+    (transfer, environment)
+}
+
+/// Kelvin a tick as menu data: ten-thousandths, two slots.
+fn rate_data(v: f64) -> [i32; 2] {
+    crate::machine::split_data((v * 10_000.0).round().clamp(0.0, i64::MAX as f64) as i64)
+}
+
+fn rate_of(d: &[i32]) -> f64 {
+    crate::machine::join_data(d[0], d[1]) as f64 / 10_000.0
+}
+
+/// `GuiHeatTab` of a heater: temperature, passed on and lost a tick.
+fn heater_tab_tooltip(host: &dyn mod_api::ClientHost, at: [f32; 2], temperature: f64, transfer: f64, loss: f64) -> Vec<String> {
+    if !crate::mb_screen::inside(at, crate::gui::HEAT_TAB) {
+        return Vec::new();
+    }
+    let k = |v: f64| format!("{} K", crate::gui::kelvin(v));
+    vec![
+        crate::mb_screen::tr(host, "temperature.mekanism.short", &[&k(temperature)]),
+        crate::mb_screen::tr(host, "gui.mekanism.transferred_rate", &[&k(transfer)]),
+        crate::mb_screen::tr(host, "gui.mekanism.dissipated", &[&k(loss)]),
+    ]
 }
 
 #[derive(Clone, Copy)]
@@ -281,14 +312,17 @@ impl Kind {
 /// The temperature a conductor's clients last heard of.
 const SHOWN_TEMP: &str = "shown_temp";
 
-/// Fuelwood heater menu data: burn time left, burn time of the item, temperature in K.
-pub(crate) const DATA: usize = 3;
+/// Fuelwood heater menu data: burn time left, burn time of the item, temperature in K, then the
+/// kelvin passed on and lost a tick (ten-thousandths, two slots each).
+pub(crate) const DATA: usize = 7;
 
 /// The resistive heater's menu and text field id.
 pub const RESISTIVE_ID: &str = "mekanism:resistive_heater";
 /// Resistive heater menu data: energy (2), usage (2), temperature in K, energy used this tick
-/// (2), its position (6, for the usage field), the redstone control.
-pub(crate) const RESISTIVE_DATA: usize = 14;
+/// (2), its position (6, for the usage field), the redstone control, then the kelvin passed on
+/// and lost a tick (ten-thousandths, two slots each).
+pub(crate) const RESISTIVE_DATA: usize = 18;
+const R_TRANSFER: usize = 14;
 const R_POS: usize = 7;
 const R_REDSTONE: usize = 13;
 /// `GuiResistiveHeater`: the energy slot, the power bar, the inner screen and the usage field.
@@ -442,7 +476,7 @@ impl mod_api::BlockEntityPart for Holder {
                         d.push(v & 0xFFFF);
                     }
                     d.push(crate::redstone::data(&fields.nbt));
-                    fields.data[..RESISTIVE_DATA].copy_from_slice(&d);
+                    fields.data[..R_TRANSFER].copy_from_slice(&d);
                 }
             }
             Kind::Fuelwood => {
@@ -479,15 +513,19 @@ impl mod_api::BlockEntityPart for Holder {
                 fields.nbt.insert("max_burn_time".into(), Tag::Int(max as i32));
             }
         }
-        exchange(host, level, pos, &mut fields.nbt, &mut c, matches!(self.0, Kind::Conductor(_)));
+        let (transfer, loss) = exchange(host, level, pos, &mut fields.nbt, &mut c, matches!(self.0, Kind::Conductor(_)));
         write(&mut fields.nbt, &c);
         if matches!(self.0, Kind::Resistive) && fields.data.len() >= RESISTIVE_DATA {
             fields.data[4] = c.temperature().clamp(0.0, f64::from(i32::MAX)) as i32;
+            fields.data[R_TRANSFER..R_TRANSFER + 2].copy_from_slice(&rate_data(transfer));
+            fields.data[R_TRANSFER + 2..R_TRANSFER + 4].copy_from_slice(&rate_data(loss));
         }
         if matches!(self.0, Kind::Fuelwood) {
             fields.data[0] = int(&fields.nbt, "burn_time").clamp(0, 0xFFFF) as i32;
             fields.data[1] = int(&fields.nbt, "max_burn_time").clamp(0, 0xFFFF) as i32;
             fields.data[2] = c.temperature().clamp(0.0, 65_535.0) as i32;
+            fields.data[3..5].copy_from_slice(&rate_data(transfer));
+            fields.data[5..7].copy_from_slice(&rate_data(loss));
         }
         if let Some(active) = active {
             let text = if active { "true" } else { "false" };
@@ -544,7 +582,22 @@ impl mod_api::BlockEntityPart for Holder {
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         if matches!(self.0, Kind::Resistive) && event.data.len() >= RESISTIVE_DATA {
-            event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(event.data[R_REDSTONE])));
+            let d = event.data;
+            event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(d[R_REDSTONE])));
+            event.lines.extend(heater_tab_tooltip(host, event.at, f64::from(d[4]), rate_of(&d[R_TRANSFER..]), rate_of(&d[R_TRANSFER + 2..])));
+            event.lines.extend(crate::gui::warning_tooltip(host, event.at, 176.0, &resistive_warnings(d)));
+            if crate::mb_screen::inside(event.at, crate::machine_screen::ENERGY_TAB) {
+                // `GuiEnergyTab`: used last tick, and what the buffer still needs.
+                let energy = crate::machine::join_data(d[0], d[1]).max(0);
+                let cap = buffer_of(crate::machine::join_data(d[2], d[3])).max(0);
+                let used = crate::machine::join_data(d[5], d[6]).max(0);
+                event.lines.push(crate::mb_screen::tr(host, "gui.mekanism.using", &[&crate::mb_screen::joules(used as u64)]));
+                event.lines.push(crate::mb_screen::tr(host, "gui.mekanism.needed", &[&crate::mb_screen::joules((cap - energy).max(0) as u64)]));
+            }
+        }
+        if matches!(self.0, Kind::Fuelwood) && event.data.len() >= DATA {
+            let d = event.data;
+            event.lines.extend(heater_tab_tooltip(host, event.at, f64::from(d[2]), rate_of(&d[3..]), rate_of(&d[5..])));
         }
         if matches!(self.0, Kind::Resistive) && event.data.len() >= RESISTIVE_DATA && crate::mb_screen::inside(event.at, R_POWER) {
             let d = event.data;
@@ -565,18 +618,26 @@ impl mod_api::BlockEntityPart for Holder {
             return;
         }
         let [ox, oy] = event.origin;
-        crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &[Some([15.0, 29.0])], |_| crate::gui::SlotKind::Input, [8.0, 84.0]);
+        crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &[Some([15.0, 29.0])], |_| crate::gui::SlotKind::Normal, [8.0, 84.0]);
         let draw = &mut *event.draw;
-        // Burn time left, as a furnace's flame.
-        let (x, y, w, h) = (ox + 16.0, oy + 50.0, 14.0, 14.0);
-        let f = if d[1] > 0 { h * d[0] as f32 / d[1] as f32 } else { 0.0 };
-        draw.fill([x, y, w, h], 0xFF_37_37_37);
-        draw.fill([x, y + h - f, w, f], 0xFF_E0_80_20);
-        // Temperature: from the air's 300 K to 3,000 K.
-        let (x, y, w, h) = (ox + 48.0, oy + 24.0, 100.0, 8.0);
-        let t = ((d[2] as f32 - AMBIENT as f32) / 2_700.0).clamp(0.0, 1.0);
-        draw.fill([x, y, w, h], 0xFF_37_37_37);
-        draw.fill([x, y, w * t, h], 0xFF_D0_30_30);
+        let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+        // `GuiFuelwoodHeater`: the title, the inner screen (temperature, fuel), the flame and
+        // the heat tab.
+        let title = tr("block.mekanism.fuelwood_heater", &[]);
+        let w = draw.text_width(&title);
+        draw.text(&title, [ox + (176.0 - w) / 2.0, oy + 6.0], crate::gui::TEXT, false);
+        draw.text(&tr("container.inventory", &[]), [ox + 8.0, oy + 72.0], crate::gui::TEXT, false);
+        let lines = [tr("temperature.mekanism.short", &[&format!("{} K", crate::gui::kelvin(f64::from(d[2])))]), tr("gui.mekanism.fuel", &[&d[0].to_string()])];
+        crate::mb_screen::inner_screen(draw, [ox + 48.0, oy + 23.0, 80.0, 28.0], &lines, 0.8);
+        // `ProgressType.FLAME` at 144, 31: the burn time left, from the bottom.
+        let r = [ox + 144.0, oy + 31.0, 13.0, 13.0];
+        if draw.sprite("mekanism:progress/flame/empty", [0.0, 0.0, 13.0, 13.0], r, None) {
+            let f = if d[1] > 0 && d[0] > 0 { (13.0 * d[0] as f32 / d[1] as f32).ceil().min(13.0) } else { 0.0 };
+            if f > 0.0 {
+                draw.sprite("mekanism:progress/flame/full", [0.0, 13.0 - f, 13.0, f], [r[0], r[1] + 13.0 - f, 13.0, f], None);
+            }
+        }
+        crate::gui::heat_tab(draw, [ox, oy]);
     }
 }
 
@@ -604,6 +665,25 @@ fn draw_resistive(host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_
     let cap = buffer_of(usage).max(1);
     crate::gui::power_bar(draw, [ox + R_POWER[0], oy + R_POWER[1], R_POWER[2], R_POWER[3]], (energy as f64 / cap as f64) as f32);
     crate::redstone::draw_tab(draw, event.origin, 176.0, crate::redstone::shown(d[R_REDSTONE]));
+    // `GuiEnergyTab`, `GuiHeatTab` and `GuiWarningTab` (right, by the heat tab).
+    crate::gui::energy_tab(draw, [ox + crate::machine_screen::ENERGY_TAB[0], oy + crate::machine_screen::ENERGY_TAB[1], 26.0, 26.0]);
+    crate::gui::heat_tab(draw, event.origin);
+    crate::gui::warning_tab(draw, event.origin, 176.0, &resistive_warnings(d));
+}
+
+/// `GuiResistiveHeater`'s power bar warnings: empty while it should use energy, or holding less
+/// than a tick's usage.
+fn resistive_warnings(d: &[i32]) -> Vec<&'static str> {
+    let energy = crate::machine::join_data(d[0], d[1]);
+    let usage = crate::machine::join_data(d[2], d[3]);
+    let mut out = Vec::new();
+    if energy <= 0 && usage > 0 {
+        out.push("no_energy");
+    }
+    if usage > energy {
+        out.push("no_energy.reduced_rate");
+    }
+    out
 }
 
 fn int(nbt: &Compound, key: &str) -> i64 {

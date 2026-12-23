@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 240 | 160 | 13 | 10 |
+| Now | 242 | 158 | 13 | 10 |
 
 ## Next (by priority)
 
@@ -362,11 +362,11 @@ Mekanism paths are under `refs/mekanism/src/main/java/mekanism/`; port paths are
 | Bin drop contents (other break paths) | contents always on the item | lost via /setblock destroy, pistons, other mods | 🚫 | Horizon issue horizon#25223 (block-entity components on drops); not in API_GAPS numbering |
 | Radioactive waste barrel | 512,000 mB, radioactive only, 1 mB / 20 t decay, sneak toggles active, stacked push down; no GUI; ACTIVE_LIGHT, COMPARATOR (MekanismBlockTypes.java:788-793) | ported (src/waste_barrel.rs, B88) | ✅ | — |
 | Resistive heater numbers | `BASE_USAGE` 100 FE/t default, 0.24 heat/FE (`resistiveHeaterEfficiency`), heat capacity 100, buffer usage×4 (TileEntityResistiveHeater.java:49-53,100) | `heat.rs` `usage`, `buffer_of`: saved `usage` (100 until set, up to 9,999,999), buffer usage × 4 (shrinking voids the rest), 0.24 heat/FE | ✅ | Fixed |
-| Resistive heater GUI | GuiResistiveHeater: inner screen 48,23 (temperature, usage), vertical power bar 164,15, energy slot 15,35, **text field 50,51 76×12 to set the energy usage** (`setEnergyUsageFromPacket`), energy tab, heat tab (temp, transferred, dissipated), warning tab | `heat.rs` `draw_resistive`: energy slot 15,35 (charges it), inner screen 48,23 (temperature, usage), usage text field 50,51 (digits, 7 long, Enter sets it), power bar 164,15 | 🟡 | Fixed the screen. Left: no energy, heat or warning tab |
+| Resistive heater GUI | GuiResistiveHeater: inner screen 48,23 (temperature, usage), vertical power bar 164,15, energy slot 15,35, **text field 50,51 76×12 to set the energy usage** (`setEnergyUsageFromPacket`), energy tab, heat tab (temp, transferred, dissipated), warning tab | `heat.rs` `draw_resistive`: energy slot 15,35 (charges it), inner screen 48,23 (temperature, usage), usage text field 50,51 (digits, 7 long, Enter sets it), power bar 164,15 | ✅ | Fixed: energy tab (used, needed), heat tab (temperature, transferred, dissipated a tick) and warning tab (no energy, reduced rate) |
 | Resistive heater redstone / sides / upgrades | Machine → REDSTONE (tick only while `canFunction()`, :97), SECURITY; energy only on LEFT/RIGHT (:76); `MUFFLING_ONLY` upgrade (MekanismBlockTypes.java:475) | energy only on its left and right (`HeaterPower`, game tests `heater/resistive_side`, `heater/resistive_front`); no redstone, no security, no upgrades | 🟡 | redstone can't stop it (task #78 area) |
 | Resistive heater sound | `.withSound(MekanismSounds.RESISTIVE_HEATER)`, volume sqrt(used/100,000) (:111-115, :143-146) | `machine_sound.rs`: loops while active at √(usage ÷ 100,000) (Mekanism uses the energy actually used; here the set usage) | ✅ | Fixed (adapted volume source) |
 | Fuelwood heater burn | half of furnace burn time, 400 heat/t, slot 15,29 (TileEntityFuelwoodHeater.java:34-36,58,80) | same (src/heat.rs:328-359) | ✅ | — |
-| Fuelwood heater GUI | GuiInnerScreen 48,23 80×28 (temperature K, `Fuel: burnTime`), GuiProgress flame, heat tab (temperature, transferred, dissipated), warning tab; SECURITY tab | fuel slot, a hand-drawn flame bar (16,50) and a temperature bar 300→3,000 K; no text readouts, no heat tab, no security tab (src/heat.rs:387-405) | 🟡 | screen has no numbers and no tabs |
+| Fuelwood heater GUI | GuiInnerScreen 48,23 80×28 (temperature K, `Fuel: burnTime`), GuiProgress flame, heat tab (temperature, transferred, dissipated), warning tab; SECURITY tab | fuel slot, a hand-drawn flame bar (16,50) and a temperature bar 300→3,000 K; no text readouts, no heat tab, no security tab (src/heat.rs:387-405) | ✅ | Fixed: title, inner screen (temperature, fuel), flame progress at 144,31 and heat tab (temperature, transferred, dissipated a tick) |
 | Fuelwood heater particles | smoke + redstone dust on the front while active (MekanismBlockTypes.java:508-510) | `block_fx.rs`: smoke + red dust at z −0.52 while active | ✅ | Fixed |
 | Active light | heaters ACTIVE_MELT_LIGHT 13; waste barrel 8 (B90) | ported (B90) | ✅ | — |
 
