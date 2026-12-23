@@ -6,36 +6,37 @@
 //! speed upgrades) at 40 J/t, more for a bigger area and twelve times as much with silk touch.
 //! Drops go into its 27 slots as a fully charged atomic disassembler's would (a netherite pickaxe
 //! here); it waits when they don't fit. Inverse mode mines everything the filters don't name.
-//! Start, stop, reset, silk touch, inverse, radius and Y range are set on its screen.
+//!
+//! Its screen is Mekanism's: the inner screen (running, low power or idle; the search state; the
+//! blocks left), the auto-eject, auto-pull and silk touch switches, Start, Stop, Config (only
+//! while no search has run) and Reset, the missing block slot (a check while all is well, else
+//! the replacement block it waits for), the power bar, the energy, upgrade, redstone and
+//! experience tabs. Config opens the configuration screen (`miner_config.rs`): radius, Y range,
+//! inverse mode and the filters.
 //!
 //! Auto-eject pushes a stack from its slots every half second into the inventory (or
-//! transporter) behind its top, two blocks back; a mined block is replaced by the replacement
-//! slot's block, taken from its slots, made by a stone generator upgrade (stone, cobblestone) or,
-//! with auto-pull, from the inventory on top; an anchor upgrade keeps its own chunk and the one
-//! it mines in loaded.
-//!
-//! Filters (`MinerFilter`): seven, each an item filter (the block of the item in its filter slot,
-//! `MinerItemStackFilter`), a tag filter (a block tag, `*` and `?` wildcards, `MinerTagFilter`)
-//! or a mod id filter (the block's namespace, wildcards, `MinerModIDFilter`), with its own
-//! replacement block (the slot under it) and whether mining waits for that block
-//! (`requiresReplacement`). Inverse mode uses the replacement slot by the buttons and its own
-//! "requires replacement". The first matching filter's settings apply. Mode, text and
-//! "requires" are set in a filter window from the tab on the screen's right edge.
+//! transporter) behind its top, two blocks back; a mined block is replaced by the matching
+//! filter's replacement block (or inverse mode's), taken from its slots, made by a stone generator
+//! upgrade (stone, cobblestone) or, with auto-pull, from the inventory on top; when the filter
+//! requires its replacement, mining waits for one (`missingStack`). An anchor upgrade keeps its
+//! own chunk and the one it mines in loaded.
 //!
 //! With an experience containment upgrade the experience of mined blocks is kept
-//! (`storedExperience`) until a player takes it with the XP button; without one it is lost, as in
-//! Mekanism. A removed miner drops what it kept.
+//! (`storedExperience`) until a player takes it from the experience tab; without one it is lost,
+//! as in Mekanism. A removed miner drops what it kept.
 //!
-//! Adapted: Mekanism's filter screens list any number of filters with an item, tag or mod id
-//! picked in their own window; here there are seven rows in one window, the item filter's item
-//! sits in a slot, and the tag or mod id is typed. The search runs in the tick, 2,048 blocks a
-//! tick, where Mekanism uses a thread; a changed setting resets the search.
+//! Adapted: the search runs in the tick, 2,048 blocks a tick, where Mekanism uses a thread; a
+//! changed setting resets the search. Miners saved before the config screen kept seven filters
+//! with real items in hidden slots: they become a filter list and the items go back to the
+//! miner's storage (`migrate`). No visuals tab (the area outline).
 
 use crate::energy::{self, Upgrades};
+use crate::filters::Mode;
 use crate::machine::{self, Stack};
+use crate::miner_config::MinerFilter;
 use mod_api::{
-    BlockEntityEvent, BlockEntityTickEvent, Compound, Host, HostBlockStates, ItemStack, LevelRef, LevelSide, MenuButtonEvent, ModContainer,
-    HostTransaction, ModEnergyBuffer, Registrar, Screen, ScreenClickEvent, ScreenDrawEvent, ScreenEvent, ServerHost, Tag,
+    BlockEntityEvent, BlockEntityTickEvent, Compound, Host, HostBlockStates, HostTransaction, ItemStack, LevelRef, LevelSide, MenuButtonEvent, ModContainer, ModEnergyBuffer, Registrar,
+    Screen, ScreenClickEvent, ScreenDrawEvent, ScreenEvent, ServerHost, Tag,
 };
 
 pub const ID: &str = "mekanism:digital_miner";
@@ -54,10 +55,11 @@ pub mod slot {
     pub const MAIN: std::ops::Range<usize> = 0..27;
     pub const ENERGY: usize = 27;
     pub const UPGRADES: [usize; 2] = [28, 29];
+    /// Slots of miners saved before the filter list (filter items, inverse replacement, filter
+    /// replacements): kept so old saves load, emptied by `migrate`.
+    pub const LEGACY: std::ops::Range<usize> = 30..45;
     pub const FILTERS: std::ops::Range<usize> = 30..37;
-    /// The block put back where one was mined in inverse mode (`inverseReplaceTarget`).
     pub const REPLACE: usize = 37;
-    /// Each filter's replacement block (`MinerFilter.replaceTarget`), under its filter slot.
     pub const FILTER_REPLACE: std::ops::Range<usize> = 38..45;
     pub const COUNT: usize = 45;
 }
@@ -77,65 +79,29 @@ pub(crate) mod data {
     pub const INVERSE: usize = 14;
     pub const EJECT: usize = 15;
     pub const PULL: usize = 16;
-    /// The miner's position (two slots a coordinate), for the text field.
+    /// The miner's position (two slots a coordinate).
     pub const POS: usize = 17;
     /// Stored experience (2), whether the containment upgrade is in.
     pub const XP: usize = 23;
     pub const XP_UPGRADE: usize = 25;
-    pub const INVERSE_REQUIRES: usize = 26;
-    /// Per filter: mode, plus 4 when it requires its replacement.
-    pub const FILTER_FLAGS: usize = 27;
-    /// Per filter: its text (the item id of an item filter), [`super::TEXT_SLOTS`] slots each.
-    pub const FILTER_TEXT: usize = 34;
     /// The redstone control (`crate::redstone::data`).
-    pub const REDSTONE: usize = FILTER_TEXT + super::FILTER_COUNT * crate::filters::TEXT_SLOTS;
-    pub const COUNT: usize = REDSTONE + 1;
+    pub const REDSTONE: usize = 26;
+    /// Whether mining waits for a replacement block, then its item id (`missingStack`).
+    pub const MISSING: usize = 27;
+    pub const MISSING_ID: usize = 28;
+    pub const COUNT: usize = MISSING_ID + crate::mb_screen::TEXT;
 }
 
-/// Filters, as Mekanism's screen shows them (it keeps any number).
-pub const FILTER_COUNT: usize = 7;
-use crate::filters::{Filter, Mode};
-
-pub fn read_filters(nbt: &Compound) -> [Filter; FILTER_COUNT] {
-    let v = crate::filters::read(nbt, FILTER_COUNT);
-    std::array::from_fn(|i| v[i].clone())
-}
-
-pub fn write_filters(nbt: &mut Compound, filters: &[Filter; FILTER_COUNT]) {
-    crate::filters::write(nbt, filters);
-}
-
-/// The filter window (`GuiDigitalMinerConfig`'s filter list).
-const WINDOW: crate::filters::Window = crate::filters::Window {
-    menu: ID,
-    rows: FILTER_COUNT,
-    requires: true,
-    flag: ("R", "miner.mekanism.require_replace"),
-    extra: 0.0,
-    width: SCREEN_W,
-    mode_button: button::MODE,
-    requires_button: button::REQUIRES,
-    nothing: NOTHING,
-};
 /// Menu buttons.
 mod button {
     pub const START: i32 = 0;
     pub const STOP: i32 = 1;
     pub const RESET: i32 = 2;
     pub const SILK: i32 = 3;
-    pub const INVERSE: i32 = 4;
-    pub const RADIUS_DOWN: i32 = 5;
-    pub const RADIUS_UP: i32 = 6;
-    pub const MIN_DOWN: i32 = 7;
-    pub const MIN_UP: i32 = 8;
-    pub const MAX_DOWN: i32 = 9;
-    pub const MAX_UP: i32 = 10;
     pub const EJECT: i32 = 11;
     pub const PULL: i32 = 12;
-    /// `20 + filter` steps its mode, `30 + filter` toggles its "requires replacement".
-    pub const MODE: i32 = 20;
-    pub const REQUIRES: i32 = 30;
-    pub const INVERSE_REQUIRES: i32 = 40;
+    /// Opens the config screen (`ClickedTileButton.DIGITAL_MINER_CONFIG`).
+    pub const CONFIG: i32 = 13;
     /// Takes the stored experience (`popExperience`).
     pub const XP: i32 = 41;
 }
@@ -169,10 +135,13 @@ pub struct State {
     pub eject: bool,
     pub pull: bool,
     pub eject_delay: i32,
-    /// `inverseRequiresReplacement`.
+    /// `inverseRequiresReplacement`, `inverseReplaceTarget` (an item id, empty for none).
     pub inverse_requires: bool,
+    pub inverse_replace: String,
     /// `storedExperience`.
     pub experience: i64,
+    /// `missingStack`: the replacement block mining waits for (empty: none).
+    pub missing: String,
 }
 
 impl Default for State {
@@ -194,7 +163,9 @@ impl Default for State {
             pull: false,
             eject_delay: 0,
             inverse_requires: false,
+            inverse_replace: String::new(),
             experience: 0,
+            missing: String::new(),
         }
     }
 }
@@ -204,6 +175,13 @@ fn int(nbt: &Compound, key: &str) -> Option<i32> {
         Some(Tag::Int(v)) => Some(*v),
         Some(Tag::Byte(v)) => Some(i32::from(*v)),
         _ => None,
+    }
+}
+
+fn string(nbt: &Compound, key: &str) -> String {
+    match nbt.get(&key.into()) {
+        Some(Tag::String(v)) => v.to_string_lossy(),
+        _ => String::new(),
     }
 }
 
@@ -236,7 +214,9 @@ impl State {
             pull: int(nbt, "pull").unwrap_or(0) != 0,
             eject_delay: int(nbt, "eject_delay").unwrap_or(0),
             inverse_requires: int(nbt, "inverse_requires").unwrap_or(0) != 0,
+            inverse_replace: string(nbt, "inverse_replace"),
             experience: i64::from(int(nbt, "experience").unwrap_or(0).max(0)),
+            missing: string(nbt, "missing"),
         }
     }
 
@@ -259,6 +239,8 @@ impl State {
         for (k, v) in [("silk_touch", self.silk), ("inverse", self.inverse), ("running", self.running), ("eject", self.eject), ("pull", self.pull), ("inverse_requires", self.inverse_requires)] {
             nbt.insert(k.into(), Tag::Byte(v as i8));
         }
+        nbt.insert("inverse_replace".into(), Tag::String(self.inverse_replace.as_str().into()));
+        nbt.insert("missing".into(), Tag::String(self.missing.as_str().into()));
     }
 
     pub fn diameter(&self) -> i32 {
@@ -284,6 +266,7 @@ impl State {
         self.cursor = 0;
         self.mine_cursor = -1;
         self.to_mine = 0;
+        self.missing.clear();
     }
 
     /// `start`: begin a search if none ran, and run.
@@ -313,40 +296,22 @@ impl State {
         }
     }
 
-    /// A menu button, with the world's Y range.
-    pub fn press(&mut self, id: i32, world: (i32, i32)) {
-        let (bottom, top) = world;
+    /// A menu button of the main screen.
+    pub fn press(&mut self, id: i32) {
         match id {
             button::START => self.start(),
             button::STOP => self.stop(),
             button::RESET => self.reset(),
-            button::SILK => {
-                self.silk = !self.silk;
-            }
+            button::SILK => self.silk = !self.silk,
             button::EJECT => self.eject = !self.eject,
             button::PULL => self.pull = !self.pull,
-            button::INVERSE_REQUIRES => self.inverse_requires = !self.inverse_requires,
-            button::INVERSE => {
-                self.inverse = !self.inverse;
-                self.reconfigured();
-            }
-            button::RADIUS_DOWN | button::RADIUS_UP => {
-                let step = if id == button::RADIUS_UP { 1 } else { -1 };
-                self.radius = (self.radius + step).clamp(0, MAX_RADIUS);
-                self.reconfigured();
-            }
-            button::MIN_DOWN | button::MIN_UP => {
-                let step = if id == button::MIN_UP { 5 } else { -5 };
-                self.min_y = (self.min_y + step).clamp(bottom, self.max_y);
-                self.reconfigured();
-            }
-            button::MAX_DOWN | button::MAX_UP => {
-                let step = if id == button::MAX_UP { 5 } else { -5 };
-                self.max_y = (self.max_y + step).clamp(self.min_y, top);
-                self.reconfigured();
-            }
             _ => {}
         }
+    }
+
+    /// Whether the Config button works (`searcher.state == IDLE`).
+    pub fn configurable(&self) -> bool {
+        self.search == Search::Idle
     }
 }
 
@@ -370,10 +335,10 @@ pub fn wanted(matched: bool, inverse: bool) -> bool {
     inverse != matched
 }
 
-/// The filters as the search uses them: each with its item's block id (item filters), and
-/// whether any needs block tags.
+/// The enabled filters as the search uses them: each with its index and its item's block id
+/// (item filters), and whether any needs block tags.
 pub struct Active {
-    pub filters: Vec<(usize, Filter, Option<String>)>,
+    pub filters: Vec<(usize, MinerFilter, Option<String>)>,
     pub tags: bool,
 }
 
@@ -381,7 +346,11 @@ impl Active {
     /// The first filter that matches the block, by index (`getEnabledFilters` order).
     pub fn matching(&self, host: &dyn Host, block_key: Option<mod_api::BlockKey>, block: &str) -> Option<usize> {
         let tags = if self.tags { block_key.map(|k| block_tags(host, k, block)).unwrap_or_default() } else { Vec::new() };
-        self.filters.iter().find(|(_, f, item)| crate::filters::matches(f, item.as_deref(), block, &tags)).map(|(i, _, _)| *i)
+        self.filters.iter().find(|(_, f, item)| crate::filters::matches(&f.as_filter(), item.as_deref(), block, &tags)).map(|(i, _, _)| *i)
+    }
+
+    fn filter(&self, index: usize) -> Option<&MinerFilter> {
+        self.filters.iter().find(|(i, _, _)| *i == index).map(|(_, f, _)| f)
     }
 }
 
@@ -476,34 +445,58 @@ fn look(host: &dyn Host, level: LevelRef, pos: [i32; 3], miner: [i32; 3]) -> Opt
     Some(Seen { id, key: state.block(), breakable: ok })
 }
 
-/// The enabled filters: an item filter with an item in its slot, a tag or mod id filter with text.
-fn active(host: &dyn Host, items: &[Option<ItemStack>], config: &[Filter; FILTER_COUNT]) -> Active {
-    let mut filters = Vec::new();
-    for (i, f) in config.iter().enumerate() {
-        let item = items.get(slot::FILTERS.start + i).cloned().flatten();
-        match f.mode {
-            Mode::Item => {
-                let Some(stack) = item else { continue };
-                let block = host.item_block(stack.item()).map_or_else(|| stack.item().id(host), |b| b.id(host));
-                filters.push((i, f.clone(), Some(block)));
-            }
-            _ if f.text.is_empty() => {}
-            _ => filters.push((i, f.clone(), None)),
+/// The enabled filters that name something (`getEnabledFilters`, `hasFilter`).
+fn active(host: &dyn Host, filters: &[MinerFilter]) -> Active {
+    let mut out = Vec::new();
+    for (i, f) in filters.iter().enumerate() {
+        if !f.enabled || !f.has_filter() {
+            continue;
         }
+        let block = match f.mode {
+            Mode::Item => {
+                let Some(stack) = crate::miner_config::item_stack(host, &f.item) else { continue };
+                Some(host.item_block(stack.item()).map_or_else(|| f.item.clone(), |b| b.id(host)))
+            }
+            _ => None,
+        };
+        out.push((i, f.clone(), block));
     }
-    let tags = filters.iter().any(|(_, f, _)| f.mode == Mode::Tag);
-    Active { filters, tags }
+    let tags = out.iter().any(|(_, f, _)| f.mode == Mode::Tag);
+    Active { filters: out, tags }
 }
 
-/// What a filter's text starts as when its mode changes: the item's first block tag, or its
-/// namespace.
-fn default_text(host: &dyn Host, item: Option<&ItemStack>, mode: Mode) -> String {
-    let Some(stack) = item else { return String::new() };
-    match mode {
-        Mode::Item => String::new(),
-        Mode::Tag => host.item_block(stack.item()).map(|b| block_tags(host, b, &b.id(host))).and_then(|t| t.into_iter().min()).unwrap_or_default(),
-        Mode::Mod => stack.item().id(host).split_once(':').map(|(ns, _)| ns.to_owned()).unwrap_or_default(),
+/// A miner saved before the filter list: its seven filter rows (`filter_config`) and the items
+/// in their slots become filters, the inverse replacement slot's item its replacement id, and
+/// every item in those slots goes back to the main slots (or out on top when they are full).
+/// True when anything changed.
+fn migrate(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], nbt: &mut Compound, items: &mut [Option<ItemStack>]) -> bool {
+    let id_of = |host: &dyn Host, i: usize| items.get(i).cloned().flatten().map(|s| s.item().id(host)).unwrap_or_default();
+    let mut changed = false;
+    if !nbt.contains_key(&crate::miner_config::KEY.into()) {
+        let rows = crate::filters::read(nbt, 7);
+        let ids: Vec<String> = slot::FILTERS.map(|i| id_of(&*host, i)).collect();
+        let replaces: Vec<String> = slot::FILTER_REPLACE.map(|i| id_of(&*host, i)).collect();
+        let filters = crate::miner_config::from_legacy(&rows, &ids, &replaces);
+        crate::miner_config::write(nbt, &filters);
+        if nbt.get(&"inverse_replace".into()).is_none() {
+            let inverse = id_of(&*host, slot::REPLACE);
+            nbt.insert("inverse_replace".into(), Tag::String(inverse.as_str().into()));
+        }
+        nbt.remove(&"filter_config".into());
+        changed = true;
     }
+    for i in slot::LEGACY {
+        let Some(stack) = items.get_mut(i).and_then(Option::take) else { continue };
+        changed = true;
+        let max = host.max_stack_size(stack.item()).unwrap_or(64);
+        let mut main = items[slot::MAIN].to_vec();
+        let left = insert(&mut main, std::slice::from_ref(&stack), |_| max);
+        items[slot::MAIN].clone_from_slice(&main);
+        for s in left {
+            let _ = level.pop_resource(host, [pos[0], pos[1] + 2, pos[2]], s);
+        }
+    }
+    changed
 }
 
 struct Enchantments;
@@ -566,15 +559,17 @@ fn mine_step(host: &mut dyn ServerHost, level: LevelRef, miner: [i32; 3], s: &mu
             continue;
         }
         // The matching filter's replacement, or inverse mode's (`setReplace`).
-        let (target_slot, requires) = match matched {
-            Some(f) => (slot::FILTER_REPLACE.start + f, filters.filters.iter().find(|(i, _, _)| *i == f).is_some_and(|(_, f, _)| f.requires)),
-            None => (slot::REPLACE, s.inverse_requires),
+        let (target_id, requires) = match matched.and_then(|f| filters.filter(f)) {
+            Some(f) => (f.replace.clone(), f.requires),
+            None => (s.inverse_replace.clone(), s.inverse_requires),
         };
-        let target = items.get(target_slot).cloned().flatten();
+        let target = crate::miner_config::item_stack(&*host, &target_id);
         if requires && target.as_ref().is_some_and(|t| !replacement(host, level, miner, items, t, how, false)) {
             // `missingStack`: wait for the block to put back.
+            s.missing = target_id;
             return false;
         }
+        s.missing.clear();
         let Some(tool) = tool(s.silk) else { return false };
         let max = |host: &dyn Host, st: &ItemStack| host.max_stack_size(st.item()).unwrap_or(64);
         // A dry roll first: wait while the drops wouldn't fit.
@@ -726,31 +721,57 @@ static PICKAXE: std::sync::OnceLock<mod_api::ItemKey> = std::sync::OnceLock::new
 #[mod_api::horizon_part]
 impl mod_api::BlockPart for Miner {}
 
+/// `GuiDigitalMiner`: the default size plus 76 down.
 const SCREEN_W: f32 = 176.0;
-const SCREEN_H: f32 = 294.0;
-const INVENTORY_Y: f32 = 212.0;
-/// The experience button (`GuiXpContainmentTab`), shown with the upgrade in.
-const XP_BUTTON: [f32; 4] = [146.0, 3.0, 22.0, 11.0];
-/// The button that does nothing on the server (the window's own clicks).
-const NOTHING: i32 = 9_999;
+const SCREEN_H: f32 = 242.0;
+const INVENTORY_Y: f32 = 160.0;
+/// `GuiInnerScreen` (7, 19, 77 × 69) and the missing block slot (64, 21).
+const INNER: [f32; 4] = [7.0, 19.0, 77.0, 69.0];
+const MISSING_SLOT: [f32; 2] = [64.0, 21.0];
+/// `GuiVerticalPowerBar` (157, 39, 47 high, framed).
+const POWER: [f32; 4] = [157.0, 39.0, 6.0, 49.0];
+/// The experience tab (`GuiXpContainmentTab`, right edge, 90), shown with the upgrade in.
+const XP_TAB: [f32; 4] = [176.0, 90.0, 26.0, 18.0];
+const XP_TAB_COLOR: u32 = 0xFF_80_FF_20;
+/// The digital switches (`LOWER_ICON`: the switch, then the icon 21 down).
+const SWITCHES: [(i32, [f32; 4], &str); 3] = [
+    (button::EJECT, [19.0, 56.0, 15.0, 31.0], "mekanism:switch/eject"),
+    (button::PULL, [38.0, 56.0, 15.0, 31.0], "mekanism:switch/input"),
+    (button::SILK, [57.0, 56.0, 15.0, 31.0], "mekanism:switch/silk"),
+];
+/// Start, Stop, Config, Reset (`TranslationButton`s 61 × 18 from 87, 19, 17 apart).
+const BUTTONS: [(i32, [f32; 4], &str); 4] = [
+    (button::START, [87.0, 19.0, 61.0, 18.0], "button.mekanism.start"),
+    (button::STOP, [87.0, 36.0, 61.0, 18.0], "button.mekanism.stop"),
+    (button::CONFIG, [87.0, 53.0, 61.0, 18.0], "button.mekanism.config"),
+    (button::RESET, [87.0, 70.0, 61.0, 18.0], "miner.mekanism.reset"),
+];
+
+fn spec() -> crate::machine_screen::Spec {
+    crate::machine_screen::Spec {
+        id: "digital_miner",
+        base_usage: BASE_USAGE,
+        upgrades: slot::UPGRADES,
+        width: SCREEN_W,
+        title_y: 6.0,
+        inventory_label: [8.0, SCREEN_H - 94.0],
+        energy_tab: true,
+        redstone: true,
+        title_span: None,
+    }
+}
 
 fn screen_slots() -> Vec<Option<[f32; 2]>> {
+    let off = Some([-10_000.0, -10_000.0]);
     let mut out = Vec::with_capacity(slot::COUNT);
     for y in 0..3 {
         for x in 0..9 {
-            out.push(Some([8.0 + 18.0 * x as f32, 130.0 + 18.0 * y as f32]));
+            out.push(Some([8.0 + 18.0 * x as f32, 92.0 + 18.0 * y as f32]));
         }
     }
     out.push(Some([152.0, 20.0]));
-    out.push(Some([134.0, 92.0]));
-    out.push(Some([152.0, 92.0]));
-    for x in 0..7 {
-        out.push(Some([8.0 + 18.0 * x as f32, 92.0]));
-    }
-    out.push(Some([152.0, 38.0]));
-    for x in 0..7 {
-        out.push(Some([8.0 + 18.0 * x as f32, 110.0]));
-    }
+    // The upgrade slots live in the upgrade window; the old filter slots are empty and hidden.
+    out.extend(std::iter::repeat_n(off, slot::COUNT - out.len()));
     out
 }
 
@@ -758,24 +779,19 @@ fn inside(at: [f32; 2], r: [f32; 4]) -> bool {
     crate::mb_screen::inside(at, r)
 }
 
-/// Button rectangles (x, y, w, h) on the screen, by id.
-fn buttons() -> Vec<(i32, [f32; 4])> {
-    let mut out = vec![];
-    for (i, id) in [button::START, button::STOP, button::RESET, button::SILK, button::INVERSE].into_iter().enumerate() {
-        out.push((id, [87.0, 19.0 + 14.0 * i as f32, 61.0, 13.0]));
-    }
-    for (row, (down, up)) in [(button::RADIUS_DOWN, button::RADIUS_UP), (button::MIN_DOWN, button::MIN_UP), (button::MAX_DOWN, button::MAX_UP)].into_iter().enumerate() {
-        let y = 50.0 + 11.0 * row as f32;
-        out.push((down, [64.0, y, 9.0, 9.0]));
-        out.push((up, [74.0, y, 9.0, 9.0]));
-    }
-    out.push((button::EJECT, [8.0, 186.0, 79.0, 12.0]));
-    out.push((button::PULL, [89.0, 186.0, 79.0, 12.0]));
-    out
+/// The button at `at` on the main screen.
+pub fn button_at(at: [f32; 2]) -> Option<i32> {
+    BUTTONS.iter().chain(SWITCHES.iter()).find(|(_, r, _)| inside(at, *r)).map(|(id, _, _)| *id)
 }
 
-pub fn button_at(at: [f32; 2]) -> Option<i32> {
-    buttons().into_iter().find(|(_, [x, y, w, h])| at[0] >= *x && at[0] < x + w && at[1] >= *y && at[1] < y + h).map(|(id, _)| id)
+/// Whether a main screen button can be pressed (`setCheckActive`).
+fn button_active(id: i32, search: i32, running: bool) -> bool {
+    match id {
+        button::START => search == Search::Idle as i32 || !running,
+        button::STOP => search != Search::Idle as i32 && running,
+        button::CONFIG => search == Search::Idle as i32,
+        _ => true,
+    }
 }
 
 fn world_range(host: &dyn Host, level: LevelRef) -> (i32, i32) {
@@ -787,6 +803,7 @@ impl mod_api::BlockEntityPart for Miner {
     fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
         let mut nbt = Compound::new();
         State::default().write(&mut nbt);
+        crate::miner_config::write(&mut nbt, &[]);
         Some(nbt)
     }
 
@@ -801,6 +818,7 @@ impl mod_api::BlockEntityPart for Miner {
         let mut fields = before.clone();
         fields.items.resize(fields.items.len().max(slot::COUNT), None);
         fields.data.resize(fields.data.len().max(data::COUNT), 0);
+        migrate(host, level, pos, &mut fields.nbt, &mut fields.items);
         let mut s = State::read(&fields.nbt);
         let upgrades: Upgrades = crate::machines::upgrades_in(&fields.items, slot::UPGRADES, &*host);
         let (bottom, top) = world_range(&*host, level);
@@ -809,8 +827,7 @@ impl mod_api::BlockEntityPart for Miner {
         let cap = per_tick * energy::storage_multiplier(ticks, 1);
         s.energy = s.energy.clamp(0, cap);
         crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut s.energy, cap);
-        let config = read_filters(&fields.nbt);
-        let enabled = active(&*host, &fields.items, &config);
+        let enabled = active(&*host, &crate::miner_config::read(&fields.nbt));
         let kinds: Vec<String> = slot::UPGRADES.iter().filter_map(|&i| fields.items[i].as_ref().and_then(|st| crate::machines::upgrade_type(&*host, st))).collect();
         let contain = kinds.iter().any(|k| k == "mekanism:xp_containment");
         let how = Mining { stone_generator: kinds.iter().any(|k| k == "mekanism:stone_generator"), pull: s.pull, contain };
@@ -865,10 +882,9 @@ impl mod_api::BlockEntityPart for Miner {
         }
         d[data::XP..data::XP + 2].copy_from_slice(&machine::split_data(s.experience));
         d[data::XP_UPGRADE] = i32::from(contain);
-        d[data::INVERSE_REQUIRES] = i32::from(s.inverse_requires);
-        let item_ids: Vec<String> = slot::FILTERS.map(|i| fields.items[i].as_ref().map(|st| st.item().id(&*host)).unwrap_or_default()).collect();
-        d[data::FILTER_FLAGS..data::REDSTONE].copy_from_slice(&crate::filters::menu_data(&config, &item_ids));
         d[data::REDSTONE] = crate::redstone::data(&fields.nbt);
+        d[data::MISSING] = i32::from(!s.missing.is_empty());
+        d[data::MISSING_ID..data::COUNT].copy_from_slice(&crate::mb_screen::pack_text(&s.missing));
         fields.data[..data::COUNT].copy_from_slice(&d);
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
@@ -885,17 +901,24 @@ impl mod_api::BlockEntityPart for Miner {
     }
 
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut MenuButtonEvent<'_>) {
-        let Some(level) = host.level(host.dimension()) else { return };
-        let range = world_range(&*host, level);
         let mut fields = (*event.entity).clone();
         if crate::redstone::press(&mut fields.nbt, event.context.id) {
             *event.entity = fields;
             return;
         }
+        if crate::machine_screen::press(host, &mut fields.items, slot::UPGRADES, event.context) {
+            *event.entity = fields;
+            return;
+        }
         let mut s = State::read(&fields.nbt);
-        let id = event.context.id;
-        match id {
-            NOTHING => return,
+        match event.context.id {
+            crate::sides::button::NOTHING => return,
+            button::CONFIG => {
+                if s.configurable() {
+                    crate::miner_config::open(host, event.context.player, event.context.pos);
+                }
+                return;
+            }
             button::XP => {
                 let Some(player) = host.player(event.context.player) else { return };
                 if s.experience <= 0 || !player.give_experience_points(host, s.experience as u32) {
@@ -903,19 +926,7 @@ impl mod_api::BlockEntityPart for Miner {
                 }
                 s.experience = 0;
             }
-            i if (button::MODE..button::MODE + FILTER_COUNT as i32).contains(&i) || (button::REQUIRES..button::REQUIRES + FILTER_COUNT as i32).contains(&i) => {
-                let mut config = read_filters(&fields.nbt);
-                let f = (i % 10) as usize;
-                if i < button::REQUIRES {
-                    config[f].mode = config[f].mode.next();
-                    config[f].text = default_text(&*host, fields.items.get(slot::FILTERS.start + f).and_then(Option::as_ref), config[f].mode);
-                    s.reconfigured();
-                } else {
-                    config[f].requires = !config[f].requires;
-                }
-                write_filters(&mut fields.nbt, &config);
-            }
-            _ => s.press(id, range),
+            id => s.press(id),
         }
         s.write(&mut fields.nbt);
         *event.entity = fields;
@@ -934,33 +945,32 @@ impl mod_api::BlockEntityPart for Miner {
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenClickEvent<'_>) -> Option<i32> {
-        if !event.right
-            && !WINDOW.is_open()
-            && let Some(slot) = match button_at(event.at) {
-                Some(button::EJECT) => Some(data::EJECT),
-                Some(button::PULL) => Some(data::PULL),
-                Some(button::SILK) => Some(data::SILK),
-                Some(button::INVERSE) => Some(data::INVERSE),
-                _ => None,
-            }
-        {
-            // `GuiDigitalSwitch`: beeps off when it was on.
-            crate::gui::beep(host, event.data.get(slot).is_none_or(|v| *v == 0));
-        }
-        if let Some(b) = crate::redstone::click(SCREEN_W, event.at, event.right) {
+        if let Some(b) = crate::machine_screen::click(&spec(), event.at, event.right) {
             return Some(b);
         }
         if event.right {
             return None;
         }
-        let flags = event.data.get(data::FILTER_FLAGS..data::FILTER_FLAGS + FILTER_COUNT).unwrap_or_default();
-        if let Some(b) = WINDOW.click(flags, event.at, Some(button::INVERSE_REQUIRES)) {
-            return Some(b);
-        }
-        if event.data.get(data::XP_UPGRADE) == Some(&1) && inside(event.at, XP_BUTTON) {
+        let d = event.data;
+        if d.get(data::XP_UPGRADE) == Some(&1) && inside(event.at, XP_TAB) {
             return Some(button::XP);
         }
-        button_at(event.at)
+        let id = button_at(event.at)?;
+        let (search, running) = (d.get(data::STATE).copied().unwrap_or(0), d.get(data::RUNNING) == Some(&1));
+        if !button_active(id, search, running) {
+            return Some(crate::sides::button::NOTHING);
+        }
+        // `GuiDigitalSwitch`: beeps off when it was on.
+        let state = match id {
+            button::EJECT => Some(data::EJECT),
+            button::PULL => Some(data::PULL),
+            button::SILK => Some(data::SILK),
+            _ => None,
+        };
+        if let Some(slot) = state {
+            crate::gui::beep(host, d.get(slot).is_none_or(|v| *v == 0));
+        }
+        Some(id)
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
@@ -968,27 +978,35 @@ impl mod_api::BlockEntityPart for Miner {
         if d.len() < data::COUNT {
             return;
         }
-        let tr = |key: &str, arg: &str| host.translate(key).map_or_else(|| arg.to_owned(), |t| t.replace("%1$s", arg).replace("%s", arg));
-        if d[data::XP_UPGRADE] == 1 && inside(event.at, XP_BUTTON) {
-            event.lines.push(format!("{} XP", machine::join_data(d[data::XP], d[data::XP + 1])));
-            event.lines.push(tr("tab.mekanism.xp_containment", ""));
+        let tr = |key: &str, arg: &str| crate::mb_screen::tr(host, key, &[arg]);
+        let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]);
+        let cap = machine::join_data(d[data::CAPACITY], d[data::CAPACITY + 1]);
+        let per_tick = machine::join_data(d[data::PER_TICK], d[data::PER_TICK + 1]);
+        let j = |v: i64| crate::mb_screen::joules(v.max(0) as u64);
+        if !crate::machine_screen::window_covers(&spec(), event.at) {
+            if inside(event.at, crate::machine_screen::ENERGY_TAB) {
+                // `GuiDigitalMiner`'s energy tab.
+                event.lines.push(tr("miner.mekanism.energy_capacity", &j(cap)));
+                event.lines.push(tr("gui.mekanism.needed_per_tick", &j(per_tick)));
+                event.lines.push(tr("miner.mekanism.buffer_free", &j(cap - energy)));
+                return;
+            }
+            if d[data::XP_UPGRADE] == 1 && inside(event.at, XP_TAB) {
+                event.lines.push(format!("{} XP", machine::join_data(d[data::XP], d[data::XP + 1])));
+                event.lines.push(tr("tab.mekanism.xp_containment", ""));
+            }
+            if inside(event.at, [MISSING_SLOT[0], MISSING_SLOT[1], 18.0, 18.0]) {
+                event.lines.push(tr(if d[data::MISSING] != 0 { "miner.mekanism.missing_block" } else { "miner.mekanism.well" }, ""));
+            }
+            // `GuiDigitalSwitch` tooltips (`AUTO_EJECT`, `AUTO_PULL`, `MINER_SILK`).
+            match button_at(event.at) {
+                Some(button::EJECT) => event.lines.push(tr("auto.mekanism.eject", "")),
+                Some(button::PULL) => event.lines.push(tr("auto.mekanism.pull", "")),
+                Some(button::SILK) => event.lines.push(tr("miner.mekanism.silk_touch", "")),
+                _ => {}
+            }
         }
-        // `GuiDigitalSwitch` / `MekanismImageButton` tooltips (`AUTO_EJECT`, `AUTO_PULL`,
-        // `MINER_SILK`, `MINER_INVERSE`).
-        match button_at(event.at) {
-            Some(button::EJECT) => event.lines.push(tr("auto.mekanism.eject", "")),
-            Some(button::PULL) => event.lines.push(tr("auto.mekanism.pull", "")),
-            Some(button::SILK) => event.lines.push(tr("miner.mekanism.silk_touch", "")),
-            Some(button::INVERSE) => event.lines.push(tr("miner.mekanism.inverse", "")),
-            _ => {}
-        }
-        // `TooltipToggleButton` (`MINER_REQUIRE_REPLACE_INVERSE` with yes or no).
-        if WINDOW.is_open() && inside(event.at, WINDOW.footer()) {
-            let yes = if d[data::INVERSE_REQUIRES] != 0 { tr("boolean.mekanism.yes", "yes") } else { tr("boolean.mekanism.no", "no") };
-            event.lines.push(tr("miner.mekanism.require_replace.inverse", &yes));
-        }
-        WINDOW.tooltip(host, &d[data::FILTER_FLAGS..], event.at, event.lines);
-        event.lines.extend(crate::redstone::tooltip(host, SCREEN_W, event.at, crate::redstone::shown(d[data::REDSTONE])));
+        event.lines.extend(crate::machine_screen::tooltip(host, &spec(), 1, energy, cap, event.at, crate::redstone::shown(d[data::REDSTONE])));
         crate::gui::screen_tooltip(host, event);
     }
 
@@ -999,103 +1017,83 @@ impl mod_api::BlockEntityPart for Miner {
         }
         let [ox, oy] = event.origin;
         let slots = screen_slots();
-        crate::gui::background(
-            &mut *event.draw,
-            event.origin,
-            [SCREEN_W, SCREEN_H],
-            &slots,
-            |i| match i {
-                slot::ENERGY => crate::gui::SlotKind::Power,
-                i if slot::FILTERS.contains(&i) || slot::FILTER_REPLACE.contains(&i) || i == slot::REPLACE => crate::gui::SlotKind::Extra,
-                _ => crate::gui::SlotKind::Normal,
-            },
-            [8.0, INVENTORY_Y],
-        );
+        crate::gui::background(&mut *event.draw, event.origin, [SCREEN_W, SCREEN_H], &slots, |i| if i == slot::ENERGY { crate::gui::SlotKind::Power } else { crate::gui::SlotKind::Normal }, [8.0, INVENTORY_Y]);
         let draw = &mut *event.draw;
-        let tr = |key: &str, arg: &str| host.translate(key).map_or_else(|| arg.to_owned(), |t| t.replace("%1$s", arg).replace("%s", arg));
-        let pos: [i32; 3] = std::array::from_fn(|i| machine::join_data(d[data::POS + 2 * i], d[data::POS + 2 * i + 1]) as i32);
-        WINDOW.draw(host, draw, [ox, oy], &d[data::FILTER_FLAGS..], pos);
-        if WINDOW.is_open() {
-            let inv = d[data::INVERSE_REQUIRES] != 0;
-            let on = if inv { tr("boolean.mekanism.on", "on") } else { tr("boolean.mekanism.off", "off") };
-            crate::mb_screen::button(draw, [ox + WINDOW.footer()[0], oy + WINDOW.footer()[1], WINDOW.footer()[2], WINDOW.footer()[3]], &tr("miner.mekanism.require_replace.inverse", &on), true, if inv { 0xFF_00_80_00 } else { 0xFF_40_40_40 });
-        }
+        let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+        let tr = |key: &str, arg: &str| crate::mb_screen::tr(host, key, &[arg]);
+        crate::machine_screen::draw(host, spec(), draw, event.origin, crate::redstone::shown(d[data::REDSTONE]));
         if d[data::XP_UPGRADE] == 1 {
-            let [x, y, w, h] = XP_BUTTON;
-            draw.fill([ox + x, oy + y, w, h], 0xFF_3A_8F_2E);
-            draw.text_scaled("XP", [ox + x + 6.0, oy + y + 2.0], 0xFF_FF_FF_FF, false, 0.8);
+            crate::gui::side_tab(draw, at(XP_TAB), false, XP_TAB_COLOR, "mekanism:tab/xp_containment");
         }
-        let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]) as f32;
-        let cap = machine::join_data(d[data::CAPACITY], d[data::CAPACITY + 1]).max(1) as f32;
-        crate::gui::power_bar(draw, [ox + 157.0, oy + 58.0, 6.0, 28.0], energy / cap);
-        crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, cap as u64));
-        // The inner screen (`GuiInnerScreen`).
-        draw.fill([ox + 7.0, oy + 19.0, 77.0, 69.0], 0xFF_1A_2A_1A);
-        let green = 0xFF_3C_FE_9A;
+        let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]);
+        let cap = machine::join_data(d[data::CAPACITY], d[data::CAPACITY + 1]);
+        let per_tick = machine::join_data(d[data::PER_TICK], d[data::PER_TICK + 1]);
+        crate::gui::power_bar(draw, at(POWER), energy as f32 / cap.max(1) as f32);
+        crate::gui::retip(crate::gui::Tip::Energy(energy.max(0) as u64, cap.max(0) as u64));
+        // The inner screen: how it runs, the search, what is left.
         let running = d[data::RUNNING] != 0;
-        let status = if running { tr("miner.mekanism.running", "") } else { tr("miner.mekanism.idle", "") };
+        let status = if per_tick > cap {
+            tr("miner.mekanism.low_power", "")
+        } else if running {
+            tr("miner.mekanism.running", "")
+        } else {
+            tr("chemical_mode.mekanism.idle", "")
+        };
         let search = match d[data::STATE] {
             1 => tr("miner.mekanism.searching", ""),
             2 => tr("miner.mekanism.ready", ""),
             _ => tr("miner.mekanism.idle", ""),
         };
         let to_mine = machine::join_data(d[data::TO_MINE], d[data::TO_MINE + 1]);
-        let lines = [
-            status,
-            search,
-            tr("miner.mekanism.to_mine", &to_mine.to_string()),
-            format!("R: {}", d[data::RADIUS]),
-            format!("Y\u{2265} {}", d[data::MIN_Y]),
-            format!("Y\u{2264} {}", d[data::MAX_Y]),
-        ];
-        for (i, line) in lines.iter().enumerate() {
-            let y = if i < 3 { 21.0 + 10.0 * i as f32 } else { 51.0 + 11.0 * (i - 3) as f32 };
-            draw.text_scaled(line, [ox + 9.0, oy + y], green, false, 0.75);
+        crate::mb_screen::inner_screen(draw, at(INNER), &[status, search, tr("miner.mekanism.to_mine", &to_mine.to_string())], 0.8);
+        // The missing block slot: a check while all is well, else the block it waits for.
+        crate::gui::slot_frame(draw, [ox + MISSING_SLOT[0] + 1.0, oy + MISSING_SLOT[1] + 1.0], crate::gui::SlotKind::Normal);
+        let missing_at = [ox + MISSING_SLOT[0] + 1.0, oy + MISSING_SLOT[1] + 1.0];
+        if d[data::MISSING] == 0 {
+            draw.sprite("mekanism:slot/overlay/check", [0.0, 0.0, 18.0, 18.0], [missing_at[0] - 1.0, missing_at[1] - 1.0, 18.0, 18.0], None);
+        } else {
+            draw.fill([missing_at[0], missing_at[1], 16.0, 16.0], 0x80_FF_00_00);
+            let id = crate::mb_screen::unpack_text(&d[data::MISSING_ID..data::COUNT]);
+            if let Some(stack) = crate::miner_config::item_stack(host, &id) {
+                draw.gui_draw_item_with(&stack, missing_at, None);
+            }
         }
-        let on = |b: bool| if b { tr("boolean.mekanism.on", "on") } else { tr("boolean.mekanism.off", "off") };
-        for (id, [x, y, w, h]) in buttons() {
-            let label = match id {
-                button::START => tr("button.mekanism.start", "Start"),
-                button::STOP => tr("button.mekanism.stop", "Stop"),
-                button::RESET => tr("miner.mekanism.reset", "Reset"),
-                button::SILK => tr("miner.mekanism.silk_enabled", &on(d[data::SILK] != 0)),
-                button::INVERSE => format!("{}: {}", tr("miner.mekanism.inverse", "Inverse"), on(d[data::INVERSE] != 0)),
-                button::EJECT => format!("{}: {}", tr("auto.mekanism.eject", "Auto-eject"), on(d[data::EJECT] != 0)),
-                button::PULL => format!("{}: {}", tr("auto.mekanism.pull", "Auto-pull"), on(d[data::PULL] != 0)),
-                button::RADIUS_DOWN | button::MIN_DOWN | button::MAX_DOWN => "-".to_owned(),
-                _ => "+".to_owned(),
+        // `GuiDigitalSwitch` (`LOWER_ICON`): on over off, the icon below.
+        let on_text = tr("boolean.mekanism.on_caps", "");
+        let off_text = tr("boolean.mekanism.off_caps", "");
+        for (id, r, icon) in SWITCHES {
+            let on = match id {
+                button::EJECT => d[data::EJECT] != 0,
+                button::PULL => d[data::PULL] != 0,
+                _ => d[data::SILK] != 0,
             };
-            draw.fill([ox + x, oy + y, w, h], 0xFF_55_55_55);
-            draw.fill([ox + x + 1.0, oy + y + 1.0, w - 2.0, h - 2.0], 0xFF_8B_8B_8B);
-            draw.text_scaled(&label, [ox + x + 2.0, oy + y + (h - 6.0) / 2.0], 0xFF_FF_FF_FF, true, if w > 20.0 { 0.65 } else { 0.75 });
+            for (i, (label, lit)) in [(&on_text, on), (&off_text, !on)].into_iter().enumerate() {
+                let sw = [ox + r[0], oy + r[1] + 9.0 * i as f32, 15.0, 8.0];
+                let sprite = if lit { "mekanism:switch/selected" } else { "mekanism:switch/unselected" };
+                if !draw.sprite(sprite, [0.0, 0.0, 15.0, 8.0], sw, None) {
+                    draw.fill(sw, if lit { 0xFF_3C_FE_9A } else { 0xFF_1F_3B_2A });
+                }
+                let w = draw.text_width(label) * 0.6;
+                draw.text_scaled(label, [sw[0] + (15.0 - w) / 2.0, sw[1] + 2.0], 0xFF_10_10_10, false, 0.6);
+            }
+            draw.sprite(icon, [0.0, 0.0, 5.0, 5.0], [ox + r[0] + 5.0, oy + r[1] + 21.0, 5.0, 5.0], None);
         }
-        crate::redstone::draw_tab(draw, event.origin, SCREEN_W, crate::redstone::shown(d[data::REDSTONE]));
+        let (search_state, running) = (d[data::STATE], d[data::RUNNING] != 0);
+        for (id, r, key) in BUTTONS {
+            let r = at(r);
+            let active = button_active(id, search_state, running);
+            crate::gui::button_frame(draw, r, active);
+            let label = tr(key, "");
+            let w = draw.text_width(&label);
+            draw.text(&label, [r[0] + (r[2] - w) / 2.0, r[1] + (r[3] - 8.0) / 2.0], if active { 0xFF_FF_FF_FF } else { 0xFF_A0_A0_A0 }, true);
+        }
     }
-}
-
-/// A tag or mod id typed for filter `n` (`filter:n:text`) in the screen of the miner at `pos`:
-/// the filter takes it and a running search starts again.
-pub fn set_filter_text(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text: &str) {
-    let Some((n, rest)) = crate::filters::parse_typed(text, FILTER_COUNT) else { return };
-    let Some(level) = crate::text_input::near(host, player, pos, ID) else { return };
-    let Some(be) = host.block_entity(level, pos) else { return };
-    let data = be.data(&*host).unwrap_or_default();
-    let mut config = read_filters(&data);
-    if config[n].mode == Mode::Item {
-        return;
-    }
-    config[n].text = rest;
-    let mut patch = Compound::new();
-    write_filters(&mut patch, &config);
-    let mut s = State::read(&data);
-    s.reconfigured();
-    s.write(&mut patch);
-    let _ = be.merge_data(host, patch);
 }
 
 pub fn register(r: &mut dyn Registrar) {
     let _ = PICKAXE.set(r.item_key("minecraft:netherite_pickaxe"));
     let block = r.block_key(ID);
+    r.menu_part(ID, MinerSlots);
     let main: Vec<usize> = slot::MAIN.collect();
     let mut faces = main.clone();
     faces.push(slot::ENERGY);
@@ -1116,6 +1114,24 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_entity_part(&be, Miner).expect("mekanism digital miner type");
     crate::use_prediction::open_menu(r, block);
     crate::security_tab::secured(&be);
+    crate::miner_config::register(r);
+}
+
+/// Only upgrades go in the upgrade slots; the old filter slots take nothing.
+struct MinerSlots;
+
+#[mod_api::horizon_part]
+impl mod_api::MenuPart for MinerSlots {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
+        if event.container != mod_api::MenuContainer::Main {
+            return;
+        }
+        if slot::UPGRADES.contains(&event.slot) {
+            event.may_place &= crate::machines::upgrade_fits(host, "digital_miner", event.stack);
+        } else if slot::LEGACY.contains(&event.slot) {
+            event.may_place = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1171,35 +1187,56 @@ mod tests {
     #[test]
     fn buttons_start_stop_and_reset_the_search() {
         let mut s = State::default();
-        s.press(button::START, (-64, 319));
+        assert!(s.configurable());
+        s.press(button::START);
         assert_eq!((s.search, s.running), (Search::Searching, true));
+        assert!(!s.configurable(), "Config waits for a reset");
         // Stopping mid-search drops it.
-        s.press(button::STOP, (-64, 319));
+        s.press(button::STOP);
         assert_eq!((s.search, s.running), (Search::Idle, false));
-        s.press(button::START, (-64, 319));
+        s.press(button::START);
         s.search = Search::Finished;
         s.to_mine = 5;
-        s.press(button::STOP, (-64, 319));
+        s.press(button::STOP);
         assert_eq!((s.search, s.running, s.to_mine), (Search::Finished, false, 5), "a finished search is kept");
-        s.press(button::START, (-64, 319));
+        s.press(button::START);
         assert_eq!((s.search, s.running), (Search::Finished, true));
-        // A new radius restarts the search of a running miner.
-        s.press(button::RADIUS_UP, (-64, 319));
-        assert_eq!((s.radius, s.search, s.running), (11, Search::Searching, true));
-        s.press(button::RESET, (-64, 319));
-        assert_eq!((s.search, s.running), (Search::Idle, false));
-        // Ranges stay inside the world and in order.
-        for _ in 0..100 {
-            s.press(button::MIN_DOWN, (-64, 319));
-            s.press(button::MAX_DOWN, (-64, 319));
-            s.press(button::RADIUS_UP, (-64, 319));
-        }
-        assert_eq!((s.min_y, s.max_y, s.radius), (-64, -64, MAX_RADIUS));
+        // A new setting restarts the search of a running miner.
+        s.reconfigured();
+        assert_eq!((s.search, s.running), (Search::Searching, true));
+        s.missing = "minecraft:stone".into();
+        s.press(button::RESET);
+        assert_eq!((s.search, s.running, s.missing.as_str()), (Search::Idle, false, ""));
+        // `setCheckActive`.
+        assert!(button_active(button::START, Search::Idle as i32, false));
+        assert!(!button_active(button::STOP, Search::Idle as i32, false));
+        assert!(!button_active(button::CONFIG, Search::Finished as i32, false));
+        assert!(button_active(button::STOP, Search::Finished as i32, true));
     }
 
     #[test]
     fn saved_state_round_trips() {
-        let s = State { energy: 5_000_000_000, radius: 3, min_y: -10, max_y: 20, silk: true, inverse: true, running: true, search: Search::Finished, cursor: 7, mine_cursor: 6, to_mine: 9, delay: 4, eject: true, pull: true, eject_delay: 3, inverse_requires: true, experience: 1234 };
+        let s = State {
+            energy: 5_000_000_000,
+            radius: 3,
+            min_y: -10,
+            max_y: 20,
+            silk: true,
+            inverse: true,
+            running: true,
+            search: Search::Finished,
+            cursor: 7,
+            mine_cursor: 6,
+            to_mine: 9,
+            delay: 4,
+            eject: true,
+            pull: true,
+            eject_delay: 3,
+            inverse_requires: true,
+            inverse_replace: "minecraft:cobblestone".into(),
+            experience: 1234,
+            missing: "minecraft:stone".into(),
+        };
         let mut nbt = Compound::new();
         s.write(&mut nbt);
         assert_eq!(State::read(&nbt), s);
@@ -1207,16 +1244,27 @@ mod tests {
     }
 
     #[test]
-    fn screen_buttons_are_found_by_position() {
+    fn screen_matches_gui_digital_miner() {
         assert_eq!(button_at([90.0, 20.0]), Some(button::START));
-        assert_eq!(button_at([90.0, 34.0]), Some(button::STOP));
-        assert_eq!(button_at([66.0, 51.0]), Some(button::RADIUS_DOWN));
-        assert_eq!(button_at([76.0, 73.0]), Some(button::MAX_UP));
+        assert_eq!(button_at([90.0, 37.0]), Some(button::STOP));
+        assert_eq!(button_at([90.0, 54.0]), Some(button::CONFIG));
+        assert_eq!(button_at([90.0, 87.0]), Some(button::RESET));
+        assert_eq!(button_at([20.0, 57.0]), Some(button::EJECT));
+        assert_eq!(button_at([58.0, 80.0]), Some(button::SILK));
         assert_eq!(button_at([10.0, 10.0]), None);
-        // No button covers a slot.
-        for at in screen_slots().into_iter().flatten() {
-            assert_eq!(button_at([at[0] + 8.0, at[1] + 8.0]), None, "{at:?}");
+        let at = screen_slots();
+        assert_eq!(at.len(), slot::COUNT);
+        // The main slots run from (8, 92) under the buttons; nothing covers a slot.
+        assert_eq!(at[0], Some([8.0, 92.0]));
+        assert_eq!(at[slot::ENERGY], Some([152.0, 20.0]));
+        for a in at.iter().flatten().filter(|a| a[0] >= 0.0) {
+            assert_eq!(button_at([a[0] + 8.0, a[1] + 8.0]), None, "{a:?}");
+            assert!(a[1] + 18.0 <= SCREEN_H - 94.0 + 2.0, "slots stay above the inventory label: {a:?}");
         }
+        for i in slot::UPGRADES.into_iter().chain(slot::LEGACY) {
+            assert!(at[i].unwrap()[0] < -1000.0, "slot {i} is off the screen");
+        }
+        const { assert!(data::COUNT <= 256, "the game's data slot limit") };
     }
 
     #[test]
@@ -1231,55 +1279,8 @@ mod tests {
         assert_eq!(anchored_chunks([5, 64, 5], Some([3, 10, 7])), vec![[0, 0]]);
         assert_eq!(anchored_chunks([5, 64, 5], Some([-3, 10, 20])), vec![[0, 0], [-1, 1]]);
         let mut s = State::default();
-        s.press(button::EJECT, (-64, 319));
-        s.press(button::PULL, (-64, 319));
+        s.press(button::EJECT);
+        s.press(button::PULL);
         assert!(s.eject && s.pull && s.search == Search::Idle);
-    }
-
-    #[test]
-    fn filter_settings_round_trip_and_fit_the_menu_data() {
-        let mut config: [Filter; FILTER_COUNT] = Default::default();
-        config[2] = Filter { mode: Mode::Tag, text: "c:ores/*".into(), requires: true };
-        config[6] = Filter { mode: Mode::Mod, text: "create".into(), requires: false };
-        let mut nbt = Compound::new();
-        write_filters(&mut nbt, &config);
-        assert_eq!(read_filters(&nbt), config);
-        assert_eq!(read_filters(&Compound::new()), <[Filter; FILTER_COUNT]>::default());
-        assert_eq!(Mode::Item.next().next().next(), Mode::Item);
-        const { assert!(data::COUNT <= 256, "the game's data slot limit") };
-        let packed = crate::mb_screen::pack_text("minecraft:mineable/pickaxe");
-        assert_eq!(crate::mb_screen::unpack_text(&packed[..crate::filters::TEXT_SLOTS]), "minecraft:mineable/pickaxe");
-        // Replacement slots sit under their filters, and no slot overlaps another.
-        let at = screen_slots();
-        assert_eq!(at.len(), slot::COUNT);
-        for (f, r) in slot::FILTERS.zip(slot::FILTER_REPLACE) {
-            let (a, b) = (at[f].unwrap(), at[r].unwrap());
-            assert_eq!((a[0], a[1] + 18.0), (b[0], b[1]));
-        }
-        let all: Vec<[f32; 2]> = at.into_iter().flatten().collect();
-        for (i, a) in all.iter().enumerate() {
-            for b in &all[i + 1..] {
-                assert!((a[0] - b[0]).abs() >= 18.0 || (a[1] - b[1]).abs() >= 18.0, "{a:?} {b:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_filter_window_rows_send_the_miners_buttons() {
-        let mut flags = [0; FILTER_COUNT];
-        flags[3] = Mode::Tag as i32;
-        let tab = WINDOW.tab();
-        assert_eq!(WINDOW.click(&flags, [tab[0] + 2.0, tab[1] + 2.0], Some(button::INVERSE_REQUIRES)), Some(NOTHING));
-        let [mode, _, requires] = WINDOW.row(3);
-        assert_eq!(WINDOW.click(&flags, [mode[0] + 1.0, mode[1] + 1.0], None), Some(button::MODE + 3));
-        assert_eq!(WINDOW.click(&flags, [requires[0] + 1.0, requires[1] + 1.0], None), Some(button::REQUIRES + 3));
-        let foot = WINDOW.footer();
-        assert_eq!(WINDOW.click(&flags, [foot[0] + 1.0, foot[1] + 1.0], Some(button::INVERSE_REQUIRES)), Some(button::INVERSE_REQUIRES));
-        // The window stays clear of the screen's buttons.
-        assert!(WINDOW.frame()[0] + WINDOW.frame()[2] <= 0.0);
-        assert_eq!(WINDOW.click(&flags, [tab[0] + 2.0, tab[1] + 2.0], None), Some(NOTHING));
-        let mut s = State::default();
-        s.press(button::INVERSE_REQUIRES, (-64, 319));
-        assert!(s.inverse_requires);
     }
 }

@@ -99,11 +99,16 @@ pub fn side_tab(draw: &mut dyn DrawContext, rect: [f32; 4], left: bool, tint: u3
 /// `MekanismImageButton`: the button frame (`button`, or `button_inactive` when it can't be
 /// pressed) with `icon` over it at its size.
 pub fn image_button(draw: &mut dyn DrawContext, rect: [f32; 4], icon: &str, active: bool) {
+    button_frame(draw, rect, active);
+    draw.sprite(icon, [0.0, 0.0, rect[2], rect[3]], rect, None);
+}
+
+/// `MekanismButton`'s frame (`button`, or `button_inactive` when it can't be pressed).
+pub fn button_frame(draw: &mut dyn DrawContext, rect: [f32; 4], active: bool) {
     let frame = if active { "mekanism:button" } else { "mekanism:button_inactive" };
     if !sliced(draw, frame, [200.0, 20.0], 2.0, rect) {
         draw.fill(rect, 0xFF_8B_8B_8B);
     }
-    draw.sprite(icon, [0.0, 0.0, rect[2], rect[3]], rect, None);
 }
 
 /// `GuiSlot` of `kind` stretched over `rect` (the assemblicator's output area).

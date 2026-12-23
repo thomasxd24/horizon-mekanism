@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 284 | 129 | 0 | 10 |
+| Now | 287 | 126 | 0 | 10 |
 
 ## Next (by priority)
 
@@ -56,7 +56,7 @@ boiler, evaporation, SPS), bio generator fuel, digital miner, conductor heat col
     SPS effects~~), Java-drawn item looks (~~QIO drive array item~~).
 13. ~~Module Tweaker and MekaSuit helmet options~~ (`tweaker.rs`; sliders and the colour picker adapted to buttons and a
     palette); ~~upgrade install timing~~ (`upgrade_install.rs`; pump, plenisher and miner left); ~~security on breaking~~;
-    ~~modification station after a reload~~. Left (round 5): digital miner full config screen, QIO dashboard crafting
+    ~~modification station after a reload~~, ~~digital miner full config screen~~. Left (round 5): QIO dashboard crafting
     grids and sorting, exporter round robin, `/mek build`, portable QIO frequency list, the upgrade output slot and
     more than two upgrade types.
 
@@ -397,12 +397,12 @@ Mekanism = refs/mekanism/src/main/java/mekanism/...; Port = .worktrees/horizon-m
 | Thing | Mekanism (exact numbers/features, file:line) | Port (what it does, file) | Status | Gap |
 |---|---|---|---|---|
 | Miner energy / speed | 40 J/t (`UsageConfig.java:65-66`), 80 ticks/mine, silk ×12, radius/height multipliers, buffer max(ticks,4) ticks | Same constants and formula (`miner.rs:42-46`, `:351-356`) | ✅ | — |
-| Miner area/search/filters | Radius ≤32, Y range, filter list of any length (item/tag/modid, each with replace target + requiresReplacement), inverse + own replace; search in a thread; filters can't be edited while running | Same rules; 7 fixed filter rows in one side window; empty row = off; editing restarts search; search 2,048 blocks/tick in-tick (`miner.rs`, PORT Debt B73) | 🟡 | Max 7 filters; no per-filter window; no on/off toggle |
+| Miner area/search/filters | Radius ≤32, Y range, filter list of any length (item/tag/modid, each with replace target + requiresReplacement, on/off), inverse + own replace; search in a thread; filters can't be edited while running (`TileEntityDigitalMiner.java:397-470`, `MinerFilter`) | Same rules: a filter list of any length (`miner_config.rs`, `miner_filters`), each filter an item, tag or mod id with its replacement block, "requires replacement" and on/off; the config opens only while no search has run; the missing replacement shows in the main screen's slot (`missingStack`). Old saves' seven rows and filter-slot items become filters and go back to storage (`miner::migrate`). Search 2,048 blocks/tick in the tick (PORT Debt B73) | ✅ | Fixed (round 4). Adapted: in-tick search instead of a thread |
 | Miner upgrades | `upgrade_support/digital_miner`: simple_machine (speed, energy, muffling) + anchor, stone_generator, xp_containment (`MekanismBlockTypes.java:348`, datagen tag) | 2 upgrade slots on screen; speed, energy, anchor, stone generator, XP containment handled (`miner.rs:56,:814,:835`) | ✅ | (muffling moot: no sound) |
 | Miner redstone control | Machine ⇒ `Attributes.REDSTONE` (`Machine.java:26`); `canFunction()` gates mining (`TileEntityDigitalMiner.java:288`) — DISABLED/HIGH/LOW/PULSE | `redstone.rs`: `redstone_control` + last-tick `powered` in NBT, `check` gates the work, tab at (width, 137) cycles it (left next, right previous) with Mekanism's lang tooltip; held, mining stops (searching goes on); any bounding block's signal counts | ✅ | — |
-| Miner config screen | Separate config GUI (`GuiDigitalMinerConfig`) with typed radius/minY/maxY, filter list, inverse/replace | Small +/- buttons for radius & Y on main screen | 🟡 | Typed values absent |
+| Miner config screen | Separate config GUI (`GuiDigitalMinerConfig`, `GuiFilterHolder` 276 × 254) with typed radius/minY/maxY, filter list (4 shown, scroll, up/down with shift to top/bottom, on/off radio), New Filter → select window → item/tag/mod id filter window (ghost slot, typed tag or id, replacement slot, requires toggle, Save/Delete/Cancel, status), inverse switch, inverse replacement slot and toggle | Its own menu (`mekanism:digital_miner_config`, `miner_config.rs`) opened by Config while idle, back button to the miner: the same layout, typed values clamped as `set*FromPacket`, the filter list and the select and filter windows with ghost slots (click with an item, shift-click clears; a mod id filter takes the item's namespace), status line; the main screen is `GuiDigitalMiner`'s (Start/Stop/Config/Reset with their active rules, eject, pull and silk switches, missing block slot, power bar, energy, upgrade, redstone and XP tabs) | ✅ | Fixed (round 4). Adapted: windows can't be dragged; no recipe-viewer drag (`easyMinerFilters` off by default); the status clears on the next action, not after 5 s; typed tags aren't checked for matches |
 | Miner drops / XP | Rolled with a charged atomic disassembler (silk variant); overflow kept | Netherite pickaxe (+silk); bigger real roll spills on top; XP as orbs re-absorbed (`miner.rs:521-584`) | 🟡 | Fortune-like tool differences, overflow spills |
-| Miner config card | Card copies filters etc. | Card copies side config + redstone only (Debt B83) | 🟡 | Filters not copied |
+| Miner config card | Card copies the sustained data: radius, Y range, eject, pull, silk, inverse, its replacement and requirement, filters (`TileEntityDigitalMiner.java:1012-1026`); a paste restarts a running miner (`configurationDataSet`, `:1000`) | Same keys (`config_card.rs` `MINER_KEYS`), and the paste restarts the search | ✅ | Fixed (round 4) |
 | Teleporter energy & costs | Buffer 1,000 J (`StorageConfig.java:24-25`); 100 J + 2 J×dist; +1,000 J cross-dim ×(1+riders) (`UsageConfig.java:117-123`) | Same (`teleporter.rs`, B74) | ✅ | — |
 | Teleporter frame/arrival/delay/sound | 5-tick teleDelay; player teleport sound >5 blocks both ends | Same (`teleporter.rs:39,:308-358`) | ✅ | — |
 | Teleporter redstone control | `canFunction()` gates teleport (`TileEntityTeleporter.java:206`) | `redstone.rs`: `redstone_control` + last-tick `powered` in NBT, `check` gates the work, tab at (width, 137) cycles it (left next, right previous) with Mekanism's lang tooltip; held, the frame shows but sends nothing | ✅ | — |

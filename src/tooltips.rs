@@ -153,7 +153,7 @@ fn id_and_components(host: &dyn ClientHost, stack: &ItemStack) -> Option<(String
     Some((id.to_string_lossy(), components))
 }
 
-fn name_of(host: &dyn ClientHost, id: &str) -> String {
+pub(crate) fn name_of(host: &dyn ClientHost, id: &str) -> String {
     let key = id.replacen(':', ".", 1);
     host.translate(&format!("item.{key}")).or_else(|| host.translate(&format!("block.{key}"))).unwrap_or_else(|| id.to_owned())
 }

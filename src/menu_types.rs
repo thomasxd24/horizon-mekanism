@@ -48,6 +48,7 @@ mod tests {
             (crate::station::ID.into(), crate::station::slot::COUNT, crate::station::data::COUNT),
             (crate::teleporter::ID.into(), crate::teleporter::slot::COUNT, crate::teleporter::DATA),
             (crate::portable_qio::ID.into(), crate::portable_qio::SLOTS, 0),
+            (crate::miner_config::ID.into(), crate::miner_config::SLOTS, 0),
         ];
         for cube in crate::energy::ENERGY_CUBES {
             out.push((format!("mekanism:{}_energy_cube", cube.name), crate::power::cube_slot::COUNT, crate::power::CUBE_DATA));

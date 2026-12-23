@@ -87,6 +87,7 @@ mod fusion;
 mod gear;
 mod bounding;
 mod miner;
+mod miner_config;
 mod teleporter;
 mod obsidian_tnt;
 mod radiation;
@@ -246,7 +247,7 @@ impl Hooks for Mekanism {
                 (fusion::ID, fusion::set_injection),
                 (entangloporter::ID, entangloporter::set_frequency),
                 (oredictionificator::ID, oredictionificator::add_filter),
-                (miner::ID, miner::set_filter_text),
+                (miner_config::ID, miner_config::text),
                 (portable_qio::ID, portable_qio::set_search),
                 (sorter::ID, sorter::set_filter_text),
                 (teleporter::ID, teleporter::set_frequency),
@@ -375,11 +376,13 @@ impl Hooks for Mekanism {
     fn menu_clicked(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuClickedEvent) {
         portable_qio::clicked(host, event);
         personal::clicked(host, event);
+        miner_config::clicked(host, event);
     }
 
     fn menu_closed(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuClosedEvent) {
         portable_qio::closed(host, event);
         personal::closed(event);
+        miner_config::closed(event);
     }
 
     fn component_types(&self, _: &RegistrationContext, event: &mut ComponentTypesEvent<'_>) {
@@ -639,7 +642,7 @@ impl Hooks for Mekanism {
     }
 
     fn screen_mouse_scrolled_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> Flow {
-        if fission::scrolled(event) == Flow::Cancel {
+        if fission::scrolled(event) == Flow::Cancel || miner_config::scrolled(event) == Flow::Cancel {
             return Flow::Cancel;
         }
         seismic::scrolled(host, event)

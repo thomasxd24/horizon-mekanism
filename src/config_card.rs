@@ -9,8 +9,12 @@
 //! A pasted frequency is taken only if it is public or the player's own; a card without one
 //! clears the block's (`readConfiguredFrequencies`).
 //!
+//! The digital miner's card also carries its sustained data (`writeSustainedData`): radius, Y
+//! range, auto-eject and auto-pull, silk touch, inverse mode and its replacement, and the filters;
+//! a paste restarts a running miner's search (`configurationDataSet`).
+//!
 //! Adapted: data is compatible only between blocks of the same id (Mekanism also lets some
-//! related blocks share it); the miner's filters and settings aren't copied.
+//! related blocks share it).
 
 use mod_api::{Compound, Hand, HostSide, InteractionResult, ItemStack, ServerHost, Tag};
 
@@ -19,6 +23,8 @@ pub const COMPONENT: &str = "mekanism:configuration_data";
 /// The block entity data keys a card carries.
 pub const KEYS: [&str; 3] = ["side_config", "redstone_control", FREQUENCY];
 const FREQUENCY: &str = "frequency";
+/// The digital miner's settings a card carries besides [`KEYS`].
+const MINER_KEYS: [&str; 10] = ["radius", "min_y", "max_y", "eject", "pull", "silk_touch", "inverse", "inverse_replace", "inverse_requires", crate::miner_config::KEY];
 
 /// Blocks a card works on besides those with side configuration: every other block with
 /// redstone control or a frequency (`TileEntityMekanism` is `IConfigCardAccess`).
@@ -75,6 +81,11 @@ pub fn paste(id: &str, data: &Compound, config: &Compound, player: u128) -> Comp
                 out.remove(&FREQUENCY.into());
             }
         }
+    }
+    if id == crate::miner::ID {
+        let mut s = crate::miner::State::read(&out);
+        s.reconfigured();
+        s.write(&mut out);
     }
     out
 }
@@ -135,10 +146,11 @@ pub fn name_key(block: &str) -> String {
     format!("block.{ns}.{path}")
 }
 
-/// The keys of `data` a card copies.
-pub fn copy(data: &Compound) -> Compound {
+/// The keys of `data` of block `id` a card copies.
+pub fn copy(id: &str, data: &Compound) -> Compound {
     let mut out = Compound::new();
-    for k in KEYS {
+    let miner: &[&str] = if id == crate::miner::ID { &MINER_KEYS } else { &[] };
+    for &k in KEYS.iter().chain(miner) {
         if let Some(v) = data.get(&k.into()) {
             out.insert(k.into(), v.clone());
         }
@@ -186,7 +198,7 @@ impl mod_api::ItemPart for ConfigurationCard {
         let entity = host.block_entity(level, event.pos)?;
         let data = entity.data(&*host)?;
         if player.entity().is_shift_key_down(&*host) == Some(true) {
-            let card = Card { block: id.clone(), config: copy(&data) };
+            let card = Card { block: id.clone(), config: copy(&id, &data) };
             let mut stack = event.stack.clone();
             stack.set(&Raw, card.to_tag()).ok()?;
             set_hand(host, player, event.hand, stack);
@@ -238,12 +250,34 @@ mod tests {
         data.insert("side_config".into(), Tag::Compound(Compound::new()));
         data.insert("redstone_control".into(), Tag::String("high".into()));
         data.insert("energy".into(), Tag::Int(500));
-        let c = copy(&data);
+        let c = copy("mekanism:crusher", &data);
         assert_eq!(c.len(), 2);
         assert!(!c.contains_key(&"energy".into()));
         let card = Card { block: "mekanism:crusher".into(), config: c };
         let Tag::Compound(t) = card.to_tag() else { panic!() };
         assert_eq!(string(&t, "name").as_deref(), Some("block.mekanism.crusher"));
+    }
+
+    #[test]
+    fn a_miner_card_carries_its_settings_and_filters_and_restarts_it() {
+        let mut s = crate::miner::State { radius: 4, min_y: -20, inverse: true, silk: true, ..Default::default() };
+        s.inverse_replace = "minecraft:stone".into();
+        let mut data = Compound::new();
+        s.write(&mut data);
+        let mut f = crate::miner_config::MinerFilter::new(crate::filters::Mode::Tag);
+        f.text = "c:ores".into();
+        crate::miner_config::write(&mut data, std::slice::from_ref(&f));
+        let c = copy(crate::miner::ID, &data);
+        assert!(!c.contains_key(&"energy".into()) && !c.contains_key(&"cursor".into()));
+        assert!(!copy("mekanism:crusher", &data).contains_key(&"radius".into()));
+        let mut target = crate::miner::State { running: true, search: crate::miner::Search::Finished, to_mine: 9, ..Default::default() };
+        let mut block = Compound::new();
+        target.write(&mut block);
+        let pasted = paste(crate::miner::ID, &block, &c, 1);
+        target = crate::miner::State::read(&pasted);
+        assert_eq!((target.radius, target.min_y, target.inverse, target.silk, target.inverse_replace.as_str()), (4, -20, true, true, "minecraft:stone"));
+        assert_eq!((target.running, target.search, target.to_mine), (true, crate::miner::Search::Searching, 0), "a running miner searches again");
+        assert_eq!(crate::miner_config::read(&pasted), vec![f]);
     }
 
     #[test]
