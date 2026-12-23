@@ -514,7 +514,15 @@ impl mod_api::BlockEntityPart for Teleporter {
     }
 
     /// 199 leaves the named frequency, 200 + i picks listed one i; 197 and 198 step its colour.
-    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        {
+            let mut fields = (*event.entity).clone();
+            fields.items.resize(fields.items.len().max(slot::COUNT), None);
+            if crate::machine_screen::press(host, &mut fields.items, [slot::UPGRADE; 2], event.context) {
+                *event.entity = fields;
+                return;
+            }
+        }
         if matches!(event.context.id, 197 | 198) {
             if let Some(k) = crate::frequencies::of(&event.entity.nbt) {
                 set_color(&k, step_color(color_of(&k), event.context.id == 197));
@@ -532,7 +540,7 @@ impl mod_api::BlockEntityPart for Teleporter {
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        if let Some(b) = crate::redstone::click(176.0, event.at, event.right) {
+        if let Some(b) = crate::machine_screen::click(&spec(), event.at, event.right) {
             return Some(b);
         }
         if crate::mb_screen::inside(event.at, COLOR_BUTTON) {
@@ -542,15 +550,18 @@ impl mod_api::BlockEntityPart for Teleporter {
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        if let Some(&v) = event.data.get(D_REDSTONE) {
+            event.lines.extend(crate::machine_screen::tooltip(host, &spec(), 0, 0, 0, event.at, crate::redstone::shown(v)));
+        }
+        if crate::machine_screen::window_covers(&spec(), event.at) || !event.lines.is_empty() {
+            return;
+        }
         if crate::mb_screen::inside(event.at, COLOR_BUTTON) {
             let line = match event.data.get(D_COLOR).copied().filter(|c| *c >= 0) {
                 Some(c) => crate::mb_screen::tr(host, &format!("color.mekanism.{}", COLORS[(c as usize).min(COLORS.len() - 1)].0), &[]),
                 None => crate::mb_screen::tr(host, "gui.mekanism.none", &[]),
             };
             event.lines.push(line);
-        }
-        if let Some(&v) = event.data.get(D_REDSTONE) {
-            event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(v)));
         }
         crate::gui::screen_tooltip(host, event);
     }
@@ -562,12 +573,10 @@ impl mod_api::BlockEntityPart for Teleporter {
         }
         let [ox, oy] = event.origin;
         let kinds = [crate::gui::SlotKind::Power, crate::gui::SlotKind::Extra, crate::gui::SlotKind::Normal];
-        crate::gui::background(&mut *event.draw, event.origin, [176.0, 220.0], &SCREEN_SLOTS, |i| kinds[i], [8.0, 138.0]);
+        crate::gui::background(&mut *event.draw, event.origin, [176.0, 220.0], &SCREEN_SLOTS[..2], |i| kinds[i], [8.0, 138.0]);
         let pos: [i32; 3] = std::array::from_fn(|i| (d[D_POS + 2 * i] << 16) | (d[D_POS + 2 * i + 1] & 0xFFFF));
         crate::text_input::attach(ID, pos, 16, crate::frequencies::valid_char);
         let draw = &mut *event.draw;
-        let title = host.translate("block.mekanism.teleporter").unwrap_or_default();
-        draw.text_scaled(&title, [ox + 8.0, oy + 4.0], 0xFF_40_40_40, false, 0.8);
         PANEL.draw(host, draw, event.origin, ID, &PUBLIC, &d[D_FREQ..]);
         let energy = crate::machine::join_data(d[0], d[1]) as f32;
         crate::gui::power_bar(draw, [ox + 160.0, oy + 86.0, 8.0, 48.0], energy / CAPACITY as f32);
@@ -590,8 +599,14 @@ impl mod_api::BlockEntityPart for Teleporter {
         if let Some(&(_, rgb)) = usize::try_from(d[D_COLOR]).ok().and_then(|c| COLORS.get(c)) {
             draw.fill([b[0] + 3.0, b[1] + 3.0, b[2] - 6.0, b[3] - 6.0], 0xFF00_0000 | rgb);
         }
-        crate::redstone::draw_tab(draw, event.origin, 176.0, crate::redstone::shown(d[D_REDSTONE]));
+        // The title, inventory label, upgrade window (anchor), redstone and security tabs.
+        crate::machine_screen::draw(host, spec(), draw, event.origin, crate::redstone::shown(d[D_REDSTONE]));
     }
+}
+
+/// The machine frame; the anchor upgrade lives in the upgrade window.
+fn spec() -> crate::machine_screen::Spec {
+    crate::machine_screen::Spec { title_y: 4.0, inventory_label: [8.0, 127.0], ..crate::machine_screen::Spec::single("teleporter", 0, slot::UPGRADE, false) }
 }
 
 /// The frequency a portable teleporter was linked to.
@@ -701,7 +716,8 @@ impl mod_api::ItemPart for Portable {
     }
 }
 
-const SCREEN_SLOTS: [Option<[f32; 2]>; 3] = [Some([8.0, 116.0]), Some([8.0, 86.0]), Some([30.0, 116.0])];
+/// The upgrade slot sits off the screen (it is in the upgrade window).
+const SCREEN_SLOTS: [Option<[f32; 2]>; 3] = [Some([8.0, 116.0]), Some([8.0, 86.0]), Some([-10_000.0, -10_000.0])];
 
 /// Only an anchor upgrade goes in the upgrade slot.
 struct TeleporterSlots;

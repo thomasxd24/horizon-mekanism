@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 261 | 142 | 10 | 10 |
+| Now | 262 | 141 | 10 | 10 |
 
 ## Next (by priority)
 
@@ -401,7 +401,7 @@ Mekanism = refs/mekanism/src/main/java/mekanism/...; Port = .worktrees/horizon-m
 | Teleporter energy & costs | Buffer 1,000 J (`StorageConfig.java:24-25`); 100 J + 2 J×dist; +1,000 J cross-dim ×(1+riders) (`UsageConfig.java:117-123`) | Same (`teleporter.rs`, B74) | ✅ | — |
 | Teleporter frame/arrival/delay/sound | 5-tick teleDelay; player teleport sound >5 blocks both ends | Same (`teleporter.rs:39,:308-358`) | ✅ | — |
 | Teleporter redstone control | `canFunction()` gates teleport (`TileEntityTeleporter.java:206`) | `redstone.rs`: `redstone_control` + last-tick `powered` in NBT, `check` gates the work, tab at (width, 137) cycles it (left next, right previous) with Mekanism's lang tooltip; held, the frame shows but sends nothing | ✅ | — |
-| Teleporter upgrades | ANCHOR_ONLY on upgrade tab (`MekanismBlockTypes.java:421`) | Anchor slot in the screen, forces own chunk | 🟡 | Slot instead of upgrade tab |
+| Teleporter upgrades | ANCHOR_ONLY on upgrade tab (`MekanismBlockTypes.java:421`) | Anchor slot in the screen, forces own chunk | ✅ | Fixed: the anchor upgrade sits in Mekanism's upgrade window behind the upgrade tab, not in a screen slot |
 | Teleporter frequency GUI | `GuiTeleporter`: scrolling public/private list, typed name, colour button (18 `EnumColor`) | Window lists 5, typed name, public/private, colour button; plus fallback "frequency item" slot (any item, id+custom name, `teleporter.rs:267`) | 🟡 | Only 5 visible; extra item-slot linking |
 | Teleporter discovery | Saved frequency list (unloaded teleporters reachable) | Only loaded teleporters found | 🟡 | Unloaded destinations missed unless anchored |
 | Teleporter visuals | 75%-alpha `teleporter_portal` cuboid in freq colour; portal particles (PacketPortalFX); `MekanismTeleportEvent` | Two flat opaque full-bright faces; no particles, no event (B74 Debt) | 🟡 | Opaque portal, no particles |
