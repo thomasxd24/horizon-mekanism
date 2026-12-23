@@ -58,6 +58,36 @@ const ITEMS: u8 = 2;
 const CHEMICALS: u8 = 4;
 const FLUIDS: u8 = 8;
 const SECURITY: u8 = 16;
+const UPGRADE_BITS: u8 = 32;
+
+/// A module's name (`ModuleData.getTranslationKey`).
+fn module_name(host: &dyn ClientHost, d: &crate::modules::Def) -> String {
+    tr(host, &format!("module.{}.{}", d.namespace(), d.path()))
+}
+
+/// The upgrades in a broken machine's saved items, by kind (`speed`) in Mekanism's order.
+pub fn saved_upgrades(saved: &Compound) -> Vec<(&'static str, u32)> {
+    let Some(Tag::List(items)) = saved.get(&"items".into()) else { return Vec::new() };
+    let mut counts = [0u32; UPGRADES.len()];
+    for entry in items {
+        let Tag::Compound(e) = entry else { continue };
+        let Some(Tag::Compound(item)) = e.get(&"item".into()) else { continue };
+        if !matches!(item.get(&"id".into()), Some(Tag::String(id)) if id.to_string_lossy() == "mekanism:upgrade") {
+            continue;
+        }
+        let Some(Tag::Compound(components)) = item.get(&"components".into()) else { continue };
+        let Some(Tag::String(kind)) = components.get(&"mekanism:upgrade_type".into()) else { continue };
+        let kind = kind.to_string_lossy();
+        let Some(i) = UPGRADES.iter().position(|(k, ..)| kind.strip_prefix("mekanism:") == Some(*k)) else { continue };
+        let count = match item.get(&"count".into()) {
+            Some(Tag::Int(n)) => (*n).max(0) as u32,
+            Some(Tag::Byte(n)) => (*n).max(0) as u32,
+            _ => 1,
+        };
+        counts[i] = (counts[i] + count).min(UPGRADES[i].1);
+    }
+    UPGRADES.iter().zip(counts).filter(|(_, n)| *n > 0).map(|((k, ..), n)| (*k, n)).collect()
+}
 
 fn styled(text: Text, rgb: u32) -> Text {
     let mut style = TextStyle::default();
@@ -220,6 +250,67 @@ pub fn lines(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Text> {
         let key = ["security.mekanism.public", "security.mekanism.private", "security.mekanism.trusted"][mode.min(2)];
         out.push(line(host, "tooltip.mekanism.security", color::GRAY, &[Arg(tr(host, key), color::GRAY)]));
     }
+    // MODULE_CONTAINER: what a Meka-Tool or MekaSuit piece has installed.
+    if crate::modules::Kind::ALL.iter().any(|k| k.item_id() == id) {
+        let installed = crate::modules::Container::of(stack);
+        if !full {
+            let key = key_name(host, DETAILS_KEY, "key.keyboard.left.shift");
+            out.push(line(host, "tooltip.mekanism.hold_for_modules", color::GRAY, &[Arg(key, color::INDIGO)]));
+        } else if installed.modules.is_empty() {
+            out.push(styled(Text::literal(tr(host, "module.mekanism.installed.none")), color::DARK_RED));
+        } else {
+            out.push(styled(Text::literal(tr(host, "module.mekanism.installed.list")), color::BRIGHT_GREEN));
+            for m in &installed.modules {
+                let Some(d) = m.def() else { continue };
+                let module = module_name(host, d);
+                out.push(if m.amount > 1 {
+                    let amount = tr(host, "generic.mekanism.fraction").replace("%1$s", &m.amount.to_string()).replace("%2$s", &d.max.to_string());
+                    line(host, "generic.mekanism.transfer", color::GRAY, &[Arg(module, color::GRAY), Arg(amount, color::GRAY)])
+                } else {
+                    line(host, "generic.mekanism.list", color::GRAY, &[Arg(module, color::GRAY)])
+                });
+            }
+        }
+    }
+    // MODULE_TYPE: a module item.
+    if let Some(d) = crate::modules::module_type(stack).and_then(|m| crate::modules::def_of(&m)) {
+        out.push(line(host, "tooltip.mekanism.module.type", color::PURPLE, &[Arg(module_name(host, d), color::DARK_AQUA)]));
+        out.push(line(host, "module.mekanism.stackable", color::GRAY, &[Arg(d.max.to_string(), color::AQUA)]));
+        out.push(Text::literal(tr(host, &format!("description.{}.{}", d.namespace(), d.path()))));
+        if full {
+            out.push(styled(Text::literal(tr(host, "module.mekanism.supported")), color::BRIGHT_GREEN));
+            for k in crate::modules::Kind::ALL.iter().filter(|k| d.fits(**k)) {
+                out.push(line(host, "generic.mekanism.list", color::GRAY, &[Arg(name_of(host, k.item_id()), color::GRAY)]));
+            }
+            let conflicting: Vec<_> = crate::modules::MODULES.iter().filter(|o| o.id != d.id && o.exclusive & d.exclusive != 0).collect();
+            if !conflicting.is_empty() {
+                out.push(styled(Text::literal(tr(host, "module.mekanism.conflicting")), color::RED));
+                for o in conflicting {
+                    out.push(line(host, "generic.mekanism.list", color::GRAY, &[Arg(module_name(host, o), color::GRAY)]));
+                }
+            }
+        } else {
+            let key = key_name(host, DETAILS_KEY, "key.keyboard.left.shift");
+            out.push(line(host, "tooltip.mekanism.hold_for_supported_items", color::GRAY, &[Arg(key, color::INDIGO)]));
+        }
+    }
+    // UPGRADES: what a broken machine had installed.
+    if kept & UPGRADE_BITS != 0 {
+        let upgrades = saved_upgrades(&saved);
+        if !upgrades.is_empty() {
+            out.push(styled(Text::literal(tr(host, "tooltip.mekanism.upgrade.installed.list")), color::ORANGE));
+            for (kind, n) in upgrades {
+                let Some((_, max, rgb)) = UPGRADES.iter().find(|(k, ..)| *k == kind) else { continue };
+                let upgrade = tr(host, &format!("upgrade.mekanism.{kind}"));
+                // `UpgradeDisplay`: a level for the kinds that stack.
+                out.push(if *max > 1 {
+                    line(host, "upgrade.mekanism.display.level", *rgb, &[Arg(upgrade, *rgb), Arg(n.to_string(), color::GRAY)])
+                } else {
+                    line(host, "generic.mekanism.list", *rgb, &[Arg(upgrade, *rgb)])
+                });
+            }
+        }
+    }
     // UPGRADE_TYPE.
     if let Some(kind) = crate::machines::upgrade_type(host, stack).and_then(|k| k.strip_prefix("mekanism:").map(str::to_owned))
         && let Some((_, max, rgb)) = UPGRADES.iter().find(|(n, ..)| *n == kind)
@@ -376,6 +467,25 @@ pub fn register(r: &mut dyn mod_api::Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_upgrades_are_counted_and_capped() {
+        let upgrade = |kind: &str, count: i32| {
+            let mut components = Compound::new();
+            components.insert("mekanism:upgrade_type".into(), Tag::String(kind.into()));
+            let mut item = Compound::new();
+            item.insert("id".into(), Tag::String("mekanism:upgrade".into()));
+            item.insert("count".into(), Tag::Int(count));
+            item.insert("components".into(), Tag::Compound(components));
+            let mut e = Compound::new();
+            e.insert("slot".into(), Tag::Int(3));
+            e.insert("item".into(), Tag::Compound(item));
+            Tag::Compound(e)
+        };
+        let mut saved = Compound::new();
+        saved.insert("items".into(), Tag::List(vec![upgrade("mekanism:muffling", 4), upgrade("mekanism:speed", 3), upgrade("mekanism:speed", 7)]));
+        assert_eq!(saved_upgrades(&saved), vec![("speed", 8), ("muffling", 1)]);
+    }
 
     #[test]
     fn upgrades_and_tiers_follow_mekanism() {
