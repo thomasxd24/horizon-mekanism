@@ -36,6 +36,7 @@ mod color {
     pub const RED: u32 = 0xFF383C;
     pub const PINK: u32 = 0xD55ECB;
     pub const YELLOW: u32 = 0xFFDD4F;
+    pub const WHITE: u32 = 0xFFFFFF;
 }
 
 /// `BaseTier`'s text colours, basic to creative.
@@ -406,12 +407,91 @@ pub fn lines(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Text> {
         let (key, rgb) = if on { ("boolean.mekanism.yes", color::BRIGHT_GREEN) } else { ("boolean.mekanism.no", color::RED) };
         out.push(line(host, "tooltip.mekanism.bucket_mode", color::INDIGO, &[Arg(tr(host, key), rgb)]));
     }
+    // CONFIGURATOR_MODE, DISASSEMBLER_MODE, ELECTRIC_BOW_MODE, FLAMETHROWER_MODE,
+    // FREE_RUNNER_MODE, JETPACK_MODE, SCUBA_TANK_MODE: the item's mode.
+    out.extend(mode_lines(host, &id, &components));
     // DESCRIPTION, after all.
     if description.is_some() {
         let key = key_name(host, DESCRIPTION_KEY, "key.keyboard.left.alt");
         out.push(line(host, "tooltip.mekanism.hold_for_description", color::GRAY, &[Arg(key, color::AQUA)]));
     }
     out
+}
+
+/// The mode lines of a mode item (`MekanismDataComponents`' mode appenders), defaults for an
+/// item that never had its mode set.
+fn mode_lines(host: &dyn ClientHost, id: &str, components: &Compound) -> Vec<Text> {
+    let text = |key: &str, default: &str| match components.get(&key.into()) {
+        Some(Tag::String(s)) => s.to_string_lossy(),
+        _ => default.to_owned(),
+    };
+    let flag = |key: &str| matches!(components.get(&key.into()), Some(Tag::Byte(1)));
+    let mode = |name: String, rgb: u32| line(host, "tooltip.mekanism.mode", color::GRAY, &[Arg(name, rgb)]);
+    match id {
+        "mekanism:configurator" => {
+            let m = text(crate::configurator::COMPONENT, "configurate_items");
+            let (name, rgb) = match m.as_str() {
+                "empty" => (tr(host, "configurator.mekanism.empty"), color::DARK_RED),
+                "rotate" => (tr(host, "configurator.mekanism.rotate"), color::YELLOW),
+                "wrench" => (tr(host, "configurator.mekanism.wrench"), color::PINK),
+                m => {
+                    let kind = tr(host, &format!("transmission.mekanism.{}", m.strip_prefix("configurate_").unwrap_or("items")));
+                    (tr(host, "configurator.mekanism.configurate").replace("%1$s", &kind), color::BRIGHT_GREEN)
+                }
+            };
+            vec![line(host, "configurator.mekanism.state", color::PINK, &[Arg(name, rgb)])]
+        }
+        "mekanism:atomic_disassembler" => {
+            let m = crate::disassembler::Mode::parse(&text(crate::disassembler::MODE, "normal"));
+            let rgb = match m {
+                crate::disassembler::Mode::Normal => color::BRIGHT_GREEN,
+                crate::disassembler::Mode::Slow => color::PINK,
+                crate::disassembler::Mode::Fast => color::RED,
+                crate::disassembler::Mode::Off => color::WHITE,
+            };
+            vec![
+                line(host, "tooltip.mekanism.mode", color::INDIGO, &[Arg(tr(host, &format!("radial.mekanism.excavation_speed.{}", m.name())), rgb)]),
+                line(host, "disassembler.mekanism.efficiency", color::INDIGO, &[Arg((m.efficiency() as i32).to_string(), color::INDIGO)]),
+            ]
+        }
+        "mekanism:electric_bow" => {
+            let on = if flag(crate::weapons::BOW_MODE) { "boolean.mekanism.on" } else { "boolean.mekanism.off" };
+            vec![line(host, "tooltip.mekanism.fire_mode", color::PINK, &[Arg(tr(host, on), color::PINK)])]
+        }
+        "mekanism:flamethrower" => {
+            let m = text(crate::weapons::FLAMETHROWER_MODE, "combat");
+            let rgb = match m.as_str() {
+                "heat" => color::ORANGE,
+                "inferno" => color::DARK_RED,
+                _ => color::YELLOW,
+            };
+            vec![mode(tr(host, &format!("flamethrower.mekanism.{m}")), rgb)]
+        }
+        "mekanism:free_runners" | "mekanism:free_runners_armored" => {
+            let m = text(crate::gear::FREE_RUNNER_MODE, "normal");
+            let rgb = match m.as_str() {
+                "safety" => color::ORANGE,
+                "disabled" => color::DARK_RED,
+                _ => color::DARK_GREEN,
+            };
+            vec![mode(tr(host, &format!("free_runner.mekanism.{m}")), rgb)]
+        }
+        "mekanism:jetpack" | "mekanism:jetpack_armored" => {
+            let m = text(crate::gear::JETPACK_MODE, "normal");
+            let rgb = match m.as_str() {
+                "hover" => color::DARK_AQUA,
+                "vector" => color::ORANGE,
+                "disabled" => color::DARK_RED,
+                _ => color::DARK_GREEN,
+            };
+            vec![mode(tr(host, &format!("jetpack.mekanism.{m}")), rgb)]
+        }
+        "mekanism:scuba_tank" => {
+            let (key, rgb) = if flag(crate::gear::SCUBA_TANK_MODE) { ("boolean.mekanism.yes", color::BRIGHT_GREEN) } else { ("boolean.mekanism.no", color::RED) };
+            vec![line(host, "tooltip.mekanism.flowing", color::GRAY, &[Arg(tr(host, key), rgb)])]
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// `IStorageTier.addCapacityTooltip`.
