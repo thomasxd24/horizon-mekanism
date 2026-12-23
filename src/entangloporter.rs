@@ -654,6 +654,17 @@ const D_POS: usize = D_TEMP + 2;
 const SIDE_DATA: usize = D_POS + 6;
 pub(crate) const DATA: usize = SIDE_DATA + sides::MENU_SLOTS;
 
+/// How far the frequency list is scrolled (`GuiFrequencySelector`'s scroll bar), and the
+/// buttons that move it a row.
+fn scroll(nbt: &Compound) -> usize {
+    match nbt.get(&"frequency_scroll".into()) {
+        Some(Tag::Int(v)) => (*v).max(0) as usize,
+        _ => 0,
+    }
+}
+const UP: [f32; 4] = [158.0, 15.0, 9.0, 10.0];
+const DOWN: [f32; 4] = [158.0, 55.0, 9.0, 10.0];
+
 fn pack_name(name: &str) -> Vec<i32> {
     mb_screen::pack_text(name)[..NAME].to_vec()
 }
@@ -667,7 +678,7 @@ fn menu_data(host: &mut dyn ServerHost, pos: [i32; 3], nbt: &Compound, viewer: O
         d[D_NAME..D_NAME + NAME].copy_from_slice(&pack_name(&k.name));
     }
     let owner = viewer.or_else(|| Security::read(nbt).owner).unwrap_or(0);
-    for (i, k) in listed(owner).iter().take(LIST).enumerate() {
+    for (i, k) in listed(owner).iter().skip(scroll(nbt)).take(LIST).enumerate() {
         let at = D_LIST + i * (NAME + 1);
         d[at] = 1 + i32::from(k.owner.is_none());
         d[at + 1..at + 1 + NAME].copy_from_slice(&pack_name(&k.name));
@@ -750,7 +761,8 @@ impl mod_api::BlockEntityPart for Qe {
         }
     }
 
-    /// 200 + i: pick listed frequency i; 199: leave the frequency; the side configuration's.
+    /// 200 + i: pick listed frequency i (from where the list is scrolled); 199: leave the
+    /// frequency; 195 and 196 scroll; the side configuration's.
     fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
         let id = event.context.id;
@@ -758,8 +770,16 @@ impl mod_api::BlockEntityPart for Qe {
             199 => {
                 fields.nbt.remove(&"frequency".into());
             }
+            crate::frequencies::SCROLL_UP | crate::frequencies::SCROLL_DOWN => {
+                let n = listed(event.context.player).len();
+                let top = scroll(&fields.nbt).min(n.saturating_sub(LIST));
+                let next = if id == crate::frequencies::SCROLL_UP { top.saturating_sub(1) } else { (top + 1).min(n.saturating_sub(LIST)) };
+                fields.nbt.insert("frequency_scroll".into(), Tag::Int(next as i32));
+            }
             200..210 => {
-                let Some(k) = listed(event.context.player).into_iter().nth((id - 200) as usize) else { return };
+                let n = listed(event.context.player).len();
+                let top = scroll(&fields.nbt).min(n.saturating_sub(LIST));
+                let Some(k) = listed(event.context.player).into_iter().nth(top + (id - 200) as usize) else { return };
                 fields.nbt.insert("frequency".into(), Tag::String(k.encode().as_str().into()));
             }
             _ => {
@@ -796,6 +816,12 @@ impl mod_api::BlockEntityPart for Qe {
         }
         if mb_screen::inside(event.at, LEAVE) {
             return Some(199);
+        }
+        if mb_screen::inside(event.at, UP) {
+            return Some(crate::frequencies::SCROLL_UP);
+        }
+        if mb_screen::inside(event.at, DOWN) {
+            return Some(crate::frequencies::SCROLL_DOWN);
         }
         (0..LIST).find(|i| mb_screen::inside(event.at, row(*i))).filter(|i| event.data.get(D_LIST + i * (NAME + 1)).is_some_and(|v| *v > 0)).map(|i| 200 + i as i32)
     }
@@ -842,6 +868,8 @@ impl mod_api::BlockEntityPart for Qe {
             let mode = tr(if is_public { "security.mekanism.public" } else { "security.mekanism.private" }, &[]);
             draw.text_scaled(&format!("{name} ({mode})"), [r[0] + 2.0, r[1] + 1.0], 0xFF_FF_FF_FF, false, 0.7);
         }
+        mb_screen::button(draw, at(UP), "^", true, 0xFF_40_40_40);
+        mb_screen::button(draw, at(DOWN), "v", true, 0xFF_40_40_40);
         // New frequency: name, public or private, Enter.
         crate::security::field(draw, at(FIELD), ID);
         let mode = tr(if public { "security.mekanism.public" } else { "security.mekanism.private" }, &[]);
