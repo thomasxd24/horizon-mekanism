@@ -23,8 +23,9 @@ pub const READER: &str = "mekanism:seismic_reader";
 /// `usage.seismicVibrator`.
 pub const USAGE: i64 = 5;
 const ENERGY_SLOT: usize = 0;
-/// Menu data: active, energy (4), the redstone control ([`crate::redstone::data`]).
-pub(crate) const DATA: usize = 6;
+/// Menu data: active, energy (4), the redstone control ([`crate::redstone::data`]), the chunk's
+/// x and z (2 each).
+pub(crate) const DATA: usize = 10;
 /// The redstone control's menu data slot.
 const REDSTONE: usize = 5;
 const POWER_BAR: [f32; 4] = [164.0, 15.0, 6.0, 54.0];
@@ -86,6 +87,9 @@ impl mod_api::BlockEntityPart for Vibrator {
         let mut data = vec![i32::from(active)];
         data.extend(crate::mb_screen::split64(stored as u64));
         data.push(crate::redstone::data(&fields.nbt));
+        for c in [pos[0].div_euclid(16), pos[2].div_euclid(16)] {
+            data.extend(crate::machine::split_data(i64::from(c as u32)));
+        }
         fields.data[..DATA].copy_from_slice(&data);
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
@@ -122,9 +126,19 @@ impl mod_api::BlockEntityPart for Vibrator {
         if let Some(v) = d.get(REDSTONE) {
             event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(*v)));
         }
+        let cap = (USAGE * energy::STORAGE_MULTIPLIER) as u64;
         if d.len() >= DATA && crate::mb_screen::inside(event.at, POWER_BAR) {
-            let cap = (USAGE * energy::STORAGE_MULTIPLIER) as u64;
             event.lines.push(format!("{} / {}", crate::mb_screen::joules(crate::mb_screen::join64(&d[1..5])), crate::mb_screen::joules(cap)));
+        }
+        if d.len() >= DATA && crate::mb_screen::inside(event.at, crate::machine_screen::ENERGY_TAB) {
+            // `GuiEnergyTab(energyContainer, getActive)`: using while it vibrates, and needed.
+            let stored = crate::mb_screen::join64(&d[1..5]);
+            let using = if d[0] != 0 { USAGE as u64 } else { 0 };
+            event.lines.push(crate::mb_screen::tr(host, "gui.mekanism.using", &[&crate::mb_screen::joules(using)]));
+            event.lines.push(crate::mb_screen::tr(host, "gui.mekanism.needed", &[&crate::mb_screen::joules(cap.saturating_sub(stored))]));
+        }
+        if d.len() >= DATA {
+            event.lines.extend(crate::gui::warning_tooltip(host, event.at, 176.0, &warnings(d)));
         }
         crate::gui::screen_tooltip(host, event);
     }
@@ -141,11 +155,25 @@ impl mod_api::BlockEntityPart for Vibrator {
         crate::gui::power_bar(draw, [ox + POWER_BAR[0], oy + POWER_BAR[1], POWER_BAR[2], POWER_BAR[3]], (crate::mb_screen::join64(&d[1..5]) as f64 / cap) as f32);
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         let status = if d[0] != 0 { tr("seismic_vibrator.mekanism.vibrating", &[]) } else { tr("chemical_mode.mekanism.idle", &[]) };
-        crate::mb_screen::inner_screen(draw, [ox + 16.0, oy + 23.0, 112.0, 40.0], &[status], 0.8);
-        let title = tr("container.mekanism.seismic_vibrator", &[]);
-        draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
+        // `MekanismLang.CHUNK`: the chunk it stands in.
+        let chunk = tr("seismic_vibrator.mekanism.chunk", &[&chunk_of(d, 6).to_string(), &chunk_of(d, 8).to_string()]);
+        crate::mb_screen::inner_screen(draw, [ox + 16.0, oy + 23.0, 112.0, 40.0], &[status, chunk], 0.8);
+        let title = tr("block.mekanism.seismic_vibrator", &[]);
+        draw.text(&title, [ox + (176.0 - draw.text_width(&title)) / 2.0, oy + 6.0], crate::gui::TEXT, false);
+        draw.text(&tr("container.inventory", &[]), [ox + 8.0, oy + 72.0], crate::gui::TEXT, false);
+        crate::gui::energy_tab(draw, [ox + crate::machine_screen::ENERGY_TAB[0], oy + crate::machine_screen::ENERGY_TAB[1], 26.0, 26.0]);
+        crate::gui::warning_tab(draw, event.origin, 176.0, &warnings(d));
         crate::redstone::draw_tab(draw, event.origin, 176.0, crate::redstone::shown(d[REDSTONE]));
     }
+}
+
+fn chunk_of(d: &[i32], at: usize) -> i32 {
+    crate::machine::join_data(d[at], d[at + 1]) as u32 as i32
+}
+
+/// `NOT_ENOUGH_ENERGY` on its power bar: less stored than a tick takes.
+fn warnings(d: &[i32]) -> Vec<&'static str> {
+    if (crate::mb_screen::join64(&d[1..5]) as i64) < USAGE { vec!["no_energy"] } else { Vec::new() }
 }
 
 /// A column as the reader shows it: the lowest height and each block's id, bottom first, as a
