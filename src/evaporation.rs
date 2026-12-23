@@ -37,14 +37,11 @@ pub const MAX_HEIGHT: i32 = 18;
 pub const FLUID_PER_TANK: u64 = 64_000;
 /// `evaporationOutputTankCapacity`.
 pub const OUTPUT_CAPACITY: u64 = 10_000;
-/// `evaporationHeatCapacity`, per layer.
-pub const HEAT_CAPACITY: f64 = 100.0;
-/// `evaporationHeatDissipation`.
-pub const HEAT_DISSIPATION: f64 = 0.02;
-/// `evaporationSolarMultiplier`.
-pub const SOLAR_MULTIPLIER: f64 = 0.2;
-/// `evaporationTempMultiplier`.
-pub const TEMP_MULTIPLIER: f64 = 0.4;
+/// `evaporationHeatCapacity` per layer, `evaporationHeatDissipation`, `evaporationSolarMultiplier`
+/// and `evaporationTempMultiplier`: settings (`server_config.rs`).
+fn config() -> crate::server_config::Values {
+    crate::server_config::get()
+}
 /// `EvaporationMultiblockData.MAX_MULTIPLIER_TEMP`.
 pub const MAX_MULTIPLIER_TEMP: f64 = 3_000.0;
 
@@ -81,7 +78,7 @@ impl Tower {
         (WIDTH * WIDTH * self.height() / 4) as u64 * FLUID_PER_TANK
     }
     pub fn heat_capacity(&self) -> f64 {
-        HEAT_CAPACITY * f64::from(self.height())
+        config().evaporation_heat_capacity * f64::from(self.height())
     }
     /// The top corners, where solar generators heat it (`updateSolars`).
     pub fn solar_spots(&self) -> [[i32; 3]; 4] {
@@ -137,25 +134,25 @@ pub fn find(start: [i32; 3], mut part: impl FnMut([i32; 3]) -> Part) -> Option<T
 /// One tick of the tower's temperature (`simulateEnvironment`): the solar heat, then the move
 /// toward the air's temperature.
 pub fn environment(temperature: f64, ambient: f64, solars: usize) -> f64 {
-    let t = temperature + solars as f64 * SOLAR_MULTIPLIER;
+    let t = temperature + solars as f64 * config().evaporation_solar_multiplier;
     let difference = (t - ambient).abs();
     if difference < 0.001 {
         return ambient;
     }
-    let step = HEAT_DISSIPATION * difference.sqrt();
+    let step = config().evaporation_heat_dissipation * difference.sqrt();
     (if t > ambient { t - step } else { t + step }).max(0.0)
 }
 
 /// What [`environment`] reports as `lastEnvironmentLoss`: the kelvin lost to the air after the
 /// solar heat, none when it warmed or settled at the air's temperature.
 pub fn environment_loss(temperature: f64, ambient: f64, solars: usize, after: f64) -> f64 {
-    let t = temperature + solars as f64 * SOLAR_MULTIPLIER;
+    let t = temperature + solars as f64 * config().evaporation_solar_multiplier;
     if (t - ambient).abs() < 0.001 { 0.0 } else { (t - after).max(0.0) }
 }
 
 /// Operations a tick by temperature and height (`tempMultiplier`).
 pub fn multiplier(temperature: f64, height: i32) -> f64 {
-    (temperature.min(MAX_MULTIPLIER_TEMP) - heat::AMBIENT) * TEMP_MULTIPLIER * (f64::from(height) / f64::from(MAX_HEIGHT))
+    (temperature.min(MAX_MULTIPLIER_TEMP) - heat::AMBIENT) * config().evaporation_temp_multiplier * (f64::from(height) / f64::from(MAX_HEIGHT))
 }
 
 /// The ticks one round takes and the operations it does at `multiplier`.
@@ -429,7 +426,7 @@ impl HeatHandler for TowerHeat {
         s.temperature.unwrap_or_else(|| ambient(&*host, level, &tower))
     }
     fn heat_capacity(&self, host: &mut dyn ServerHost) -> f64 {
-        tower_at(&*host, self.at.level, self.at.pos).map_or(HEAT_CAPACITY, |t| t.heat_capacity())
+        tower_at(&*host, self.at.level, self.at.pos).map_or(config().evaporation_heat_capacity, |t| t.heat_capacity())
     }
     fn inverse_conduction(&self, _: &mut dyn ServerHost) -> f64 {
         // `HeatAPI.DEFAULT_INVERSE_CONDUCTION`.

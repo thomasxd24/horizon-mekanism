@@ -19,9 +19,6 @@ use std::sync::OnceLock;
 
 /// `wasteBarrelCapacity`: 512 buckets.
 pub const CAPACITY: u64 = 512_000;
-/// `wasteBarrelProcessTicks`, `wasteBarrelDecayAmount`.
-pub const DECAY_TICKS: i32 = 20;
-pub const DECAY_AMOUNT: u64 = 1;
 
 static BARREL: OnceLock<BlockKey> = OnceLock::new();
 
@@ -83,8 +80,10 @@ pub fn decay(tank: &mut ChemicalTank, progress: i32) -> i32 {
         return progress;
     }
     let progress = progress + 1;
-    if progress >= DECAY_TICKS {
-        tank.extract(DECAY_AMOUNT, false);
+    // `wasteBarrelProcessTicks`, `wasteBarrelDecayAmount` (settings, `server_config.rs`).
+    let config = crate::server_config::get();
+    if progress >= config.waste_barrel_process_ticks {
+        tank.extract(config.waste_barrel_decay_amount, false);
         0
     } else {
         progress

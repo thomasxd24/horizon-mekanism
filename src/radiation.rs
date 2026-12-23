@@ -35,12 +35,22 @@ use std::sync::Mutex;
 /// `RadiationManager.BASELINE`, `MIN_MAGNITUDE` (Sv/h).
 pub const BASELINE: f64 = 0.000_000_1;
 pub const MIN_MAGNITUDE: f64 = 0.000_01;
-/// `radiationSourceDecayRate`, `radiationTargetDecayRate`.
-pub const DECAY: f64 = 0.9995;
+/// `radiationSourceDecayRate` (a setting, `server_config.rs`).
+fn source_decay() -> f64 {
+    crate::server_config::get().radiation_source_decay
+}
+/// `radiationTargetDecayRate`.
+fn target_decay() -> f64 {
+    crate::server_config::get().radiation_target_decay
+}
 /// `radiationChunkCheckRadius` (5) in blocks.
-pub const RANGE: i32 = 80;
+fn range() -> i32 {
+    crate::server_config::get().radiation_chunk_radius * 16
+}
 /// `radiationNegativeEffectsMinSeverity`.
-pub const MIN_SEVERITY: f64 = 0.1;
+fn min_severity() -> f64 {
+    crate::server_config::get().radiation_min_severity
+}
 /// `fissionMeltdownRadiationMultiplier`.
 pub const MELTDOWN_MULTIPLIER: f64 = 50.0;
 
@@ -81,8 +91,9 @@ impl Sources {
     pub fn level_at(&self, pos: [i32; 3]) -> (f64, f64) {
         let mut level = BASELINE;
         let mut max = BASELINE;
+        let range = range();
         for (p, m) in &self.0 {
-            if (0..3).any(|i| (p[i] - pos[i]).abs() > RANGE) {
+            if (0..3).any(|i| (p[i] - pos[i]).abs() > range) {
                 continue;
             }
             let d2: i64 = (0..3).map(|i| i64::from(p[i] - pos[i]).pow(2)).sum();
@@ -97,8 +108,9 @@ impl Sources {
         if self.0.is_empty() {
             return false;
         }
+        let decay = source_decay();
         for (_, m) in self.0.iter_mut() {
-            *m *= DECAY;
+            *m *= decay;
         }
         self.0.retain(|(_, m)| *m >= MIN_MAGNITUDE);
         true
@@ -121,7 +133,8 @@ pub fn effect(dose: f64, roll: f64, coin: bool) -> (f32, f32) {
     if severity <= BASELINE {
         return (0.0, 0.0);
     }
-    let chance = MIN_SEVERITY + roll * (1.0 - MIN_SEVERITY);
+    let min = min_severity();
+    let chance = min + roll * (1.0 - min);
     if severity <= chance {
         return (0.0, 0.0);
     }
@@ -133,8 +146,9 @@ pub fn effect(dose: f64, roll: f64, coin: bool) -> (f32, f32) {
 pub fn decay_ticks(magnitude: f64) -> u64 {
     let mut m = magnitude;
     let mut ticks = 0;
+    let decay = source_decay();
     while m > MIN_MAGNITUDE && ticks < 20 * 60 * 60 * 24 * 365 {
-        m *= DECAY;
+        m *= decay;
         ticks += 20;
     }
     ticks
@@ -351,8 +365,8 @@ fn mobs_tick(host: &mut dyn ServerHost, level: mod_api::LevelRef, s: &Sources) {
     let dim = host.dimension().to_owned();
     let mut ids: std::collections::BTreeSet<u32> = DOSED.lock().unwrap().get(&dim).cloned().unwrap_or_default();
     for (p, _) in &s.0 {
-        let min = p.map(|v| f64::from(v - RANGE));
-        let max = p.map(|v| f64::from(v + RANGE + 1));
+        let min = p.map(|v| f64::from(v - range()));
+        let max = p.map(|v| f64::from(v + range() + 1));
         for e in level.entities_in(&*host, min, max).unwrap_or_default() {
             if e.kind(&*host).is_some_and(|k| k.id(&*host) != "minecraft:player") && host.living(e).is_some() {
                 ids.insert(e.id());
@@ -374,7 +388,7 @@ fn mobs_tick(host: &mut dyn ServerHost, level: mod_api::LevelRef, s: &Sources) {
                 dose += rate / 3_600.0;
             }
         }
-        dose = (dose * DECAY).max(BASELINE);
+        dose = (dose * target_decay()).max(BASELINE);
         let (damage, _) = effect(dose, roll(), roll() < 0.5);
         if damage > 0.0 {
             let _ = e.hurt(host, "mekanism:radiation", damage, None, None);
@@ -441,7 +455,7 @@ pub fn player_tick(host: &mut dyn ServerHost, player: PlayerRef) {
             let taken = rate / 3_600.0 * (1.0 - resistance(host, player));
             dose = Some(dose.unwrap_or(BASELINE) + taken);
         }
-        dose = dose.map(|d| (d * DECAY).max(BASELINE));
+        dose = dose.map(|d| (d * target_decay()).max(BASELINE));
         // What the player hears and their HUD shows.
         let (rate, max) = pos.map_or((BASELINE, BASELINE), |p| sources(host).level_at(p));
         let playing = GEIGER.lock().unwrap().get(&uuid).copied();

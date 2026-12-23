@@ -38,8 +38,10 @@ pub const BOIL_TEMP: f64 = 373.15;
 pub const CASING_HEAT_CAPACITY: f64 = 50.0;
 /// `HeatAPI.AIR_INVERSE_COEFFICIENT` + `CASING_INVERSE_INSULATION_COEFFICIENT` + `CASING_INVERSE_CONDUCTION_COEFFICIENT`.
 const LOSS_INVERSE: f64 = 10_000.0 + 100_000.0 + 1.0;
-/// `boilerWaterConductivity`.
-const WATER_CONDUCTIVITY: f64 = 0.7;
+/// `boilerWaterConductivity`: the `boiler_water_conductivity` setting (`server_config.rs`).
+fn water_conductivity() -> f64 {
+    crate::server_config::get().boiler_water_conductivity
+}
 /// `superheatingHeatTransfer`, per element.
 const SUPERHEATING: f64 = 16_000_000.0;
 /// `maxEnergyPerSteam`, the water's thermal enthalpy.
@@ -238,7 +240,7 @@ impl State {
         self.boil_rate = 0;
         self.max_boil = 0;
         if t >= BOIL_TEMP && self.water > 0 {
-            let available = ((t - BOIL_TEMP) * capacity * WATER_CONDUCTIVITY).min(SUPERHEATING * f64::from(boiler.elements));
+            let available = ((t - BOIL_TEMP) * capacity * water_conductivity()).min(SUPERHEATING * f64::from(boiler.elements));
             let most = (STEAM_EFFICIENCY * available / WATER_ENTHALPY).floor() as u64;
             self.max_boil = most;
             let boiled = most.min(boiler.steam_capacity().saturating_sub(self.steam)).min(self.water);

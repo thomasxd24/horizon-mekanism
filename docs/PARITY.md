@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 268 | 135 | 10 | 10 |
+| Now | 269 | 134 | 10 | 10 |
 
 ## Next (by priority)
 
@@ -647,10 +647,10 @@ setting: `retrogen.rs:139` `SettingSpec::toggle("…Retrogen…", false)`. The H
 | Thing | Mekanism (default, file:line) | Port (what it does, file) | Status | Gap |
 |---|---|---|---|---|
 | Machine numbers: maxUpgradeMultiplier 10 (:134), laser range 64 / energyPerHardness 100 000 / energyPerDamage 2 500 (:219-223), miner silkMultiplier 12 / maxRadius 32 (:208-210), pump range 80 / heavyWaterAmount 10 (:234,238), maxPlenisherNodes 4 000 (:240), resistiveEfficiency 0.24 / heatPerFuelTick 400 (:140-144), dumpExcessKeepRatio 0.85 (:173), paste saturation 0.8 / mbPerFood 50 (:264-266) | as listed | same constants: energy.rs:9, laser.rs:42-45, miner.rs:45-46, pump.rs:27-29, plenisher.rs:24, heat.rs:60-63, logistics.rs:293, liquifier.rs:33-34 | 🟡 | defaults ✅; none configurable |
-| Radiation: enabled true, chunkCheckRadius 5 (=80 blocks), source/target decay 0.9995, minSeverity 0.1 (:189-197) | as listed | radiation.rs:39-43 (DECAY 0.9995, RANGE 80, MIN_SEVERITY 0.1); `radiation_enabled` setting (`settings.rs`) turns sources and doses off | 🟡 | On/off settable; the numbers are not |
-| Waste barrel: capacity 512 000 mB, process every 20 t, decay 1 (:199-203) | | waste_barrel.rs:21-24 same | 🟡 | not configurable |
-| Boiler: water 16 000 / steam 160 000 / coolant 256 000 per block, conductivity 0.7, superheating 16 000 000 (:272-282) | | boiler.rs:42-57 same | 🟡 | not configurable |
-| Thermal evaporation: dissipation 0.02, solar 0.2, temp 0.4, heat cap 100, 64 000 per tank, output 10 000 (:287-297) | | evaporation.rs:37-47 same | 🟡 | not configurable |
+| Radiation: enabled true, chunkCheckRadius 5 (=80 blocks), source/target decay 0.9995, minSeverity 0.1 (:189-197) | as listed | radiation.rs:39-43 (DECAY 0.9995, RANGE 80, MIN_SEVERITY 0.1); `radiation_enabled` setting (`settings.rs`) turns sources and doses off | ✅ | Fixed: on/off and the four numbers (chunk check radius, source and target decay, minimum severity) are settings with Mekanism's ranges (`server_config.rs`) |
+| Waste barrel: capacity 512 000 mB, process every 20 t, decay 1 (:199-203) |  | waste_barrel.rs:21-24 same | 🟡 | Process ticks and decay amount are settings now; the capacity stays fixed (it sizes saved tanks) |
+| Boiler: water 16 000 / steam 160 000 / coolant 256 000 per block, conductivity 0.7, superheating 16 000 000 (:272-282) |  | boiler.rs:42-57 same | 🟡 | Water conductivity is a setting now; the per-block capacities and superheating stay fixed (they size tanks and the client's graph) |
+| Thermal evaporation: dissipation 0.02, solar 0.2, temp 0.4, heat cap 100, 64 000 per tank, output 10 000 (:287-297) |  | evaporation.rs:37-47 same | 🟡 | Dissipation, solar and temperature multipliers and heat capacity are settings now; the tank sizes stay fixed |
 | SPS: 1 000 input per antimatter, output 1 000, 1 000 000 J per input (:302-306) | | sps.rs:42-48 same | 🟡 | not configurable |
 | QE buffers: energy = ultimate cube 75 000 (EnergyCubeTier.java:31), fluid 256 000, chemical 8 192 000 (:245-253) | | entangloporter.rs:32-36 same | 🟡 | not configurable |
 | **Dynamic tank mBPerTank** (:164) | `16_000L * FluidType.BUCKET_VOLUME` = **16 000 000 mB (16 000 B) per block**; used TankMultiblockData.java:151 `volume * dynamicTankFluidPerTank` | dynamic_tank.rs `PER_BLOCK = 16_000_000` | ✅ | Fixed (was 16,000). Horizon's fluid capability reports at most `u32::MAX` mB of it (API gap 1) |

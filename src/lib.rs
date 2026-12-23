@@ -110,6 +110,7 @@ mod mb_cache;
 mod mb_render;
 mod net_fill;
 mod settings;
+mod server_config;
 mod networks;
 mod portable_qio;
 mod balloons;
@@ -242,6 +243,7 @@ impl Hooks for Mekanism {
         retrogen::register(r);
         tooltips::register(r);
         settings::register(r);
+        server_config::register(r);
     }
 
     fn register_game_tests(&self, _: &dyn mod_api::Host, event: &mut mod_api::RegisterGameTestsEvent<'_>) {
@@ -338,6 +340,7 @@ impl Hooks for Mekanism {
 
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
         if let ServerTickPhase::ServerTickEnd { world_running: true } = event.phase {
+            server_config::refresh(&*host);
             fission::tick_meltdowns(host);
             stabilizer::tick(host);
             laser::tick(host);
