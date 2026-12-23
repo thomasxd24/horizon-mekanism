@@ -146,6 +146,13 @@ pub fn environment(temperature: f64, ambient: f64, solars: usize) -> f64 {
     (if t > ambient { t - step } else { t + step }).max(0.0)
 }
 
+/// What [`environment`] reports as `lastEnvironmentLoss`: the kelvin lost to the air after the
+/// solar heat, none when it warmed or settled at the air's temperature.
+pub fn environment_loss(temperature: f64, ambient: f64, solars: usize, after: f64) -> f64 {
+    let t = temperature + solars as f64 * SOLAR_MULTIPLIER;
+    if (t - ambient).abs() < 0.001 { 0.0 } else { (t - after).max(0.0) }
+}
+
 /// Operations a tick by temperature and height (`tempMultiplier`).
 pub fn multiplier(temperature: f64, height: i32) -> f64 {
     (temperature.min(MAX_MULTIPLIER_TEMP) - heat::AMBIENT) * TEMP_MULTIPLIER * (f64::from(height) / f64::from(MAX_HEIGHT))
@@ -562,14 +569,21 @@ impl mod_api::BlockEntityPart for TowerBlock {
             .filter(|p| level.block(&*host, *p) == Some(keys.solar) && crate::power::sees_sun(&*host, level, *p))
             .count();
         let before = s.clone();
-        let t = environment(s.temperature.unwrap_or(air), air, solars);
+        let start = s.temperature.unwrap_or(air);
+        let t = environment(start, air, solars);
+        let loss = environment_loss(start, air, solars, t);
         s.temperature = Some(t);
         let m = multiplier(t, tower.height());
         let mut active = false;
+        let mut warnings = 0;
         if let Some(recipe) = s.input.as_deref().and_then(|f| recipe_for(&*host, f)) {
             let room = OUTPUT_CAPACITY.saturating_sub(s.output_amount);
             let same = s.output.as_deref().is_none_or(|o| o == recipe.output.id);
-            active = m > 0.0 && same && s.input_amount >= u64::from(recipe.input.amount) && room >= u64::from(recipe.output.amount);
+            let enough = s.input_amount >= u64::from(recipe.input.amount);
+            let fits = same && room >= u64::from(recipe.output.amount);
+            active = m > 0.0 && enough && fits;
+            // The recipe's errors (`hasWarning`): not enough input, no room for the output.
+            warnings = (i32::from(!enough) * WARN_INPUT) | (i32::from(!fits) * WARN_OUTPUT);
             s.process(&recipe, m);
         }
         let _ = before;
@@ -589,6 +603,8 @@ impl mod_api::BlockEntityPart for TowerBlock {
         let mut values = vec![temp[0], temp[1], tower.height(), production[0], production[1]];
         values.extend(tank(true, &s.input, s.input_amount, tower.input_capacity()).write());
         values.extend(tank(true, &s.output, s.output_amount, OUTPUT_CAPACITY).write());
+        values.extend(crate::machine::split_data((loss * 10_000.0).round().clamp(0.0, i64::MAX as f64) as i64));
+        values.push(warnings);
         fields.data[..DATA].copy_from_slice(&values);
         // The input fluid inside (`RenderThermalEvaporationPlant`), drawn by the controller.
         let p = event.pos;
@@ -644,6 +660,8 @@ impl mod_api::BlockEntityPart for TowerBlock {
         if crate::mb_screen::inside(event.at, HEAT_BAR) {
             event.lines.push(format!("{:.2} K", v.temperature));
         }
+        event.lines.extend(crate::gui::heat_tab_tooltip(host, event.at, v.loss));
+        event.lines.extend(crate::gui::warning_tooltip(host, event.at, 196.0, &v.warnings()));
         crate::gui::screen_tooltip(host, event);
     }
 
@@ -674,6 +692,9 @@ impl mod_api::BlockEntityPart for TowerBlock {
         }
         let title = tr("evaporation.mekanism.evaporation_plant", &[]);
         draw.text_scaled(&title, [ox + 26.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
+        // `GuiHeatTab` (what the tower loses to the air) and `GuiWarningTab` on the right.
+        crate::gui::heat_tab(draw, [ox, oy]);
+        crate::gui::warning_tab(draw, [ox, oy], 196.0, &v.warnings());
     }
 }
 
@@ -682,8 +703,12 @@ impl mod_api::BlockEntityPart for TowerBlock {
 const SLOT_AT: [[f32; 2]; 4] = [[28.0, 20.0], [28.0, 51.0], [152.0, 20.0], [152.0, 51.0]];
 const SLOTS: usize = 4;
 /// Menu data: temperature (hundredths of a kelvin, two slots), height, production (hundredths
-/// of a mB a tick, two slots), the input tank and the output tank.
-pub const DATA: usize = 5 + 2 * crate::mb_screen::TANK;
+/// of a mB a tick, two slots), the input tank and the output tank, the heat lost to the air
+/// (ten-thousandths of a kelvin, two slots) and the warnings.
+pub const DATA: usize = 5 + 2 * crate::mb_screen::TANK + 3;
+/// Warning bits: the recipe lacks input (`NOT_ENOUGH_INPUT`), the output has no room.
+const WARN_INPUT: i32 = 1;
+const WARN_OUTPUT: i32 = 2;
 const IN_GAUGE: [f32; 4] = [6.0, 13.0, 18.0, 60.0];
 const OUT_GAUGE: [f32; 4] = [172.0, 13.0, 18.0, 60.0];
 const HEAT_BAR: [f32; 4] = [58.0, 62.0, 80.0, 8.0];
@@ -695,6 +720,22 @@ pub struct Shown {
     pub production: f64,
     pub input: crate::mb_screen::Tank,
     pub output: crate::mb_screen::Tank,
+    pub loss: f64,
+    pub warnings: i32,
+}
+
+impl Shown {
+    /// `GuiThermalEvaporationController`'s warnings, as `gui.mekanism.issues.<key>`.
+    pub fn warnings(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if self.warnings & WARN_INPUT != 0 {
+            out.push("no_recipe");
+        }
+        if self.warnings & WARN_OUTPUT != 0 {
+            out.push("no_space");
+        }
+        out
+    }
 }
 
 impl Shown {
@@ -709,6 +750,8 @@ impl Shown {
             production: crate::machine::join_data(d[3], d[4]) as f64 / 100.0,
             input: crate::mb_screen::Tank::read(&d[5..5 + t])?,
             output: crate::mb_screen::Tank::read(&d[5 + t..5 + 2 * t])?,
+            loss: crate::machine::join_data(d[5 + 2 * t], d[6 + 2 * t]) as f64 / 10_000.0,
+            warnings: d[7 + 2 * t],
         })
     }
 }
@@ -820,6 +863,9 @@ pub(crate) mod tests {
         assert!((t - (400.0 - 0.02 * 100f64.sqrt())).abs() < 1e-9);
         let t = environment(300.0, 300.0, 4);
         assert!((t - (300.8 - 0.02 * 0.8f64.sqrt())).abs() < 1e-9);
+        // The loss is what the air took after the sun's heat, none while warming.
+        assert!((environment_loss(300.0, 300.0, 4, t) - 0.02 * 0.8f64.sqrt()).abs() < 1e-9);
+        assert_eq!(environment_loss(200.0, 300.0, 0, environment(200.0, 300.0, 0)), 0.0);
     }
 
     #[test]
@@ -832,10 +878,13 @@ pub(crate) mod tests {
         let mut d = vec![30_015, 0, 18, 250, 0];
         d.extend(tank.write());
         d.extend(crate::mb_screen::Tank::default().write());
+        d.extend([2_000, 0, WARN_OUTPUT]);
         let v = Shown::read(&d).unwrap();
+        assert_eq!(v.warnings(), ["no_space"]);
         assert!((v.temperature - 300.15).abs() < 1e-9);
         assert_eq!((v.height, v.input, v.output.kind), (18, tank, 0));
         assert!((v.production - 2.5).abs() < 1e-9);
+        assert!((v.loss - 0.2).abs() < 1e-9);
     }
 
     #[test]

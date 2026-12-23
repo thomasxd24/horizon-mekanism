@@ -631,9 +631,9 @@ impl mod_api::BlockEntityPart for BoilerBlock {
             event.lines.push(tr(if STATS.with(|s| s.get()) { "tab.mekanism.main" } else { "boiler.mekanism.stats" }, &[]));
             return;
         }
-        if crate::mb_screen::inside(event.at, HEAT_TAB) {
+        if let Some(line) = crate::gui::heat_tab_tooltip(host, event.at, v.loss) {
             // `GuiHeatTab`: what the boiler loses to the air.
-            event.lines.push(tr("gui.mekanism.dissipated", &[&format!("{} K", trim(v.loss))]));
+            event.lines.push(line);
             return;
         }
         if STATS.with(|s| s.get()) {
@@ -680,9 +680,7 @@ impl mod_api::BlockEntityPart for BoilerBlock {
         let stats = STATS.with(|s| s.get());
         let icon = if stats { "mekanism:transmission/chemicals" } else { "mekanism:button/stats" };
         crate::gui::side_tab(draw, at(STAT_TAB), false, crate::gui::tab_color::PLAIN, icon);
-        if !draw.sprite("mekanism:tab/heat_info_k", [0.0, 0.0, 26.0, 26.0], at(HEAT_TAB), None) {
-            draw.fill(at(HEAT_TAB), 0xFF_FF_6A_00);
-        }
+        crate::gui::heat_tab(draw, [ox, oy]);
         if stats {
             // `GuiBoilerStats`: the tanks' sizes and what the superheaters can boil.
             let title = tr("boiler.mekanism.stats", &[]);
@@ -737,7 +735,6 @@ const BOIL_BAR: [f32; 4] = [44.0, 13.0, 8.0, 60.0];
 const MAX_BAR: [f32; 4] = [166.0, 13.0, 8.0, 60.0];
 /// `GuiBoilerTab` (stats) on the right edge, `GuiHeatTab` on the left at 109.
 const STAT_TAB: [f32; 4] = [WIDTH, 6.0, 26.0, 26.0];
-const HEAT_TAB: [f32; 4] = [-26.0, 109.0, 26.0, 26.0];
 
 /// The stats page's graphs (`GuiLongGraph`): boil rate at 7,82 and max boil at 7,121.
 const BOIL_GRAPH: [f32; 4] = [7.0, 82.0, 162.0, 38.0];
@@ -792,11 +789,6 @@ fn graph(draw: &mut dyn mod_api::DrawContext, r: [f32; 4], values: &[u64], fixed
     }
 }
 
-/// `getTemperatureDisplay` without a forced unit: at most four decimals, no trailing zeros.
-fn trim(v: f64) -> String {
-    let s = format!("{:.4}", (v * 10_000.0).trunc() / 10_000.0);
-    s.trim_end_matches('0').trim_end_matches('.').to_owned()
-}
 /// Menu data: temperature (hundredths of a kelvin), boil rate, max boil, boil capacity (two
 /// slots each), the four tanks, then the superheaters (two slots) and the heat lost to the air
 /// (ten-thousandths of a kelvin, two slots).
@@ -939,8 +931,8 @@ mod tests {
         let v = Shown::read(&d).unwrap();
         assert_eq!(v.elements, 12);
         assert!((v.loss - 0.1234).abs() < 1e-9);
-        assert_eq!(trim(0.1234), "0.1234");
-        assert_eq!(trim(2.5), "2.5");
+        assert_eq!(crate::gui::kelvin(0.1234), "0.1234");
+        assert_eq!(crate::gui::kelvin(2.5), "2.5");
         assert!((v.temperature - 373.15).abs() < 1e-9);
         assert_eq!((v.boil_rate, v.max_boil, v.capacity), (1_200, 4_000, 6_400_000));
         assert_eq!(v.tanks[2], steam);

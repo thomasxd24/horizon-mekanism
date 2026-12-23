@@ -245,6 +245,8 @@ pub struct State {
     pub boil_rate: u64,
     /// Waste made this tick that didn't fit the tank (not saved).
     pub vented_waste: u64,
+    /// `lastEnvironmentLoss`: kelvin lost to the air last tick.
+    pub loss: f64,
 }
 
 impl Default for State {
@@ -267,6 +269,7 @@ impl Default for State {
             burn_rate: 0.0,
             boil_rate: 0,
             vented_waste: 0,
+            loss: 0.0,
         }
     }
 }
@@ -301,6 +304,7 @@ impl State {
             burn_rate: double("burn_rate"),
             boil_rate: long("boil_rate"),
             vented_waste: 0,
+            loss: double("loss"),
         }
     }
 
@@ -319,6 +323,7 @@ impl State {
             ("partial_waste", self.partial_waste),
             ("burn_rate", self.burn_rate),
             ("rate_limit", self.rate_limit),
+            ("loss", self.loss),
         ] {
             crate::heat::put_double(&mut c, k, v);
         }
@@ -385,8 +390,10 @@ impl State {
                 self.boil_rate = boiled;
             }
         }
-        // `simulateEnvironment`.
-        t -= (t - ambient) / LOSS_INVERSE;
+        // `simulateEnvironment`: only heat lost counts as `lastEnvironmentLoss`.
+        let lost = (t - ambient) / LOSS_INVERSE;
+        t -= lost;
+        self.loss = lost.max(0.0);
         self.temperature = Some(t);
         // `handleDamage`, with meltdowns on (Mekanism's default).
         if t > MIN_DAMAGE_TEMP {
@@ -847,6 +854,7 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         if crate::mb_screen::inside(event.at, TEMP_BAR) {
             event.lines.push(format!("{:.2} K", v.temperature));
         }
+        event.lines.extend(crate::gui::heat_tab_tooltip(host, event.at, v.loss));
         crate::gui::screen_tooltip(host, event);
     }
 
@@ -903,6 +911,8 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         draw.fill([bar[0] + 1.0, bar[1] + 1.0, (level * f64::from(bar[2] - 2.0)) as f32, bar[3] - 2.0], 0xFF_FF_6A_00);
         let title = tr("fission.mekanismgenerators.fission_reactor", &[]);
         draw.text_scaled(&title, [ox + 50.0, oy + 4.0], 0xFF_40_40_40, false, 0.9);
+        // `GuiHeatTab`: what the reactor loses to the air.
+        crate::gui::heat_tab(draw, [ox, oy]);
     }
 }
 
@@ -935,8 +945,9 @@ const BUTTONS: [[f32; 4]; 6] = [
 ];
 /// Menu data: active, force disabled, burn rate, rate limit, max burn (thousandths, two slots
 /// each), boil rate (four), temperature (hundredths, two), damage
-/// (hundredths of a percent, two), then coolant, fuel, heated coolant and waste.
-pub const DATA: usize = 16 + 4 * crate::mb_screen::TANK;
+/// (hundredths of a percent, two), then coolant, fuel, heated coolant and waste, then the heat
+/// lost to the air (ten-thousandths of a kelvin, two).
+pub const DATA: usize = 16 + 4 * crate::mb_screen::TANK + 2;
 
 pub struct Shown {
     pub active: bool,
@@ -948,6 +959,7 @@ pub struct Shown {
     pub temperature: f64,
     pub damage: f64,
     pub tanks: Vec<crate::mb_screen::Tank>,
+    pub loss: f64,
 }
 
 impl Shown {
@@ -968,6 +980,7 @@ impl Shown {
             temperature: j(12) / 100.0,
             damage: j(14) / 100.0,
             tanks,
+            loss: j(16 + 4 * t) / 10_000.0,
         })
     }
 }
@@ -997,6 +1010,7 @@ pub fn values(s: &State, reactor: &Reactor, temperature: f64) -> Vec<i32> {
     v.extend(chem(FUEL, s.fuel, reactor.fuel_capacity()).write());
     v.extend(chem(s.heated.as_deref().unwrap_or(STEAM), s.heated_amount, reactor.heated_capacity()).write());
     v.extend(chem(WASTE, s.waste, reactor.fuel_capacity()).write());
+    v.extend(crate::machine::split_data((s.loss * 10_000.0).round().clamp(0.0, i64::MAX as f64) as i64));
     v
 }
 
