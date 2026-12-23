@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 279 | 124 | 10 | 10 |
+| Now | 281 | 126 | 6 | 10 |
 
 ## Next (by priority)
 
@@ -98,7 +98,7 @@ Mekanism root: `refs/mekanism/src/main/java/mekanism/` (abbrev. `mek/`). Port ro
 8. **Active particles** (smoke + redstone dust; factories dense smoke) via `block_animate_tick`. Size S. API: yes.
 9. Chemical gauge tooltip names the chemical; keep progress on tier install; XP containment upgrade support for machines. Size S each.
 
-Counts: ✅ 20 · 🟡 4 · ⛔ 0 · 🚫 0
+Counts: ✅ 22 · 🟡 3 · ⛔ 0 · 🚫 0
 
 ## A2 — Chemical machines (14): oxidizer, dissolution chamber, washer, crystallizer, infuser, electrolytic separator, rotary condensentrator, isotopic centrifuge, solar neutron activator, PRC, pigment extractor, pigment mixer, painting machine, antiprotonic nucleosynthesizer
 
@@ -144,7 +144,7 @@ Mekanism root: `refs/mekanism/src/main/java/mekanism/`. Port root: `.worktrees/h
 8. **Per-machine GUI layouts** matching the `Gui<Name>.java` coordinates, arrow types and pigment colours (GUI). Size L. API: yes.
 9. **Looping machine sounds** for 13 machines while active, the same way `alarm.rs` does it (`play_local_sound` + replay). Muffling upgrades lower the volume. Size S-M. API: yes.
 
-Counts: ✅ 20 · 🟡 6 · ⛔ 0 · 🚫 0
+Counts: ✅ 22 · 🟡 4 · ⛔ 0 · 🚫 0
 
 ## B1 — Simple generators (heat, solar, advanced solar, wind, gas-burning, bio)
 
@@ -198,7 +198,7 @@ Java root: `refs/mekanism/src/generators/java/mekanism/generators/` (abbrev. `G/
 13. **Smoke particles** for heat & bio while active via animate-tick hook. S, API yes.
 14. Minor: heat lava-logged side; heat/bio fuel slots draining fluid containers (lava/bioethanol buckets & tanks). S, API yes.
 
-Counts: ✅ 18 · 🟡 7 · ⛔ 4 · 🚫 0
+Counts: ✅ 28 · 🟡 1 · ⛔ 0 · 🚫 0
 
 ## B2 — Industrial turbine, fission reactor, fusion reactor
 
@@ -246,7 +246,7 @@ Mekanism paths are relative to `refs/mekanism/src/generators/java/mekanism/gener
 
 Stale PORT.md Debt: B67 "the fission reactor has no screen … rate stays 0.1" is stale. It now has a screen with a rate limit and SCRAM, but "other adapter modes give no redstone" is still true. B49 "the fusion reactor has no screen … its logic adapters give no redstone" is stale. It has a screen, and B101 adapters emit redstone, but "gives no heat to neighbours" is still true.
 
-Counts: ✅ 8 · 🟡 12 · ⛔ 5 · 🚫 0
+Counts: ✅ 21 · 🟡 4 · ⛔ 0 · 🚫 0
 
 ## C1 Core multiblocks: dynamic tank, induction matrix, evaporation plant, SPS, boiler, structural glass
 
@@ -292,7 +292,7 @@ Mekanism paths are relative to `refs/mekanism/src/main/java/mekanism/`. Port pat
 10. **Armor side holder** (armor slots) on the dynamic tank and matrix screens. Size S–M. API: likely (extra menu slots).
 11. **Stale docs:** fix the Debt rows B63/B64/B65 ("no screen", "plain click says", "doesn't hurt") and the doc comments in `boiler.rs:18-22` and `sps.rs:16-19`. Size S.
 
-Counts: ✅ 9 · 🟡 12 · ⛔ 3 · 🚫 0
+Counts: ✅ 18 · 🟡 5 · ⛔ 1 · 🚫 0
 
 ## C2 — Transmitters (cables, pipes, tubes, logistical transporters, thermodynamic conductors)
 
@@ -336,7 +336,7 @@ Refs: Mekanism = `refs/mekanism/src/main/java/mekanism/common/...`; Port = `.wor
 
 Fix list 1–3 and the network-wide fill of 6 are done (`src/networks.rs`).
 
-Counts: ✅ 16 · 🟡 7 · ⛔ 1 · 🚫 0
+Counts: ✅ 18 · 🟡 6 · ⛔ 0 · 🚫 0
 
 ## C3 — Storage and heat blocks (energy cubes, fluid tanks, chemical tanks, bins, waste barrel, resistive & fuelwood heaters)
 
@@ -383,7 +383,7 @@ Mekanism paths are under `refs/mekanism/src/main/java/mekanism/`; port paths are
 7. **Resistive heater looping sound** (volume √(used/100k)); the fuelwood heater's smoke and redstone particles. Size S-M. API: sounds yes (alarm.rs plays one); looping machine sounds are a port-wide gap.
 8. **Visuals**: fluid tank valve flow, light from glowing fluids, energy cube slot overlays as sprites. Size S-M. API: per Debt B146.
 
-Counts: ✅ 16 · 🟡 9 · ⛔ 2 · 🚫 1
+Counts: ✅ 23 · 🟡 3 · ⛔ 1 · 🚫 1
 
 ## D1 — Digital miner, teleporter (+portable), QIO, logistical sorter, security desk, personal chest/barrel
 
@@ -435,7 +435,7 @@ Mekanism = refs/mekanism/src/main/java/mekanism/...; Port = .worktrees/horizon-m
 9. **Security**: guard configurator/wrench and automation of private machines; drop 12-trusted cap (menu data size). M. API: yes (cap: menu-data width, gap 4-ish workaround).
 10. **Visuals**: translucent teleporter portal cuboid + portal particles; miner config card filters. S–M. API: likely yes.
 
-Counts: ✅ 11 · 🟡 20 · ⛔ 0 · 🚫 0
+Counts: ✅ 14 · 🟡 17 · ⛔ 0 · 🚫 0
 
 ## D2: Pump, plenisher, stabilizer, liquifier, chargepad, lasers, seismic vibrator, oredictionificator, assemblicator, modification station, entangloporter, alarm, cardboard box, bounding block
 
@@ -486,7 +486,7 @@ Mekanism paths are relative to `refs/mekanism/src/main/java/mekanism/`. Port pat
 9. **Comparator output** for the laser amplifier (energy), tractor beam, liquifier and assemblicator (inventory), via `crate::comparator::report` in their ticks. Size S. API: yes.
 10. **Tractor beam XP drop on break in all dimensions** (`laser.rs:560-580`, `pre_remove_side_effects` limitation). Size S. API: partly a gap (no dimension in the event).
 
-Counts: ✅ 11 · 🟡 17 · ⛔ 2 · 🚫 0 (the cardboard box's command/piston loss is API gap 2 inside a 🟡 row)
+Counts: ✅ 19 · 🟡 11 · ⛔ 0 · 🚫 0 (the cardboard box's command/piston loss is API gap 2 inside a 🟡 row)
 
 ## E1 — Simple items, item tooltips, Java-drawn item looks, tier-up crafting data
 
@@ -537,7 +537,7 @@ Paths: Mekanism = `refs/mekanism/src/main/java/mekanism/...`; port = `.worktrees
 8. Item looks: geiger level (`mekanism:client_radiation` select), config card / cardboard box filled (conditional property), crafting formula `invalid`, QIO drive array item model, wind generator blades — extend `visuals.rs` select/conditional props and `convert.py` `NATIVE_SELECT_PROPERTIES`. S–M. yes.
 9. Energy tablet/cube vertical bar decorator (GenericBarDecorator). S. probably (item_bar only gives one bar) — unverified.
 
-Counts: ✅ 10 · 🟡 17 · ⛔ 3 · 🚫 1
+Counts: ✅ 12 · 🟡 16 · ⛔ 2 · 🚫 1
 
 ## E2: Modules, MekaSuit, Meka-Tool, modification station, module tweaker, radial menus
 
@@ -559,13 +559,13 @@ Port root: `.worktrees/horizon-mekanism/parity/`. Mekanism root: `refs/mekanism/
 | Suit damage absorption (shares 15/40/30/15%, applied after armour/enchants on what is left) | ItemMekaSuitArmor.java:373+ `getDamageAbsorbed` | shares match, but it is applied before armour and enchantments and billed the next tick (Debt B82) | 🟡 | gives more protection against enchanted attackers |
 | Other suit modules (purification, breathing, vision, magnet, charge distribution, locomotive and hydraulic boost, grav modulation, nutrition, laser dissipation, radiation shielding) | content/gear/mekasuit/*.java | implemented with Mekanism's numbers (PORT B82/B124); the boost push and jump run client-side only; vision is plain night vision; purification shortens effects by re-adding them; frost walker / soul surfer have only their enchantments; reduced mob visibility missing (Debt B82) | 🟡 | see Debt B82 |
 | Mode keys head V / chest G / legs J / feet B / hand N, boost LCtrl | client/key/MekanismKeyHandler.java:33-97 | `src/gear.rs:685-690`, `configurator.rs:292`, `mekasuit.rs:865`: same default keys | ✅ | Fixed: the hydraulic sound plays on a mode key that reaches a mode item |
-| Module Tweaker (key `\`, opens for any worn/held module item: scroll list, module screen, armour preview, HUD options window) | MekanismKeyHandler.java:82-90; client/gui/GuiModuleTweaker.java:84-108 | no key, no screen; settings can only be changed at the modification station | ⛔ | API allows it: surface.json has a handle that opens a content-mod menu with no block (`PlayerRef` open menu from item use or command) |
+| Module Tweaker (key `\`, opens for any worn/held module item: scroll list, module screen, armour preview, HUD options window) | MekanismKeyHandler.java:82-90; client/gui/GuiModuleTweaker.java:84-108 | `tweaker.rs`: backslash key (`key.mekanism.module_tweaker`) opens a no-block mod menu for a worn, hotbar or off-hand module item; armour column, off hand and hotbar drawn with the non-module ones greyed, arrow keys step them; module list; the selected module's enabled / mode key / every setting (colour included) as buttons; the player drawn under them (`GuiEntity`); Options for a MekaSuit helmet | 🟡 | Adapted: buttons instead of sliders and dropdowns, colours step through a 17-colour palette instead of a picker, the preview is the player (Mekanism: an armour stand with the selected piece) |
 | HUD toggle key (H flips `enableHUD`) | MekanismKeyHandler.java:99-107 | `settings.rs`: `key.mekanism.key_hud` (H) flips the `enable_hud` setting | ✅ | Fixed |
-| MekaSuit helmet options (HUD colour, opacity, jitter) | GuiMekaSuitHelmetOptions (opened from the tweaker) | fixed defaults (Debt B127) | ⛔ | depends on the tweaker |
+| MekaSuit helmet options (HUD colour, opacity, jitter) | GuiMekaSuitHelmetOptions (opened from the tweaker) | `tweaker.rs` options window (140×140): the three HUD colours, opacity and jitter sliders, compass switch, kept as the client settings `helmet_hud.rs` reads | 🟡 | Colours step through a palette (Mekanism: colour picker) |
 | Modification station logic (10 ticks at 10 J/t, installs `min(stack, room)`, remove one / all to inventory) | tile/TileEntityModificationStation.java:46,90-157; common/config/UsageConfig.java:97 (10) | `src/station.rs:24-26,154-175` | ✅ | Fixed: the install wiped the item's module container and energy (`set_components` replaces the whole patch; now `apply_components`), so nothing was ever installed. Game tests `station/install`, `station/install_charged` |
 | Modification station screen elements | client/gui/GuiModificationStation.java:38-54: vertical power bar (156,40), **energy tab**, LARGE_RIGHT progress (65,123), Remove button 120×17, `GuiModuleScrollList` with icons, `GuiModuleScreen` (sliders, colour picker); block has `Attributes.REDSTONE, SECURITY` → redstone and security tabs (MekanismBlockTypes.java:557) | `station.rs:274-340`: text list of max 10 rows (no icons), plain buttons for enable / mode key / up to 3 settings / remove; bar-style progress and power bar; **no energy tab, redstone tab or security tab**; colour config hidden (`station.rs:61`) | 🟡 | layout and widgets differ; the colour modulation colour can't be set; tabs missing |
 | Radial menu (hand key N held: `IRadialModeItem` rings for configurator 8, disassembler 4, flamethrower 3; Meka-Tool nested module rings) | client/gui/GuiRadialSelector, IRadialModule | `src/radial.rs`: ring implemented (Debt B80's "no radial menu" is stale); flat wedges without icons; opens after 5 ticks held (tap steps on release); a mouse-button binding picks by click only (Debt B128) | 🟡 | no icons; timing differs |
-| Radial modes for the MekaSuit (jetpack mode, etc.) | IRadialModeItem on suit pieces | not in the ring (Debt B128) | ⛔ | — |
+| Radial modes for the MekaSuit (jetpack mode, etc.) | IRadialModeItem on suit pieces | none needed: in Mekanism 26.3 the suit pieces are not `IRadialModeItem` (`ItemMekaSuitArmor` implements `IModuleContainerItem`; the radial opens only for hand items, `ClientTickHandler.java:227,245`); their modes change with the head/chest/legs/feet mode keys (`MekanismKeyHandler.java:48-70`), which `gear.rs` has | ✅ | Row corrected: there is no MekaSuit radial to port |
 | Module item tooltips (what the module fits, max stack, description) and the installed-module list on suit/tool tooltips | ModuleData / ItemModule appendHoverText | `tooltips.rs` | ✅ | Fixed: module type, stackable count, description, and with Shift the supported items and conflicting modules |
 | Module container on the stack (Mekanism codec `mekanism:module_container`) | content/gear/ModuleContainer.java | a compound of the same facts; stacks from Java worlds aren't read (Debt B80) | 🟡 | save compatibility only |
 | Energy bar on suit and tool stacks, creative tab with a filled variant | ItemMekaSuitArmor.java:155-206 | energy bar through `energy_items.rs`; the filled creative variant was not verified | 🟡 (unverified) | — |
@@ -585,7 +585,7 @@ Port root: `.worktrees/horizon-mekanism/parity/`. Mekanism root: `refs/mekanism/
 10. **Powder snow walking for MekaSuit boots**. Size S. API: NEW gap (no `canWalkOnPowderedSnow` hook).
 11. **Radial**: icons on the wedges, MekaSuit radial modes, Meka-Tool teleport portal particles. `radial.rs`, `mekatool.rs`. Size M. API: yes.
 
-Counts: ✅ 8 · 🟡 12 · ⛔ 4 · 🚫 2
+Counts: ✅ 11 · 🟡 13 · ⛔ 0 · 🚫 2
 
 ## F. Additions and Tools modules
 
@@ -682,7 +682,7 @@ setting: `retrogen.rs:139` `SettingSpec::toggle("…Retrogen…", false)`. The H
 | Hand mode switch `N` (:33), radial conflict context; tap = PacketModeChange main hand then offhand, shift = reverse; hold = radial | configurator.rs:292 `key.keyboard.n`, InGame context; configurator.rs:105-114 tap → `mekanism:mode_change`, hold → radial.rs | ✅ (context InGame vs Radial: minor) |  |
 | Head/Chest/Legs/Feet mode `V/G/J/B` (:48-70), plays HYDRAULIC sound client-side, curios fallback | gear.rs:685-692 same keys, `mekanism:armor_mode_change` | ✅ | hydraulic sound/curios not verified |
 | Boost `Left Ctrl` (:92), key-down/up sync | mekasuit.rs:865 `key.keyboard.left.control` + `mekanism:boost` payload | ✅ |  |
-| Module tweaker `\` (:82) opens MODULE_TWEAKER GUI when a tweakable item is worn/held | no key mapping | ⛔ | API allows (register_key_mapping) |
+| Module tweaker `\` (:82) opens MODULE_TWEAKER GUI when a tweakable item is worn/held | `tweaker.rs`: `key.keyboard.backslash`, InGame context | ✅ | Fixed |
 | HUD toggle `H` (:99) flips client `enableHUD` and saves | `key.mekanism.key_hud` (H) flips the `enable_hud` setting and keeps it (`settings.rs`) | ✅ | Fixed |
 | Details `Left Shift` / Description `Left Alt` (:72-80), GUI context, rebindable | no key mappings (tooltips presumably use raw shift) | 🟡 | not rebindable |
 
@@ -703,7 +703,7 @@ Note on hand mode key: port uses `KeyConflictContext::InGame`, Mekanism uses `Ra
 7. ~~**QIO default sort**~~ (done: name ascending): Mekanism sorts by NAME ascending by default (ClientConfig.java:132-134). The port sorts by count descending (qio.rs:141). Also add the sort-type/direction choice. S, API yes.
 8. Details/description keys (LShift/LAlt) as rebindable key mappings in a GUI context, used by tooltips. S, API yes. Make the hand-mode key conflict context match Radial (minor).
 
-Counts: ✅ 7 · 🟡 24 · ⛔ 1 · 🚫 0
+Counts: ✅ 11 · 🟡 21 · ⛔ 0 · 🚫 0
 
 ## G2a: Advancements and recipe types
 
@@ -816,5 +816,5 @@ Mekanism paths are relative to `refs/mekanism/src/`. Port paths are relative to 
 8. **Holiday greetings and Christmas sounds; portable teleporter portal particles.** Size **S**. API: yes.
 9. **Robit and baby mobs.** Blocked by API gap 5.
 
-Counts: ✅ 4 · 🟡 12 · ⛔ 9 · 🚫 2
+Counts: ✅ 11 · 🟡 12 · ⛔ 2 · 🚫 2
 

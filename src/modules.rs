@@ -583,6 +583,24 @@ impl Container {
         true
     }
 
+    /// A colour setting's ARGB value (its default when unset).
+    pub fn color(&self, id: &str, name: &str) -> Option<u32> {
+        let m = self.get(id)?;
+        let Cfg::Color { default, .. } = *m.def()?.configs.iter().find(|c| c.name() == name)? else { return None };
+        Some(m.int(name).map_or(default, |v| v as u32))
+    }
+
+    /// Steps colour setting `name` of module `id` through [`PALETTE`] (the module tweaker's
+    /// stand-in for Mekanism's colour picker). False when there is no such setting.
+    pub fn step_color(&mut self, id: &str, name: &str, shift: i32) -> bool {
+        let Some(now) = self.color(id, name) else { return false };
+        let at = PALETTE.iter().position(|c| *c == now).map_or(if shift < 0 { 0 } else { -1 }, |i| i as i32);
+        let next = PALETTE[(at + shift).rem_euclid(PALETTE.len() as i32) as usize];
+        let Some(m) = self.get_mut(id) else { return false };
+        m.config.insert(name.to_owned(), Value::Int(next as i32));
+        true
+    }
+
     /// The setting's value as the index of its choice (a switch as 0 or 1), for the screen.
     pub fn setting(&self, id: &str, name: &str) -> Option<usize> {
         let m = self.get(id)?;
@@ -766,6 +784,13 @@ pub fn module_stack(id: &str, count: u32) -> Option<ItemStack> {
     stack.apply_components(&patch).ok()?;
     Some(stack)
 }
+
+/// The colours a colour setting steps through: white (Mekanism's default) and the 16 dye
+/// colours' text colours (`EnumColor`), opaque.
+pub const PALETTE: [u32; 17] = [
+    0xFFFF_FFFF, 0xFFF9_FFFE, 0xFFF9_801D, 0xFFC7_4EBD, 0xFF3A_B3DA, 0xFFFE_D83D, 0xFF80_C71F, 0xFFF3_8BAA, 0xFF47_4F52, 0xFF9D_9D97,
+    0xFF16_9C9C, 0xFF89_32B8, 0xFF3C_44AA, 0xFF83_5432, 0xFF5E_7C16, 0xFFB0_2E26, 0xFF1D_1D21,
+];
 
 /// The stack after a module change: the settings written, the energy kept within the new
 /// capacity (`ModuleEnergyUnit.onRemoved`) and the attribute modifiers the modules give.

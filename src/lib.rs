@@ -50,6 +50,7 @@ mod chem_machines;
 pub mod machine;
 mod machine_screen;
 mod upgrade_install;
+mod tweaker;
 pub mod recipe;
 pub mod tanks;
 pub mod transfer;
@@ -232,6 +233,7 @@ impl Hooks for Mekanism {
         balloons::register(r);
         walkie::register(r);
         oredictionificator::register(r);
+        tweaker::register(r);
         text_input::register(
             r,
             &[
@@ -501,6 +503,7 @@ impl Hooks for Mekanism {
     fn client_tick_post(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::ClientTickPostEvent) {
         configurator::client_tick(host, event);
         settings::client_tick(host);
+        tweaker::client_tick(host);
         gear::client_tick(host);
         gear_sound::flamethrower(&*host);
         text_input::client_tick(host);
@@ -627,7 +630,10 @@ impl Hooks for Mekanism {
         seismic::scrolled(host, event)
     }
 
-    fn screen_key_pressed_pre(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenKeyPressedPreEvent<'_>) -> Flow {
+    fn screen_key_pressed_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenKeyPressedPreEvent<'_>) -> Flow {
+        if matches!(tweaker::key_pressed(host, event), Flow::Cancel) {
+            return Flow::Cancel;
+        }
         text_input::key_pressed(event)
     }
 
