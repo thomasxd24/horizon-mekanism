@@ -19,16 +19,17 @@
 //!
 //! Ports switch between input and output on a sneaking configurator click: on input they take
 //! deuterium, tritium, D-T fuel (1,000 mB each) and water; on output they give and push steam
-//! and energy. While it burns it hurts anything inside it for 50,000 a tick. A click on any
-//! part opens the reactor's screen (one page for Mekanism's four: tanks, energy, temperatures,
-//! injection rate with step buttons, hohlraum); a logic adapter opens its own (redstone mode:
+//! and energy. While it burns it hurts anything inside it for 50,000 a tick. A click on the
+//! controller opens its screen: the reactor slot for the hohlraum, then (formed) tabs to the
+//! heat, fuel (with the typed injection rate) and stats pages, an energy and a heat tab; the
+//! other blocks have none, as in Mekanism. A logic adapter opens its own (redstone mode:
 //! disabled, ready for ignition, heat capacity met, insufficient fuel; active cooling) and gives
 //! a full signal out of the reactor while its mode holds. A creative player's click on a
 //! focus matrix sets the plasma hot enough to burn, as in Mekanism. The reactor keeps its state
 //! in the controller, which runs it.
 //!
 //! A hohlraum used on a block that gives D-T fuel (a chemical tank) fills from it, where
-//! Mekanism fills it in a tank's slot; used on the controller it goes in.
+//! Mekanism fills it in a tank's slot.
 
 use crate::chemical::ChemicalStack;
 use crate::cuboid::Cuboid;
@@ -549,15 +550,13 @@ impl mod_api::BlockPart for ReactorBlock {
         if player.entity().is_shift_key_down(&*host) == Some(true) {
             return None;
         }
-        if let Some(stack) = event.click.stack.filter(|s| KEYS.get().is_some_and(|k| s.item() == k.hohlraum))
-            && let Some(done) = insert_hohlraum(host, player, event.click.pos, stack, event.click.hand)
-        {
-            return Some(done);
-        }
         let level = player.level(&*host)?;
-        reactor_at(&*host, level, event.click.pos)?;
-        // Any other item opens the screen, as an empty hand does.
-        Some(InteractionResult::TryWithEmptyHand)
+        // Only the controller has a screen (`withGui` on `FUSION_REACTOR_CONTROLLER`): any item
+        // opens it, as an empty hand does.
+        if KEYS.get().is_some_and(|k| level.block(&*host, event.click.pos) == Some(k.controller)) {
+            return Some(InteractionResult::TryWithEmptyHand);
+        }
+        None
     }
 
     fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut mod_api::UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
@@ -577,8 +576,8 @@ fn click(host: &mut dyn ServerHost, player: mod_api::PlayerRef, pos: [i32; 3]) -
         save(host, be, &s);
         return Some(InteractionResult::Success);
     }
-    // A formed reactor's blocks open its screen (their menu); an unformed one does nothing.
-    if reactor_at(&*host, level, pos).is_some() { None } else { Some(InteractionResult::Pass) }
+    // The controller opens its screen, formed or not; the other blocks have none.
+    if level.block(&*host, pos) == Some(keys.controller) { None } else { Some(InteractionResult::Pass) }
 }
 
 #[mod_api::horizon_part]
@@ -623,6 +622,25 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         let mut s = State::read(&event.entity.nbt);
         let before = s.clone();
         let air = ambient(&*host, level, &reactor);
+        // The reactor slot (85,39): a full hohlraum there lights the plasma. One put in by a
+        // click before the slot existed moves into it.
+        if event.entity.items.is_empty() {
+            event.entity.items.push(None);
+        }
+        if event.entity.items[0].is_none()
+            && let Some(held) = s.hohlraum
+            && !event.entity.nbt.contains_key(&"hohlraum_slot".into())
+        {
+            let mut stack = ItemStack::of(keys.hohlraum);
+            let _ = stack.set(&Contents, held);
+            event.entity.items[0] = Some(stack);
+        }
+        if let std::collections::btree_map::Entry::Vacant(e) = event.entity.nbt.entry("hohlraum_slot".into()) {
+            e.insert(Tag::Byte(1));
+            *event.reply = mod_api::BlockEntityTickReply::Changed;
+        }
+        s.hohlraum = event.entity.items[0].as_ref().filter(|i| i.item() == keys.hohlraum).map(hohlraum_fuel).filter(|f| *f >= HOHLRAUM_CAPACITY);
+        let held_before = s.hohlraum.is_some();
         // Every port's outside neighbour that holds heat (`updateEjectors`' heat handlers,
         // `TileEntityMultiblock.getAdjacent`): the casing passes it heat as any heat holder.
         let mut handlers = Vec::new();
@@ -642,6 +660,8 @@ impl mod_api::BlockEntityPart for ReactorBlock {
             }
         }
         let mut given = Vec::new();
+        let mut before_air = 0.0;
+        let steam_before = s.steam;
         s.run_with(air, |case| {
             let spec = crate::heat::Spec { capacity: CASE_HEAT_CAPACITY, inverse_conduction: 1.0 / CASING_CONDUCTIVITY, inverse_insulation: CASE_INVERSE_INSULATION };
             let mut c = crate::heat::Capacitor { heat: *case * CASE_HEAT_CAPACITY, spec };
@@ -651,7 +671,24 @@ impl mod_api::BlockEntityPart for ReactorBlock {
                 given.push(heat);
             }
             *case = c.temperature();
+            before_air = *case;
         });
+        // `vaporiseHohlraum` emptied the slot.
+        if held_before && s.hohlraum.is_none() {
+            event.entity.items[0] = None;
+            *event.reply = mod_api::BlockEntityTickReply::Changed;
+        }
+        // `lastTransferLoss`, `lastEnvironmentLoss` for the heat tab.
+        // `simulateAdjacent` plus what boiled the water (`lostToWater`).
+        let boiled = s.steam.saturating_sub(steam_before) as f64;
+        let transfer = (given.iter().sum::<f64>() + boiled * WATER_ENTHALPY / STEAM_EFFICIENCY) / CASE_HEAT_CAPACITY;
+        let dissipated = CASING_CONDUCTIVITY * (before_air - air) / CASE_HEAT_CAPACITY;
+        for (k, v) in [("transfer", transfer), ("dissipated", dissipated)] {
+            if crate::heat::double(&event.entity.nbt, k).is_none_or(|old| (old - v).abs() > 1e-4) {
+                crate::heat::put_double(&mut event.entity.nbt, k, v);
+                *event.reply = mod_api::BlockEntityTickReply::Changed;
+            }
+        }
         for (cap, heat) in handlers.iter().zip(given) {
             if heat > crate::heat::EPSILON {
                 let _: Result<bool, ()> = host.transaction(|h, tx| Ok(cap.handle_heat(h, tx, heat)));
@@ -742,56 +779,36 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         }
     }
 
-    /// The reactor screen: 0 and 1 step the injection rate down and up by 2. The adapter's: 0
-    /// toggles active cooling, 10 to 13 pick its redstone mode.
+    /// The adapter's screen: 0 toggles active cooling, 10 to 13 pick its redstone mode. The
+    /// reactor's injection rate is typed on its fuel page ([`set_injection`]).
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let Some(level) = host.level(host.dimension()) else { return };
         let Some(keys) = KEYS.get() else { return };
-        let pos = event.context.pos;
-        let id = event.context.id;
-        if level.block(&*host, pos) == Some(keys.adapter) {
-            let mut fields = (*event.entity).clone();
-            let mut a = Adapter::read(&fields.nbt);
-            match id {
-                0 => a.active_cooled = !a.active_cooled,
-                10..=13 => a.logic = (id - 10) as usize,
-                _ => return,
-            }
-            a.write(&mut fields.nbt);
-            *event.entity = fields;
+        if level.block(&*host, event.context.pos) != Some(keys.adapter) {
             return;
         }
-        let Some(reactor) = reactor_at(&*host, level, pos) else { return };
-        let own = pos == controller(&reactor);
         let mut fields = (*event.entity).clone();
-        let mut s = if own {
-            State::read(&fields.nbt)
-        } else {
-            State::read(&host.block_entity(level, controller(&reactor)).and_then(|e| e.data(&*host)).unwrap_or_default())
-        };
-        match id {
-            0 => s.set_rate(s.rate.saturating_sub(2)),
-            1 => s.set_rate(s.rate + 2),
+        let mut a = Adapter::read(&fields.nbt);
+        match event.context.id {
+            0 => a.active_cooled = !a.active_cooled,
+            id @ 10..=13 => a.logic = (id - 10) as usize,
             _ => return,
         }
-        if own {
-            for (k, v) in s.write().iter() {
-                fields.nbt.insert(k.clone(), v.clone());
-            }
-            *event.entity = fields;
-        } else if let Some(be) = host.block_entity(level, controller(&reactor)) {
-            save(host, be, &s);
-        }
+        a.write(&mut fields.nbt);
+        *event.entity = fields;
     }
 
     fn screen(&self, _: &dyn Host, event: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
-        let adapter = event.block == ADAPTER;
+        if event.block == ADAPTER {
+            return Some(mod_api::Screen { width: WIDTH, height: 232.0, slots: Vec::new(), inventory_y: 149.0, inventory_x: 17.0, own_background: true, ..Default::default() });
+        }
+        // `GuiFusionReactorController`: 186 wide, the reactor slot, the inventory 5 to the right.
         Some(mod_api::Screen {
-            width: WIDTH,
-            height: if adapter { 232.0 } else { 166.0 },
-            slots: Vec::new(),
-            inventory_y: if adapter { 149.0 } else { 84.0 },
-            inventory_x: 17.0,
+            width: C_WIDTH,
+            height: 166.0,
+            slots: crate::machine::screen_slots(vec![Some(REACTOR_SLOT)]),
+            inventory_y: 84.0,
+            inventory_x: 13.0,
             own_background: true,
             ..Default::default()
         })
@@ -804,7 +821,8 @@ impl mod_api::BlockEntityPart for ReactorBlock {
             }
             return (0..4).find(|i| crate::mb_screen::inside(event.at, mode_button(*i))).map(|i| 10 + i as i32);
         }
-        RATE_BUTTONS.iter().position(|r| crate::mb_screen::inside(event.at, *r)).map(|i| i as i32)
+        page_click(event);
+        None
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
@@ -820,34 +838,7 @@ impl mod_api::BlockEntityPart for ReactorBlock {
             }
             return;
         }
-        let Some(v) = Shown::read(event.data) else { return };
-        let labels = ["chemical.mekanismgenerators.deuterium", "chemical.mekanismgenerators.tritium", "chemical.mekanismgenerators.fusion_fuel", "block.minecraft.water", "chemical.mekanism.steam"];
-        for (i, r) in GAUGES.iter().enumerate() {
-            if crate::mb_screen::inside(event.at, *r) {
-                let t = &v.tanks[i];
-                event.lines.push(tr(labels[i], &[]));
-                event.lines.push(format!("{} / {} mB", crate::mb_screen::format(t.amount), crate::mb_screen::format(t.capacity)));
-            }
-        }
-        if crate::mb_screen::inside(event.at, POWER_BAR) {
-            event.lines.push(format!("{} / {}", crate::mb_screen::joules(v.energy), crate::mb_screen::joules(ENERGY_CAPACITY)));
-        }
-        // The stats page (`GuiFusionReactorStats`) as the readout's tooltip.
-        if crate::mb_screen::inside(event.at, SCREEN) {
-            for (key, active) in [("reactor.mekanismgenerators.stats.passive", false), ("reactor.mekanismgenerators.stats.active", true)] {
-                let casing = max_casing(v.rate, v.last_burned, active);
-                event.lines.push(tr(key, &[]));
-                event.lines.push(tr("reactor.mekanismgenerators.stats.min_inject", &[&min_injection(active).to_string()]));
-                event.lines.push(tr("reactor.mekanismgenerators.stats.ignition", &[&kelvin(ignition_temperature(active))]));
-                event.lines.push(tr("reactor.mekanismgenerators.stats.max_plasma", &[&kelvin(max_plasma(v.rate, v.last_burned, active))]));
-                event.lines.push(tr("reactor.mekanismgenerators.stats.max_casing", &[&kelvin(casing)]));
-                event.lines.push(tr("reactor.mekanismgenerators.stats.passive_generation", &[&crate::mb_screen::joules(passive_of(casing, crate::heat::AMBIENT))]));
-                if active {
-                    event.lines.push(tr("reactor.mekanismgenerators.stats.steam_production", &[&crate::mb_screen::format(steam_per_tick(casing))]));
-                }
-            }
-        }
-        crate::gui::screen_tooltip(host, event);
+        page_tooltip(host, event);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
@@ -855,56 +846,39 @@ impl mod_api::BlockEntityPart for ReactorBlock {
             draw_adapter(host, event);
             return;
         }
-        let Some(v) = Shown::read(event.data) else { return };
-        let [ox, oy] = event.origin;
-        crate::gui::background(&mut *event.draw, event.origin, [WIDTH, 166.0], &[], |_| crate::gui::SlotKind::Normal, [17.0, 84.0]);
-        let draw = &mut *event.draw;
-        let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
-        let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
-        for (r, t) in GAUGES.iter().zip(&v.tanks) {
-            crate::gui::gauge(draw, at(*r), t.fill(), t.tint);
-        }
-        crate::gui::power_bar(draw, at(POWER_BAR), (v.energy as f64 / ENERGY_CAPACITY as f64) as f32);
-        let status = tr(if v.burning { "boolean.mekanism.active" } else { "chemical_mode.mekanism.idle" }, &[]);
-        let lines = vec![
-            tr("status.mekanism.format", &[&status]),
-            tr("reactor.mekanismgenerators.heat.plasma", &[&kelvin(v.plasma)]),
-            tr("reactor.mekanismgenerators.heat.case", &[&kelvin(v.case)]),
-            tr("reactor.mekanismgenerators.fuel.injection_rate", &[&v.rate.to_string()]),
-            tr("reactor.mekanismgenerators.stats.passive_generation", &[&crate::mb_screen::joules(v.passive)]),
-            format!("{}: {}", tr("item.mekanismgenerators.hohlraum", &[]), v.hohlraum.map_or("-".to_owned(), |h| format!("{h} mB"))),
-        ];
-        crate::mb_screen::inner_screen(draw, at(SCREEN), &lines, 0.55);
-        for (r, label) in RATE_BUTTONS.iter().zip(["-2", "+2"]) {
-            button(draw, at(*r), label, true, 0xFF_40_40_40);
-        }
-        let title = tr("reactor.mekanismgenerators.fusion_reactor", &[]);
-        draw.text_scaled(&title, [ox + 66.0, oy + 4.0], 0xFF_40_40_40, false, 0.8);
+        page_draw(host, event);
     }
 }
 
 const ADAPTER: &str = "mekanismgenerators:fusion_reactor_logic_adapter";
-/// The reactor screen, 196 wide: deuterium, tritium and D-T fuel on the left, water and steam
-/// on the right, the energy bar, the readout and the injection rate steps.
+/// The logic adapter's screen width.
 const WIDTH: f32 = 196.0;
-const GAUGES: [[f32; 4]; 5] = [[6.0, 13.0, 18.0, 60.0], [25.0, 13.0, 18.0, 60.0], [44.0, 13.0, 18.0, 60.0], [150.0, 13.0, 18.0, 60.0], [169.0, 13.0, 18.0, 60.0]];
-const POWER_BAR: [f32; 4] = [189.0, 13.0, 6.0, 60.0];
-const SCREEN: [f32; 4] = [66.0, 13.0, 80.0, 46.0];
-const RATE_BUTTONS: [[f32; 4]; 2] = [[66.0, 61.0, 38.0, 12.0], [108.0, 61.0, 38.0, 12.0]];
 /// Menu data: burning, injection rate, plasma and case temperature, energy, passive
-/// generation, last burned (four slots each), the hohlraum's fuel (-1 for none), five tanks.
-pub const DATA: usize = 23 + 5 * crate::mb_screen::TANK;
+/// generation, last burned (four slots each), the hohlraum's fuel (-1 for none), five tanks,
+/// then formed, heat passed on and lost to the air (ten-thousandths of a kelvin, two each) and
+/// the controller's position (six, for the injection rate field).
+pub const DATA: usize = EXTRA + 11;
+const EXTRA: usize = 23 + 5 * crate::mb_screen::TANK;
 
-fn kelvin(t: f64) -> String {
-    if t >= 1e6 { format!("{:.2}E{} K", t / 10f64.powi(t.log10().floor() as i32), t.log10().floor() as i32) } else { format!("{t:.1} K") }
-}
-
-fn button(draw: &mut dyn mod_api::DrawContext, r: [f32; 4], label: &str, enabled: bool, color: u32) {
-    draw.fill(r, 0xFF_37_37_37);
-    draw.fill([r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], if enabled { 0xFF_C6_C6_C6 } else { 0xFF_8B_8B_8B });
-    let scale = 0.8;
-    let w = label.chars().count() as f32 * 6.0 * scale;
-    draw.text_scaled(label, [r[0] + (r[2] - w) / 2.0, r[1] + (r[3] - 7.0) / 2.0], color, false, scale);
+/// `UnitDisplayUtils.getTemperatureDisplay` in kelvin: an SI prefix, two decimals cut, no
+/// space ("100MK").
+pub fn si_kelvin(t: f64) -> String {
+    const PREFIXES: [(&str, f64); 14] = [
+        ("f", 1e-15), ("p", 1e-12), ("n", 1e-9), ("µ", 1e-6), ("m", 1e-3), ("", 1.0), ("k", 1e3),
+        ("M", 1e6), ("G", 1e9), ("T", 1e12), ("P", 1e15), ("E", 1e18), ("Z", 1e21), ("Y", 1e24),
+    ];
+    if t == 0.0 {
+        return "0K".to_owned();
+    }
+    let a = t.abs();
+    let i = (0..PREFIXES.len()).find(|&i| (i == 0 && a < PREFIXES[0].1) || i + 1 >= PREFIXES.len() || (a >= PREFIXES[i].1 && a < PREFIXES[i + 1].1)).unwrap_or(PREFIXES.len() - 1);
+    let (symbol, scale) = PREFIXES[i];
+    let rounded = ((t / scale) * 100.0).trunc() / 100.0;
+    let mut text = format!("{rounded}");
+    if let Some(stripped) = text.strip_suffix(".0") {
+        text = stripped.to_owned();
+    }
+    format!("{text}{symbol}K")
 }
 
 pub struct Shown {
@@ -915,8 +889,11 @@ pub struct Shown {
     pub energy: u64,
     pub passive: u64,
     pub last_burned: u64,
-    pub hohlraum: Option<u64>,
     pub tanks: Vec<crate::mb_screen::Tank>,
+    pub formed: bool,
+    pub transfer: f64,
+    pub dissipated: f64,
+    pub pos: [i32; 3],
 }
 
 impl Shown {
@@ -935,8 +912,11 @@ impl Shown {
             energy: w(10),
             passive: w(14),
             last_burned: w(18),
-            hohlraum: (d[22] >= 0).then_some(d[22] as u64),
             tanks,
+            formed: d[EXTRA] != 0,
+            transfer: crate::machine::join_data(d[EXTRA + 1], d[EXTRA + 2]) as f64 / 10_000.0,
+            dissipated: crate::machine::join_data(d[EXTRA + 3], d[EXTRA + 4]) as f64 / 10_000.0,
+            pos: std::array::from_fn(|i| crate::machine::join_data(d[EXTRA + 5 + 2 * i], d[EXTRA + 6 + 2 * i]) as u32 as i32),
         })
     }
 }
@@ -967,14 +947,23 @@ pub fn values(s: &State, air: f64) -> Vec<i32> {
     v
 }
 
+/// The controller's screen data while someone looks: the reactor's, or zeros but its position
+/// while it isn't formed.
 fn show(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], event: &mut BlockEntityTickEvent<'_>) {
-    let Some(reactor) = reactor_at(&*host, level, pos) else { return };
-    let s = if pos == controller(&reactor) {
-        State::read(&event.entity.nbt)
-    } else {
-        State::read(&host.block_entity(level, controller(&reactor)).and_then(|e| e.data(&*host)).unwrap_or_default())
+    let reactor = reactor_at(&*host, level, pos).filter(|r| controller(r) == pos);
+    let mut v = match &reactor {
+        Some(r) => values(&State::read(&event.entity.nbt), ambient(&*host, level, r)),
+        None => vec![0; EXTRA],
     };
-    let v = values(&s, ambient(&*host, level, &reactor));
+    v.resize(EXTRA, 0);
+    v.push(i32::from(reactor.is_some()));
+    for k in ["transfer", "dissipated"] {
+        let x = crate::heat::double(&event.entity.nbt, k).unwrap_or(0.0).max(0.0);
+        v.extend(crate::machine::split_data((x * 10_000.0).round().min(i64::MAX as f64) as i64));
+    }
+    for c in pos {
+        v.extend(crate::machine::split_data(i64::from(c as u32)));
+    }
     put_data(event, &v);
 }
 
@@ -1223,35 +1212,12 @@ pub fn hohlraum_fuel(stack: &ItemStack) -> u64 {
     stack.get(&Contents).unwrap_or(0)
 }
 
-/// A full hohlraum used on the controller goes in (Mekanism's reactor slot takes only full
-/// ones) when none is there.
-fn insert_hohlraum(host: &mut dyn ServerHost, player: mod_api::PlayerRef, pos: [i32; 3], stack: &ItemStack, hand: mod_api::Hand) -> Option<InteractionResult> {
-    let keys = KEYS.get()?;
-    let level = player.level(&*host)?;
-    if level.block(&*host, pos) != Some(keys.controller) {
-        return None;
-    }
-    let held = hohlraum_fuel(stack);
-    let (_, be, mut s) = open(host, level, pos)?;
-    if held < HOHLRAUM_CAPACITY || s.hohlraum.is_some() {
-        return None;
-    }
-    s.hohlraum = Some(held);
-    save(host, be, &s).then_some(())?;
-    let slot = match hand {
-        mod_api::Hand::Main => player.selected_slot(&*host)? as u32,
-        _ => 40,
-    };
-    let _ = player.set_inventory_slot(host, slot, None);
-    Some(InteractionResult::Success)
-}
-
 struct Hohlraum;
 
 #[mod_api::horizon_part]
 impl mod_api::ItemPart for Hohlraum {
-    /// On the controller a full hohlraum goes in (Mekanism's reactor slot takes only full ones);
-    /// on a block that gives D-T fuel it fills.
+    /// On a block that gives D-T fuel it fills (on the controller it opens the screen, where
+    /// the reactor slot takes it).
     fn use_on(&self, host: HostSide<'_>, event: &mut UseOnEvent<'_>) -> Option<InteractionResult> {
         let HostSide::Server(host) = host else { return None };
         let keys = KEYS.get()?;
@@ -1264,7 +1230,7 @@ impl mod_api::ItemPart for Hohlraum {
             _ => 40,
         };
         if level.block(&*host, event.pos) == Some(keys.controller) {
-            return insert_hohlraum(host, player, event.pos, &stack, event.hand);
+            return None;
         }
         let room = HOHLRAUM_CAPACITY.saturating_sub(held);
         if room == 0 {
@@ -1294,14 +1260,19 @@ pub fn register(r: &mut dyn Registrar) {
         hohlraum: r.item_key("mekanismgenerators:hohlraum"),
     };
     r.item_part(keys.hohlraum, Hohlraum);
+    r.menu_part(ID, ReactorSlot);
     r.block_part(keys.adapter, AdapterSignal);
     let _ = KEYS.set(keys);
     for name in ["fusion_reactor_controller", "fusion_reactor_frame", "fusion_reactor_port", "fusion_reactor_logic_adapter", "laser_focus_matrix"] {
         let id = format!("mekanismgenerators:{name}");
         let block = r.block_key(&id);
-        let menu = if name == "fusion_reactor_logic_adapter" { "mekanismgenerators:fusion_reactor_logic_adapter" } else { "mekanismgenerators:fusion_reactor" };
-        // Horizon menus have at least one slot; the screens leave it out, so nothing reaches it.
-        r.block_container(&block, mod_api::ModContainer { slots: 1, menu: Some(menu.to_owned()), ..Default::default() });
+        // The controller's menu holds the reactor slot; the adapter's one slot is left out of its
+        // screen. The other blocks have no screen (`withGui` only on these two).
+        match name {
+            "fusion_reactor_controller" => r.block_container(&block, mod_api::ModContainer { slots: 1, menu: Some(ID.to_owned()), ..Default::default() }),
+            "fusion_reactor_logic_adapter" => r.block_container(&block, mod_api::ModContainer { slots: 1, menu: Some(ADAPTER.to_owned()), ..Default::default() }),
+            _ => {}
+        }
         let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
         crate::machine_sound::attach(r, &kind, &id);
         r.block_entity_part(&kind, ReactorBlock).expect("mekanism fusion type");
@@ -1309,6 +1280,283 @@ pub fn register(r: &mut dyn Registrar) {
             r.block_entity_capability(&FLUIDS, &kind, crate::transfer::always(|at| Box::new(Water { at }) as Box<dyn ResourceHandler<FluidResource>>));
             r.block_entity_capability(&CHEMICAL, &kind, crate::transfer::always(|at| Box::new(Chemicals { at }) as Box<dyn ChemicalHandler>));
             r.block_entity_capability(&ENERGY, &kind, crate::transfer::always(|at| Box::new(Power { at }) as Box<dyn EnergyHandler>));
+        }
+    }
+}
+
+// ------------------------------------------------------------------ the controller's screen
+
+/// `GuiFusionReactorController` and its info pages (`GuiFusionReactorHeat`, `…Fuel`,
+/// `…Stats`), 186 × 166. The pages are drawn on the same screen, as Mekanism's open over it:
+/// while one shows, the reactor slot and the inventory are hidden.
+const C_WIDTH: f32 = 186.0;
+const REACTOR_SLOT: [f32; 2] = [85.0, 39.0];
+/// `FusionReactorTab`: heat, fuel and stats at y 6, 34 and 62 on the left edge.
+const PAGE_TABS: [[f32; 4]; 3] = [[-26.0, 6.0, 26.0, 26.0], [-26.0, 34.0, 26.0, 26.0], [-26.0, 62.0, 26.0, 26.0]];
+const PAGE_ICONS: [&str; 3] = ["mekanism:transmission/heat", "mekanismgenerators:button/fuel", "mekanism:button/stats"];
+const PAGE_TIPS: [&str; 3] = ["reactor.mekanismgenerators.heat", "reactor.mekanismgenerators.fuel", "reactor.mekanismgenerators.stats"];
+const BACK: [f32; 4] = [6.0, 6.0, 14.0, 14.0];
+/// Heat page: plasma and case number gauges, water, steam and energy gauges.
+const PLASMA_GAUGE: [f32; 4] = [12.0, 50.0, 18.0, 60.0];
+const CASE_GAUGE: [f32; 4] = [66.0, 50.0, 18.0, 60.0];
+const WATER_GAUGE: [f32; 4] = [120.0, 84.0, 18.0, 30.0];
+const STEAM_GAUGE: [f32; 4] = [156.0, 84.0, 18.0, 30.0];
+const ENERGY_GAUGE: [f32; 4] = [120.0, 46.0, 18.0, 30.0];
+/// Fuel page: deuterium, D-T fuel and tritium, the injection rate field.
+const DEUTERIUM_GAUGE: [f32; 4] = [30.0, 64.0, 18.0, 30.0];
+const FUEL_GAUGE: [f32; 4] = [84.0, 50.0, 18.0, 60.0];
+const TRITIUM_GAUGE: [f32; 4] = [138.0, 64.0, 18.0, 30.0];
+const RATE_FIELD: [f32; 4] = [103.0, 115.0, 26.0, 11.0];
+/// The text field's key: the reactor menu's id.
+pub const ID: &str = "mekanismgenerators:fusion_reactor";
+
+thread_local! {
+    /// The page this client shows (0 the controller, 1 heat, 2 fuel, 3 stats), and when the
+    /// screen was last drawn: a screen closed for a moment reopens on the controller page.
+    static PAGE: std::cell::Cell<(usize, Option<std::time::Instant>)> = const { std::cell::Cell::new((0, None)) };
+    /// The inventory slots' places, kept while a page hides them.
+    static SLOTS: std::cell::RefCell<Vec<Option<[f32; 2]>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn page() -> usize {
+    PAGE.with(|p| p.get().0)
+}
+
+fn set_page(page: usize) {
+    PAGE.with(|p| p.set((page, p.get().1)));
+    crate::text_input::set_focus(ID, false);
+}
+
+/// The tabs a page shows: every page but its own; none on an unformed controller.
+fn tabs(page: usize, formed: bool) -> Vec<usize> {
+    if !formed { Vec::new() } else { (0..3).filter(|t| *t + 1 != page).collect() }
+}
+
+fn page_click(event: &mut mod_api::ScreenClickEvent<'_>) {
+    let Some(v) = Shown::read(event.data) else { return };
+    let now = page();
+    if let Some(t) = tabs(now, v.formed).into_iter().find(|t| crate::mb_screen::inside(event.at, PAGE_TABS[*t])) {
+        set_page(t + 1);
+        return;
+    }
+    if now != 0 && crate::mb_screen::inside(event.at, BACK) {
+        set_page(0);
+        return;
+    }
+    if now == 2 {
+        crate::text_input::set_focus(ID, crate::mb_screen::inside(event.at, RATE_FIELD));
+    }
+}
+
+fn page_tooltip(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+    let Some(v) = Shown::read(event.data) else { return };
+    let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+    let k = si_kelvin;
+    let now = page();
+    for t in tabs(now, v.formed) {
+        if crate::mb_screen::inside(event.at, PAGE_TABS[t]) {
+            event.lines.push(tr(PAGE_TIPS[t], &[]));
+            return;
+        }
+    }
+    if now != 0 && crate::mb_screen::inside(event.at, BACK) {
+        event.lines.push(tr("gui.mekanism.back", &[]));
+        return;
+    }
+    if v.formed && crate::mb_screen::inside(event.at, crate::machine_screen::ENERGY_TAB) {
+        event.lines.push(tr("gui.mekanism.storing", &[&crate::mb_screen::joules(v.energy)]));
+        event.lines.push(tr("gui.mekanismgenerators.producing.amount", &[&crate::mb_screen::joules(v.passive)]));
+        return;
+    }
+    if v.formed && crate::mb_screen::inside(event.at, crate::gui::HEAT_TAB) {
+        event.lines.push(tr("gui.mekanism.transferred_rate", &[&k(v.transfer)]));
+        event.lines.push(tr("gui.mekanism.dissipated", &[&k(v.dissipated)]));
+        return;
+    }
+    let tank = |i: usize| -> String {
+        let t = &v.tanks[i];
+        if t.kind == 0 { tr("gui.mekanism.empty", &[]) } else { format!("{}: {} mB", t.name(host), crate::mb_screen::format(t.amount)) }
+    };
+    match now {
+        1 => {
+            if crate::mb_screen::inside(event.at, PLASMA_GAUGE) {
+                event.lines.push(tr("reactor.mekanismgenerators.heat.plasma", &[&k(v.plasma)]));
+            } else if crate::mb_screen::inside(event.at, CASE_GAUGE) {
+                event.lines.push(tr("reactor.mekanismgenerators.heat.case", &[&k(v.case)]));
+            } else if crate::mb_screen::inside(event.at, WATER_GAUGE) {
+                event.lines.push(tank(3));
+            } else if crate::mb_screen::inside(event.at, STEAM_GAUGE) {
+                event.lines.push(tank(4));
+            } else if crate::mb_screen::inside(event.at, ENERGY_GAUGE) {
+                event.lines.push(tr("generic.mekanism.fraction", &[&crate::mb_screen::joules(v.energy), &crate::mb_screen::joules(ENERGY_CAPACITY)]));
+            }
+        }
+        2 => {
+            for (i, r) in [DEUTERIUM_GAUGE, TRITIUM_GAUGE, FUEL_GAUGE].iter().enumerate() {
+                if crate::mb_screen::inside(event.at, *r) {
+                    event.lines.push(tank(i));
+                }
+            }
+        }
+        _ => {}
+    }
+    if event.lines.is_empty() {
+        crate::gui::screen_tooltip(host, event);
+    }
+}
+
+/// Hides the reactor slot and the inventory while a page shows, and puts them back after.
+fn lay_out_slots(host: &dyn mod_api::ClientHost, hide: bool) {
+    SLOTS.with(|saved| {
+        let mut saved = saved.borrow_mut();
+        if hide {
+            if saved.is_empty() {
+                *saved = (0..37).map(|i| host.screen_slot(i)).collect();
+            }
+            for i in 0..saved.len() {
+                let _ = host.set_screen_slot(i, None);
+            }
+        } else if !saved.is_empty() {
+            for (i, at) in saved.drain(..).enumerate() {
+                let _ = host.set_screen_slot(i, at);
+            }
+        }
+    });
+}
+
+fn page_draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
+    let Some(v) = Shown::read(event.data) else { return };
+    // A screen not drawn for a quarter second was closed: it reopens on the controller page.
+    let now = std::time::Instant::now();
+    PAGE.with(|p| {
+        let (page, last) = p.get();
+        let fresh = last.is_none_or(|t| now.duration_since(t).as_millis() > 250);
+        if fresh {
+            SLOTS.with(|s| s.borrow_mut().clear());
+        }
+        let page = if fresh || !v.formed { 0 } else { page };
+        p.set((page, Some(now)));
+    });
+    let page = page();
+    lay_out_slots(host, page != 0);
+    let [ox, oy] = event.origin;
+    let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+    let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+    if page == 0 {
+        crate::gui::background(&mut *event.draw, event.origin, [C_WIDTH, 166.0], &[Some(REACTOR_SLOT)], |_| crate::gui::SlotKind::Normal, [13.0, 84.0]);
+    } else {
+        crate::gui::window(&mut *event.draw, [ox, oy, C_WIDTH, 166.0]);
+    }
+    let draw = &mut *event.draw;
+    let title = tr("reactor.mekanismgenerators.fusion_reactor", &[]);
+    let tw = draw.text_width(&title);
+    if page == 0 {
+        draw.text(&title, [ox + (C_WIDTH - tw) / 2.0, oy + 5.0], crate::gui::TEXT, false);
+        draw.text(&tr("container.inventory", &[]), [ox + 13.0, oy + 72.0], crate::gui::TEXT, false);
+        if v.formed {
+            draw.text(&tr("multiblock.mekanism.formed", &[]), [ox + 13.0, oy + 16.0], crate::gui::TEXT, false);
+        }
+    } else {
+        // `renderTitleTextWithOffset(18)`: centred right of the back button.
+        draw.text(&title, [ox + 18.0 + (C_WIDTH - 36.0 - tw) / 2.0, oy + 5.0], crate::gui::TEXT, false);
+        crate::mb_screen::button(draw, at(BACK), "", true, crate::gui::TEXT);
+        draw.sprite("mekanism:button/back", [0.0, 0.0, 14.0, 14.0], at(BACK), None);
+    }
+    if !v.formed {
+        return;
+    }
+    let colours = [0xFF_FF_6A_00, 0xFF_DD_DD_00, crate::gui::tab_color::PLAIN];
+    for t in tabs(page, true) {
+        crate::gui::side_tab(draw, at(PAGE_TABS[t]), true, colours[t], PAGE_ICONS[t]);
+    }
+    crate::gui::heat_tab(draw, [ox, oy]);
+    crate::gui::energy_tab(draw, at(crate::machine_screen::ENERGY_TAB));
+    let arrow = |draw: &mut dyn mod_api::DrawContext, x: f32, y: f32, on: bool, left: bool| {
+        let kind = if left { "small_left" } else { "small_right" };
+        draw.sprite(&format!("mekanism:progress/{kind}/empty"), [0.0, 0.0, 28.0, 8.0], [ox + x, oy + y, 28.0, 8.0], None);
+        if on {
+            draw.sprite(&format!("mekanism:progress/{kind}/full"), [0.0, 0.0, 28.0, 8.0], [ox + x, oy + y, 28.0, 8.0], None);
+        }
+    };
+    let gauge = |draw: &mut dyn mod_api::DrawContext, r: [f32; 4], t: &crate::mb_screen::Tank| crate::gui::gauge(draw, at(r), t.fill(), t.tint | 0xFF_00_00_00);
+    match page {
+        1 => {
+            // `GuiFusionReactorHeat`: lava-filled gauges against the air-cooled max plasma.
+            let max = max_plasma(v.rate, v.last_burned, false).max(1.0);
+            let lava = 0xFF_FF_6A_00;
+            crate::gui::gauge(draw, at(PLASMA_GAUGE), (v.plasma / max).min(1.0) as f32, lava);
+            crate::gui::gauge(draw, at(CASE_GAUGE), (v.case / max).min(1.0) as f32, lava);
+            arrow(draw, 34.0, 76.0, v.plasma > v.case, false);
+            arrow(draw, 88.0, 61.0, v.case > 0.0, false);
+            let steam = &v.tanks[4];
+            arrow(draw, 88.0, 91.0, v.case > 0.0 && v.tanks[3].amount > 0 && steam.amount < steam.capacity, false);
+            gauge(draw, WATER_GAUGE, &v.tanks[3]);
+            gauge(draw, STEAM_GAUGE, steam);
+            crate::gui::gauge(draw, at(ENERGY_GAUGE), (v.energy as f64 / ENERGY_CAPACITY as f64) as f32, 0xFF_3C_FE_9A);
+        }
+        2 => {
+            // `GuiFusionReactorFuel`.
+            gauge(draw, DEUTERIUM_GAUGE, &v.tanks[0]);
+            gauge(draw, FUEL_GAUGE, &v.tanks[2]);
+            gauge(draw, TRITIUM_GAUGE, &v.tanks[1]);
+            arrow(draw, 52.0, 76.0, v.burning, false);
+            arrow(draw, 106.0, 76.0, v.burning, true);
+            let rate = tr("reactor.mekanismgenerators.fuel.injection_rate", &[&v.rate.to_string()]);
+            draw.text(&rate, [ox + (C_WIDTH - draw.text_width(&rate)) / 2.0, oy + 35.0], crate::gui::TEXT, false);
+            let edit = tr("reactor.mekanismgenerators.fuel.edit_rate", &[]);
+            draw.text(&edit, [ox + 101.0 - draw.text_width(&edit), oy + 117.0], crate::gui::TEXT, false);
+            crate::text_input::attach(ID, v.pos, 2, |c| c.is_ascii_digit());
+            crate::security::field(draw, at(RATE_FIELD), ID);
+        }
+        3 => {
+            // `GuiFusionReactorStats`.
+            let mut y = 26.0;
+            for (key, active, colour) in [("reactor.mekanismgenerators.stats.passive", false, 0xFF_00_AA_00), ("reactor.mekanismgenerators.stats.active", true, 0xFF_00_00_AA)] {
+                draw.text(&tr(key, &[]), [ox + 6.0, oy + y], colour, false);
+                let casing = max_casing(v.rate, v.last_burned, active);
+                let mut lines = vec![
+                    tr("reactor.mekanismgenerators.stats.min_inject", &[&min_injection(active).to_string()]),
+                    tr("reactor.mekanismgenerators.stats.ignition", &[&si_kelvin(ignition_temperature(active))]),
+                    tr("reactor.mekanismgenerators.stats.max_plasma", &[&si_kelvin(max_plasma(v.rate, v.last_burned, active))]),
+                    tr("reactor.mekanismgenerators.stats.max_casing", &[&si_kelvin(casing)]),
+                    tr("reactor.mekanismgenerators.stats.passive_generation", &[&crate::mb_screen::joules(passive_of(casing, crate::heat::AMBIENT))]),
+                ];
+                if active {
+                    lines.push(tr("reactor.mekanismgenerators.stats.steam_production", &[&crate::mb_screen::format(steam_per_tick(casing))]));
+                }
+                for line in lines {
+                    y += 10.0;
+                    draw.text_scaled(&line, [ox + 10.0, oy + y], crate::gui::TEXT, false, 1.0);
+                }
+                y += 16.0;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A typed injection rate from the fuel page (`setInjectionRateFromPacket`): made even and
+/// kept within 0 to 98, on a formed reactor only.
+pub fn set_injection(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text: &str) {
+    let Some(level) = crate::text_input::near(host, player, pos, "mekanismgenerators:fusion_reactor_controller") else { return };
+    let Ok(rate) = text.trim().parse::<u32>() else { return };
+    if reactor_at(&*host, level, pos).is_none() {
+        return;
+    }
+    let Some(be) = host.block_entity(level, pos) else { return };
+    let mut s = State::read(&be.data(&*host).unwrap_or_default());
+    s.set_rate(rate - rate % 2);
+    save(host, be, &s);
+}
+
+/// The reactor slot takes only a full hohlraum (`REACTION_STARTER` with a full tank).
+struct ReactorSlot;
+
+#[mod_api::horizon_part]
+impl mod_api::MenuPart for ReactorSlot {
+    fn menu_slot_rules(&self, _: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
+        if event.container == mod_api::MenuContainer::Main && event.slot == 0 {
+            event.may_place &= KEYS.get().is_some_and(|k| event.stack.item() == k.hohlraum) && hohlraum_fuel(event.stack) >= HOHLRAUM_CAPACITY;
         }
     }
 }
@@ -1327,6 +1575,14 @@ mod tests {
         assert!((plasma_parts(30.0)[1].1 - 1.8).abs() < 1e-5);
     }
     use std::collections::HashMap;
+
+    #[test]
+    fn temperatures_read_as_mekanisms() {
+        assert_eq!(si_kelvin(1.0e8), "100MK");
+        assert_eq!(si_kelvin(300.0), "300K");
+        assert_eq!(si_kelvin(1_234_567.0), "1.23MK");
+        assert_eq!(si_kelvin(0.0), "0K");
+    }
 
     #[test]
     fn the_stats_match_mekanisms_formulas() {
@@ -1364,10 +1620,13 @@ mod tests {
         Adapter { logic: 3, active_cooled: true }.write(&mut nbt);
         assert_eq!(Adapter::read(&nbt), Adapter { logic: 3, active_cooled: true });
         // The screen's data reads back.
-        s.hohlraum = Some(10);
         s.energy = 5_000_000_000;
-        let v = Shown::read(&values(&s, 300.0)).unwrap();
-        assert_eq!((v.rate, v.energy, v.hohlraum, v.tanks[0].amount), (2, 5_000_000_000, Some(10), 5));
+        let mut d = values(&s, 300.0);
+        d.resize(DATA, 0);
+        d[EXTRA] = 1;
+        d[EXTRA + 5] = 7;
+        let v = Shown::read(&d).unwrap();
+        assert_eq!((v.rate, v.energy, v.tanks[0].amount, v.formed, v.pos[0]), (2, 5_000_000_000, 5, true, 7));
         assert_eq!(v.plasma, 3.0e8);
     }
 

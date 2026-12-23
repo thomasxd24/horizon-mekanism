@@ -220,6 +220,7 @@ impl Hooks for Mekanism {
                 (security::ID, security::add_trusted),
                 (heat::RESISTIVE_ID, heat::set_usage),
                 (fission::ID, fission::set_rate_limit),
+                (fusion::ID, fusion::set_injection),
                 (entangloporter::ID, entangloporter::set_frequency),
                 (oredictionificator::ID, oredictionificator::add_filter),
                 (miner::ID, miner::set_filter_text),
