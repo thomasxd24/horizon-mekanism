@@ -389,7 +389,7 @@ impl mod_api::BlockEntityPart for Generator {
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
         let slots = slot_positions(self.0);
-        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slots), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
+        Some(crate::gui::ARMOR_GENERATOR.place(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slots), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() }))
     }
 
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
@@ -436,6 +436,7 @@ impl mod_api::BlockEntityPart for Generator {
         let d = event.data;
         let Some(v) = Shown::read(d) else { return };
         let [ox, oy] = event.origin;
+        crate::gui::ARMOR_GENERATOR.draw(&mut *event.draw, event.origin);
         let slots = slot_positions(self.0);
         // The fuel slot on the left, the charge slot on the right.
         let kinds: Vec<crate::gui::SlotKind> =

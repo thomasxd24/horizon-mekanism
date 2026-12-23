@@ -3,5 +3,6 @@
   "results": [
     1
   ],
-  "slots": 2
+  "slots": 2,
+  "player_equipment": true
 }

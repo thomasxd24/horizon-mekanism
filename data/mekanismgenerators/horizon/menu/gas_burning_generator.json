@@ -1,5 +1,6 @@
 {
   "data_slots": 48,
   "results": [],
-  "slots": 3
+  "slots": 3,
+  "player_equipment": true
 }

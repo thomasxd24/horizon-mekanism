@@ -296,7 +296,7 @@ impl mod_api::BlockEntityPart for Holder {
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
         if matches!(self.kind, HolderKind::Solar { .. } | HolderKind::Wind) {
-            return Some(mod_api::Screen {
+            return Some(crate::gui::ARMOR_GENERATOR.place(mod_api::Screen {
                 width: 176.0,
                 height: 166.0,
                 slots: crate::machine::screen_slots(GEN_SLOTS.to_vec()),
@@ -304,16 +304,18 @@ impl mod_api::BlockEntityPart for Holder {
                 inventory_y: 84.0,
                 own_background: true,
                 ..Default::default()
-            });
+            }));
         }
-        matches!(self.kind, HolderKind::Cube { .. }).then(|| mod_api::Screen {
-            width: 176.0,
-            height: 166.0,
-            slots: crate::machine::screen_slots(CUBE_SLOTS.to_vec()),
-            inventory_x: 8.0,
-            inventory_y: 84.0,
-            own_background: true,
-            ..Default::default()
+        matches!(self.kind, HolderKind::Cube { .. }).then(|| {
+            crate::gui::ARMOR_CUBE.place(mod_api::Screen {
+                width: 176.0,
+                height: 166.0,
+                slots: crate::machine::screen_slots(CUBE_SLOTS.to_vec()),
+                inventory_x: 8.0,
+                inventory_y: 84.0,
+                own_background: true,
+                ..Default::default()
+            })
         })
     }
 
@@ -350,8 +352,12 @@ impl mod_api::BlockEntityPart for Holder {
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
         if matches!(self.kind, HolderKind::Solar { .. } | HolderKind::Wind) {
+            crate::gui::ARMOR_GENERATOR.draw(&mut *event.draw, event.origin);
             generator_draw(host, event, matches!(self.kind, HolderKind::Wind));
             return;
+        }
+        if matches!(self.kind, HolderKind::Cube { .. }) {
+            crate::gui::ARMOR_CUBE.draw(&mut *event.draw, event.origin);
         }
         let d = event.data;
         if d.len() < CUBE_DATA {

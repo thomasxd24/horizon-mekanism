@@ -208,6 +208,45 @@ pub fn slot_holder(draw: &mut dyn DrawContext, rect: [f32; 4], left: bool) {
     }
 }
 
+/// Mekanism's armour side bar: the player's armour (head to feet) and off-hand slots beside a
+/// screen (`ContainerBuilder.armorSideBar(x, y, 0)`, the off hand right under the boots) in a
+/// white `GuiSideHolder` (`TAB_ARMOR_SLOTS`). The menu declares `player_equipment`.
+pub struct ArmorBar {
+    /// The helmet slot's item position.
+    pub slots: [f32; 2],
+    /// The holder, 26 × 98.
+    pub holder: [f32; 2],
+    pub left: bool,
+}
+
+/// Generators (`armorSideBar(-20, 11, 0)`, holder -26,6).
+pub const ARMOR_GENERATOR: ArmorBar = ArmorBar { slots: [-20.0, 11.0], holder: [-26.0, 6.0], left: true };
+/// Tanks and the dynamic tank (`armorSideBar()`: -20, 67; `armorHolder` -26,62).
+pub const ARMOR_TANK: ArmorBar = ArmorBar { slots: [-20.0, 67.0], holder: [-26.0, 62.0], left: true };
+/// The induction matrix (-20, 41; holder -26,36).
+pub const ARMOR_MATRIX: ArmorBar = ArmorBar { slots: [-20.0, 41.0], holder: [-26.0, 36.0], left: true };
+/// Energy cubes (180, 41; holder on the right at 176,36).
+pub const ARMOR_CUBE: ArmorBar = ArmorBar { slots: [180.0, 41.0], holder: [176.0, 36.0], left: false };
+
+impl ArmorBar {
+    /// Places the equipment slots of `screen`.
+    pub fn place(&self, mut screen: mod_api::Screen) -> mod_api::Screen {
+        screen.armor_x = self.slots[0];
+        screen.armor_y = self.slots[1];
+        screen.offhand_x = self.slots[0];
+        screen.offhand_y = self.slots[1] + 4.0 * 18.0;
+        screen
+    }
+
+    /// Draws the holder and its five slot frames.
+    pub fn draw(&self, draw: &mut dyn DrawContext, origin: [f32; 2]) {
+        slot_holder(draw, [origin[0] + self.holder[0], origin[1] + self.holder[1], 26.0, 98.0], self.left);
+        for i in 0..5 {
+            slot_frame(draw, [origin[0] + self.slots[0], origin[1] + self.slots[1] + 18.0 * i as f32], SlotKind::Normal);
+        }
+    }
+}
+
 /// A nine-sliced holder for lists (`element_holder`).
 pub fn holder(draw: &mut dyn DrawContext, rect: [f32; 4]) {
     if !sliced(draw, "mekanism:element_holder", [16.0, 16.0], 2.0, rect) {

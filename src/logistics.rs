@@ -233,7 +233,7 @@ impl mod_api::BlockEntityPart for Holder {
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
         if matches!(self.0, Kind::FluidTank { .. }) {
-            return Some(mod_api::Screen {
+            return Some(crate::gui::ARMOR_TANK.place(mod_api::Screen {
                 width: 176.0,
                 height: 166.0,
                 slots: crate::machine::screen_slots(FLUID_TANK_SLOTS.to_vec()),
@@ -241,16 +241,18 @@ impl mod_api::BlockEntityPart for Holder {
                 inventory_y: 84.0,
                 own_background: true,
                 ..Default::default()
-            });
+            }));
         }
-        matches!(self.0, Kind::ChemicalTank { .. }).then(|| mod_api::Screen {
-            width: 176.0,
-            height: 166.0,
-            slots: crate::machine::screen_slots(TANK_SLOTS.to_vec()),
-            inventory_x: 8.0,
-            inventory_y: 84.0,
-            own_background: true,
-            ..Default::default()
+        matches!(self.0, Kind::ChemicalTank { .. }).then(|| {
+            crate::gui::ARMOR_TANK.place(mod_api::Screen {
+                width: 176.0,
+                height: 166.0,
+                slots: crate::machine::screen_slots(TANK_SLOTS.to_vec()),
+                inventory_x: 8.0,
+                inventory_y: 84.0,
+                own_background: true,
+                ..Default::default()
+            })
         })
     }
 
@@ -283,6 +285,9 @@ impl mod_api::BlockEntityPart for Holder {
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
+        if matches!(self.0, Kind::FluidTank { .. } | Kind::ChemicalTank { .. }) {
+            crate::gui::ARMOR_TANK.draw(&mut *event.draw, event.origin);
+        }
         if matches!(self.0, Kind::FluidTank { .. }) {
             fluid_tank_draw(host, event);
             return;

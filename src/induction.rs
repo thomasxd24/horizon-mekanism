@@ -356,7 +356,7 @@ impl mod_api::BlockEntityPart for MatrixBlock {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
-        Some(mod_api::Screen {
+        Some(crate::gui::ARMOR_MATRIX.place(mod_api::Screen {
             width: 176.0,
             height: 166.0,
             slots: crate::machine::screen_slots(vec![Some([146.0, 21.0]), Some([146.0, 51.0])]),
@@ -364,7 +364,7 @@ impl mod_api::BlockEntityPart for MatrixBlock {
             inventory_x: 8.0,
             own_background: true,
             ..Default::default()
-        })
+        }))
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
@@ -398,6 +398,7 @@ impl mod_api::BlockEntityPart for MatrixBlock {
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
         let Some(v) = Shown::read(event.data) else { return };
         let [ox, oy] = event.origin;
+        crate::gui::ARMOR_MATRIX.draw(&mut *event.draw, event.origin);
         let slots = [Some([146.0, 21.0]), Some([146.0, 51.0])];
         crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &slots, |_| crate::gui::SlotKind::Power, [8.0, 84.0]);
         let draw = &mut *event.draw;
