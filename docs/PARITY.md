@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 271 | 132 | 10 | 10 |
+| Now | 272 | 131 | 10 | 10 |
 
 ## Next (by priority)
 
@@ -230,7 +230,7 @@ Mekanism paths are relative to `refs/mekanism/src/generators/java/mekanism/gener
 | Which fusion blocks open a screen | only controller (`withGui`) and logic adapter; frame, port, laser focus matrix have no GUI; GeneratorsBlockTypes.java:247-279 | frame, port and laser focus matrix also open the reactor screen (fusion.rs:1162-1167) | ✅ | Fixed: only the controller and the logic adapter open a screen |
 | Fusion formed rendering | RenderFusionReactor.java:36-73: while burning, three ENERGY_CORE models (red, pink, orange) spinning and pulsing in scale with plasma temp, full bright, at the centre | `fusion.rs` `plasma_parts`, `block_entity_submit` | ✅ | Fixed: while burning the controller draws three tinted energy cores (red, magenta, orange) spinning about the reactor's middle and swelling with the plasma temperature, synced when it moves by 100 MK |
 | Fusion sound | `.withSound(FUSION_REACTOR)` on the controller (`tile.machine.fusion_reactor`), GeneratorsBlockTypes.java:247-252 | `machine_sound.rs`: the controller loops `tile.machine.fusion_reactor` while burning (its `active` state) | ✅ | Fixed |
-| Port comparator on reactor ports | fission/fusion ports have no `Attributes.COMPARATOR` in GeneratorsBlockTypes (only the turbine valve) | fission and fusion ports give comparator output (comparator.rs:110-111; fusion D-T fill) | 🟡 | extra comparator output (unverified whether Mekanism gives it some other way) |
+| Port comparator on reactor ports | fission/fusion ports have no `Attributes.COMPARATOR` in GeneratorsBlockTypes (only the turbine valve) | fission and fusion ports give comparator output (comparator.rs:110-111; fusion D-T fill) | ✅ | Fixed: no comparator output, as Mekanism (the ports lack `Attributes.COMPARATOR`, so `hasAnalogOutputSignal` is false) |
 
 ### Fix list
 1. **Fission logic adapter, all modes + redstone out**: add TEMPERATURE (≥1,200 K), CRITICAL_WASTE_LEVEL (waste ≥ capacity × excess ratio), DAMAGED (≥100), DEPLETED (fuel empty) with signal 15 toward the outside face and neighbour updates on change. Copy the fusion `AdapterSignal`/`adapter_tick` pattern in src/fusion.rs:944-1030 into src/fission.rs. Ref: TileEntityFissionReactorLogicAdapter.java:60-141. Size M. API: yes.

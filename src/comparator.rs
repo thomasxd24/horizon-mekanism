@@ -98,18 +98,17 @@ impl mod_api::BlockPart for Comparator {
     }
 }
 
-/// Multiblock ports and valves, the fuel generators, pump, plenisher, teleporter, sorter,
+/// Multiblock ports and valves (not the fission and fusion ports: their blocks lack the
+/// attribute, so their `getRedstoneLevel` is never read), the fuel generators, pump, plenisher, teleporter, sorter,
 /// stabilizer, laser amplifier, tractor beam, liquifier and assemblicator:
 /// blocks with Mekanism's `COMPARATOR` attribute beyond the machines and storage.
-pub const MORE: [&str; 20] = [
+pub const MORE: [&str; 18] = [
     "mekanism:dynamic_valve",
     "mekanism:induction_port",
     "mekanism:thermal_evaporation_valve",
     "mekanism:boiler_valve",
     "mekanism:sps_port",
     "mekanismgenerators:turbine_valve",
-    "mekanismgenerators:fission_reactor_port",
-    "mekanismgenerators:fusion_reactor_port",
     "mekanismgenerators:heat_generator",
     "mekanismgenerators:gas_burning_generator",
     "mekanismgenerators:bio_generator",
