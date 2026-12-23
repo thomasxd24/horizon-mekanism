@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 267 | 136 | 10 | 10 |
+| Now | 268 | 135 | 10 | 10 |
 
 ## Next (by priority)
 
@@ -670,7 +670,7 @@ setting: `retrogen.rs:139` `SettingSpec::toggle("…Retrogen…", false)`. The H
 | World: ore `shouldGenerate`/`perChunk`/`maxVeinSize`/`discardChanceOnAirExposure`, salt `perChunk`/radius/halfHeight (WorldConfig.java:84-134) | defaults | converted worldgen JSON with defaults (PORT.md B4 "adapted") | 🟡 | defaults ✅; not configurable (no per-ore toggles) |
 | World: enableRegeneration false (WorldConfig.java:34), userWorldGenVersion 0 (:36), retrogenRespectAvailableTime true (:38) | | retrogen.rs:139 toggle setting, default false ✅ (the ONLY registered setting) | 🟡 | regeneration ✅ configurable; worldgen version / respect-time missing |
 | TierConfig (tier capacities/rates) | per-tier capacities | constants per tier (covered by tier slices) | 🟡 | not configurable |
-| Client HUD: enabled true, scale 0.6, reverse false, opacity 0.4, colors 0x40F5F0/0xFFDD4F/0xFF383C, jitter 6, mekaSuitHelmetCompass true (ClientConfig.java:107-123) | hud.rs:13-22 fixed scale 0.6, left-aligned; helmet_hud.rs compass; `enable_hud` setting (and the H key) hides the HUD | 🟡 | Can be turned off now; scale, reverse, opacity and colours are not settable |
+| Client HUD: enabled true, scale 0.6, reverse false, opacity 0.4, colors 0x40F5F0/0xFFDD4F/0xFF383C, jitter 6, mekaSuitHelmetCompass true (ClientConfig.java:107-123) | hud.rs:13-22 fixed scale 0.6, left-aligned; helmet_hud.rs compass; `enable_hud` setting (and the H key) hides the HUD | ✅ | Fixed: enabled, scale (0.25 to 1), reverse (right-aligned), opacity (nothing below 5%), the three colours, jitter (1 to 100) and the helmet compass are settings in Options > Mods > Mekanism |
 | Client allowModeScroll true (ClientConfig.java:71): shift+scroll cycles the held item's mode | `configurator::mouse_scrolling`: sneaking, scrolling with a mode item in the main hand sends mode changes (whole steps, as `ScrollIncrementer`) and skips the hotbar; `allow_mode_scroll` setting | ✅ | Fixed |
 | Client sounds baseVolume 1.0, enablePlayer/enableMachine true; particles multiblockFormation/machineEffects/radiationParticleRadius 30/Count 100/magneticAttraction/toolAOE (ClientConfig.java:76-101) | | fixed (not checked per effect) | 🟡 | not configurable |
 | Client QIO sortType NAME asc, slotsWide 8 / slotsTall 4, autoFocusSearchBar, rejectsToInventory (ClientConfig.java:132-142) | name sort, user choice | Dashboard sorted by name A to Z (custom name or item id: the server knows no translations); the portable dashboard starts on name ascending and keeps its sort buttons | 🟡 | The block dashboard has no sort choice; names are ids, not translated; slotsWide/Tall and autoFocus not settable |

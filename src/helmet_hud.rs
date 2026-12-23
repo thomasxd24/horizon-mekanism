@@ -9,8 +9,8 @@
 //! the display shows (`PacketEnvironmentalRadiationData`, `PacketPlayerRadiationData`).
 //!
 //! Adapted: the compass is drawn flat with the GUI's triangles (Mekanism: its ring texture in a
-//! tilted picture-in-picture); the HUD keeps Mekanism's default colours and opacity (no config);
-//! it doesn't avoid the subtitles.
+//! tilted picture-in-picture); it doesn't avoid the subtitles. Colours, opacity, jitter and the
+//! compass are settings (`settings.rs`), as `ClientConfig`'s.
 
 use crate::modules::{Container, Kind};
 use mod_api::{ClientHost, DrawContext, EquipmentSlot, GuiVertex, ItemStack, PayloadCodec, PayloadId, Registrar, ToClient};
@@ -21,8 +21,24 @@ pub const REGULAR: u32 = 0x66_40_F5_F0;
 pub const FADED: u32 = 0x66_20_7A_78;
 pub const WARNING: u32 = 0x66_FF_DD_4F;
 pub const DANGER: u32 = 0x66_FF_38_3C;
-/// `client.hudJitter`.
+/// `client.hudJitter`'s default.
 const JITTER: f32 = 6.0;
+
+/// A default colour as the player set the HUD: `REGULAR`, `FADED` (half the regular),
+/// `WARNING` and `DANGER` take the `hud_*color` settings at the `hud_opacity` alpha
+/// (`HUDElement.HUDColor.getColorARGB`).
+fn themed(host: &dyn ClientHost, c: u32) -> u32 {
+    use crate::settings::{client_color, client_f64};
+    let alpha = ((client_f64(host, crate::settings::HUD_OPACITY, 0.4).clamp(0.0, 1.0) * 255.0).round() as u32) << 24;
+    let rgb = match c {
+        REGULAR => client_color(host, crate::settings::HUD_COLOR, 0x40_F5_F0),
+        FADED => (client_color(host, crate::settings::HUD_COLOR, 0x40_F5_F0) >> 1) & 0x7F_7F_7F,
+        WARNING => client_color(host, crate::settings::HUD_WARNING_COLOR, 0xFF_DD_4F),
+        DANGER => client_color(host, crate::settings::HUD_DANGER_COLOR, 0xFF_38_3C),
+        other => return other,
+    };
+    alpha | rgb
+}
 
 /// What the client knows of its radiation: the dose rate where it stands, the strongest source
 /// in reach (for the decay time) and its dose.
@@ -161,10 +177,10 @@ thread_local! {
 }
 
 /// Follows the rotation by 1/6 a frame and gives the offset (`−√|Δ|` keeping the sign).
-pub fn sway(prev: [f32; 2], now: [f32; 2]) -> ([f32; 2], [f32; 2]) {
+pub fn sway(prev: [f32; 2], now: [f32; 2], jitter: f32) -> ([f32; 2], [f32; 2]) {
     let abs_sqrt = |v: f32| if v < 0.0 { -v.abs().sqrt() } else { v.sqrt() };
     let offset = [-abs_sqrt(now[0] - prev[0]), -abs_sqrt(now[1] - prev[1])];
-    let next = [prev[0] + (now[0] - prev[0]) / JITTER, prev[1] + (now[1] - prev[1]) / JITTER];
+    let next = [prev[0] + (now[0] - prev[0]) / jitter, prev[1] + (now[1] - prev[1]) / jitter];
     (offset, next)
 }
 
@@ -195,6 +211,11 @@ pub fn draw(host: &dyn ClientHost, draw: &mut dyn DrawContext, text_top: f32) {
     if crate::modules::kind_of(&helmet) != Some(Kind::Helmet) {
         return;
     }
+    // `HUDRenderer.renderHUD`: nothing below 5% opacity.
+    if crate::settings::client_f64(host, crate::settings::HUD_OPACITY, 0.4) < 0.05 {
+        return;
+    }
+    let jitter = crate::settings::client_f64(host, crate::settings::HUD_JITTER, f64::from(JITTER)).clamp(1.0, 100.0) as f32;
     let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
     let rotation = entity.rotation(host).unwrap_or_default();
     let tick = entity.level(host).and_then(|l| l.game_time(host)).unwrap_or(0);
@@ -204,7 +225,7 @@ pub fn draw(host: &dyn ClientHost, draw: &mut dyn DrawContext, text_top: f32) {
             Some(p) if tick - p.tick <= 1 => [p.yaw, p.pitch],
             _ => rotation,
         };
-        let (offset, next) = sway(prev, rotation);
+        let (offset, next) = sway(prev, rotation, jitter);
         let next = if s.as_ref().is_some_and(|p| p.tick == tick) { prev } else { next };
         *s = Some(Sway { yaw: next[0], pitch: next[1], tick });
         offset
@@ -212,20 +233,22 @@ pub fn draw(host: &dyn ClientHost, draw: &mut dyn DrawContext, text_top: f32) {
     let [w, h] = draw.size();
     draw.push_translation();
     draw.translate(offset);
-    // The compass.
+    // The compass (`hudCompassEnabled`).
+    let regular = themed(host, REGULAR);
     let centre = [75.0, (h - 20.0).min(text_top) - 30.0];
-    ellipse(draw, centre, 42.0, 1.0, REGULAR, false);
-    ellipse(draw, centre, 38.0, 1.0, REGULAR, true);
-    for (key, shift) in [("north", 0.0f32), ("east", 90.0), ("south", 180.0), ("west", -90.0)] {
-        let p = letter_at(rotation[0], shift.to_radians(), 50.0);
-        let letter = tr(&format!("direction.mekanism.{key}.short"), &[]);
-        draw.text_scaled(&letter, [centre[0] + p[0] - 2.5, centre[1] + p[1] - 4.0], REGULAR, false, 1.0);
-    }
-    if let Some(pos) = entity.position(host) {
+    let compass = entity.position(host).filter(|_| crate::settings::client_bool(host, crate::settings::HUD_COMPASS, true));
+    if let Some(pos) = compass {
+        ellipse(draw, centre, 42.0, 1.0, regular, false);
+        ellipse(draw, centre, 38.0, 1.0, regular, true);
+        for (key, shift) in [("north", 0.0f32), ("east", 90.0), ("south", 180.0), ("west", -90.0)] {
+            let p = letter_at(rotation[0], shift.to_radians(), 50.0);
+            let letter = tr(&format!("direction.mekanism.{key}.short"), &[]);
+            draw.text_scaled(&letter, [centre[0] + p[0] - 2.5, centre[1] + p[1] - 4.0], regular, false, 1.0);
+        }
         let [x, y, z] = pos.map(|v| (v.floor() as i64).to_string());
         let coords = tr("generic.mekanism.block_pos", &[&x, &y, &z]);
         let width = draw.text_width(&coords) * 0.7;
-        draw.text_scaled(&coords, [centre[0] - width / 2.0, centre[1] - 2.8], REGULAR, false, 0.7);
+        draw.text_scaled(&coords, [centre[0] - width / 2.0, centre[1] - 2.8], regular, false, 0.7);
     }
     // Energy, top left: the four pieces, then each hand's Meka-Tool.
     let mut x = 10.0;
@@ -242,7 +265,7 @@ pub fn draw(host: &dyn ClientHost, draw: &mut dyn DrawContext, text_top: f32) {
         let cap = crate::modules::capacity_of(&stack).unwrap_or(0).max(1) as f64;
         let ratio = (crate::energy_items::stored(&stack).unwrap_or(0).max(0) as f64 / cap).min(1.0);
         let text = tr("generic.mekanism.percent", &[&format!("{}", (ratio * 100.0).round() as i64)]);
-        let color = percent_color(ratio);
+        let color = themed(host, percent_color(ratio));
         draw.sprite(&format!("mekanism:hud/{icon}"), [0.0, 0.0, 16.0, 16.0], [x, 10.0, 16.0, 16.0], Some(color));
         draw.text_scaled(&text, [x + 18.0, 15.0], color, false, 1.0);
         x += 48.0;
@@ -255,8 +278,9 @@ pub fn draw(host: &dyn ClientHost, draw: &mut dyn DrawContext, text_top: f32) {
             y -= 18.0;
             let tw = draw.text_width(&e.text);
             let left = w - 10.0 - (24.0 + tw);
-            draw.sprite(&format!("mekanism:hud/{}", e.icon), [0.0, 0.0, 16.0, 16.0], [left + tw + 2.0, y, 16.0, 16.0], Some(e.color));
-            draw.text_scaled(&e.text, [left, y + 5.0], e.color, false, 1.0);
+            let color = themed(host, e.color);
+            draw.sprite(&format!("mekanism:hud/{}", e.icon), [0.0, 0.0, 16.0, 16.0], [left + tw + 2.0, y, 16.0, 16.0], Some(color));
+            draw.text_scaled(&e.text, [left, y + 5.0], color, false, 1.0);
         }
     }
     draw.pop_translation();
@@ -298,7 +322,7 @@ mod tests {
 
     #[test]
     fn the_hud_sways_toward_the_turn() {
-        let (offset, next) = sway([0.0, 0.0], [36.0, -4.0]);
+        let (offset, next) = sway([0.0, 0.0], [36.0, -4.0], JITTER);
         assert_eq!(offset, [-6.0, 2.0]);
         assert_eq!(next, [6.0, -4.0 / 6.0]);
     }

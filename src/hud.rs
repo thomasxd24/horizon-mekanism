@@ -10,15 +10,15 @@
 //!   and oxygen, the free runners' mode and energy, and a MekaSuit bodyarmor's jetpack unit.
 //!
 //! Adapted: the energy bar goes at the usual height of the armour row's neighbour (Horizon gives
-//! no `leftHeight`), so with absorption hearts it can overlap them; the HUD has no scale or
-//! reverse options (Mekanism's defaults: scale 0.6, left aligned). The MekaSuit helmet's
+//! no `leftHeight`), so with absorption hearts it can overlap them. Scale and side are the
+//! `hud_scale` and `hud_reverse` settings (Mekanism's defaults: 0.6, left). The MekaSuit helmet's
 //! compass and module overlay (`HUDRenderer`) is `helmet_hud.rs`, drawn in the same layer.
 
 use mod_api::{ClientHost, DrawContext, EquipmentSlot, GuiLayer, GuiLayerPlacement, ItemStack};
 
 pub const ENERGY_LAYER: &str = "mekanism:energy_level";
 pub const HUD_LAYER: &str = "mekanism:hud";
-/// `client.hudScale`'s default.
+/// `client.hudScale`'s default (the `hud_scale` setting).
 const SCALE: f32 = 0.6;
 const ORDER: [Option<EquipmentSlot>; 6] = [None, None, Some(EquipmentSlot::Head), Some(EquipmentSlot::Chest), Some(EquipmentSlot::Legs), Some(EquipmentSlot::Feet)];
 
@@ -35,9 +35,9 @@ pub fn bar_length(stored: u64, capacity: u64) -> i32 {
 }
 
 /// Where the first line goes, in scaled pixels: `height / scale − (groups × 2 + lines × 9)`.
-pub fn first_line(height: f32, groups: &[usize]) -> f32 {
+pub fn first_line(height: f32, groups: &[usize], scale: f32) -> f32 {
     let lines: usize = groups.iter().sum();
-    (height / SCALE + 1e-3).floor() - (groups.len() * 2 + lines * 9) as f32
+    (height / scale + 1e-3).floor() - (groups.len() * 2 + lines * 9) as f32
 }
 
 /// The jetpack's fuel as a whole percentage (`%.0f`).
@@ -172,15 +172,20 @@ fn hud(host: &dyn ClientHost, draw: &mut dyn DrawContext) {
     let Some(items) = held(host) else { return };
     let groups: Vec<Vec<String>> = items.iter().map(|(slot, stack)| lines(host, stack, *slot)).filter(|g| !g.is_empty()).collect();
     let sizes: Vec<usize> = groups.iter().map(Vec::len).collect();
-    let top = if groups.is_empty() { draw.size()[1] } else { first_line(draw.size()[1], &sizes) * SCALE };
+    let scale = crate::settings::client_f64(host, crate::settings::HUD_SCALE, f64::from(SCALE)).clamp(0.25, 1.0) as f32;
+    let reverse = crate::settings::client_bool(host, crate::settings::HUD_REVERSE, false);
+    let top = if groups.is_empty() { draw.size()[1] } else { first_line(draw.size()[1], &sizes, scale) * scale };
     crate::helmet_hud::draw(host, draw, top);
     if groups.is_empty() {
         return;
     }
-    let mut y = first_line(draw.size()[1], &sizes);
+    let mut y = first_line(draw.size()[1], &sizes, scale);
+    let width = (draw.size()[0] / scale).floor();
     for group in &groups {
         for line in group {
-            draw.text_scaled(line, [2.0 * SCALE, y * SCALE], 0xFF_C8_C8_C8, true, SCALE);
+            // Right-aligned when reversed; 2 pixels from the edge either way.
+            let x = if reverse { width - draw.text_width(line) - 2.0 } else { 2.0 };
+            draw.text_scaled(line, [x * scale, y * scale], 0xFF_C8_C8_C8, true, scale);
             y += 9.0;
         }
         y += 2.0;
@@ -198,7 +203,7 @@ mod tests {
         assert_eq!(bar_length(100, 100), 79);
         assert_eq!(bar_length(5, 0), 0);
         // Two groups of 2 and 1 lines on a 240 high GUI: 400 − (4 + 27).
-        assert_eq!(first_line(240.0, &[2, 1]), 369.0);
+        assert_eq!(first_line(240.0, &[2, 1], SCALE), 369.0);
         assert_eq!(percent(12_000, 24_000), "50");
         assert_eq!(layers().len(), 2);
     }

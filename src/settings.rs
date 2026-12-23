@@ -18,6 +18,31 @@ pub const WORLD_DAMAGE: &str = "aesthetic_world_damage";
 /// `GeneralConfig.transmitterAlloyUpgrade`.
 pub const ALLOY_UPGRADE: &str = "transmitter_alloy_upgrade";
 
+/// `ClientConfig.hudScale` (0.25 to 1).
+pub const HUD_SCALE: &str = "hud_scale";
+/// `ClientConfig.reverseHUD`: the HUD's lines on the right.
+pub const HUD_REVERSE: &str = "hud_reverse";
+/// `ClientConfig.hudOpacity` of the MekaSuit helmet's HUD (below 0.05 it isn't drawn).
+pub const HUD_OPACITY: &str = "hud_opacity";
+/// `ClientConfig.hudColor`, `hudWarningColor`, `hudDangerColor`.
+pub const HUD_COLOR: &str = "hud_color";
+pub const HUD_WARNING_COLOR: &str = "hud_warning_color";
+pub const HUD_DANGER_COLOR: &str = "hud_danger_color";
+/// `ClientConfig.hudJitter` (1 to 100).
+pub const HUD_JITTER: &str = "hud_jitter";
+/// `ClientConfig.hudCompassEnabled`.
+pub const HUD_COMPASS: &str = "meka_suit_helmet_compass";
+
+/// A client number as the player chose it, else `default`.
+pub fn client_f64(host: &dyn ClientHost, key: &str, default: f64) -> f64 {
+    host.setting_f64(key).filter(|v| v.is_finite()).unwrap_or(default)
+}
+
+/// A client colour (`0xRRGGBB`) as the player chose it, else `default`.
+pub fn client_color(host: &dyn ClientHost, key: &str, default: u32) -> u32 {
+    host.setting_color(key).unwrap_or(default) & 0xFF_FF_FF
+}
+
 /// A setting's stored text as a toggle, else `default`.
 pub fn parse(value: Option<&str>, default: bool) -> bool {
     match value.map(str::trim) {
@@ -64,6 +89,14 @@ pub fn register(r: &mut dyn Registrar) {
     for spec in [
         SettingSpec::toggle(MODE_SCROLL, "Sneak + scroll changes the held item's mode", true),
         SettingSpec::toggle(HUD, "Show the HUD (toggled with the HUD key)", true),
+        SettingSpec::range(HUD_SCALE, "HUD scale", 0.25, 1.0, 0.05, 0.6),
+        SettingSpec::toggle(HUD_REVERSE, "HUD on the right", false),
+        SettingSpec::range(HUD_OPACITY, "MekaSuit helmet HUD opacity", 0.0, 1.0, 0.05, 0.4),
+        SettingSpec::color(HUD_COLOR, "MekaSuit helmet HUD colour", 0x40_F5_F0),
+        SettingSpec::color(HUD_WARNING_COLOR, "MekaSuit helmet HUD warning colour", 0xFF_DD_4F),
+        SettingSpec::color(HUD_DANGER_COLOR, "MekaSuit helmet HUD danger colour", 0xFF_38_3C),
+        SettingSpec::range(HUD_JITTER, "MekaSuit helmet HUD jitter", 1.0, 100.0, 1.0, 6.0),
+        SettingSpec::toggle(HUD_COMPASS, "MekaSuit helmet compass", true),
         SettingSpec::toggle(crate::machine_sound::SETTING, "Machine sounds", true),
         SettingSpec::toggle(crate::holiday::SETTING, "Holiday greetings and Christmas machine tunes", true),
         SettingSpec::toggle(RADIATION, "Radiation (server)", true),
