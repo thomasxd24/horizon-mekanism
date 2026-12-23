@@ -87,6 +87,13 @@ pub fn may_open(host: &mut dyn ServerHost, nbt: &Compound, player: u128) -> bool
     false
 }
 
+/// `IBlockSecurityUtils.canAccessOrDisplayError` for the block at `pos`: a block without a
+/// block entity or security is open to all; otherwise `player` is told when they may not.
+pub fn may_use(host: &mut dyn ServerHost, level: mod_api::LevelRef, pos: [i32; 3], player: u128) -> bool {
+    let Some(nbt) = host.block_entity(level, pos).and_then(|be| be.data(&*host)) else { return true };
+    may_open(host, &nbt, player)
+}
+
 /// Tells `player`'s screen the security of the machine at `pos`.
 pub fn send_info(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], nbt: &Compound) {
     let security = Security::read(nbt);

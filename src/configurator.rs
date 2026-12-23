@@ -237,6 +237,9 @@ impl mod_api::BlockPart for Wrench {
             return None;
         }
         let level = host.player(click.player)?.level(&*host)?;
+        if !crate::security_tab::may_use(host, level, click.pos, click.player) {
+            return Some(InteractionResult::Fail);
+        }
         let (now, six) = facing(&*host, level, click.pos)?;
         turn(host, level, click.pos, rotated(now, six)).then_some(InteractionResult::Success)
     }
@@ -293,6 +296,10 @@ impl mod_api::ItemPart for Configurator {
         let id = level.block(&*host, event.pos)?.id(&*host);
         if !id.starts_with("mekanism") {
             return None;
+        }
+        // `ItemConfigurator.useOn`: nothing on a block the player may not access.
+        if !crate::security_tab::may_use(host, level, event.pos, event.player) {
+            return Some(InteractionResult::Fail);
         }
         match mode.as_str() {
             "empty" => {

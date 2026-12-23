@@ -137,6 +137,11 @@ impl mod_api::BlockPart for Installable {
         if INSTALLERS.get()?.iter().find(|(t, _)| *t == tier).map(|(_, k)| *k) != Some(stack.item()) {
             return None;
         }
+        // `ItemTierInstaller.useOn`: only on blocks the player may access.
+        let level = host.player(click.player)?.level(&*host)?;
+        if !crate::security_tab::may_use(host, level, click.pos, click.player) {
+            return Some(InteractionResult::Fail);
+        }
         install(host, click.pos, self.0, &target)?;
         let player = host.player(click.player)?;
         if player.is_creative(&*host) != Some(true) {

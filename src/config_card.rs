@@ -179,6 +179,10 @@ impl mod_api::ItemPart for ConfigurationCard {
         if !crate::sides::configurable(block) && !EXTRA.contains(&id.as_str()) && !FREQUENCY_HOLDERS.contains(&id.as_str()) {
             return None;
         }
+        // `ItemConfigurationCard.useOn`: only on blocks the player may access.
+        if !crate::security_tab::may_use(host, level, event.pos, event.player) {
+            return Some(InteractionResult::Fail);
+        }
         let entity = host.block_entity(level, event.pos)?;
         let data = entity.data(&*host)?;
         if player.entity().is_shift_key_down(&*host) == Some(true) {
