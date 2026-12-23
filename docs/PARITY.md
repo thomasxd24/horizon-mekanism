@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 278 | 125 | 10 | 10 |
+| Now | 279 | 124 | 10 | 10 |
 
 ## Next (by priority)
 
@@ -654,7 +654,7 @@ setting: `retrogen.rs:139` `SettingSpec::toggle("…Retrogen…", false)`. The H
 | SPS: 1 000 input per antimatter, output 1 000, 1 000 000 J per input (:302-306) | | sps.rs:42-48 same | 🟡 | not configurable |
 | QE buffers: energy = ultimate cube 75 000 (EnergyCubeTier.java:31), fluid 256 000, chemical 8 192 000 (:245-253) | | entangloporter.rs:32-36 same | 🟡 | not configurable |
 | **Dynamic tank mBPerTank** (:164) | `16_000L * FluidType.BUCKET_VOLUME` = **16 000 000 mB (16 000 B) per block**; used TankMultiblockData.java:151 `volume * dynamicTankFluidPerTank` | dynamic_tank.rs `PER_BLOCK = 16_000_000` | ✅ | Fixed (was 16,000). Horizon's fluid capability reports at most `u32::MAX` mB of it (API gap 1) |
-| allowChunkloading true (:125) / allowProtection true, opsBypassRestrictions false (:257-259) | toggles anchor upgrade/stabilizer; security | always on / no op bypass (not checked in detail) | 🟡 | not configurable |
+| allowChunkloading true (:125) / allowProtection true, opsBypassRestrictions false (:257-259) | toggles anchor upgrade/stabilizer; security | always on / no op bypass (not checked in detail) | ✅ | Fixed: all three are server settings (`allow_chunkloading`, `allow_protection`, `ops_bypass_restrictions`) with Mekanism's defaults; operators no longer pass security unless the bypass is on |
 | aestheticWorldDamage true (:129), transmitterAlloyUpgrade true (:131) | laser digs blocks, flamethrower sets fire; alloys upgrade | `aesthetic_world_damage` setting: off, the laser digs nothing and the flamethrower neither smelts nor sets fire; `transmitter_alloy_upgrade` setting gates alloys (`settings.rs`) | ✅ | Fixed |
 | strictUnboxing false, modBlacklist [] (:149-151) | cardboard box may pick up BucketPickup blocks | cardboard.rs uses tag `mekanism:cardboard_blacklist` only | 🟡 | no mod blacklist config (default empty, so default behaviour ≈ same); strictUnboxing behaviour unverified |
 | fluid/chemical item fill rate 1 024, auto-eject 1 024 mB/t (:156-171), maxSolarNeutronActivatorRate 64 (:136), minerTicksPerMine 80 (:212), maxEnergyPerSteam 10 (:185), blockDeactivationDelay 60 t (:127) | | miner.rs:44 BASE_TICKS 80 ✅; others not found by grep (no named const) | 🟡 | not verified, not configurable |

@@ -15,6 +15,12 @@ pub const HUD: &str = "enable_hud";
 pub const RADIATION: &str = "radiation_enabled";
 /// `GeneralConfig.aestheticWorldDamage`.
 pub const WORLD_DAMAGE: &str = "aesthetic_world_damage";
+/// `GeneralConfig.allowChunkloading` (true): the stabilizer and anchor upgrades keep chunks.
+pub const ALLOW_CHUNKLOADING: &str = "allow_chunkloading";
+/// `GeneralConfig.allowProtection` (true): security and owners count at all.
+pub const ALLOW_PROTECTION: &str = "allow_protection";
+/// `GeneralConfig.opsBypassRestrictions` (false): operators pass every block's security.
+pub const OPS_BYPASS: &str = "ops_bypass_restrictions";
 /// `GeneralConfig.transmitterAlloyUpgrade`.
 pub const ALLOY_UPGRADE: &str = "transmitter_alloy_upgrade";
 
@@ -114,6 +120,9 @@ pub fn register(r: &mut dyn Registrar) {
         SettingSpec::toggle(crate::holiday::SETTING, "Holiday greetings and Christmas machine tunes", true),
         SettingSpec::toggle(RADIATION, "Radiation (server)", true),
         SettingSpec::toggle(WORLD_DAMAGE, "Lasers break blocks (server)", true),
+        SettingSpec::toggle(ALLOW_CHUNKLOADING, "Chunk loading by stabilizers and anchor upgrades (server)", true),
+        SettingSpec::toggle(ALLOW_PROTECTION, "Security and owners on blocks and items (server)", true),
+        SettingSpec::toggle(OPS_BYPASS, "Operators bypass security (server)", false),
         SettingSpec::toggle(ALLOY_UPGRADE, "Alloys upgrade transmitters (server)", true),
     ] {
         let _ = r.register_setting(spec);

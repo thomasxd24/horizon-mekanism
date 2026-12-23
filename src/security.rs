@@ -196,10 +196,14 @@ pub fn save(_: &mut dyn ServerHost, owner: u128, freq: &Frequency) {
 }
 
 /// `ISecurityUtils.canAccess` for player `player` on a block or item secured as `security`:
-/// operators (level 2 and up) pass, as Mekanism's `mekanism.bypass_security` lets them.
+/// everyone with protection off (`allowProtection`); operators only when
+/// `opsBypassRestrictions` is on (off by default, then `mekanism.bypass_security` is an op).
 pub fn can_access(host: &mut dyn ServerHost, security: &Security, player: u128) -> bool {
     let Some(owner) = security.owner else { return true };
-    if owner == player || host.operator_level(player).unwrap_or(0) >= 2 {
+    if owner == player || !crate::settings::server_bool(&*host, crate::settings::ALLOW_PROTECTION, true) {
+        return true;
+    }
+    if crate::settings::server_bool(&*host, crate::settings::OPS_BYPASS, false) && host.operator_level(player).unwrap_or(0) >= 2 {
         return true;
     }
     let freq = frequency(host, owner);
@@ -209,6 +213,9 @@ pub fn can_access(host: &mut dyn ServerHost, security: &Security, player: u128) 
 /// Whether automation may reach a block secured as `security` (public in effect).
 pub fn public(host: &mut dyn ServerHost, security: &Security) -> bool {
     let Some(owner) = security.owner else { return true };
+    if !crate::settings::server_bool(&*host, crate::settings::ALLOW_PROTECTION, true) {
+        return true;
+    }
     let freq = frequency(host, owner);
     effective_mode(security.mode, freq.as_ref()) == 0
 }

@@ -237,8 +237,10 @@ pub(crate) fn refresh(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3],
     }
 }
 
-/// Forces `want` for the block at `pos` if it isn't already, and notes it in `nbt`.
+/// Forces `want` for the block at `pos` if it isn't already, and notes it in `nbt`. With
+/// chunk loading off (`allowChunkloading`) nothing is kept loaded.
 pub(crate) fn keep_forced(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], nbt: &mut Compound, want: &[[i32; 2]]) {
+    let want = if crate::settings::server_bool(&*host, crate::settings::ALLOW_CHUNKLOADING, true) { want } else { &[] };
     let had = forced(nbt, pos);
     if had != want {
         refresh(host, level, pos, &had, want);
