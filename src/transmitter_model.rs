@@ -104,6 +104,7 @@ fn all_model_ids() -> Vec<String> {
     for side in 0..6 {
         for status in Status::ALL {
             out.push(contents_id(side, status));
+            out.push(heat_contents_id(side, status));
         }
     }
     for (block, glass) in transmitters() {
@@ -358,6 +359,30 @@ pub fn contents_id(side: usize, status: Status) -> String {
     format!("mekanism:block/transmitter_gen/contents/{}_{}", SIDE_NAMES[side], status.name())
 }
 
+/// The heat contents model of `side` in `status` (the contents in `mek_liquid/heat`).
+pub fn heat_contents_id(side: usize, status: Status) -> String {
+    format!("mekanism:block/transmitter_gen/contents_heat/{}_{}", SIDE_NAMES[side], status.name())
+}
+
+/// `HeatUtils.getColorFromTemp` for a conductor (`ConductorTier` base colour 0.2 grey): the
+/// black-body colour of `temperature` + 300 K, as opaque as `temperature` / 1,000 K, over it.
+pub fn heat_argb(temperature: f64) -> u32 {
+    let t = ((temperature + 300.0) / 100.0).clamp(10.0, 400.0);
+    let red = if t <= 66.0 { 1.0 } else { 329.698_727_446 * (t - 60.0).powf(-0.133_204_759_2) / 255.0 };
+    let green = if t <= 66.0 { 99.470_802_586_1 * t.ln() - 161.119_568_166_1 } else { 288.122_169_528_3 * (t - 60.0).powf(-0.075_514_849_2) } / 255.0;
+    let blue = if t >= 66.0 {
+        1.0
+    } else if t <= 19.0 {
+        0.0
+    } else {
+        (138.517_731_223_1 * (t - 10.0).ln() - 305.044_792_730_7) / 255.0
+    };
+    let a = (temperature / 1_000.0).clamp(0.0, 1.0);
+    // `blendOnto` the opaque base, rounded to channels (`Color.argb`).
+    let mix = |c: f64| ((c.clamp(0.0, 1.0) * a + 0.2 * (1.0 - a)) * 255.0).round() as u32;
+    0xFF00_0000 | mix(red) << 16 | mix(green) << 8 | mix(blue)
+}
+
 /// A cable's energy colour at glow `level` (`ARGB.white(network.currentScale)`): white, as
 /// opaque as it is full.
 pub fn energy_argb(level: i64) -> u32 {
@@ -377,12 +402,23 @@ fn submit_energy(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) 
     if level == 0 {
         return true;
     }
+    submit_contents_model(host, event, energy_argb(level), contents_id)
+}
+
+/// Draws a conductor's heat (`RenderThermodynamicConductor`): the contents model in the heat
+/// texture, full bright, coloured by its temperature. Returns whether all of it was drawn.
+pub fn submit_heat(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) -> bool {
+    let Some(mod_api::Tag::Double(bits)) = event.entity.nbt.get(&"temp".into()).cloned() else { return true };
+    submit_contents_model(host, event, heat_argb(f64::from_bits(bits)), heat_contents_id)
+}
+
+/// Draws the contents model with each side's connection type, full bright, tinted `argb`.
+fn submit_contents_model(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>, argb: u32, id: fn(usize, Status) -> String) -> bool {
     let guard = MODELS.lock().unwrap_or_else(|e| e.into_inner());
     let Some(models) = guard.as_ref() else { return false };
     let states = mod_api::HostBlockStates::block_states(host);
     let modes = connections(&event.entity.nbt);
     let world = host.client_session().client_level();
-    let argb = energy_argb(level);
     let options = TerrainModelOptions::default().with_shade(mod_api::TerrainShade::Off);
     let mut complete = true;
     let light = event.draw.light();
@@ -395,7 +431,7 @@ fn submit_energy(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) 
         let near = side.normal();
         let at = [event.pos[0] + near[0], event.pos[1] + near[1], event.pos[2] + near[2]];
         let toward = joined && world.and_then(|l| l.block(host, at)).is_some_and(|b| is_transmitter(&b.id(host)));
-        match models.get(&contents_id(i, status(joined, modes[i], toward))) {
+        match models.get(&id(i, status(joined, modes[i], toward))) {
             Some(model) => complete &= event.draw.terrain_model_colored(*model, options, argb).is_ok(),
             None => complete = false,
         }
@@ -520,6 +556,17 @@ mod tests {
     }
 
     #[test]
+    fn conductors_glow_with_their_heat() {
+        // At ambient: 30% of a deep orange over the grey.
+        assert_eq!(heat_argb(300.0), 0xFF_70_38_24);
+        // Cold: the grey alone; very hot: opaque blue-white.
+        assert_eq!(heat_argb(0.0), 0xFF_33_33_33);
+        let hot = heat_argb(50_000.0);
+        assert_eq!(hot & 0xFF, 0xFF);
+        assert!(hot >> 16 & 0xFF > 0x90);
+    }
+
+    #[test]
     fn model_ids_follow_the_converter() {
         assert_eq!(model_id("mekanism:basic_universal_cable", 5, Status::Push, false), "mekanism:block/transmitter_gen/basic_universal_cable/east_push");
         assert_eq!(model_id("mekanism:elite_logistical_transporter", 1, Status::None, true), "mekanism:block/transmitter_gen/elite_logistical_transporter/glass_up_none");
@@ -527,8 +574,8 @@ mod tests {
         assert_eq!(all.len(), 22);
         assert_eq!(all.iter().filter(|(_, g)| *g).count(), 4);
         // 22 × 6 × 4 parts plus the glass of 4 × 6 × 4, and the contiguous caps of all but the
-        // diversion transporter (21 × 6, glass 4 × 6), and the contents' 6 × 4.
-        assert_eq!(all_model_ids().len(), 22 * 24 + 4 * 24 + 21 * 6 + 4 * 6 + 24);
+        // diversion transporter (21 × 6, glass 4 × 6), and the contents' 6 × 4, energy and heat.
+        assert_eq!(all_model_ids().len(), 22 * 24 + 4 * 24 + 21 * 6 + 4 * 6 + 48);
     }
 
     #[test]

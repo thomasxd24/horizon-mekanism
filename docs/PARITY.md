@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 233 | 166 | 14 | 10 |
+| Now | 234 | 166 | 13 | 10 |
 
 ## Next (by priority)
 
@@ -319,7 +319,7 @@ Refs: Mekanism = `refs/mekanism/src/main/java/mekanism/common/...`; Port = `.wor
 | Model / arms rendering | OBJ `transmitter_small/large` with `<side><STATUS>` groups, contiguous caps, transporter glass tint (`TransmitterBlockStateModel`) | Converted part models drawn by BE renderer (`transmitter_model.rs:40-125,159-226`) | 🟡 | Debt B133: stale arm when a neighbour changes; no opaque-transmitter option |
 | Pipe / tube contents render | Pipe fluid stage max(3,⌊fill×99⌋) from network fill, push/pull contents models; tube inner contents model tinted, alpha max(0.2, fill) (`RenderMechanicalPipe`, `RenderPressurizedTube`) | Per-pipe fill boxes; no push/pull contents models; tube drawn as boxes (`transmitter_model.rs:227-305`) | 🟡 | Visual |
 | Cable render | `RenderUniversalCable`: energy overlay by network scale | Contents OBJ split per `<side><TYPE>` group, energy texture, full bright, white with alpha = glow (10 levels), translucent (`transmitter_model::submit_energy`, task #79); each cable's share is the network's fill | ✅ | Fixed |
-| Conductor heat render | `RenderThermodynamicConductor.java:27`: contents model coloured by `HeatUtils.getColorFromTemp(temperature, baseColor)` (glows hot) | Only arms drawn (`heat.rs:301-305` → `submit_kept`); no temperature colour | ⛔ | Hot conductors look identical to cold ones |
+| Conductor heat render | `RenderThermodynamicConductor.java:27`: contents model coloured by `HeatUtils.getColorFromTemp(temperature, baseColor)` (glows hot) | `transmitter_model.rs` `heat_argb`, `submit_heat`; `heat.rs` | ✅ | Fixed: the contents model in `mek_liquid/heat`, full bright, coloured by `getColorFromTemp` over the tier's grey; clients hear of a temperature that moved by over a twentieth |
 | Transporter stacks render | Moving stacks drawn | Drawn moving (B45) | ✅ | — |
 
 ### Fix list

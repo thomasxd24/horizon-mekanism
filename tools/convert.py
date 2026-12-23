@@ -1782,6 +1782,12 @@ class Converter:
                     "textures": {"contents": "mekanism:block/transmitter_energy", "particle": "mekanism:block/transmitter_energy"},
                     "visibility": {g: g == shown for g in groups},
                 })
+                # A conductor's heat (`RenderThermodynamicConductor`: `mek_liquid/heat`).
+                dump(self.out / "assets/mekanism/models/block/transmitter_gen/contents_heat" / f"{d}_{s}.json", {
+                    "parent": "mekanism:transmitter_contents",
+                    "textures": {"contents": "mekanism:mek_liquid/heat", "particle": "mekanism:mek_liquid/heat"},
+                    "visibility": {g: g == shown for g in groups},
+                })
         assert contents.get("loader") == "neoforge:obj", "transmitter_contents is no longer an OBJ model"
         for full, cls in sorted(self.block_class.items()):
             if not cls.startswith("transmitter:"):

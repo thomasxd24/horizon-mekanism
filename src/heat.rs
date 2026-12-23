@@ -278,6 +278,9 @@ impl Kind {
     }
 }
 
+/// The temperature a conductor's clients last heard of.
+const SHOWN_TEMP: &str = "shown_temp";
+
 /// Fuelwood heater menu data: burn time left, burn time of the item, temperature in K.
 pub(crate) const DATA: usize = 3;
 
@@ -384,12 +387,20 @@ impl mod_api::BlockEntityPart for Holder {
     }
 
     fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
-        matches!(self.0, Kind::Conductor(_)).then(|| crate::transmitter_model::update_tag(&event.entity.nbt))
+        matches!(self.0, Kind::Conductor(_)).then(|| {
+            let mut tag = crate::transmitter_model::update_tag(&event.entity.nbt);
+            if let Some(t) = event.entity.nbt.get(&SHOWN_TEMP.into()) {
+                tag.insert("temp".into(), t.clone());
+            }
+            tag
+        })
     }
 
+    /// A conductor: its arms and its heat (`RenderThermodynamicConductor`).
     fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
         if matches!(self.0, Kind::Conductor(_)) {
             crate::transmitter_model::submit_kept(host, event);
+            let _ = crate::transmitter_model::submit_heat(host, event);
         }
     }
 
@@ -482,6 +493,19 @@ impl mod_api::BlockEntityPart for Holder {
             let text = if active { "true" } else { "false" };
             if level.block_property(&*host, pos, "active").is_some_and(|v| v != text) {
                 host.set_block_property(pos, "active", text);
+            }
+        }
+        if matches!(self.0, Kind::Conductor(_)) {
+            // `ThermodynamicConductor.onContentsChanged`: clients hear of a temperature that
+            // moved by more than a twentieth.
+            let t = c.temperature();
+            let shown = match fields.nbt.get(&SHOWN_TEMP.into()) {
+                Some(Tag::Double(b)) => Some(f64::from_bits(*b)),
+                _ => None,
+            };
+            if shown.is_none_or(|s| (t - s).abs() > t / 20.0) {
+                fields.nbt.insert(SHOWN_TEMP.into(), Tag::Double(t.to_bits()));
+                host.block_entity_sync(pos);
             }
         }
         if fields == before {
