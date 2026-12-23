@@ -1,0 +1,140 @@
+"""Hall 8, Additions and decoration: Mekanism Additions' plastic in all 18 colours and every
+form (a colour gallery), glow panels of every colour, balloons, baby-mob spawn eggs and the
+walkie-talkie in frames, obsidian TNT behind glass, a rainbow, and an arch at the plaza entrance.
+
+Map (x east, z south):
+
+    z 2-3   aisle                     | x 34: frame wall (z 4..23):
+    z 4,5   colour rows (pairs)       |   west face: glow panels, all colours
+    z 6-7   aisle                     |   east face: balloons, spawn eggs, walkie-talkie
+    ...     x 6..20 one block per form| x 42..48 z 6..10: obsidian TNT in a glass case
+    z 36,37 last pair; z 38-39 aisle  | x 52..53 z 24..31: entrance arch (plaza side),
+    z 46    rainbow arc (x 9..45)     |   plastic road z 27..28 from the arch to x 22
+"""
+from showcase import standard_floor
+
+COLOURS = ["red", "dark_red", "orange", "yellow", "lime", "green", "cyan", "aqua", "light_blue",
+           "blue", "purple", "magenta", "pink", "brown", "white", "light_gray", "gray", "black"]
+NAMES = {c: c.replace("_", " ").capitalize() for c in COLOURS}
+
+# (id suffix template, block state properties) in gallery order, x = 6 + index.
+FORMS = [
+    ("{c}_plastic", None),
+    ("{c}_slick_plastic", None),
+    ("{c}_plastic_glow", None),
+    ("{c}_plastic_transparent", None),
+    ("{c}_reinforced_plastic", None),
+    ("{c}_plastic_road", None),
+    ("{c}_plastic_stairs", "stairs"),
+    ("{c}_plastic_slab", None),
+    ("{c}_plastic_glow_stairs", "stairs"),
+    ("{c}_plastic_glow_slab", None),
+    ("{c}_plastic_transparent_stairs", "stairs"),
+    ("{c}_plastic_transparent_slab", None),
+    ("{c}_plastic_fence", None),
+    ("{c}_plastic_fence_gate", "gate"),
+    ("{c}_glow_panel", "panel"),
+]
+BALLOONS = ["aqua", "black", "blue", "brown", "cyan", "dark_red", "gray", "green", "light_blue", "light_gray",
+            "lime", "magenta", "orange", "pink", "purple", "red", "white", "yellow"]
+EGGS = ["baby_creeper", "baby_skeleton", "baby_stray", "baby_wither_skeleton", "baby_bogged", "baby_parched",
+        "baby_enderman"]
+
+A = "mekanismadditions:"
+
+
+def gallery(h):
+    for i, c in enumerate(COLOURS):
+        z = 4 + (i // 2) * 4 + (i % 2)
+        aisle = "north" if i % 2 == 0 else "south"  # the row is seen from the aisle on this side
+        for j, (form, kind) in enumerate(FORMS):
+            x = 6 + j
+            props = None
+            if kind == "stairs":
+                props = {"facing": "south" if aisle == "north" else "north"}  # steps rise away from the viewer
+            elif kind == "gate":
+                props = {"facing": aisle}
+            elif kind == "panel":
+                props = {"facing": "up"}
+            h.set((x, 1, z), A + form.format(c=c), props)
+        h.plaque((5, 1, z), [NAMES[c], "plastic", "", ""], facing=aisle)
+    h.plaque((22, 1, 3), ["Plastic gallery", "18 colours x 15", "forms: block to", "glow panel"], facing="north")
+    h.plaque((22, 1, 6), ["West to east:", "block, slick,", "glow, clear...", "fence, panel"], facing="south")
+
+
+def panels_and_frames(h):
+    wall = A + "black_plastic"
+    h.fill((34, 1, 4), (34, 4, 23), wall)
+    h.fill((34, 5, 4), (34, 5, 23), A + "white_plastic_glow")
+    # West face: a glow panel of every colour, and one on top of each wall block facing up.
+    for i, c in enumerate(COLOURS):
+        z = 4 + i
+        h.set((33, 2, z), A + f"{c}_glow_panel", {"facing": "west"})
+        h.set((34, 6, z), A + f"{c}_glow_panel", {"facing": "up"})
+    h.plaque((31, 1, 13), ["Glow panels", "every colour", "(also on top", "of the wall)"], facing="west")
+
+    # East face: balloons, spawn eggs and the walkie-talkie in fixed glow frames.
+    for i, b in enumerate(BALLOONS):
+        h.item_frame((35, 3, 4 + i), "east", A + f"{b}_balloon")
+    for i, e in enumerate(EGGS):
+        h.item_frame((35, 2, 5 + i), "east", A + f"{e}_spawn_egg")
+    h.item_frame((35, 2, 14), "east", A + "walkie_talkie")
+    h.item_frame((35, 2, 16), "east", A + "obsidian_tnt")
+    h.plaque((37, 1, 6), ["Baby mob", "spawn eggs", "(lower row)", ""], facing="east")
+    h.plaque((37, 1, 12), ["Balloons", "(upper row)", "", ""], facing="east")
+    h.plaque((37, 1, 15), ["Walkie-talkie", "Obsidian TNT", "", ""], facing="east")
+
+
+def tnt_case(h):
+    # Obsidian TNT on an obsidian plinth inside a glass case: placed unlit (default state).
+    x0, x1, z0, z1 = 42, 48, 6, 10
+    h.fill((x0, 1, z0), (x1, 4, z1), "minecraft:glass")
+    h.fill((x0 + 1, 1, z0 + 1), (x1 - 1, 3, z1 - 1), "minecraft:air")
+    h.fill((x0 + 1, 1, z0 + 1), (x1 - 1, 1, z1 - 1), "minecraft:obsidian")
+    for x in (x0 + 2, x0 + 3, x0 + 4):
+        h.set((x, 2, z0 + 2), A + "obsidian_tnt")
+    h.set((x0 + 3, 3, z0 + 2), A + "obsidian_tnt")
+    h.plaque((45, 1, 12), ["Obsidian TNT", "not lit: behind", "glass", ""], facing="south")
+
+
+def arch(h):
+    """The arch at the east entrance (towards the plaza), over a plastic road into the hall."""
+    for z in (24, 31):
+        h.fill((52, 1, z), (53, 5, z), A + "pink_reinforced_plastic")
+        h.set((52, 6, z), A + "pink_plastic_glow")
+        h.set((53, 6, z), A + "pink_plastic_glow")
+    for z in range(24, 32):
+        for x in (52, 53):
+            h.set((x, 7, z), A + "magenta_plastic_glow")
+    for z in range(25, 31):
+        h.set((52, 6, z), A + "white_plastic_slab")
+        h.set((53, 6, z), A + "white_plastic_slab")
+    # Upside-down stairs in the inner corners.
+    for x in (52, 53):
+        h.set((x, 6, 25), A + "pink_plastic_stairs", {"facing": "north", "half": "top"})
+        h.set((x, 6, 30), A + "pink_plastic_stairs", {"facing": "south", "half": "top"})
+        h.set((x, 8, 24), A + "pink_glow_panel", {"facing": "up"})
+        h.set((x, 8, 31), A + "pink_glow_panel", {"facing": "up"})
+    h.fill((22, 0, 27), (53, 0, 28), A + "white_plastic_road")
+    h.plaque((51, 1, 23), ["Mekanism", "Additions:", "plastic, glow,", "balloons, TNT"], facing="east")
+
+
+def rainbow(h):
+    cx, z = 27, 46
+    bands = ["red", "orange", "yellow", "lime", "light_blue", "blue", "purple"]
+    for x in range(2, 54):
+        for y in range(1, 22):
+            d = ((x - cx) ** 2 + (y - 1) ** 2) ** 0.5
+            band = int(18.5 - d)
+            if 0 <= band < len(bands):
+                h.set((x, y, z), A + f"{bands[band]}_plastic_glow")
+    h.plaque((27, 1, 44), ["Rainbow of", "glowing plastic", "", ""], facing="north")
+
+
+def build(h):
+    standard_floor(h)
+    gallery(h)
+    panels_and_frames(h)
+    tnt_case(h)
+    arch(h)
+    rainbow(h)

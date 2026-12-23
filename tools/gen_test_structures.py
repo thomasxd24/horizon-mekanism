@@ -22,6 +22,11 @@ class Int(int): pass
 class Long(int): pass
 class IntList(list): pass
 class ByteArray(list): pass
+# For entities (tools/showcase/): rotations, positions and hanging entities' block_pos.
+class Short(int): pass
+class Float(float): pass
+class Double(float): pass
+class IntArray(list): pass
 
 
 def _str(s):
@@ -31,7 +36,11 @@ def _str(s):
 
 def _tag_id(v):
     if isinstance(v, Byte): return 1
+    if isinstance(v, Short): return 2
+    if isinstance(v, Float): return 5
+    if isinstance(v, (Double, float)): return 6
     if isinstance(v, ByteArray): return 7
+    if isinstance(v, IntArray): return 11
     if isinstance(v, Long): return 4
     if isinstance(v, (Int, int)) and not isinstance(v, bool): return 3
     if isinstance(v, str): return 8
@@ -43,6 +52,10 @@ def _tag_id(v):
 def _payload(v):
     t = _tag_id(v)
     if t == 1: return struct.pack(">b", v)
+    if t == 2: return struct.pack(">h", v)
+    if t == 5: return struct.pack(">f", v)
+    if t == 6: return struct.pack(">d", v)
+    if t == 11: return struct.pack(">i", len(v)) + b"".join(struct.pack(">i", x) for x in v)
     if t == 3: return struct.pack(">i", v)
     if t == 4: return struct.pack(">q", v)
     if t == 7: return struct.pack(">i", len(v)) + bytes(b & 0xFF for b in v)

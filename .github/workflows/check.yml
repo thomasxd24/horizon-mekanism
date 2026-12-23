@@ -61,7 +61,8 @@ jobs:
       # `mods add-github` / `update-github` downloads that one file instead of unpacking the
       # repository's ~14,000-file archive, which fails on Windows ("Could not unpack the source",
       # docs/issues/launcher-unpack-stream.md). Only the 10 newest build-* releases are kept; the
-      # registry's v* releases (docs/PUBLISHING.md) are never deleted.
+      # registry's v* releases (docs/PUBLISHING.md) and the showcase world's showcase-world-v*
+      # releases (docs/SHOWCASE.md, never marked latest) are never deleted.
       - name: Publish the .hmod as the latest release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:

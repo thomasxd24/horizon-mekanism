@@ -31,6 +31,7 @@ a full port: [docs/API_GAPS.md](docs/API_GAPS.md).
 | `tools/vanilla_ids.json` | Vanilla 26.3's ids (blocks, items, entity types, tags, models, textures...) the two scripts check against |
 | `tools/overrides/` | Hand-written content the converter merges in (block classes, stats) |
 | `docs/API_GAPS.md`, `docs/issues/` | Missing mod API hooks, with ready-to-post issue drafts |
+| `tools/showcase/`, `docs/SHOWCASE.md` | The showcase world: eight halls of running machines, its generator and how to install it |
 
 ## Build
 
