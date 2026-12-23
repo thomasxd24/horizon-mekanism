@@ -178,7 +178,8 @@ impl mod_api::BlockEntityPart for Loop {
         let sound = crate::holiday::filter_sound(&*host, sound);
         let p = event.pos;
         let at = [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
-        let play = SoundPlay::at(&sound, mod_api::SoundSource::Blocks, at).with_volume(level).looping(0);
+        // `SoundHandler.TileTickableSound`: times `baseSoundVolume`.
+        let play = SoundPlay::at(&sound, mod_api::SoundSource::Blocks, at).with_volume(level * crate::settings::base_volume(&*host)).looping(0);
         if let Some(s) = host.play_local_sound(&play, 0) {
             playing.insert(p, s);
         }

@@ -33,6 +33,17 @@ pub const HUD_JITTER: &str = "hud_jitter";
 /// `ClientConfig.hudCompassEnabled`.
 pub const HUD_COMPASS: &str = "meka_suit_helmet_compass";
 
+/// `ClientConfig.baseSoundVolume` (0 to 10): Mekanism's machine, gear and UI sounds scale by it.
+pub const BASE_VOLUME: &str = "base_sound_volume";
+/// `ClientConfig.enablePlayerSounds`: the jetpack, scuba mask, flamethrower and gravitational
+/// modulation loops.
+pub const PLAYER_SOUNDS: &str = "enable_player_sounds";
+
+/// The base sound volume.
+pub fn base_volume(host: &dyn ClientHost) -> f32 {
+    client_f64(host, BASE_VOLUME, 1.0).clamp(0.0, 10.0) as f32
+}
+
 /// A client number as the player chose it, else `default`.
 pub fn client_f64(host: &dyn ClientHost, key: &str, default: f64) -> f64 {
     host.setting_f64(key).filter(|v| v.is_finite()).unwrap_or(default)
@@ -98,6 +109,8 @@ pub fn register(r: &mut dyn Registrar) {
         SettingSpec::range(HUD_JITTER, "MekaSuit helmet HUD jitter", 1.0, 100.0, 1.0, 6.0),
         SettingSpec::toggle(HUD_COMPASS, "MekaSuit helmet compass", true),
         SettingSpec::toggle(crate::machine_sound::SETTING, "Machine sounds", true),
+        SettingSpec::toggle(PLAYER_SOUNDS, "Gear sounds (jetpack, scuba mask, flamethrower)", true),
+        SettingSpec::range(BASE_VOLUME, "Mekanism sound volume", 0.0, 10.0, 0.1, 1.0),
         SettingSpec::toggle(crate::holiday::SETTING, "Holiday greetings and Christmas machine tunes", true),
         SettingSpec::toggle(RADIATION, "Radiation (server)", true),
         SettingSpec::toggle(WORLD_DAMAGE, "Lasers break blocks (server)", true),

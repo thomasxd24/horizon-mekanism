@@ -50,6 +50,8 @@ pub fn set(host: &dyn ClientHost, kind: Kind, on: bool) {
     let mut playing = PLAYING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let slot = &mut playing[kind.index()];
     let alive = slot.as_ref().is_some_and(|(s, _)| matches!(s.state(host), Some(SoundState::Playing | SoundState::Waiting)));
+    // `enablePlayerSounds` off: nothing plays (`PlayerState`).
+    let on = on && crate::settings::client_bool(host, crate::settings::PLAYER_SOUNDS, true);
     let volume = step(slot.as_ref().filter(|_| alive).map_or(0.0, |(_, v)| *v), on);
     if volume <= 0.0 {
         if let Some((s, _)) = slot.take() {
@@ -60,12 +62,13 @@ pub fn set(host: &dyn ClientHost, kind: Kind, on: bool) {
     match slot {
         Some((s, v)) if alive => {
             if (*v - volume).abs() > f32::EPSILON {
-                s.fade(host, volume, 1);
+                // `PlayerSound.getVolume`: times `baseSoundVolume`.
+                s.fade(host, volume * crate::settings::base_volume(host), 1);
                 *v = volume;
             }
         }
         _ => {
-            let mut play = SoundPlay::ui(kind.sound()).with_volume(volume).looping(0);
+            let mut play = SoundPlay::ui(kind.sound()).with_volume(volume * crate::settings::base_volume(host)).looping(0);
             play.source = mod_api::SoundSource::Players;
             *slot = host.play_local_sound(&play, 0).map(|s| (s, volume));
         }

@@ -123,7 +123,8 @@ pub fn tab_button(rect: [f32; 4], left: bool) -> [f32; 4] {
 /// turns off, `beep_on` when it turns on or for a plain digital button.
 pub fn beep(host: &dyn mod_api::ClientHost, on: bool) {
     let id = if on { "mekanism:gui.digital_beep_on" } else { "mekanism:gui.digital_beep_off" };
-    let _ = host.play_local_sound(&mod_api::SoundPlay::ui(id), 0);
+    // `SoundHandler.playSound`: a UI sound at `baseSoundVolume`.
+    let _ = host.play_local_sound(&mod_api::SoundPlay::ui(id).with_volume(crate::settings::base_volume(host)), 0);
 }
 
 /// The energy info tab (`GuiEnergyTab`), 26 × 26 at `rect`.
