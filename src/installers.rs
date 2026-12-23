@@ -1,7 +1,8 @@
 //! Tier installers: right-clicking a basic machine with a basic tier installer turns it into the
 //! basic factory of its kind, and a factory with the next tier's installer into the next tier
-//! (Mekanism wiki, Factory). The block keeps its facing, items, energy and chemical; a process's
-//! progress starts again.
+//! (Mekanism wiki, Factory). The block keeps its facing, items, energy, chemical, redstone
+//! control, side configuration, security and each process's progress (`MachineUpgradeData`,
+//! `inheritSavedOperatingTicks`).
 
 use crate::factories::{self, FactoryLayout, KINDS, TIERS};
 use crate::machine::MACHINES;
@@ -199,23 +200,29 @@ fn install(host: &mut dyn ServerHost, pos: [i32; 3], from: &str, to: &str) -> Op
         }
         Ok(())
     });
-    let mut data = Compound::new();
-    if tiered {
-        for (key, tag) in nbt.iter() {
-            if !["id", "x", "y", "z", "Items"].contains(&key.to_string_lossy().as_str()) {
-                data.insert(key.clone(), tag.clone());
-            }
-        }
-    } else {
-        // A factory going up a tier keeps auto-sort (`MachineUpgradeData.sorting`).
-        for key in ["energy", "chemicals", crate::factory_sort::KEY] {
-            if let Some(tag) = nbt.get(&key.into()) {
-                data.insert(key.into(), tag.clone());
-            }
-        }
-    }
-    let _ = entity.merge_data(host, data);
+    let _ = entity.merge_data(host, carried_data(&nbt));
     Some(())
+}
+
+/// What the new block takes from the old one's saved data: everything but its identity and
+/// items, as `MachineUpgradeData` (energy, redstone control, sorting, the components: side
+/// configuration, ejector, security, upgrades) with each process's progress
+/// (`inheritSavedOperatingTicks`): a machine's single counters become the first process's.
+pub fn carried_data(nbt: &Compound) -> Compound {
+    use mod_api::Tag;
+    let mut data = Compound::new();
+    for (key, tag) in nbt.iter() {
+        let name = key.to_string_lossy();
+        if ["id", "x", "y", "z", "Items"].contains(&name.as_str()) {
+            continue;
+        }
+        let tag = match (name.as_str(), tag) {
+            ("progress" | "used_so_far", Tag::Int(v)) => Tag::IntArray(vec![*v]),
+            _ => tag.clone(),
+        };
+        data.insert(key.clone(), tag);
+    }
+    data
 }
 
 pub fn register(r: &mut dyn Registrar) {
@@ -238,6 +245,24 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_machines_progress_becomes_its_factorys_first_process() {
+        use mod_api::Tag;
+        let mut nbt = Compound::new();
+        nbt.insert("id".into(), Tag::String("mekanism:crusher".into()));
+        nbt.insert("progress".into(), Tag::Int(120));
+        nbt.insert("redstone_control".into(), Tag::String("high".into()));
+        nbt.insert("energy".into(), Tag::Int(5_000));
+        let out = carried_data(&nbt);
+        assert_eq!(out.get(&"progress".into()), Some(&Tag::IntArray(vec![120])));
+        assert_eq!(out.get(&"redstone_control".into()), Some(&Tag::String("high".into())));
+        assert_eq!(out.get(&"energy".into()), Some(&Tag::Int(5_000)));
+        assert!(!out.contains_key(&"id".into()));
+        // A factory's arrays go up a tier as they are (the new processes start at zero).
+        nbt.insert("progress".into(), Tag::IntArray(vec![1, 2, 3]));
+        assert_eq!(carried_data(&nbt).get(&"progress".into()), Some(&Tag::IntArray(vec![1, 2, 3])));
+    }
 
     #[test]
     fn installers_climb_one_tier_at_a_time() {
