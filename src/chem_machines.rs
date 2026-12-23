@@ -978,6 +978,7 @@ pub fn register(r: &mut dyn Registrar) {
         );
         r.menu_part(def.id, ChemSlots(def));
         crate::use_prediction::open_menu(r, block);
+        crate::security_tab::secured(&kind);
     }
 }
 

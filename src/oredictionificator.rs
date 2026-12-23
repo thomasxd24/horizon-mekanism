@@ -525,6 +525,7 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_entity_part(&be, Oredictionificator).expect("mekanism oredictionificator type");
     crate::own_block_part(r, block, Oredictionificator);
     crate::use_prediction::open_menu(r, block);
+    crate::security_tab::secured(&be);
     r.menu_part(ID, OdSlots);
 }
 

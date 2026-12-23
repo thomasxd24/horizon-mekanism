@@ -98,10 +98,11 @@ impl mod_api::BlockEntityPart for Holder {
     }
 
     fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
-        match self.0 {
+        let tag = match self.0 {
             Kind::FluidTank { .. } => Some(crate::visuals::tank_update_tag(&event.entity.nbt)),
             kind => client_tag(kind, &event.entity.nbt),
-        }
+        };
+        crate::security_tab::with_security(&event.entity.nbt, tag)
     }
 
     fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
@@ -649,6 +650,7 @@ pub fn register(r: &mut dyn Registrar) {
                 let items = crate::sides::provide(r, block, &be, layout, |_, _| false);
                 let _ = TANK_SIDES.set(std::sync::Arc::new(crate::sides::BlockSides { items: Some(items), chem: crate::sides::chem_config_of(&id), ..Default::default() }));
                 crate::use_prediction::open_menu(r, block);
+                crate::security_tab::secured(&be);
                 r.menu_part(&id, TankSlots);
             }
             Kind::Pipe { capacity, .. } | Kind::FluidTank { capacity, .. } => {
@@ -666,6 +668,7 @@ pub fn register(r: &mut dyn Registrar) {
                         },
                     );
                     crate::use_prediction::open_menu(r, block);
+                    crate::security_tab::secured(&be);
                 }
                 if matches!(kind, Kind::Pipe { .. }) {
                     networks::provide_sided(r, Medium::Fluid, &be);

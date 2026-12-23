@@ -11,9 +11,17 @@
 //! Adapted: only opening the screen is guarded (Mekanism also guards the configurator and
 //! wrench, and keeps automation out of private machines only through its own capability
 //! checks); machines placed before this change have no owner and stay public.
+//!
+//! Breaking (`BlockMekanism.getDestroyProgress`): a player who may not access a secured block
+//! digs it at speed 0, on the server and on their own client. Clients learn each block's owner
+//! and mode from its update tag ([`SecurityTag`], [`tag_into`]) and the owners' frequencies
+//! (override, trusted list) from a payload sent at login and on every desk change, so the
+//! client never predicts a break the server refuses.
 
 use crate::personal::{Security, MODES};
-use mod_api::{ClientHost, Compound, Flow, PayloadCodec, PayloadId, Registrar, ServerHost, ToClient, ToServer};
+use crate::security::Frequency;
+use mod_api::{BlockEntityTypeKey, ClientHost, Compound, Flow, HostSide, PayloadCodec, PayloadId, Registrar, ServerHost, ToClient, ToServer};
+use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 /// What the open screen's tab shows.
@@ -31,7 +39,23 @@ pub struct Cycle {
     pos: Vec<i32>,
 }
 
+/// Every owner's frequency, for clients: `modes[i]` is the mode plus 4 while overridden, and
+/// `trusted` holds `"<owner>:<player>"` pairs (hex uuids).
+#[derive(PayloadCodec, Clone, Debug, Default, PartialEq)]
+pub struct Frequencies {
+    owners: Vec<String>,
+    modes: Vec<i32>,
+    trusted: Vec<String>,
+    /// The server lets this player into every secured block.
+    open: bool,
+}
+
 static INFO_TOKEN: OnceLock<ToClient<Info>> = OnceLock::new();
+static FREQ_TOKEN: OnceLock<ToClient<Frequencies>> = OnceLock::new();
+/// The frequencies the server last sent (client side).
+static CLIENT_FREQUENCIES: Mutex<Option<(bool, HashMap<u128, Frequency>)>> = Mutex::new(None);
+/// Block entity types whose blocks are secured, given [`SecurityTag`] once every other Part is on.
+static SECURED: Mutex<Vec<BlockEntityTypeKey>> = Mutex::new(Vec::new());
 static CYCLE_TOKEN: OnceLock<ToServer<Cycle>> = OnceLock::new();
 /// The open screen's security (client side).
 static SHOWN: Mutex<Option<Info>> = Mutex::new(None);
@@ -49,6 +73,136 @@ thread_local! {
     static MACHINE_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The tab's y the last frame drew it at (what a click finds).
     static DRAWN_Y: std::cell::Cell<f32> = const { std::cell::Cell::new(TAB[1]) };
+}
+
+/// Block entity type `kind` holds a secured block: its update tag carries the security.
+pub fn secured(kind: &BlockEntityTypeKey) {
+    SECURED.lock().unwrap().push(*kind);
+}
+
+/// Copies the owner and mode of a block entity's saved data `nbt` into its update tag `tag`.
+pub fn tag_into(nbt: &Compound, tag: &mut Compound) {
+    for key in ["owner", "security"] {
+        if let Some(v) = nbt.get(&key.into()) {
+            tag.insert(key.into(), v.clone());
+        }
+    }
+}
+
+/// [`tag_into`] for a Part's update tag that may be `None`.
+pub fn with_security(nbt: &Compound, tag: Option<Compound>) -> Option<Compound> {
+    if !nbt.contains_key(&"owner".into()) {
+        return tag;
+    }
+    let mut tag = tag.unwrap_or_default();
+    tag_into(nbt, &mut tag);
+    Some(tag)
+}
+
+/// The update tag of a secured block entity no other Part answers for.
+struct SecurityTag;
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for SecurityTag {}
+
+#[mod_api::horizon_part]
+impl mod_api::BlockEntityPart for SecurityTag {
+    fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
+        with_security(&event.entity.nbt, None)
+    }
+}
+
+/// Attaches [`SecurityTag`] to the secured types, after their own Parts (the first Part with
+/// an update tag wins, and those that have one add the security themselves).
+pub fn attach_tags(r: &mut dyn Registrar) {
+    let kinds = std::mem::take(&mut *SECURED.lock().unwrap());
+    for kind in kinds {
+        let _ = r.block_entity_part(&kind, SecurityTag);
+    }
+}
+
+fn encode_frequencies(all: &[(u128, Frequency)]) -> Frequencies {
+    let mut out = Frequencies::default();
+    for (owner, f) in all {
+        out.owners.push(format!("{owner:032x}"));
+        out.modes.push(f.mode as i32 + if f.overridden { 4 } else { 0 });
+        out.trusted.extend(f.trusted.iter().map(|(id, _)| format!("{owner:032x}:{id:032x}")));
+    }
+    out
+}
+
+fn decode_frequencies(p: &Frequencies) -> HashMap<u128, Frequency> {
+    let hex = |s: &str| u128::from_str_radix(s, 16).ok();
+    let mut map: HashMap<u128, Frequency> = p
+        .owners
+        .iter()
+        .zip(&p.modes)
+        .filter_map(|(o, m)| Some((hex(o)?, Frequency { mode: (m & 3).clamp(0, 2) as usize, overridden: m & 4 != 0, trusted: Vec::new() })))
+        .collect();
+    for pair in &p.trusted {
+        if let Some((o, t)) = pair.split_once(':')
+            && let (Some(o), Some(t)) = (hex(o), hex(t))
+            && let Some(f) = map.get_mut(&o)
+        {
+            f.trusted.push((t, String::new()));
+        }
+    }
+    map
+}
+
+/// Sends every owner's frequency to `player`, or to every player when `None`.
+pub fn send_frequencies(host: &mut dyn ServerHost, player: Option<u128>) {
+    let Some(token) = FREQ_TOKEN.get() else { return };
+    let mut payload = encode_frequencies(&crate::security::all_frequencies());
+    let targets: Vec<_> = match player {
+        Some(p) => host.player(p).into_iter().collect(),
+        None => host.players().server_players(),
+    };
+    let protection = crate::settings::server_bool(&*host, crate::settings::ALLOW_PROTECTION, true);
+    let bypass = crate::settings::server_bool(&*host, crate::settings::OPS_BYPASS, false);
+    for p in targets {
+        payload.open = !protection || (bypass && host.operator_level(p.uuid()).unwrap_or(0) >= 2);
+        let _ = token.send(host, p, &payload);
+    }
+}
+
+/// The saved (server) or synced (client) data of the block entity `entity` digs at `pos`,
+/// when it has an owner.
+fn owned_data(host: &dyn mod_api::Host, entity: mod_api::EntityRef, pos: [i32; 3]) -> Option<Compound> {
+    let level = entity.level(host)?;
+    let nbt = host.block_entity(level, pos)?.data(host)?;
+    nbt.contains_key(&"owner".into()).then_some(nbt)
+}
+
+/// `player_break_speed`: Mekanism's `getDestroyProgress` gives 0 on a secured block the
+/// player may not access; here the speed goes to 0 and the event is cancelled.
+pub fn break_speed(host: HostSide<'_>, event: &mut mod_api::PlayerBreakSpeedEvent) {
+    let allowed = match host {
+        HostSide::Server(h) => {
+            let Some(entity) = h.entity(event.player) else { return };
+            let Some(nbt) = owned_data(&*h, entity, event.pos) else { return };
+            let Some(player) = h.players().server_players().into_iter().find(|p| p.entity() == entity) else { return };
+            crate::security::can_access(h, &Security::read(&nbt), player.uuid())
+        }
+        HostSide::Client(h) => {
+            let Some(player) = h.local_player().filter(|p| p.entity().id() == event.player) else { return };
+            let Some(nbt) = owned_data(&*h, player.entity(), event.pos) else { return };
+            client_allows(&Security::read(&nbt), player.uuid())
+        }
+    };
+    if !allowed {
+        event.new_speed = 0.0;
+        event.cancelled = true;
+    }
+}
+
+/// `canAccess` on a client, from what the server sent: everything is open to a player the
+/// server lets through anyway (protection off, or an operator while operators bypass).
+fn client_allows(security: &Security, player: u128) -> bool {
+    let Some(owner) = security.owner else { return true };
+    let guard = CLIENT_FREQUENCIES.lock().unwrap();
+    let Some((open, map)) = guard.as_ref() else { return crate::security::allows(security, None, player) };
+    *open || crate::security::allows(security, map.get(&owner), player)
 }
 
 /// Called from a machine screen's draw each frame: the tab goes to [`MACHINE_TAB_Y`].
@@ -72,6 +226,7 @@ pub fn own(host: &mut dyn ServerHost, event: &mut mod_api::SetPlacedByEvent<'_>)
     let mut patch = Compound::new();
     Security { owner: Some(uuid), mode: 0 }.write(&mut patch);
     let _ = be.merge_data(host, patch);
+    host.block_entity_sync(event.pos);
 }
 
 /// Whether `player` may open the machine whose saved data is `nbt`; told why not when they
@@ -123,6 +278,7 @@ fn cycle(host: &mut dyn ServerHost, player: u128, pos: [i32; 3]) -> Option<()> {
     let mut patch = Compound::new();
     security.write(&mut patch);
     be.merge_data(host, patch).ok()?;
+    host.block_entity_sync(pos);
     let data = be.data(&*host)?;
     send_info(host, player, pos, &data);
     Some(())
@@ -202,6 +358,11 @@ pub fn register(r: &mut dyn Registrar) {
         Ok(())
     });
     let _ = INFO_TOKEN.set(info);
+    let freq = r.payload_handlers().registrar("1").play_to_client_typed::<Frequencies>(PayloadId("mekanism:security_frequencies".into()), |p, _| {
+        *CLIENT_FREQUENCIES.lock().unwrap() = Some((p.open, decode_frequencies(&p)));
+        Ok(())
+    });
+    let _ = FREQ_TOKEN.set(freq);
     let cycle_token = r.payload_handlers().registrar("1").play_to_server_typed::<Cycle>(PayloadId("mekanism:security_cycle".into()), |value, cx| {
         let player = cx.player().map_err(|e| format!("{e:?}"))?;
         let host = cx.server_host().map_err(|e| format!("{e:?}"))?;
@@ -225,5 +386,30 @@ mod tests {
         assert_eq!(MODES[next_mode(0)], "private");
         // The tab sits below the side configuration (6) and frequency or transporter (32) tabs.
         const { assert!(TAB[1] >= 32.0 + 26.0) };
+    }
+
+    #[test]
+    fn frequencies_reach_clients_whole() {
+        let owner = 0xabc_u128;
+        let f = Frequency { mode: 2, overridden: true, trusted: vec![(7, "Wil".into()), (9, "Walid".into())] };
+        let g = Frequency { mode: 1, overridden: false, trusted: vec![] };
+        let back = decode_frequencies(&encode_frequencies(&[(owner, f.clone()), (5, g.clone())]));
+        assert_eq!(back[&owner].mode, 2);
+        assert!(back[&owner].overridden && back[&owner].is_trusted(7) && back[&owner].is_trusted(9));
+        assert!(!back[&owner].is_trusted(5));
+        assert_eq!(back[&5], g);
+    }
+
+    #[test]
+    fn the_update_tag_carries_owner_and_mode_only_when_owned() {
+        let mut nbt = Compound::new();
+        assert_eq!(with_security(&nbt, None), None);
+        Security { owner: Some(3), mode: 1 }.write(&mut nbt);
+        nbt.insert("items".into(), mod_api::Tag::Int(4));
+        let tag = with_security(&nbt, Some(Compound::new())).unwrap();
+        assert_eq!(Security::read(&tag), Security { owner: Some(3), mode: 1 });
+        assert!(!tag.contains_key(&"items".into()));
+        // A stranger digs a private block at speed 0 on a client that knows its frequency.
+        assert!(!crate::security::allows(&Security::read(&tag), None, 8));
     }
 }

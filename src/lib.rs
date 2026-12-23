@@ -261,6 +261,8 @@ impl Hooks for Mekanism {
         tooltips::register(r);
         settings::register(r);
         server_config::register(r);
+        // Last: after every block entity type's own Parts (the first update tag wins).
+        security_tab::attach_tags(r);
     }
 
     fn register_game_tests(&self, _: &dyn mod_api::Host, event: &mut mod_api::RegisterGameTestsEvent<'_>) {
@@ -397,15 +399,17 @@ impl Hooks for Mekanism {
     fn player_break_speed(&self, host: HostSide<'_>, event: &mut mod_api::PlayerBreakSpeedEvent) -> Flow {
         match host {
             HostSide::Server(h) => {
+                security_tab::break_speed(HostSide::Server(&mut *h), event);
                 disassembler::break_speed(HostSide::Server(&mut *h), event);
                 mekatool::break_speed(HostSide::Server(h), event);
             }
             HostSide::Client(h) => {
+                security_tab::break_speed(HostSide::Client(&mut *h), event);
                 disassembler::break_speed(HostSide::Client(&mut *h), event);
                 mekatool::break_speed(HostSide::Client(h), event);
             }
         }
-        Flow::Continue
+        if event.cancelled { Flow::Cancel } else { Flow::Continue }
     }
 
     fn player_destroyed_block(&self, host: &mut dyn ServerHost, event: &mut mod_api::PlayerDestroyedBlockEvent) {
@@ -446,6 +450,7 @@ impl Hooks for Mekanism {
     fn player_logged_in(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedInEvent<'_>) {
         advancements::fire(host, event.player, "mekanism:logged_in");
         holiday::logged_in(host, event.player);
+        security_tab::send_frequencies(host, Some(event.player));
     }
 
     fn break_block(&self, host: &mut dyn ServerHost, event: &mut BreakBlockEvent<'_>) -> Flow {

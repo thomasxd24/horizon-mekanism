@@ -814,6 +814,7 @@ pub fn register(r: &mut dyn Registrar) {
     let _ = SIDES.set(Arc::new(BlockSides { items: Some(items), chem: None, fluid: None, energy: true, qe: false }));
     r.block_entity_part(&be, Assemblicator).expect("mekanism formulaic assemblicator type");
     crate::use_prediction::open_menu(r, block);
+    crate::security_tab::secured(&be);
     let formula = r.item_key(FORMULA_ITEM);
     r.item_part(formula, FormulaItem);
 }

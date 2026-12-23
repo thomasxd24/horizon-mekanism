@@ -181,6 +181,7 @@ pub fn register(r: &mut dyn Registrar) {
         // is a container (chest, barrel, furnace...). The machines copy `minecraft:iron_block`,
         // so their use has to open the menu itself, as Mekanism's `BlockMekanism.useWithoutItem`.
         crate::use_prediction::open_menu(r, block);
+        crate::security_tab::secured(&kind);
     }
 }
 

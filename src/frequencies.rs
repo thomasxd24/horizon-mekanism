@@ -305,6 +305,7 @@ pub fn own(host: &mut dyn mod_api::ServerHost, event: &mut mod_api::SetPlacedByE
     let mut patch = Compound::new();
     crate::personal::Security { owner: Some(uuid), mode: 0 }.write(&mut patch);
     let _ = be.merge_data(host, patch);
+    host.block_entity_sync(event.pos);
 }
 
 /// The block's owner (0: none).

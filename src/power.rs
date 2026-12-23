@@ -133,12 +133,13 @@ impl mod_api::BlockEntityPart for Holder {
     }
 
     fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
-        match self.kind {
+        let tag = match self.kind {
             HolderKind::Cable => Some(crate::transmitter_model::cable_update_tag(&event.entity.nbt)),
             HolderKind::Cube { creative, .. } => Some(crate::visuals::cube_update_tag(&event.entity.nbt, self.capacity, creative)),
             HolderKind::Wind => Some(crate::looks::wind_update_tag(&event.entity.nbt)),
             _ => None,
-        }
+        };
+        crate::security_tab::with_security(&event.entity.nbt, tag)
     }
 
     fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
@@ -850,6 +851,7 @@ pub fn register(r: &mut dyn Registrar) {
             let items = crate::sides::provide(r, block, &be, layout, |_, _| false);
             let _ = CUBE_SIDES.set(std::sync::Arc::new(crate::sides::BlockSides { items: Some(items), ..Default::default() }));
             crate::use_prediction::open_menu(r, block);
+            crate::security_tab::secured(&be);
             r.menu_part(&id, CubeSlots);
         }
         if matches!(kind, HolderKind::Solar { .. } | HolderKind::Wind) {
@@ -858,6 +860,7 @@ pub fn register(r: &mut dyn Registrar) {
                 mod_api::ModContainer { slots: 2, faces: std::array::from_fn(|_| vec![0]), inputs: vec![0], outputs: vec![0], menu: Some(id.clone()), ..Default::default() },
             );
             crate::use_prediction::open_menu(r, block);
+            crate::security_tab::secured(&be);
             r.menu_part(&id, GeneratorSlot(id.clone()));
         }
         r.block_entity_part(&be, Holder { kind, capacity }).expect("mekanism energy type");

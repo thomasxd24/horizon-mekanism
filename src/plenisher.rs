@@ -360,6 +360,7 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_entity_part(&be, Plenisher).expect("mekanism fluidic plenisher type");
     crate::own_block_part(r, block, Plenisher);
     crate::use_prediction::open_menu(r, block);
+    crate::security_tab::secured(&be);
 }
 
 #[cfg(test)]

@@ -769,6 +769,9 @@ pub fn register(r: &mut dyn Registrar) {
             r.block_entity_capability(&mod_api::ENERGY, &be, crate::transfer::always(|at| Box::new(HeaterPower { at }) as Box<dyn mod_api::EnergyHandler>));
         }
         r.block_entity_part(&be, Holder(kind)).expect("mekanism heat type");
+        if !matches!(kind, Kind::Conductor(_)) {
+            crate::security_tab::secured(&be);
+        }
     }
 }
 

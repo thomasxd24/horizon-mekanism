@@ -614,6 +614,7 @@ pub fn register(r: &mut dyn Registrar) {
         }
         r.block_entity_part(&be, Generator(kind)).expect("mekanism generator type");
         crate::use_prediction::open_menu(r, block);
+        crate::security_tab::secured(&be);
     }
 }
 

@@ -479,6 +479,7 @@ impl mod_api::BlockEntityPart for Teleporter {
         if let Some(p) = event.entity.nbt.get(&PORTAL.into()) {
             tag.insert(PORTAL.into(), p.clone());
         }
+        crate::security_tab::tag_into(&event.entity.nbt, &mut tag);
         Some(tag)
     }
 
@@ -755,6 +756,7 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_entity_part(&be, Teleporter).expect("mekanism teleporter type");
     crate::own_block_part(r, block, Teleporter);
     crate::use_prediction::open_menu(r, block);
+    crate::security_tab::secured(&be);
     r.menu_part(ID, TeleporterSlots);
     let portable = r.item_key("mekanism:portable_teleporter");
     r.item_part(portable, Portable);

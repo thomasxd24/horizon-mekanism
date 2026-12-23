@@ -722,6 +722,7 @@ impl mod_api::BlockPart for Qe {
         let mut patch = Compound::new();
         Security { owner: Some(uuid), mode: 0 }.write(&mut patch);
         let _ = be.merge_data(host, patch);
+        host.block_entity_sync(event.pos);
     }
 }
 
@@ -952,6 +953,7 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_entity_part(&be, Qe).expect("mekanism quantum entangloporter type");
     crate::own_block_part(r, block, Qe);
     crate::use_prediction::open_menu(r, block);
+    crate::security_tab::secured(&be);
     sides::register_qe(block);
     let _ = SIDES.set(Arc::new(BlockSides { qe: true, ..Default::default() }));
     r.block_entity_capability(&ITEMS, &be, transfer::always(|at| Box::new(Items(at)) as Box<dyn ResourceHandler<ItemResource>>));

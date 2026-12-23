@@ -184,8 +184,16 @@ pub fn frequency(_: &mut dyn ServerHost, owner: u128) -> Option<Frequency> {
     with_frequencies(|m| m.get(&owner).cloned())
 }
 
-/// Stores `owner`'s frequency in the world data.
-pub fn save(_: &mut dyn ServerHost, owner: u128, freq: &Frequency) {
+/// Every owner's frequency, by owner.
+pub fn all_frequencies() -> Vec<(u128, Frequency)> {
+    let mut v = with_frequencies(|m| m.iter().map(|(o, f)| (*o, f.clone())).collect::<Vec<_>>());
+    v.sort_by_key(|(o, _)| *o);
+    v
+}
+
+/// Stores `owner`'s frequency in the world data, and tells every client (`security_tab.rs`:
+/// they refuse to dig what the frequency now closes).
+pub fn save(host: &mut dyn ServerHost, owner: u128, freq: &Frequency) {
     let all = with_frequencies(|m| {
         m.insert(owner, freq.clone());
         let mut v: Vec<(u128, Frequency)> = m.iter().map(|(o, f)| (*o, f.clone())).collect();
@@ -193,6 +201,7 @@ pub fn save(_: &mut dyn ServerHost, owner: u128, freq: &Frequency) {
         Frequencies(v)
     });
     crate::world_data::set_section("security", encode_all(&all));
+    crate::security_tab::send_frequencies(host, None);
 }
 
 /// `ISecurityUtils.canAccess` for player `player` on a block or item secured as `security`:
@@ -294,6 +303,7 @@ impl mod_api::BlockPart for Desk {
         let mut patch = Compound::new();
         Security { owner: Some(uuid), mode: 1 }.write(&mut patch);
         let _ = be.merge_data(host, patch);
+        host.block_entity_sync(event.pos);
     }
 
     /// Only the owner opens it (`BlockSecurityDesk.useWithoutItem`).
@@ -593,6 +603,7 @@ pub fn register(r: &mut dyn Registrar) {
     );
     let be = r.block_entity_type(&crate::mek_id("security_desk")).blocks(&[ID]).build();
     r.block_entity_part(&be, Desk).expect("mekanism security desk type");
+    crate::security_tab::secured(&be);
     crate::own_block_part(r, block, Desk);
     crate::use_prediction::opens_on_use(block);
     let _ = LOCKABLE.set(["mekanism:personal_chest", "mekanism:personal_barrel"].iter().map(|id| r.item_key(id)).collect());

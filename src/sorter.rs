@@ -639,6 +639,7 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_entity_part(&be, Sorter).expect("mekanism logistical sorter type");
     crate::own_block_part(r, block, Sorter);
     crate::use_prediction::open_menu(r, block);
+    crate::security_tab::secured(&be);
 }
 
 #[cfg(test)]

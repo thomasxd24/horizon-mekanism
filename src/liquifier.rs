@@ -513,6 +513,7 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_entity_part(&be, Liquifier).expect("mekanism nutritional liquifier type");
     r.block_entity_part(&be, crate::looks::LiquifierLook).expect("mekanism nutritional liquifier look");
     crate::use_prediction::open_menu(r, block);
+    crate::security_tab::secured(&be);
     r.menu_part(ID, LiquifierSlots);
     let canteen = r.item_key(CANTEEN);
     let _ = CANTEEN_KEY.set(canteen);

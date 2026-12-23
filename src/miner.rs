@@ -1115,6 +1115,7 @@ pub fn register(r: &mut dyn Registrar) {
     let be = r.block_entity_type(&crate::mek_id(ID)).blocks(&[ID]).build();
     r.block_entity_part(&be, Miner).expect("mekanism digital miner type");
     crate::use_prediction::open_menu(r, block);
+    crate::security_tab::secured(&be);
 }
 
 #[cfg(test)]

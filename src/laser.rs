@@ -640,6 +640,7 @@ impl mod_api::BlockEntityPart for Laser {
         if let Some(beam) = event.entity.nbt.get(&"beam".into()) {
             tag.insert("beam".into(), beam.clone());
         }
+        crate::security_tab::tag_into(&event.entity.nbt, &mut tag);
         Some(tag)
     }
 
@@ -1036,6 +1037,9 @@ pub fn register(r: &mut dyn Registrar) {
         let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, Laser).expect("mekanism laser type");
         crate::machine_sound::attach(r, &kind, &id);
+        if name != "laser" {
+            crate::security_tab::secured(&kind);
+        }
     }
 }
 

@@ -358,6 +358,7 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_entity_part(&be, Vibrator).expect("mekanism seismic vibrator type");
     r.block_entity_part(&be, crate::looks::VibratorLook).expect("mekanism seismic vibrator look");
     crate::use_prediction::open_menu(r, block);
+    crate::security_tab::secured(&be);
     let reader = r.item_key(READER);
     r.item_part(reader, Reader);
     let token = r.payload_handlers().registrar("1").play_to_client_typed::<Column>(PayloadId("mekanism:seismic_column".into()), |column, cx| {
