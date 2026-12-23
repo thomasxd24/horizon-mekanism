@@ -455,7 +455,7 @@ impl mod_api::BlockPart for TowerBlock {
         if KEYS.get().is_some_and(|k| level.block(&*host, event.click.pos) == Some(k.controller)) {
             return Some(InteractionResult::TryWithEmptyHand);
         }
-        say(host, player, event.click.pos)
+        None
     }
 
     fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut mod_api::UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
@@ -465,35 +465,9 @@ impl mod_api::BlockPart for TowerBlock {
         if KEYS.get().is_some_and(|k| level.block(&*host, event.click.pos) == Some(k.controller)) {
             return if tower_at(&*host, level, event.click.pos).is_some() { None } else { Some(InteractionResult::Pass) };
         }
-        say(host, player, event.click.pos)
+        // Other tower blocks and valves pass (`BlockBasicMultiblock`): no screen, nothing said.
+        None
     }
-}
-
-fn fluid_name(id: &Option<String>) -> String {
-    match id {
-        Some(f) => format!("{{\"translate\":\"block.{}\"}}", f.replacen(':', ".", 1)),
-        None => "{\"translate\":\"gui.mekanism.empty\"}".to_owned(),
-    }
-}
-
-/// Says the tower's height, temperature and tanks, where Mekanism's screen shows them.
-fn say(host: &mut dyn ServerHost, player: mod_api::PlayerRef, pos: [i32; 3]) -> Option<InteractionResult> {
-    let level = player.level(&*host)?;
-    let (tower, _, s) = open(host, level, pos)?;
-    let t = s.temperature.unwrap_or_else(|| ambient(&*host, level, &tower));
-    let json = format!(
-        "[{{\"translate\":\"evaporation.mekanism.height\",\"color\":\"gray\",\"with\":[\"{}\"]}},\", \",{{\"translate\":\"temperature.mekanism.short\",\"with\":[\"{:.1} K\"]}},\", \",{{\"translate\":\"generic.mekanism.stored.mb\",\"with\":[{},\"{} / {}\"]}},\", \",{{\"translate\":\"generic.mekanism.stored.mb\",\"with\":[{},\"{} / {}\"]}}]",
-        tower.height(),
-        t,
-        fluid_name(&s.input),
-        s.input_amount,
-        tower.input_capacity(),
-        fluid_name(&s.output),
-        s.output_amount,
-        OUTPUT_CAPACITY
-    );
-    crate::configurator::actionbar(host, player, &json);
-    Some(InteractionResult::Success)
 }
 
 #[mod_api::horizon_part]

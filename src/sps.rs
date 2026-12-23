@@ -15,8 +15,8 @@
 //!
 //! Everything is kept in the block entity of the casing at the middle of the lowest west edge,
 //! which the grid always makes casing. The port lowest in the list runs the SPS each tick. A
-//! plain click says what it holds, where Mekanism opens a screen; the SPS doesn't hurt what is
-//! inside it, and its coils don't light up.
+//! plain click on its casing or a port opens its screen; the SPS doesn't hurt what is inside
+//! it, and its coils don't light up.
 
 use crate::chemical::ChemicalStack;
 use crate::transfer::{ChemicalHandler, CHEMICAL};

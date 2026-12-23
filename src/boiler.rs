@@ -18,8 +18,7 @@
 //! Valves have three modes, switched by a sneaking configurator click: input takes water and
 //! superheated sodium, output steam gives steam and output coolant gives sodium, each pushed out
 //! of the valve's face. The boiler keeps its state in its
-//! lowest corner; a plain click on any of its blocks says what it holds, where Mekanism opens a
-//! screen.
+//! lowest corner; a plain click on its casing or a valve opens its screen.
 
 use crate::chemical::ChemicalStack;
 use crate::cuboid::{self, Cell, Cuboid};
