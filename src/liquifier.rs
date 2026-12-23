@@ -46,12 +46,52 @@ pub mod slot {
     pub const COUNT: usize = 7;
 }
 
-/// Menu data: energy (2), max energy (2), tank fill in thousandths, progress, ticks, then the
-/// side configuration.
-const SIDE_DATA: usize = 7;
+/// Menu data: energy (2), max energy (2), tank fill in thousandths, progress, ticks, warnings
+/// ([`warn`]), then the side configuration.
+const SIDE_DATA: usize = 8;
 pub(crate) const DATA: usize = SIDE_DATA + crate::sides::MENU_SLOTS;
+/// The upgrades live in the upgrade window, so their real slots sit off the screen.
 const SCREEN_SLOTS: [Option<[f32; 2]>; 7] =
-    [Some([26.0, 36.0]), Some([110.0, 36.0]), Some([155.0, 25.0]), Some([155.0, 56.0]), Some([155.0, 5.0]), Some([4.0, 26.0]), Some([4.0, 44.0])];
+    [Some([26.0, 36.0]), Some([110.0, 36.0]), Some([155.0, 25.0]), Some([155.0, 56.0]), Some([155.0, 5.0]), OFF, OFF];
+const OFF: Option<[f32; 2]> = Some([-10_000.0, -10_000.0]);
+/// `GuiNutritionalLiquifier`: the standard paste gauge at 133,13, the horizontal power bar at
+/// 115,75, the large progress arrow at 54,40 and the down arrow at 159,44.
+const GAUGE: [f32; 4] = [133.0, 13.0, 18.0, 60.0];
+const POWER_BAR: [f32; 4] = [115.0, 75.0, 54.0, 6.0];
+const PROGRESS: [f32; 4] = [54.0, 40.0, 48.0, 8.0];
+
+/// The screen's warnings (`RecipeError`s it tracks).
+mod warn {
+    pub const NO_SPACE: i32 = 1;
+    pub const NO_ENERGY: i32 = 2;
+    pub const NO_OUTPUT: i32 = 4;
+}
+
+fn spec() -> crate::machine_screen::Spec {
+    crate::machine_screen::Spec {
+        id: "nutritional_liquifier",
+        base_usage: BASE_USAGE,
+        upgrades: slot::UPGRADES,
+        width: 176.0,
+        title_y: 6.0,
+        inventory_label: [8.0, 72.0],
+        energy_tab: true,
+    }
+}
+
+fn warnings(flags: i32) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if flags & warn::NO_OUTPUT != 0 {
+        out.push("input_doesnt_produce_output");
+    }
+    if flags & warn::NO_SPACE != 0 {
+        out.push("no_space");
+    }
+    if flags & warn::NO_ENERGY != 0 {
+        out.push("no_energy");
+    }
+    out
+}
 
 static CANTEEN_KEY: OnceLock<mod_api::ItemKey> = OnceLock::new();
 static SIDES: OnceLock<std::sync::Arc<crate::sides::BlockSides>> = OnceLock::new();
@@ -169,6 +209,7 @@ impl mod_api::BlockEntityPart for Liquifier {
         // `CachedRecipe.setCanHolderFunction(this::canFunction)`: held by redstone, it makes
         // nothing this tick and keeps its progress.
         let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
+        let has_job = job.is_some();
         let mut active = false;
         if fits && can_function && state.energy >= per_tick {
             state.energy -= per_tick;
@@ -208,7 +249,17 @@ impl mod_api::BlockEntityPart for Liquifier {
         tanks::write_fluids(&mut fields.nbt, &[tank]);
         let [e0, e1] = machine::split_data(state.energy);
         let [m0, m1] = machine::split_data(cap);
-        fields.data[..SIDE_DATA].copy_from_slice(&[e0, e1, m0, m1, fill, state.progress as i32, ticks as i32]);
+        let mut flags = 0;
+        if input.is_some() && !has_job {
+            flags |= warn::NO_OUTPUT;
+        }
+        if has_job && !fits {
+            flags |= warn::NO_SPACE;
+        }
+        if fits && state.energy < per_tick {
+            flags |= warn::NO_ENERGY;
+        }
+        fields.data[..SIDE_DATA].copy_from_slice(&[e0, e1, m0, m1, fill, state.progress as i32, ticks as i32, flags]);
         if let Some(sides) = SIDES.get() {
             fields.data[SIDE_DATA..DATA].copy_from_slice(&crate::sides::menu_data(&fields.nbt, sides));
         }
@@ -224,23 +275,39 @@ impl mod_api::BlockEntityPart for Liquifier {
         }
     }
 
-    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let Some(sides) = SIDES.get() else { return };
         let mut fields = (*event.entity).clone();
-        if crate::sides::press(&mut fields.nbt, sides, event.context.id) {
+        if crate::machine_screen::press(host, &mut fields.items, slot::UPGRADES, event.context) || crate::sides::press(&mut fields.nbt, sides, event.context.id) {
             *event.entity = fields;
         }
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
         // The redstone tab's presses are handled by `sides::press`.
-        crate::side_screen::screen_click(host, event, SIDE_DATA, 176.0).or_else(|| crate::redstone::click(176.0, event.at, event.right))
+        crate::machine_screen::click(&spec(), event.at, event.right).or_else(|| crate::side_screen::screen_click(host, event, SIDE_DATA, 176.0))
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        let d = event.data;
+        if d.len() < DATA {
+            return;
+        }
+        let energy = machine::join_data(d[0], d[1]);
+        let max = machine::join_data(d[2], d[3]);
+        let redstone = crate::sides::shown_redstone(&d[SIDE_DATA..]);
+        let running = u32::from(d[5] > 0);
+        event.lines.extend(crate::machine_screen::tooltip(host, &spec(), running, energy, max, event.at, redstone));
+        if crate::machine_screen::window_covers(&spec(), event.at) || !event.lines.is_empty() {
+            return;
+        }
         crate::side_screen::screen_tooltip(host, event, SIDE_DATA, 176.0);
-        if event.data.len() >= DATA {
-            event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::sides::shown_redstone(&event.data[SIDE_DATA..])));
+        event.lines.extend(crate::gui::warning_tooltip(host, event.at, 176.0, &warnings(d[7])));
+        if event.lines.is_empty() && crate::mb_screen::inside(event.at, GAUGE) {
+            let amount = u64::from(TANK) * d[4].clamp(0, 1000) as u64 / 1000;
+            let name = crate::mb_screen::tr(host, "block.mekanism.nutritional_paste", &[]);
+            event.lines.push(if amount == 0 { crate::mb_screen::tr(host, "gui.mekanism.empty", &[]) } else { format!("{name}: {} mB", crate::mb_screen::format(amount)) });
+            return;
         }
         crate::gui::screen_tooltip(host, event);
     }
@@ -266,14 +333,27 @@ impl mod_api::BlockEntityPart for Liquifier {
         ];
         crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &SCREEN_SLOTS, |i| kinds[i], [8.0, 84.0]);
         let draw = &mut *event.draw;
+        let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
         let energy = machine::join_data(d[0], d[1]) as f32;
         let max = machine::join_data(d[2], d[3]).max(1) as f32;
-        crate::gui::power_bar(draw, [ox + 164.0, oy + 75.0, 6.0, 4.0], energy / max);
-        crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max as u64));
-        crate::gui::gauge(draw, [ox + 131.0, oy + 13.0, 18.0, 60.0], d[4].clamp(0, 1000) as f32 / 1000.0, 0xFF_F0_C0_60);
+        let flags = d[7];
+        crate::gui::horizontal_bar(draw, at(POWER_BAR), energy / max, 0xFF_3C_FE_9A);
+        crate::gui::hover(at(POWER_BAR), crate::gui::Tip::Energy(energy.max(0.0) as u64, max as u64));
+        crate::gui::gauge(draw, at(GAUGE), d[4].clamp(0, 1000) as f32 / 1000.0, crate::chem_machines::fluid_tint(PASTE) | 0xFF_00_00_00);
         let p = (d[5].max(0) as f32 / d[6].max(1) as f32).min(1.0);
-        crate::gui::progress(draw, [ox + 64.0, oy + 40.0], p);
-        crate::redstone::draw_tab(draw, event.origin, 176.0, crate::sides::shown_redstone(&d[SIDE_DATA..]));
+        // `ProgressType.LARGE_RIGHT` (48 × 8), its warning look while the food makes nothing.
+        let r = at(PROGRESS);
+        let empty = if flags & warn::NO_OUTPUT != 0 { "mekanism:progress/large_right/warning" } else { "mekanism:progress/large_right/empty" };
+        if !draw.sprite(empty, [0.0, 0.0, 48.0, 8.0], r, None) {
+            draw.fill(r, 0xFF_37_37_37);
+        }
+        let w = (48.0 * p).round();
+        if w > 0.0 {
+            draw.sprite("mekanism:progress/large_right/full", [0.0, 0.0, w, 8.0], [r[0], r[1], w, 8.0], None);
+        }
+        draw.sprite("mekanism:arrow/down", [0.0, 0.0, 8.0, 9.0], [ox + 159.0, oy + 44.0, 8.0, 9.0], None);
+        crate::gui::warning_tab(draw, event.origin, 176.0, &warnings(flags));
+        crate::machine_screen::draw(host, spec(), draw, event.origin, crate::sides::shown_redstone(&d[SIDE_DATA..]));
         crate::side_screen::screen_draw(host, event, SIDE_DATA, 176.0);
     }
 }
