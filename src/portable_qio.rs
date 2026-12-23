@@ -246,7 +246,7 @@ fn open(host: &mut dyn ServerHost, player: PlayerRef, freq: String) {
 }
 
 /// The cursor of the player's open menu: its place and what it holds.
-fn cursor(host: &mut dyn ServerHost, uuid: u128) -> Option<(ItemPlace, Option<ItemStack>)> {
+pub(crate) fn cursor(host: &mut dyn ServerHost, uuid: u128) -> Option<(ItemPlace, Option<ItemStack>)> {
     let menu = host.player(uuid)?.container_menu(&*host)?;
     let place = menu.cursor();
     let held = place.stack(host);
@@ -254,7 +254,7 @@ fn cursor(host: &mut dyn ServerHost, uuid: u128) -> Option<(ItemPlace, Option<It
 }
 
 /// Puts `stack` on the cursor in place of what it holds.
-fn set_cursor(host: &mut dyn ServerHost, place: &ItemPlace, stack: Option<ItemStack>) -> bool {
+pub(crate) fn set_cursor(host: &mut dyn ServerHost, place: &ItemPlace, stack: Option<ItemStack>) -> bool {
     let done: Result<(), ()> = host.transaction(|h, tx| {
         if let Some(old) = place.resource(h) {
             let n = place.amount(h);

@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 272 | 131 | 10 | 10 |
+| Now | 273 | 130 | 10 | 10 |
 
 ## Next (by priority)
 
@@ -421,7 +421,7 @@ Mekanism = refs/mekanism/src/main/java/mekanism/...; Port = .worktrees/horizon-m
 | Security desk | Per-owner frequency (mode, override, trusted list), unlock/lock slots, owner-only | Same; trusted list capped at 12 (`security.rs:27`) | 🟡 | 12 trusted max |
 | Security on machines | `ISecurityTile` guards GUI, configurator, wrench, capabilities | Guards screen opening only; tab cycles public→private→trusted; multiblock screens unguarded; pre-round-8 machines ownerless (`security_tab.rs:11-13`, B107 Debt) | 🟡 | Fixed: the configurator (every mode), its rotate click, the configuration card and tier installers refuse a block the player may not access, saying so (`canAccessOrDisplayError`). Left: secured blocks can still be broken by others (`getDestroyProgress` 0 needs the security on the client); multiblock screens unguarded; pre-round-8 machines ownerless |
 | Personal chest/barrel blocks | 54 slots, owner, mode tab, automation only while public, barrel `open`, chest lid | Same (`personal.rs`); lid timing client-side, sound pitch not random | ✅ | — |
-| Personal storage item GUI | Real 54-slot container with normal clicks | Vanilla 6-row chest; each click moves a whole stack (B102 Debt says "mod can't set cursor") — **stale**: `portable_qio.rs:248-256` now reads/sets the menu cursor via `ItemPlace` | 🟡 | Fixable with the same cursor code |
+| Personal storage item GUI | Real 54-slot container with normal clicks | Vanilla 6-row chest; each click moves a whole stack (B102 Debt says "mod can't set cursor") — **stale**: `portable_qio.rs:248-256` now reads/sets the menu cursor via `ItemPlace` | ✅ | Fixed: vanilla clicks through the menu cursor (left picks up or places all, right half or one, shift moves across), the open item's own slot locked; a personal storage item doesn't go inside |
 
 ### Fix list
 1. **Redstone control (DISABLED/HIGH/LOW/PULSE) for miner, teleporter, sorter, QIO importer/exporter** — store `redstone_control` (laser.rs already does: `laser.rs:46,:414,:618-623`), make the machine-screen tab clickable (`machine_screen.rs:153,:184`), gate `miner.rs` tick, `teleporter.rs` tick, `sorter.rs` tick (~`:363`), `qio.rs` import/export (`:929`,`:969`). Ref `TileEntityDigitalMiner.java:288`, `TileEntityTeleporter.java:206`, `TileEntityLogisticalSorter.java:121`, `TileEntityQIOImporter.java:51`, `TileEntityQIOExporter.java:103`. M. API: yes.

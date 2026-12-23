@@ -412,22 +412,59 @@ pub fn clicked(host: &mut dyn ServerHost, event: &mut mod_api::MenuClickedEvent)
     };
     let mut slots = slots_of(&*host, &saved_of(&stack));
     let slot = event.slot;
+    // Vanilla's clicks: a pick-up (left whole, right half; placing one or all) or a shift-click
+    // moving a stack across (`PersonalStorageItemContainer`, a normal chest menu).
+    let (right, shift) = (event.button == 1, event.mode == 1);
+    if !matches!(event.mode, 0 | 1) {
+        return;
+    }
+    let Some((place, held)) = crate::portable_qio::cursor(host, event.uuid) else { return };
+    let max = |h: &dyn mod_api::Host, s: &ItemStack| h.max_stack_size(s.item()).unwrap_or(64);
     if (0..SLOTS as i32).contains(&slot) {
-        let Some(taken) = slots[slot as usize].take() else { return };
-        if player.give_stack(host, taken).is_err() {
-            return;
+        let i = slot as usize;
+        if shift {
+            let Some(taken) = slots[i].take() else { return };
+            if player.give_stack(host, taken).is_err() {
+                return;
+            }
+        } else {
+            // A personal storage item doesn't go inside one.
+            if held.as_ref().is_some_and(|h| is_personal(&*host, h)) {
+                return;
+            }
+            let (now, carried) = crate::portable_qio::pickup(slots[i].clone(), held, right, |s| max(&*host, s));
+            if !crate::portable_qio::set_cursor(host, &place, carried) {
+                return;
+            }
+            slots[i] = now;
         }
     } else if let Some(inv) = crate::portable_qio::inventory_slot(slot) {
-        let Some(moving) = player.inventory_slots(&*host).and_then(|all| all.into_iter().find(|(i, _)| *i == inv)).map(|(_, s)| s) else { return };
-        if is_personal(&*host, &moving) {
+        // The slot of the item that is open stays put (Mekanism locks it).
+        let own = match hand {
+            mod_api::Hand::Main => player.selected_slot(&*host).map(|s| s as u32),
+            _ => Some(40),
+        };
+        if own == Some(inv) {
             return;
         }
-        let max = host.max_stack_size(moving.item()).unwrap_or(64);
-        let left = store(&mut slots, &moving, max);
-        if left == moving.count() {
+        let moving = player.inventory_slots(&*host).and_then(|all| all.into_iter().find(|(i, _)| *i == inv)).map(|(_, s)| s);
+        if shift {
+            let Some(moving) = moving else { return };
+            if is_personal(&*host, &moving) {
+                return;
+            }
+            let left = store(&mut slots, &moving, max(&*host, &moving));
+            if left == moving.count() {
+                return;
+            }
+            let _ = player.set_inventory_slot(host, inv, (left > 0).then(|| moving.with_count(left)));
+        } else {
+            let (now, carried) = crate::portable_qio::pickup(moving, held, right, |s| max(&*host, s));
+            if crate::portable_qio::set_cursor(host, &place, carried) {
+                let _ = player.set_inventory_slot(host, inv, now);
+            }
             return;
         }
-        let _ = player.set_inventory_slot(host, inv, (left > 0).then(|| moving.with_count(left)));
     } else {
         return;
     }
