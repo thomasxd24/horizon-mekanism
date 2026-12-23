@@ -523,7 +523,7 @@ impl Hooks for Mekanism {
         settings::client_tick(host);
         tweaker::client_tick(host);
         gear::client_tick(host);
-        gear_sound::flamethrower(&*host);
+        gear_sound::end_tick(&*host);
         text_input::client_tick(host);
         security_tab::client_tick(host);
         machine_screen::client_tick(host);

@@ -1,12 +1,12 @@
-//! The local player's gear sounds (`PlayerSound` and its kinds): the jetpack while it thrusts,
+//! Every player's gear sounds (`PlayerSound` and its kinds): the jetpack while it thrusts,
 //! the scuba mask while it gives air, the flamethrower idling in a hand and roaring while used.
-//! Each loops at the listener, fading in and out by a tenth a tick as `PlayerSound.tick`, and
-//! the game's sound settings apply (players source).
-//!
-//! Adapted: only the local player's gear is heard (Mekanism also plays other players', from
-//! the state the server syncs).
+//! Each loops, fading in and out by a tenth a tick as `PlayerSound.tick`, and the game's sound
+//! settings apply (players source): the local player's at the listener, another player's at
+//! their position, moved with them each tick (`PlayerSound` follows its player). Whether another
+//! player's jetpack thrusts comes from the server (`PacketPlayerData`, `gear.rs`).
 
-use mod_api::{ClientHost, Hand, SoundPlay, SoundRef, SoundState};
+use mod_api::{ClientHost, Hand, PlayerRef, SoundPlay, SoundRef, SoundState};
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,47 +37,95 @@ impl Kind {
 /// `fadeUpStep`, `fadeDownStep`.
 const FADE: f32 = 0.1;
 
-/// Each kind's sound and its volume.
-static PLAYING: Mutex<[Option<(SoundRef, f32)>; 4]> = Mutex::new([None, None, None, None]);
+/// A playing sound: its handle, volume, and the client tick it was last kept.
+struct Playing {
+    sound: SoundRef,
+    volume: f32,
+    seen: u64,
+}
+
+/// The playing sounds, by player entity id and kind.
+static PLAYING: Mutex<Option<HashMap<(u32, usize), Playing>>> = Mutex::new(None);
+/// Client ticks counted by [`end_tick`].
+static TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Client tick end: stops the sounds of players no longer ticking (gone or out of range).
+pub fn end_tick(host: &dyn ClientHost) {
+    let now = TICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut guard = PLAYING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(map) = guard.as_mut() else { return };
+    map.retain(|_, p| {
+        let keep = p.seen + 1 >= now;
+        if !keep {
+            p.sound.stop(host);
+        }
+        keep
+    });
+}
 
 /// The next volume of a sound at `volume` that should (not) play.
 pub fn step(volume: f32, on: bool) -> f32 {
     if on { (volume + FADE).min(1.0) } else { (volume - FADE).max(0.0) }
 }
 
-/// Plays, fades or stops `kind`'s sound as `on` says.
-pub fn set(host: &dyn ClientHost, kind: Kind, on: bool) {
-    let mut playing = PLAYING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let slot = &mut playing[kind.index()];
-    let alive = slot.as_ref().is_some_and(|(s, _)| matches!(s.state(host), Some(SoundState::Playing | SoundState::Waiting)));
+/// Plays, fades or stops `player`'s `kind` sound as `on` says.
+pub fn set(host: &dyn ClientHost, player: PlayerRef, kind: Kind, on: bool) {
+    let local = host.local_player() == Some(player);
+    let entity = player.entity();
+    let at = if local { None } else { entity.position(host) };
+    if !local && at.is_none() {
+        return;
+    }
+    let now = TICK.load(std::sync::atomic::Ordering::Relaxed);
+    let mut guard = PLAYING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let map = guard.get_or_insert_with(HashMap::new);
+    let key = (entity.id(), kind.index());
+    let alive = map.get(&key).is_some_and(|p| matches!(p.sound.state(host), Some(SoundState::Playing | SoundState::Waiting)));
     // `enablePlayerSounds` off: nothing plays (`PlayerState`).
     let on = on && crate::settings::client_bool(host, crate::settings::PLAYER_SOUNDS, true);
-    let volume = step(slot.as_ref().filter(|_| alive).map_or(0.0, |(_, v)| *v), on);
+    let volume = step(map.get(&key).filter(|_| alive).map_or(0.0, |p| p.volume), on);
     if volume <= 0.0 {
-        if let Some((s, _)) = slot.take() {
-            s.stop(host);
+        if let Some(p) = map.remove(&key) {
+            p.sound.stop(host);
         }
         return;
     }
-    match slot {
-        Some((s, v)) if alive => {
-            if (*v - volume).abs() > f32::EPSILON {
+    match map.get_mut(&key) {
+        Some(p) if alive => {
+            p.seen = now;
+            if (p.volume - volume).abs() > f32::EPSILON {
                 // `PlayerSound.getVolume`: times `baseSoundVolume`.
-                s.fade(host, volume * crate::settings::base_volume(host), 1);
-                *v = volume;
+                p.sound.fade(host, volume * crate::settings::base_volume(host), 1);
+                p.volume = volume;
+            }
+            if let Some(at) = at {
+                p.sound.set_position(host, at);
             }
         }
         _ => {
-            let mut play = SoundPlay::ui(kind.sound()).with_volume(volume * crate::settings::base_volume(host)).looping(0);
-            play.source = mod_api::SoundSource::Players;
-            *slot = host.play_local_sound(&play, 0).map(|s| (s, volume));
+            let play = match at {
+                Some(at) => SoundPlay::at(kind.sound(), mod_api::SoundSource::Players, at),
+                None => {
+                    let mut play = SoundPlay::ui(kind.sound());
+                    play.source = mod_api::SoundSource::Players;
+                    play
+                }
+            };
+            let play = play.with_volume(volume * crate::settings::base_volume(host)).looping(0);
+            match host.play_local_sound(&play, 0) {
+                Some(sound) => {
+                    map.insert(key, Playing { sound, volume, seen: now });
+                }
+                None => {
+                    map.remove(&key);
+                }
+            }
         }
     }
 }
 
-/// The flamethrower sounds of the local player (`FlamethrowerSoundIdle`, `FlamethrowerSoundActive`).
-pub fn flamethrower(host: &dyn ClientHost) {
-    let Some(player) = host.local_player() else { return };
+/// A player's flamethrower sounds (`FlamethrowerSoundIdle`, `FlamethrowerSoundActive`).
+pub fn flamethrower(host: &dyn ClientHost, player: PlayerRef) {
     let Some(living) = host.living(player.entity()) else { return };
     let is_flamethrower = |hand: Hand| living.hand_item(host, hand).is_some_and(|s| s.item().id(host) == crate::weapons::FLAMETHROWER);
     let idle = |hand: Hand| {
@@ -91,8 +139,8 @@ pub fn flamethrower(host: &dyn ClientHost) {
         Some(_) => idle(Hand::Main),
         None => idle(Hand::Main) || idle(Hand::Off),
     };
-    set(host, Kind::FlamethrowerActive, active);
-    set(host, Kind::FlamethrowerIdle, idling);
+    set(host, player, Kind::FlamethrowerActive, active);
+    set(host, player, Kind::FlamethrowerIdle, idling);
 }
 
 #[cfg(test)]

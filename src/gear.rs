@@ -25,7 +25,7 @@ use crate::energy_items;
 use crate::transfer::CHEMICAL;
 use mod_api::{
     Compound, Direction, EquipmentSlot, HostSide, HostTransaction, InteractionResult, ItemKey, ItemStack, LivingFallEvent, LoopContext, LoopSide, PayloadCodec,
-    PayloadId, PlayerRef, Registrar, ServerHost, Tag, ToServer, UseOnEvent,
+    PayloadId, PlayerRef, Registrar, ServerHost, Tag, ToClient, ToServer, UseOnEvent,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, OnceLock};
@@ -500,16 +500,54 @@ pub fn is_mode_item_for(id: &str, stack: &ItemStack, slot: EquipmentSlot) -> boo
     }
 }
 
-/// Client: a worn jetpack moves the local player (`ClientTickHandler`), and the local player's
-/// jetpack and scuba mask sound while in use (`JetpackSound`, `ScubaMaskSound`).
-fn client_player_tick(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> Option<()> {
-    if host.local_player() != Some(player) {
-        return None;
+/// `PacketPlayerData`: whether a player's jetpack thrusts, for the other clients' sound and
+/// exhaust (the server works it out from the jump key and fuel it already has).
+#[derive(PayloadCodec)]
+pub struct PlayerData {
+    entity: i32,
+    jetpack: bool,
+}
+
+static PLAYER_DATA: OnceLock<ToClient<PlayerData>> = OnceLock::new();
+/// Server: players (by entity id) whose jetpack thrusts, and the players that were sent them.
+static SERVER_FLYING: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
+static SYNCED: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
+/// Client: other players whose jetpack thrusts (`PlayerState.isJetpackOn`).
+static CLIENT_FLYING: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
+
+/// Server: notes whether `player`'s jetpack thrusts, telling every client on a change, and sends
+/// a player new to this sync the others' state (`PacketResetPlayerClient` on login).
+fn sync_flying(host: &mut dyn ServerHost, player: PlayerRef, flying: bool) {
+    let Some(token) = PLAYER_DATA.get() else { return };
+    let id = player.entity().id();
+    let changed = {
+        let mut set = SERVER_FLYING.lock().unwrap();
+        if flying { set.insert(id) } else { set.remove(&id) }
+    };
+    if changed {
+        let _ = token.send_to_all(host, &PlayerData { entity: id as i32, jetpack: flying });
     }
-    let flying = jetpack_tick(host, player).is_some();
-    crate::gear_sound::set(host, crate::gear_sound::Kind::Jetpack, flying);
+    if SYNCED.lock().unwrap().insert(id) {
+        let others: Vec<u32> = SERVER_FLYING.lock().unwrap().iter().copied().filter(|e| *e != id).collect();
+        for e in others {
+            let _ = token.send(host, player, &PlayerData { entity: e as i32, jetpack: true });
+        }
+    }
+}
+
+/// Client: a worn jetpack moves the local player (`ClientTickHandler`); every player's jetpack
+/// and scuba mask sound while in use (`JetpackSound`, `ScubaMaskSound`), with their exhaust,
+/// bubbles and flamethrower sounds and pilot flame (`RenderTickHandler` draws them for all).
+fn client_player_tick(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> Option<()> {
+    let flying = if host.local_player() == Some(player) {
+        jetpack_tick(host, player).is_some()
+    } else {
+        CLIENT_FLYING.lock().unwrap().contains(&(player.entity().id() as i32))
+    };
+    crate::gear_sound::set(host, player, crate::gear_sound::Kind::Jetpack, flying);
     let scuba = scuba_mask_on(host, player);
-    crate::gear_sound::set(host, crate::gear_sound::Kind::ScubaMask, scuba);
+    crate::gear_sound::set(host, player, crate::gear_sound::Kind::ScubaMask, scuba);
+    crate::gear_sound::flamethrower(host, player);
     if flying {
         jetpack_particles(host, player);
     }
@@ -547,7 +585,7 @@ fn pilot_flame(host: &mut dyn mod_api::ClientHost, player: PlayerRef, hand: mod_
     }
     let right_arm = e.main_arm(&*host) != Some(mod_api::MainHand::Left);
     let right = (hand == mod_api::Hand::Main) == right_arm;
-    let offset = if host.camera_type() == mod_api::CameraType::FirstPerson {
+    let offset = if host.local_player() == Some(player) && host.camera_type() == mod_api::CameraType::FirstPerson {
         let view = e.view_vector(&*host)?;
         let angle = if right { -15f64 } else { 15.0 }.to_radians();
         let v = rotate(view, 0.0, angle);
@@ -735,10 +773,14 @@ fn server_player_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()
             guarded.remove(&(id as i32));
         }
     }
+    if !chest.as_ref().is_some_and(|c| jetpack_of(k, c).is_some()) {
+        sync_flying(host, player, false);
+    }
     let chest = chest?;
     if let Some((worn_mode, mult)) = jetpack_of(k, &chest) {
         let fuel = held(&chest, HYDROGEN);
         if fuel == 0 {
+            sync_flying(host, player, false);
             return None;
         }
         let entity = player.entity();
@@ -753,6 +795,7 @@ fn server_player_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()
             rotation: entity.rotation(&*host).unwrap_or([0.0, 0.0]),
         };
         let mode = active_mode(worn_mode, &flight);
+        sync_flying(host, player, mode != Jetpack::Disabled);
         if mode == Jetpack::Disabled {
             return None;
         }
@@ -926,6 +969,16 @@ pub fn register(r: &mut dyn Registrar) {
         Ok(())
     });
     let _ = ASCEND.set(token);
+    let token = r.payload_handlers().registrar("1").play_to_client_typed::<PlayerData>(PayloadId("mekanism:player_data".into()), |value, _| {
+        let mut set = CLIENT_FLYING.lock().unwrap();
+        if value.jetpack {
+            set.insert(value.entity);
+        } else {
+            set.remove(&value.entity);
+        }
+        Ok(())
+    });
+    let _ = PLAYER_DATA.set(token);
 }
 
 #[cfg(test)]
