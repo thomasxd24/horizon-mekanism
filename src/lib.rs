@@ -107,6 +107,7 @@ mod comparator;
 mod mb_screen;
 mod side_screen;
 mod sps;
+mod mek_build;
 mod mek_command;
 mod mekasuit;
 mod mekasuit_model;

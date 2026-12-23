@@ -2,8 +2,8 @@
 //! `tpop`, `testrules`, `debug`, `givegear`, `retrogen` and `chunk` (watch, unwatch, clear).
 //! Every subcommand needs operator level 2 (`nodeOpCommand`).
 //!
-//! Not ported: `build` (Mekanism's test-structure builders) and `chunk flush` (the API can't
-//! make the server drop its unneeded chunks).
+//! `build` is in `mek_build`. Not ported: `chunk flush` (the API can't make the server drop its
+//! unneeded chunks).
 
 use mod_api::{Command, CommandArgumentValue, CommandInvocation, CommandSource, EntityRef, Flow, GameRuleValue, ServerHost, Text};
 use std::collections::HashMap;
@@ -40,9 +40,15 @@ pub fn usages() -> Vec<Command> {
         "mek chunk unwatch",
         "mek chunk unwatch <pos:column_pos>",
         "mek chunk clear",
+        "mek build remove",
     ]
     .iter()
     .map(|u| Command::op(u, OP))
+    .chain(crate::mek_build::STRUCTURES.iter().flat_map(|(name, _)| {
+        [format!("mek build {name}"), format!("mek build {name} <start:block_pos>"), format!("mek build {name} empty"), format!("mek build {name} empty <start:block_pos>")]
+            .into_iter()
+            .map(|u| Command::op(&u, OP))
+    }))
     .collect()
 }
 
@@ -69,6 +75,13 @@ fn column(c: &CommandInvocation, name: &str) -> Option<[i32; 2]> {
 fn word(c: &CommandInvocation, name: &str) -> Option<String> {
     c.arguments.iter().find(|a| a.name == name).and_then(|a| match &a.value {
         CommandArgumentValue::String(v) => Some(v.clone()),
+        _ => None,
+    })
+}
+
+fn block_pos(c: &CommandInvocation, name: &str) -> Option<[i32; 3]> {
+    c.arguments.iter().find(|a| a.name == name).and_then(|a| match a.value {
+        CommandArgumentValue::BlockPos(v) => Some(v),
         _ => None,
     })
 }
@@ -129,6 +142,8 @@ pub fn run(host: &mut dyn ServerHost, source: &CommandSource, c: &CommandInvocat
         ["givegear"] => give_gear(host, c),
         ["retrogen"] => retrogen(host, c),
         ["chunk", sub] => chunk(host, c, sub),
+        ["build", "remove"] => crate::mek_build::remove(host, c),
+        ["build", name, rest @ ..] if matches!(rest, [] | ["empty"]) => crate::mek_build::build(host, c, name, rest == ["empty"], block_pos(c, "start")),
         ["debug"] => {
             let on = {
                 let mut d = DEBUG.lock().unwrap();
