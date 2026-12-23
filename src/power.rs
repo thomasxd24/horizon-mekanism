@@ -330,6 +330,12 @@ impl mod_api::BlockEntityPart for Holder {
             let (energy, cap) = (crate::mb_screen::join64(&d[0..4]), crate::mb_screen::join64(&d[4..8]));
             event.lines.push(format!("{} / {}", crate::mb_screen::joules(energy), crate::mb_screen::joules(cap)));
         }
+        if crate::mb_screen::inside(event.at, crate::machine_screen::ENERGY_TAB) {
+            // `GuiEnergyCube`'s energy tab: the input rate and the tier's output.
+            let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+            event.lines.push(tr("matrix.mekanism.input_rate", &[&crate::mb_screen::joules(crate::mb_screen::join64(&d[12..16]))]));
+            event.lines.push(tr("gui.mekanism.max_output", &[&crate::mb_screen::joules(crate::mb_screen::join64(&d[8..12]))]));
+        }
         crate::gui::screen_tooltip(host, event);
     }
 
@@ -343,7 +349,7 @@ impl mod_api::BlockEntityPart for Holder {
             return;
         }
         let [ox, oy] = event.origin;
-        let kinds = [crate::gui::SlotKind::Power, crate::gui::SlotKind::Power];
+        let kinds = [crate::gui::SlotKind::PowerBare, crate::gui::SlotKind::PowerBare];
         crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &CUBE_SLOTS, |i| kinds[i], [8.0, 84.0]);
         let draw = &mut *event.draw;
         let (energy, cap) = (crate::mb_screen::join64(&d[0..4]), crate::mb_screen::join64(&d[4..8]));
@@ -353,9 +359,11 @@ impl mod_api::BlockEntityPart for Holder {
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         let title = tr(&format!("block.{}", event.block.replacen(':', ".", 1)), &[]);
         draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.8);
-        // `GuiEnergyCube`'s minus (gives the cube energy) and plus (charged) slot overlays.
-        draw.text("-", [ox + 22.0, oy + 26.0], 0xFF_A0_00_00, false);
-        draw.text("+", [ox + 148.0, oy + 26.0], 0xFF_00_80_00, false);
+        // `SlotOverlay.MINUS` (gives the cube energy) and `PLUS` (charged) over the slots.
+        for (at, overlay) in CUBE_SLOTS.iter().flatten().zip(["mekanism:slot/overlay/minus", "mekanism:slot/overlay/plus"]) {
+            draw.sprite(overlay, [0.0, 0.0, 18.0, 18.0], [ox + at[0] - 1.0, oy + at[1] - 1.0, 18.0, 18.0], None);
+        }
+        crate::gui::energy_tab(draw, [ox + crate::machine_screen::ENERGY_TAB[0], oy + crate::machine_screen::ENERGY_TAB[1], 26.0, 26.0]);
         let max = tr("gui.mekanism.max_output", &[&crate::mb_screen::joules(crate::mb_screen::join64(&d[8..12]))]);
         draw.text_scaled(&format!("{} / {}", crate::mb_screen::joules(energy), crate::mb_screen::joules(cap)), [ox + 55.0, oy + 70.0], 0xFF_40_40_40, false, 0.6);
         draw.text_scaled(&max, [ox + 55.0, oy + 76.0], 0xFF_40_40_40, false, 0.6);
@@ -402,8 +410,9 @@ pub mod cube_slot {
 const CUBE_SLOTS: [Option<[f32; 2]>; 2] = [Some([17.0, 35.0]), Some([143.0, 35.0])];
 /// `GuiEnergyGauge` of `GaugeType.WIDE` at 55, 18.
 const CUBE_GAUGE: [f32; 4] = [55.0, 18.0, 66.0, 50.0];
-/// Menu data: energy (4), capacity (4), output rate (4), then the side configuration.
-const CUBE_SIDE_DATA: usize = 12;
+/// Menu data: energy (4), capacity (4), output rate (4), received last tick (4), then the side
+/// configuration.
+const CUBE_SIDE_DATA: usize = 16;
 pub(crate) const CUBE_DATA: usize = CUBE_SIDE_DATA + crate::sides::MENU_SLOTS;
 static CUBE_SIDES: OnceLock<std::sync::Arc<crate::sides::BlockSides>> = OnceLock::new();
 
@@ -416,6 +425,12 @@ fn cube_tick(host: &mut dyn ServerHost, level: LevelRef, event: &mut BlockEntity
     fields.items.resize(fields.items.len().max(cube_slot::COUNT), None);
     fields.data.resize(fields.data.len().max(CUBE_DATA), 0);
     let mut stored = if creative { capacity } else { energy_of(&fields.nbt).min(capacity) };
+    // `getInputRate` (`LastEnergyTracker`): what reached it from outside since its last tick.
+    let last_end = match fields.nbt.get(&"last_end".into()) {
+        Some(Tag::Long(v)) => *v,
+        _ => stored,
+    };
+    let received = if creative { 0 } else { (stored - last_end).max(0) };
     if let Some(stack) = fields.items[cube_slot::CHARGE].clone() {
         let (went, charged) = crate::energy_items::charge(&*host, &stack, stored.min(output));
         if went > 0 {
@@ -438,11 +453,15 @@ fn cube_tick(host: &mut dyn ServerHost, level: LevelRef, event: &mut BlockEntity
     // `TileEntityEnergyCube.getRedstoneLevel`.
     crate::comparator::report(host, level, pos, crate::comparator::from_contents(stored.max(0) as u128, capacity.max(0) as u128));
     set_energy(&mut fields.nbt, stored);
+    if !creative && fields.nbt.get(&"last_end".into()) != Some(&Tag::Long(stored)) {
+        fields.nbt.insert("last_end".into(), Tag::Long(stored));
+    }
     if crate::mb_screen::viewed(host.dimension(), pos) {
         let mut d = Vec::with_capacity(CUBE_DATA);
         d.extend(crate::mb_screen::split64(stored.max(0) as u64));
         d.extend(crate::mb_screen::split64(capacity.max(0) as u64));
         d.extend(crate::mb_screen::split64(output.max(0) as u64));
+        d.extend(crate::mb_screen::split64(received as u64));
         if let Some(s) = CUBE_SIDES.get() {
             d.extend(crate::sides::menu_data(&fields.nbt, s));
         }

@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 249 | 153 | 11 | 10 |
+| Now | 250 | 152 | 11 | 10 |
 
 ## Next (by priority)
 
@@ -343,7 +343,7 @@ Mekanism paths are under `refs/mekanism/src/main/java/mekanism/`; port paths are
 |---|---|---|---|---|
 | Energy cube capacities / output | 5,000 / 10,000 / 25,000 / 75,000 FE, creative Long.MAX; output = capacity/10, ultimate & creative Integer.MAX (common/tier/EnergyCubeTier.java:28-32) | same tiers (src/power.rs, src/energy.rs; PORT B16) | ✅ | — |
 | Energy cube sides | ENERGY `FRONT_OUT_EJECT`, ITEM `FRONT_OUT_NO_EJECT`, items can't eject (TileEntityEnergyCube.java:68-73) | ported (src/sides.rs `cube_*`, B117/B122) | ✅ | — |
-| Energy cube slots / GUI | discharge 17,35 (MINUS overlay, `fillOrConvert`), charge 143,35 (PLUS), wide energy gauge 55,18, max output text, energy tab (GuiEnergyCube) | slots, gauge, "-"/"+" text marks, max-output line, side-config tab (src/power.rs:238-300). No energy tab; items charge at the cube's output rate (B122 "adapted") | 🟡 | slot overlays are text, not Mekanism's sprites; no energy tab |
+| Energy cube slots / GUI | discharge 17,35 (MINUS overlay, `fillOrConvert`), charge 143,35 (PLUS), wide energy gauge 55,18, max output text, energy tab (GuiEnergyCube) | slots, gauge, "-"/"+" text marks, max-output line, side-config tab (src/power.rs:238-300). No energy tab; items charge at the cube's output rate (B122 "adapted") | ✅ | Fixed: Mekanism's minus and plus slot overlays, and the energy tab with the input rate (energy received since the last tick, `LastEnergyTracker`) and the tier's max output |
 | Energy cube redstone control | it's a `Machine`, so it gets `Attributes.REDSTONE` + `SECURITY` (content/blocktype/Machine.java:26); energy only ejects while `canFunction()` (TileEntityEnergyCube.java:72) | `redstone.rs`: `redstone_control` + last-tick `powered` in NBT, `check` gates the work, tab at (width, 137) cycles it (left next, right previous) with Mekanism's lang tooltip; held, the cube gives nothing out | ✅ | Fixed: the security tab shows at y 34 |
 | Chemical tank capacities / rates | 64k/256k/1,024k/8,192k mB; 1k/16k/128k/512k mB/t; creative (ChemicalTankTier.java:27-31) | same (src/logistics.rs:28-34) | ✅ | — |
 | Chemical tank GUI / dump modes / sides | drain slot 16,16, fill 16,48, bar 42,16, GuiGasMode 159,72 (idle/dump excess/dump), CHEMICAL+ITEM side config (TileEntityChemicalTank.java:84-135; GuiChemicalTank) | ported (B123, src/logistics.rs `chemical_tank_tick`, `dumped`, menu button 50) | 🟡 | only the port's own chemical items fit the slots; items move at the tank's rate (Debt B123) |

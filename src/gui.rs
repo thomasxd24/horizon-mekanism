@@ -13,6 +13,8 @@ pub enum SlotKind {
     Input,
     Output,
     Power,
+    /// A power slot with its own overlay (the energy cube's minus and plus) instead of the bolt.
+    PowerBare,
     Extra,
 }
 
@@ -22,7 +24,7 @@ impl SlotKind {
             SlotKind::Normal => "mekanism:slot/normal",
             SlotKind::Input => "mekanism:slot/input",
             SlotKind::Output => "mekanism:slot/output",
-            SlotKind::Power => "mekanism:slot/power",
+            SlotKind::Power | SlotKind::PowerBare => "mekanism:slot/power",
             SlotKind::Extra => "mekanism:slot/extra",
         }
     }
