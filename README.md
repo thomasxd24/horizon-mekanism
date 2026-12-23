@@ -1,84 +1,158 @@
-# Mekanism for Horizon
+<div align="center">
 
-A native [Horizon](https://github.com/horizon-rust/horizon) mod that ports
-[Mekanism](https://github.com/mekanism/Mekanism) (10.8, Minecraft 26.3) to Horizon, the Rust
-rewrite of Minecraft: Java Edition 26.3.
+<img src="icon.png" alt="Mekanism: Horizon Edition icon" width="96" height="96">
 
-**Based on Mekanism by Aidan C. Brady and contributors (MIT).** Mekanism's textures and models
-are by **CyanideX, Ridanisaurus, Cheapshot and Archadia**. Mekanism's licence is kept in
-[LICENSE-MEKANISM](LICENSE-MEKANISM); this port is MIT as well ([LICENSE](LICENSE)).
+# Mekanism: Horizon Edition
 
-This is an unofficial port: please report problems here, not to the Mekanism team.
+**All four Mekanism modules, rewritten in Rust as a native mod for [Horizon](https://github.com/horizon-rust/horizon), the Rust rewrite of Minecraft: Java Edition 26.3.**
 
-Java mods can't run on Horizon, so this is a rewrite: Mekanism's logic in Rust on
-`horizon-mod-api`, with Mekanism's own assets and data reused as they are. One `.hmod` holds all
-four Mekanism modules (core, Generators, Additions, Tools) under their original namespaces
-(`mekanism`, `mekanismgenerators`, `mekanismadditions`, `mekanismtools`), so ids match the Java mod.
+[![CI](https://github.com/thomasxd24/horizon-mekanism/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/thomasxd24/horizon-mekanism/actions/workflows/check.yml)
+[![Release](https://img.shields.io/github/v/release/thomasxd24/horizon-mekanism?filter=v*&label=release)](https://github.com/thomasxd24/horizon-mekanism/releases/tag/v0.1.0)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
+[![Horizon Nightly 2026-12-20 c666da0](https://img.shields.io/badge/Horizon-Nightly%202026--12--20%20c666da0-8a2be2)](https://github.com/horizon-rust/horizon/commit/c666da0ce8ba97d5542e9d321d40f9df10455e29)
+[![Horizon registry: listed](https://img.shields.io/badge/registry-listed-brightgreen)](https://playhorizon.dev/mods/mekanism_horizon)
 
-How far along it is: see [PORT.md](PORT.md) (every behaviour, its evidence and its proof) and
-[PORT_STATUS.md](PORT_STATUS.md). What Horizon's mod API still lacks for
-a full port: [docs/API_GAPS.md](docs/API_GAPS.md).
+<img src="docs/images/hero-plaza.webp" alt="The showcase world's plaza, with the halls of running Mekanism machines around it" width="100%">
 
-## Layout
+</div>
 
-| Path | What |
-| --- | --- |
-| `horizon-mod.toml` | The manifest (id `mekanism_horizon`, the Horizon registry's; owns Mekanism's four namespaces) |
-| `src/` | The native code: energy, machines, recipes, side config, upgrades, transmitters, generators |
-| `assets/`, `data/` | Generated from Mekanism by `tools/convert.py`: never edit by hand |
-| `tools/convert.py` | The converter: Mekanism's resources and generated data to Horizon's content format |
-| `tools/check_refs.py` | Self-check run in CI: every id a generated tag, model, blockstate or item definition names exists |
-| `tools/vanilla_ids.json` | Vanilla 26.3's ids (blocks, items, entity types, tags, models, textures...) the two scripts check against |
-| `tools/overrides/` | Hand-written content the converter merges in (block classes, stats) |
-| `docs/API_GAPS.md`, `docs/issues/` | Missing mod API hooks, with ready-to-post issue drafts |
-| `tools/showcase/`, `docs/SHOWCASE.md` | The showcase world: eight halls of running machines, its generator and how to install it |
+Mekanism: Horizon Edition (`mekanism_horizon`) ports [Mekanism](https://github.com/mekanism/Mekanism)
+10.8 (its Minecraft 26.3 branch) to Horizon. Java mods can't run on Horizon, so this is a rewrite:
+Mekanism's logic in Rust on `horizon-mod-api`, with Mekanism's own textures, models, sounds,
+translations, recipes and loot tables converted from its source. One `.hmod` holds Mekanism,
+Generators, Additions and Tools under their original namespaces (`mekanism`, `mekanismgenerators`,
+`mekanismadditions`, `mekanismtools`), so ids match the Java mod.
 
-## Build
+> [!NOTE]
+> **It's in testing.** Most of it is written and unit-tested, and a part of it has been played in a world.
+> Expect bugs, and please [report them](#testing-and-bug-reports). This is an unofficial port, not
+> affiliated with the Mekanism team: report problems here, not to them.
 
-You need Rust 1.95+ and the mod tool:
+## Screenshots
 
-```sh
-cargo install --locked --git https://github.com/horizon-rust/horizon cargo-horizon-mod
-rustup target add wasm32-unknown-unknown   # cargo horizon-mod check also checks the wasm build
-```
+From the [showcase world](docs/SHOWCASE.md), a creative world with eight halls of running machines.
 
-Then, from this folder:
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/ore-machines.webp" alt="The nine basic machines in a row"><br><sub><b>Ore processing:</b> the nine basic machines, each fed by a transporter from a bin.</sub></td>
+    <td width="50%"><img src="docs/images/ore-chains.webp" alt="An ore processing chain"><br><sub><b>Ore chains</b> from raw iron to ingots, ×2 up to ×5.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/energy-generators.webp" alt="Generators burning into resistive heaters, a wind generator tower behind"><br><sub><b>Generators:</b> heat, bio and gas-burning generators, a wind generator on its tower.</sub></td>
+    <td><img src="docs/images/energy-matrix.webp" alt="An induction matrix"><br><sub><b>Induction matrix</b> with every cell and provider tier.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/chem-acid-line.webp" alt="A chain of chemical machines"><br><sub><b>Chemicals:</b> sulfur to sulfuric acid, hydrofluoric acid, uranium hexafluoride and fissile fuel.</sub></td>
+    <td><img src="docs/images/fluids-evaporation.webp" alt="Two thermal evaporation plants"><br><sub><b>Thermal evaporation:</b> water to brine, brine to lithium.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/multi-fission.webp" alt="A fission reactor"><br><sub><b>Fission reactor</b> burning fissile fuel, water in, steam and waste out.</sub></td>
+    <td><img src="docs/images/multi-fusion.webp" alt="A fusion reactor"><br><sub><b>Fusion reactor</b> burning deuterium and tritium.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/multi-turbine-boiler.webp" alt="An industrial turbine and a thermoelectric boiler"><br><sub><b>Industrial turbine</b> and <b>thermoelectric boiler</b>.</sub></td>
+    <td><img src="docs/images/multi-sps.webp" alt="A supercritical phase shifter"><br><sub><b>Supercritical phase shifter</b> making antimatter from polonium.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/logi-transporters.webp" alt="Lines of logistical transporters into chests"><br><sub><b>Logistical transporters,</b> one line per kind, some painted.</sub></td>
+    <td><img src="docs/images/logi-qio-teleporters.webp" alt="A teleporter pair and a QIO network"><br><sub><b>Teleporters, QIO</b> and the quantum entangloporter.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/gear-armour.webp" alt="Armour stands in Mekanism's material armour"><br><sub><b>Tools module</b> armour on stands.</sub></td>
+    <td><img src="docs/images/gear-frames.webp" alt="Item frames with tools, paxels, gadgets and upgrades"><br><sub>Every tool, paxel, shield, gadget, upgrade and module.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/gui-enrichment-upgrades.webp" alt="The enrichment chamber's upgrade window"><br><sub>Machine screens with Mekanism's sprites: the <b>upgrade window</b>.</sub></td>
+    <td><img src="docs/images/gui-oxidizer-gauge.webp" alt="The chemical oxidizer's screen with a gauge tooltip"><br><sub><b>Chemical oxidizer</b> screen, gauge tooltip and side tabs.</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/images/deco-plastics.webp" alt="Plastic blocks in many colours" width="50%"><br><sub><b>Additions:</b> plastic blocks in all 18 colours.</sub></td>
+  </tr>
+</table>
 
-```sh
-cargo horizon-mod build      # target/horizon-mod/mekanism_horizon.hmod (+ a local native library)
-cargo horizon-mod check      # the registry's checks on the project
-cargo test                   # unit tests of the machine logic
-python3 tools/host_tests.py  # the tests on the SDK's fake host (the launcher refuses SDK features in Cargo.toml)
-cargo clippy --all-targets
-```
+## Features
 
-### Regenerating the content
+**Mekanism**
+- The nine basic machines and all 36 factories (basic to ultimate), with speed, energy and chemical
+  upgrades, side configuration, auto-eject and redstone control.
+- Ore processing from ×2 to ×5, and all fourteen chemical machines (oxidizer, dissolution chamber,
+  washer, crystallizer, infuser, electrolytic separator, rotary condensentrator, isotopic centrifuge,
+  solar neutron activator, reaction chamber, pigment machines, painting machine, nucleosynthesizer).
+- Universal cables, mechanical pipes and pressurized tubes (four tiers, shared networks), logistical
+  transporters (routing, paint, restrictive and diversion), thermodynamic conductors and heaters.
+- Energy cubes, fluid and chemical tanks, bins, the radioactive waste barrel; blocks keep their
+  contents when broken; tier installers.
+- Multiblocks: dynamic tank, induction matrix, thermal evaporation plant, thermoelectric boiler,
+  supercritical phase shifter.
+- Digital miner, logistical sorter, QIO (drives, dashboard, importer, exporter, portable dashboard),
+  teleporter and portable teleporter, quantum entangloporter, security desk, personal chest and barrel.
+- Gear: MekaSuit and its modules, Meka-Tool, jetpacks, free runners, scuba and hazmat gear,
+  atomic disassembler, configurator, configuration card, gauge dropper, electric bow, flamethrower.
+- Radiation, ores (tin, osmium, uranium, fluorite, lead, salt) with optional retrogen, advancements,
+  `/mek` commands, machine sounds and particles.
 
-The content in `assets/` and `data/` is generated from a Mekanism checkout (branch `26.3`):
+**Generators**
+- Solar, advanced solar, wind, heat, bio and gas-burning generators.
+- Industrial turbine, fission reactor (with meltdowns) and fusion reactor, with their screens and logic adapters.
 
-```sh
-git clone --depth 1 -b 26.3 https://github.com/mekanism/Mekanism /tmp/mek
-python3 tools/convert.py --mekanism /tmp/mek
-python3 tools/check_refs.py   # fails if anything names an id neither the mod nor vanilla provides
-```
+**Additions**
+- Plastic blocks, slabs, stairs, fences and roads in 18 colours, glow panels, balloons, obsidian TNT,
+  the walkie-talkie (no voice chat). Baby mobs are blocked by Horizon: their spawn eggs place the adult mob.
 
-The converter is deterministic: running it twice gives the same files.
+**Tools**
+- Tools, paxels, spears, armour, shields, horse and nautilus armour in Mekanism's six materials
+  (osmium, bronze, steel, lapis lazuli, refined obsidian, refined glowstone), and mobs spawning with them.
 
-`tools/vanilla_ids.json` comes from the 26.3 client jar: extract its `assets/` and `data/`, list its
-png files in `textures.txt`, then run `python3 tools/check_refs.py --snapshot <that folder>`.
+What each of these does, and how it differs from Mekanism: [PORT_STATUS.md](PORT_STATUS.md),
+[docs/PARITY.md](docs/PARITY.md) and [PORT.md](PORT.md).
 
-## Play
+## Status
 
-It is in testing: please play it and [report what breaks](https://github.com/thomasxd24/horizon-mekanism/issues/new/choose).
+**Parity with Mekanism** ([docs/PARITY.md](docs/PARITY.md)): an audit of every block, item, screen,
+recipe type, multiblock, module, config option, advancement, command and client feature, read from
+Mekanism's Java source and this port's code. Recounted with `tools/parity_counts.py`:
 
-**From the Horizon registry** (reviewed releases): in Horizon Launcher, open **Mods**, pick **Horizon**
-(beside Modrinth), search for **Mekanism: Horizon Edition** and install it into a Horizon instance. It
-is a native mod, so the launcher asks you to allow native code, then compiles it for your instance
-before the next play. Its registry id is `mekanism_horizon`.
+| ✅ same | 🟡 differs | ⛔ missing | 🚫 blocked by Horizon | Rows |
+| :---: | :---: | :---: | :---: | :---: |
+| 279 | 124 | 10 | 10 | 423 |
 
-Don't turn it on together with the registry's other Mekanism entries (`mekanism`,
-`mekanismgenerators`, `mekanismtools`...): that is a different port, and both use Mekanism's
-namespaces, so the game refuses to load the two at once.
+"Same" means the code matches Mekanism's, not that it has been played: many rows still wait for a
+play-test (PORT_STATUS.md says which).
+
+**In-game tests** ([docs/E2E.md](docs/E2E.md)): beside CI's unit and fake-host tests, the mod is built by
+the launcher on Windows, loaded on a dedicated Horizon server, and runs 36 game tests (the nine machines, factories,
+upgrades, generators, energy cubes, cables, pipes, tubes, transporters, tanks, resistive heaters,
+redstone control and the dynamic tank, induction matrix and fission reactor forming). The last run
+(main at 094859e) passed 36/36.
+
+**Blocked by Horizon** ([docs/API_GAPS.md](docs/API_GAPS.md)): what Horizon's mod API (Nightly 2026-12-20)
+still lacks. The first eight are fixed upstream and wait for the next Nightly; the port works around
+them until then.
+
+| Gap | Effect here | Upstream |
+| --- | --- | --- |
+| 64-bit energy | Energy buffers stop at 2,147,483,647 J (induction matrix, creative cube) | [#25222](https://github.com/horizon-rust/horizon/issues/25222), fixed |
+| Block entity data on its drop | Contents kept only when a player or an explosion breaks the block | [#25223](https://github.com/horizon-rust/horizon/issues/25223), fixed |
+| Variable-size multiblocks | The port walks multiblock walls itself | [#25224](https://github.com/horizon-rust/horizon/issues/25224), fixed |
+| Menu data wider than 16 bits | Gauges split over two data slots | [#25226](https://github.com/horizon-rust/horizon/issues/25226), fixed |
+| Baby and custom living entities | No baby mobs, no Robit | [#25810](https://github.com/horizon-rust/horizon/issues/25810), fixed |
+| Block entity data in comparator output | Comparators read 0 until a block's first tick | [#25811](https://github.com/horizon-rust/horizon/issues/25811), fixed |
+| Lightning on one entity | SPS experiments strike a real bolt | [#25812](https://github.com/horizon-rust/horizon/issues/25812), fixed |
+| Entity and block entity type tags | The dictionary shows vanilla and Mekanism entity tags only | [#25813](https://github.com/horizon-rust/horizon/issues/25813), fixed |
+| Motion in `block_step_on` | Plastic roads don't speed you up | [draft](docs/issues/block-step-on-entity.md), not filed |
+| Swim speed attribute | MekaSuit hydrostatic repulsor gives no swim boost | [draft](docs/issues/swim-speed-attribute.md), not filed |
+| Block tints from block entities | Placed QIO blocks aren't tinted | [draft](docs/issues/block-tint-block-entity.md), not filed |
+| Unloading unneeded chunks | No `/mek chunk flush` | [draft](docs/issues/unload-unneeded-chunks.md), not filed |
+
+## Install
+
+The mod needs Horizon **Nightly 2026-12-20 (c666da0)** or a newer build with the same mod API.
+
+**From the Horizon registry** (reviewed releases, [listing](https://playhorizon.dev/mods/mekanism_horizon)):
+in Horizon Launcher, open **Mods**, pick **Horizon** (beside Modrinth), search for
+**Mekanism: Horizon Edition** and install it into a Horizon instance. It is a native mod, so the
+launcher asks you to allow native code, then compiles it for your instance before the next play.
+Native code is not sandboxed: it runs with your rights.
 
 **From GitHub** (every green commit on `main`, newer than the registry's version):
 
@@ -91,91 +165,51 @@ Use the repository link as above, not a `commit/` or `tree/` link: the repositor
 latest release, a single `.hmod` that CI publishes for every green commit on `main`. A commit link
 makes the launcher unpack the whole repository archive instead, which often fails on Windows with
 "Could not unpack the source" ([docs/issues/launcher-unpack-stream.md](docs/issues/launcher-unpack-stream.md)).
-A mod installed before releases existed follows commits: run the `add-github` line once to switch.
-A copy installed before the mod's id became `mekanism_horizon` (December 2026): remove the old
-`mekanism` mod from the instance and run the `add-github` line again.
 
-By hand:
-This is a native mod: copy `target/horizon-mod/mekanism_horizon.hmod` into your game folder's
-`horizon-native-mods/` folder (the folder that holds `options.txt`) and add `mod.mekanism_horizon:true` to
-`horizon-mods.txt` beside it (or run `cargo horizon-mod run -- --resources <path>`). The launcher
-compiles the native code for your instance before the next play. Native code is not sandboxed: it
-runs with your rights.
+> [!IMPORTANT]
+> **Installed it before December 2026 under the id `mekanism`?** The mod's id is now `mekanism_horizon`.
+> Remove the old `mekanism` mod from the instance, then run the `add-github` line again (or install it
+> from the registry). Worlds keep working: block and item ids didn't change. A copy installed before
+> releases existed follows commits: run the `add-github` line once to switch too.
 
-## Differences from the original
+Don't turn it on together with the registry's other Mekanism entries (`mekanism`,
+`mekanismgenerators`, `mekanismtools`...): that is a different port, and both use Mekanism's
+namespaces, so the game refuses to load the two at once.
 
-Rows marked `played:` in [PORT.md](PORT.md) were tried in a creative world on Horizon 7ec3f5b; the
-rest are written and unit-tested only. The row ids are those of PORT.md.
+**Showcase world:** to walk through the mod before playing it, download `mekanism-showcase-world.zip`
+from the [showcase-world-v1 release](https://github.com/thomasxd24/horizon-mekanism/releases/tag/showcase-world-v1)
+and follow [docs/SHOWCASE.md](docs/SHOWCASE.md).
 
-### Not there yet
+## Testing and bug reports
 
-- B50: QIO, the teleporter, digital miner, Robit, radiation, MekaSuit, Meka-Tool and jetpack.
-- B68: lasers draw no beam, aren't stopped by MekaSuit armour, and take energy from every side; an
-  amplifier's redstone control steps with a sneaking configurator click, where Mekanism has a screen.
-- B49: the fusion reactor has no screen (a click says its state; a sneaking configurator click on the
-  controller steps the injection rate), and its logic adapters give no
-  redstone. A hohlraum fills when used on a block that gives D-T fuel.
-- B67: the fission reactor has no screen: it burns at the default 0.1 mB/t, starts only from a
-  logic adapter on activation with redstone, and never melts down or gives radiation.
-- B66: the turbine has no screen (a click says its steam, energy and flow), and its rotors don't show
-  their blades.
-- B65: the boiler has no screen (a click says its temperature and tanks).
-- B64: the SPS has no screen (a click says its tanks), doesn't hurt what is inside it, and keeps its
-  tanks in one casing block.
-- B63: the evaporation plant has no screen or item slots (a click says its temperature and tanks),
-  and keeps its tanks in its lowest corner.
-- B62: the induction matrix has no screen (a click says what it holds), no charge slots, and keeps
-  its energy in its lowest corner rather than in its cells, so breaking that corner loses it.
-- B61: the dynamic tank has no screen (a click says what it holds), no item slots, no fluid
-  shown inside, and its contents sit in its lowest corner, so breaking that corner loses them.
-- QIO, teleporter, digital miner, Robit, radiation,
-  MekaSuit and Meka-Tool, and the jetpack.
-  Their blocks and items exist; they do nothing yet.
-- B14, B60: side configuration covers items and energy on the nine machines and the factories,
-  chemicals on machines, factories and chemical tanks, and energy on chemical machines. Items and
-  fluids on chemical machines and every face of a generator stay open, there's no side screen, and
-  ejecting can't be turned off. The configurator's fluid and heat modes do nothing yet.
-- B5: no ore retrogen in old chunks.
+Please play it and [open a bug report](https://github.com/thomasxd24/horizon-mekanism/issues/new?template=bug_report.yml).
+The form asks what happened, how to make it happen, the mod version, your Horizon build and system,
+where it happened, and the log or crash report. Check [docs/PARITY.md](docs/PARITY.md) and
+[docs/API_GAPS.md](docs/API_GAPS.md) first: a known difference or a Horizon gap is already listed there.
 
-### Works differently
+## Contributing
 
-- B3: `mek_data` and paxel recipes are plain shaped recipes; they don't copy the ingredient's contents.
-- B4: ores use Mekanism's default config, turned into vanilla placements; the config can't change them.
-- B8, B53: energy buffers stop at 2,147,483,647 J, and screens show amounts up to 4,294,967,295.
-- B15: cables pass energy neighbour to neighbour instead of through a network.
-- B6: Mekanism's advancements load, but only `logged_in` and `use_tier_installer` fire yet; the
-  others wait for their features (laser, radiation, Robit, SPS...).
-- B20: the heat generator turns heat into energy one for one, not through its temperature.
-- B48: the electric pump tries sources in a fixed order rather than shuffled, and takes energy on every face.
-- B27: the oxidizer uses 200 J/t; Mekanism's wiki also says 50 J/t.
-- B33: the rotary condensentrator's direction is set by redstone (powered: back to liquid), not a
-  button.
-- B36: the solar neutron activator only checks for sky and daytime.
-- B37, B38: chemical machines' tanks hold 10,000 mB; the pigment machines and the nucleosynthesizer
-  use estimated speeds and costs.
-- B39: chemical machines push their outputs to every side.
-- B40, B43: pressurized tube capacities and fluid tank sizes and rates are estimates.
-- B46: factory auto-sort (the left sorting tab) has no recipe cache to ask first: a stack's recipe
-  is the first its processes find, and it sorts every tick it is on.
-- B47: a bin keeps its contents when a player breaks it or it is blown up, not when a command,
-  a piston or another mod destroys it.
-- B55: tier installers restart a factory's progress.
-- B45: transporters work out each stack's path from where it is, without Mekanism's network-wide
-  count of items already heading somewhere, so more can head for an almost full inventory and
-  come back. Lost stacks wait in their transporter instead of wandering the line. No colours or
-  round robin; the diversion transporter ignores redstone.
-- B56: conductors tick one by one rather than as a network; the air's temperature comes from the
-  biome alone, not the height.
-- B57: the resistive heater always uses 100 FE/t (no screen to change it) and takes energy on
-  every face.
-- B58: the configurator's connection modes don't change how a transmitter looks; cables ignore
-  them, and pipes and tubes only use pull and none.
-- B51: paxels mine like a pickaxe only.
-- B54: the mod ships the vanilla members of the conventional `c:` tags its recipes use, which
-  NeoForge provides in the Java game.
-- B52: screens draw plain bars on Horizon's default panel, not Mekanism's GUI textures.
+Build, test and regenerate the content as described in [docs/BUILDING.md](docs/BUILDING.md). In short:
 
-### Written, not yet checked against the original
+```sh
+cargo horizon-mod build && cargo horizon-mod check
+cargo test && python3 tools/host_tests.py
+cargo clippy --all-targets -- -D warnings
+python3 tools/check_refs.py
+```
 
-The other `coded` rows of PORT.md follow the original's source, wiki and data, but nobody has
-compared them side by side with the Java game: B7 B9 B10 B11 B12 B13 B16 B17 B18 B19 B21 B22 B23 B24 B25 B26 B28 B29 B30 B31 B34 B35 B41 B42 B44.
+- `assets/` and `data/` are generated by `tools/convert.py` from Mekanism's source: change the
+  converter or `tools/overrides/`, never the files, and commit the regenerated `docs/CONVERTER_REPORT.md`
+  (CI fails if the converter's output differs from what's committed).
+- Port behaviour from Mekanism's Java source and note how it differs in PORT.md and docs/PARITY.md.
+- What's left is in the "Next" list of [docs/PARITY.md](docs/PARITY.md); in-game checks are in
+  [docs/E2E.md](docs/E2E.md); the older list of differences is [docs/DIFFERENCES.md](docs/DIFFERENCES.md).
+
+## Credits and licence
+
+**Based on Mekanism by Aidan C. Brady and contributors (MIT).** Mekanism's textures and models
+are by **CyanideX, Ridanisaurus, Cheapshot and Archadia**. Mekanism's licence is kept in
+[LICENSE-MEKANISM](LICENSE-MEKANISM); this port is MIT as well ([LICENSE](LICENSE)), see also [NOTICE](NOTICE).
+
+This is an unofficial port, not affiliated with or endorsed by the Mekanism team. Please report
+problems here, not to them. Horizon is by the [horizon-rust](https://github.com/horizon-rust) project.
