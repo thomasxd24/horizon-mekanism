@@ -506,10 +506,11 @@ impl mod_api::BlockEntityPart for TowerBlock {
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         let Some(level) = host.level(host.dimension()) else { return };
-        if crate::mb_cache::pending(host, "evaporation")
+        if (crate::mb_cache::pending(host, "evaporation") || crate::mb_cache::holds("evaporation", &event.entity.nbt))
             && let Some(t) = tower_at(&*host, level, event.pos)
+            && crate::mb_cache::restore(host, level, "evaporation", t.min, t.max, t.min, event.pos, &mut event.entity.nbt)
         {
-            crate::mb_cache::restore(host, level, "evaporation", t.min, t.max, t.min, event.pos, &mut event.entity.nbt);
+            *event.reply = mod_api::BlockEntityTickReply::Changed;
         }
         // A valve only reports its comparator level: the input tank's fill
         // (`EvaporationMultiblockData.getMultiblockRedstoneLevel`).

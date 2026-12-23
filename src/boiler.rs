@@ -518,7 +518,7 @@ impl mod_api::BlockEntityPart for BoilerBlock {
         let Some(level) = host.level(host.dimension()) else { return };
         let pos = event.pos;
         let Some(keys) = KEYS.get() else { return };
-        if crate::mb_cache::pending(host, "boiler")
+        if (crate::mb_cache::pending(host, "boiler") || crate::mb_cache::holds("boiler", &event.entity.nbt))
             && let Some(b) = boiler_at(&*host, level, pos)
             && crate::mb_cache::restore(host, level, "boiler", b.cuboid.min, b.cuboid.max, b.cuboid.min, pos, &mut event.entity.nbt)
         {

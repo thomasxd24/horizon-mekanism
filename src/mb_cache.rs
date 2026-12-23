@@ -10,10 +10,15 @@
 //! the first of its ticking blocks puts the cache back into the keeper. Breaking any other block
 //! leaves the contents in the keeper, as before.
 //!
+//! When structures join (`FormationProtocol`: every cache found is merged into one,
+//! `MultiblockCache.merge`), every cache inside the new structure merges into its keeper, and a
+//! block that kept an old structure's contents but isn't the new one's keeper hands them over
+//! the same way: each tank adds up when it holds the same thing or one side is empty, and keeps
+//! the first one's otherwise (Mekanism rejects the rest).
+//!
 //! Adapted: Mekanism keys caches by the structure's id, which every member remembers, so a
 //! rebuilt structure finds its contents wherever it forms from those members; here it must
-//! cover the broken keeper's spot. Two caches meeting in one structure don't merge: the first
-//! found is used, the others wait.
+//! cover the broken keeper's spot.
 
 use mod_api::{AttachmentCodec, AttachmentError, AttachmentType, BlockKey, Compound, Holder, LevelRef, ServerHost, Tag};
 use std::collections::HashMap;
@@ -179,46 +184,136 @@ pub fn pending(host: &mut dyn ServerHost, family: &str) -> bool {
     with_caches(host, |c| (c.0.iter().any(|e| e.family == family), false))
 }
 
-/// Takes the first cache of `family` inside `min..=max`.
+/// Takes every cache of `family` inside `min..=max`, merged into one.
 pub fn take(host: &mut dyn ServerHost, family: &str, min: [i32; 3], max: [i32; 3]) -> Option<Compound> {
     with_caches(host, |c| {
         let inside = |p: [i32; 3]| (0..3).all(|i| min[i] <= p[i] && p[i] <= max[i]);
-        match c.0.iter().position(|e| e.family == family && inside(e.pos)) {
-            Some(i) => (Some(c.0.remove(i).data), true),
-            None => (None, false),
-        }
+        let mut found: Option<Compound> = None;
+        c.0.retain(|e| {
+            if e.family != family || !inside(e.pos) {
+                return true;
+            }
+            found = Some(match found.take() {
+                Some(a) => merge(&a, &e.data),
+                None => e.data.clone(),
+            });
+            false
+        });
+        let changed = found.is_some();
+        (found, changed)
     })
 }
 
-/// A structure of `family` spanning `min..=max` is formed, its contents kept at `keeper`: if
-/// the keeper holds nothing and a cache waits inside it, the cache goes back into the keeper.
-/// `own` is the ticking block and `nbt` its data, written directly when it is the keeper (true
-/// then: its tick changed it).
+fn keys_of(family: &str) -> Option<&'static [&'static str]> {
+    let families = FAMILIES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    families.iter().find(|f| f.name == family).map(|f| f.keys)
+}
+
+/// Whether `nbt` holds contents of a `family` structure (a block that may have to hand them on).
+pub fn holds(family: &str, nbt: &Compound) -> bool {
+    keys_of(family).is_some_and(|keys| contents(nbt, keys).1)
+}
+
+/// The amount a tank's name pairs with: `<name>_amount`, or the compound's shared `amount`.
+fn amount_key(c: &Compound, name: &str) -> String {
+    let own = format!("{name}_amount");
+    if c.contains_key(&own.as_str().into()) { own } else { "amount".to_owned() }
+}
+
+fn number(t: Option<&Tag>) -> i64 {
+    match t {
+        Some(Tag::Long(v)) => *v,
+        Some(Tag::Int(v)) => i64::from(*v),
+        _ => 0,
+    }
+}
+
+/// `MultiblockCache.merge` on saved contents: each tank (a name and the amount it pairs with)
+/// adds up when both hold the same or one is empty, else keeps `a`'s; other counts add up;
+/// temperatures and the like keep `a`'s.
+pub fn merge(a: &Compound, b: &Compound) -> Compound {
+    let mut out = a.clone();
+    let names = |c: &Compound| c.iter().filter(|(_, t)| matches!(t, Tag::String(_))).map(|(k, _)| k.to_string_lossy()).collect::<Vec<_>>();
+    let mut tanks: Vec<(String, Vec<String>)> = Vec::new();
+    for name in names(a).into_iter().chain(names(b)) {
+        let amount = amount_key(if a.contains_key(&name.as_str().into()) { a } else { b }, &name);
+        match tanks.iter_mut().find(|(k, _)| *k == amount) {
+            Some((_, n)) if !n.contains(&name) => n.push(name),
+            Some(_) => {}
+            None => tanks.push((amount, vec![name])),
+        }
+    }
+    let mut done: Vec<String> = Vec::new();
+    for (amount, names) in &tanks {
+        let key = amount.as_str().into();
+        let (x, y) = (number(a.get(&key)), number(b.get(&key)));
+        let id = |c: &Compound| names.iter().map(|n| c.get(&n.as_str().into()).cloned()).collect::<Vec<_>>();
+        if y > 0 && (x <= 0 || id(a) == id(b)) {
+            for n in names {
+                if let Some(t) = b.get(&n.as_str().into()) {
+                    out.insert(n.as_str().into(), t.clone());
+                }
+            }
+            let sum = x.max(0).saturating_add(y);
+            out.insert(key, if matches!(a.get(&amount.as_str().into()).or(b.get(&amount.as_str().into())), Some(Tag::Int(_))) { Tag::Int(sum.min(i64::from(i32::MAX)) as i32) } else { Tag::Long(sum) });
+        }
+        done.push(amount.clone());
+        done.extend(names.iter().cloned());
+    }
+    for (k, t) in b.iter() {
+        if done.contains(&k.to_string_lossy()) {
+            continue;
+        }
+        let merged = match (a.get(k), t) {
+            (None, t) => t.clone(),
+            (Some(Tag::Long(x)), Tag::Long(y)) => Tag::Long(x.saturating_add(*y)),
+            (Some(Tag::Int(x)), Tag::Int(y)) => Tag::Int(x.saturating_add(*y)),
+            (Some(Tag::Compound(x)), Tag::Compound(y)) => Tag::Compound(merge(x, y)),
+            (Some(x), _) => x.clone(),
+        };
+        out.insert(k.clone(), merged);
+    }
+    out
+}
+
+/// A structure of `family` spanning `min..=max` is formed, its contents kept at `keeper`;
+/// `own` is the ticking block and `nbt` its data. A block that still holds an old structure's
+/// contents but isn't the keeper hands them to the cache at its spot, and every cache inside
+/// the structure merges into the keeper. Returns whether `nbt` changed.
 #[allow(clippy::too_many_arguments)]
 pub fn restore(host: &mut dyn ServerHost, level: LevelRef, family: &str, min: [i32; 3], max: [i32; 3], keeper: [i32; 3], own: [i32; 3], nbt: &mut Compound) -> bool {
-    let keys = {
-        let families = FAMILIES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(f) = families.iter().find(|f| f.name == family) else { return false };
-        f.keys
-    };
-    if keeper == own {
-        if contents(nbt, keys).1 {
-            return false;
+    let Some(keys) = keys_of(family) else { return false };
+    let mut changed = false;
+    if keeper != own {
+        let (data, any) = contents(nbt, keys);
+        if any {
+            with_caches(host, |c| {
+                let data = match c.0.iter().position(|e| e.family == family && e.pos == own) {
+                    Some(i) => merge(&c.0.remove(i).data, &data),
+                    None => data.clone(),
+                };
+                c.0.push(Entry { family: family.into(), pos: own, data });
+                ((), true)
+            });
+            for (k, t) in data.iter() {
+                nbt.insert(k.clone(), emptied(t));
+            }
+            changed = true;
         }
-        let Some(data) = take(host, family, min, max) else { return false };
-        for (k, t) in data.iter() {
+    }
+    let Some(found) = take(host, family, min, max) else { return changed };
+    if keeper == own {
+        let (have, _) = contents(nbt, keys);
+        for (k, t) in merge(&have, &found).iter() {
             nbt.insert(k.clone(), t.clone());
         }
         return true;
     }
-    let Some(entity) = host.block_entity(level, keeper) else { return false };
-    if contents(&entity.data(&*host).unwrap_or_default(), keys).1 {
-        return false;
+    if let Some(entity) = host.block_entity(level, keeper) {
+        let (have, _) = contents(&entity.data(&*host).unwrap_or_default(), keys);
+        let _ = entity.merge_data(host, merge(&have, &found));
     }
-    if let Some(data) = take(host, family, min, max) {
-        let _ = entity.merge_data(host, data);
-    }
-    false
+    changed
 }
 
 #[cfg(test)]
@@ -239,6 +334,43 @@ mod tests {
         let mut d = Compound::new();
         d.insert("boiler".into(), Tag::Compound(boiler));
         assert!(!contents(&d, &["boiler"]).1, "a temperature alone is nothing to keep");
+    }
+
+    #[test]
+    fn caches_merge_tank_by_tank() {
+        let tank = |fluid: &str, chemical: &str, amount: i64| {
+            let mut c = Compound::new();
+            c.insert("fluid".into(), Tag::String(fluid.into()));
+            c.insert("chemical".into(), Tag::String(chemical.into()));
+            c.insert("amount".into(), Tag::Long(amount));
+            c
+        };
+        assert_eq!(merge(&tank("minecraft:water", "", 3), &tank("minecraft:water", "", 4)), tank("minecraft:water", "", 7));
+        assert_eq!(merge(&tank("", "", 0), &tank("", "mekanism:hydrogen", 4)), tank("", "mekanism:hydrogen", 4));
+        assert_eq!(merge(&tank("minecraft:water", "", 3), &tank("", "mekanism:hydrogen", 4)), tank("minecraft:water", "", 3));
+        assert_eq!(merge(&tank("minecraft:water", "", 3), &tank("", "", 0)), tank("minecraft:water", "", 3));
+        // Two tanks in one compound, a count and a temperature.
+        let plant = |input: &str, i: i64, output: &str, o: i64, t: f64| {
+            let mut c = Compound::new();
+            c.insert("input".into(), Tag::String(input.into()));
+            c.insert("input_amount".into(), Tag::Long(i));
+            c.insert("output".into(), Tag::String(output.into()));
+            c.insert("output_amount".into(), Tag::Long(o));
+            c.insert("temperature".into(), Tag::Double(t.to_bits()));
+            let mut d = Compound::new();
+            d.insert("evaporation".into(), Tag::Compound(c));
+            d
+        };
+        assert_eq!(
+            merge(&plant("minecraft:water", 10, "", 0, 300.0), &plant("minecraft:water", 5, "mekanism:brine", 2, 350.0)),
+            plant("minecraft:water", 15, "mekanism:brine", 2, 300.0)
+        );
+        let energy = |v: i64| {
+            let mut c = Compound::new();
+            c.insert("matrix_energy".into(), Tag::Long(v));
+            c
+        };
+        assert_eq!(merge(&energy(5), &energy(7)), energy(12));
     }
 
     #[test]

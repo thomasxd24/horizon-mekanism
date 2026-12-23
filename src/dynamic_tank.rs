@@ -494,7 +494,7 @@ impl mod_api::BlockEntityPart for TankBlock {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         let pos = event.pos;
         // A cache of a tank broken here goes back once it forms again (`mb_cache.rs`).
-        if crate::mb_cache::pending(host, "dynamic_tank")
+        if (crate::mb_cache::pending(host, "dynamic_tank") || crate::mb_cache::holds("dynamic_tank", &event.entity.nbt))
             && let Some(level) = host.level(host.dimension())
             && let Some(t) = tank_at(&*host, level, pos)
             && crate::mb_cache::restore(host, level, "dynamic_tank", t.min, t.max, t.min, pos, &mut event.entity.nbt)

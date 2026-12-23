@@ -467,7 +467,7 @@ impl mod_api::BlockEntityPart for SpsBlock {
         let Some(level) = host.level(host.dimension()) else { return };
         let pos = event.pos;
         let mut restored = false;
-        if crate::mb_cache::pending(host, "sps")
+        if (crate::mb_cache::pending(host, "sps") || crate::mb_cache::holds("sps", &event.entity.nbt))
             && let Some(s) = sps_at(&*host, level, pos)
         {
             let max = [s.min[0] + 6, s.min[1] + 6, s.min[2] + 6];

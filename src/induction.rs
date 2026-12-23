@@ -276,7 +276,7 @@ impl mod_api::BlockEntityPart for MatrixBlock {
         let has_items = event.entity.items.iter().any(Option::is_some);
         let viewed = crate::mb_screen::viewed(host.dimension(), pos);
         let Some(level) = host.level(host.dimension()) else { return };
-        if crate::mb_cache::pending(host, "induction")
+        if (crate::mb_cache::pending(host, "induction") || crate::mb_cache::holds("induction", &event.entity.nbt))
             && let Some(m) = matrix_at(&*host, level, pos)
             && crate::mb_cache::restore(host, level, "induction", m.cuboid.min, m.cuboid.max, m.cuboid.min, pos, &mut event.entity.nbt)
         {
