@@ -16,12 +16,12 @@
 //!
 //! Ports have three modes, stepped by a sneaking configurator click: input takes fissile fuel,
 //! water or sodium; output waste gives and pushes nuclear waste; output coolant gives and
-//! pushes steam or superheated sodium. A logic adapter switched to activation (a sneaking
-//! configurator click steps it between disabled and activation) turns the reactor on and off
-//! with redstone. The reactor keeps its state in its lowest corner; a click on a formed
-//! reactor's casing, port or adapter opens its screen (`GuiFissionReactor`): the four tanks,
-//! status, burn and heating rates, temperature and damage, activate and SCRAM, and the rate
-//! limit (Mekanism's text field on the stats page is four step buttons here).
+//! pushes steam or superheated sodium. A logic adapter's own screen picks its mode: activation
+//! turns the reactor on and off by redstone (high, low or pulse, its redstone tab), the others
+//! give a signal on an alarm. The reactor keeps its state in its lowest corner; a click on a
+//! formed reactor's casing or port opens its screen (`GuiFissionReactor`): the four tanks,
+//! status, burn and heating rates, temperature and damage, activate and SCRAM, the heat graph,
+//! and a stats page with the typed rate limit.
 
 use crate::chemical::ChemicalStack;
 use crate::cuboid::{self, Cell, Cuboid};
@@ -644,8 +644,31 @@ impl mod_api::BlockEntityPart for ReactorBlock {
             crate::comparator::report(host, level, pos, signal);
         }
         // An adapter of no formed reactor is idle.
-        if KEYS.get().is_some_and(|k| level.block(&*host, pos) == Some(k.adapter)) && reactor_at(&*host, level, pos).is_none() && signal_side(host.dimension(), pos).is_some() {
-            set_signal(host, level, pos, None, None);
+        if KEYS.get().is_some_and(|k| level.block(&*host, pos) == Some(k.adapter)) {
+            let reactor = reactor_at(&*host, level, pos);
+            if reactor.is_none() && signal_side(host.dimension(), pos).is_some() {
+                set_signal(host, level, pos, None, None);
+            }
+            if crate::mb_screen::viewed(host.dimension(), pos) {
+                let nbt = &event.entity.nbt;
+                let logic = adapter_logic(nbt);
+                // `getStatusServer`: outputting while its alarm holds, powered while it runs the
+                // reactor by redstone.
+                let status = match &reactor {
+                    Some(_) if signal_side(host.dimension(), pos).is_some() => 1,
+                    Some(_) if LOGIC[logic] == "activation" && adapter_can_function(nbt) => 2,
+                    _ => 0,
+                };
+                let values = [logic as i32, status, adapter_control(nbt) as i32];
+                if event.entity.data.len() < A_DATA {
+                    event.entity.data.resize(A_DATA, 0);
+                }
+                if event.entity.data[..A_DATA] != values {
+                    event.entity.data[..A_DATA].copy_from_slice(&values);
+                    *event.reply = mod_api::BlockEntityTickReply::Changed;
+                }
+            }
+            return;
         }
         if KEYS.get().is_none_or(|k| level.block(&*host, pos) != Some(k.casing)) {
             return;
@@ -690,8 +713,10 @@ impl mod_api::BlockEntityPart for ReactorBlock {
                 continue;
             }
             let powered = level.has_neighbor_signal(&*host, *p);
-            if matches!(data.get(&"powered".into()), Some(Tag::Byte(1))) != powered {
-                s.set_active(powered);
+            let was = matches!(data.get(&"powered".into()), Some(Tag::Byte(1)));
+            if was != powered {
+                // `canFunction` by the adapter's redstone control (high, low or pulse).
+                s.set_active(crate::redstone::can_function(adapter_control(&data), powered, was));
                 let mut patch = Compound::new();
                 patch.insert("powered".into(), Tag::Byte(i8::from(powered)));
                 let _ = be.merge_data(host, patch);
@@ -810,6 +835,13 @@ impl mod_api::BlockEntityPart for ReactorBlock {
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let Some(level) = host.level(host.dimension()) else { return };
         let pos = event.context.pos;
+        if KEYS.get().is_some_and(|k| level.block(&*host, pos) == Some(k.adapter)) {
+            let mut fields = (*event.entity).clone();
+            if adapter_press(&mut fields.nbt, event.context.id) {
+                *event.entity = fields;
+            }
+            return;
+        }
         let Some(reactor) = reactor_at(&*host, level, pos) else { return };
         let own = pos == reactor.cuboid.min;
         let mut fields = (*event.entity).clone();
@@ -829,11 +861,17 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         }
     }
 
-    fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
+    fn screen(&self, _: &dyn Host, event: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
+        if event.block == ADAPTER {
+            return Some(mod_api::Screen { width: A_WIDTH, height: 232.0, slots: Vec::new(), inventory_y: 149.0, inventory_x: 17.0, own_background: true, ..Default::default() });
+        }
         Some(mod_api::Screen { width: WIDTH, height: HEIGHT, slots: Vec::new(), inventory_y: 173.0, inventory_x: 17.0, own_background: true, ..Default::default() })
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        if event.block == ADAPTER {
+            return adapter_click(event.at, event.right);
+        }
         if crate::mb_screen::inside(event.at, STAT_TAB) {
             // `GuiFissionReactorTab`: the other page.
             STATS.with(|s| s.set(!s.get()));
@@ -848,6 +886,10 @@ impl mod_api::BlockEntityPart for ReactorBlock {
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        if event.block == ADAPTER {
+            adapter_tooltip(host, event);
+            return;
+        }
         let Some(v) = Shown::read(event.data) else { return };
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         let stats = STATS.with(|s| s.get());
@@ -886,6 +928,10 @@ impl mod_api::BlockEntityPart for ReactorBlock {
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
+        if event.block == ADAPTER {
+            draw_adapter(host, event);
+            return;
+        }
         let Some(v) = Shown::read(event.data) else { return };
         let [ox, oy] = event.origin;
         crate::gui::background(&mut *event.draw, event.origin, [WIDTH, HEIGHT], &[], |_| crate::gui::SlotKind::Normal, [17.0, 173.0]);
@@ -1234,6 +1280,151 @@ fn adapter_logic(nbt: &Compound) -> usize {
     }
 }
 
+/// The adapter's menu and screen (`GuiFissionReactorLogicAdapter`, 20 wider than the default).
+pub const ADAPTER: &str = "mekanismgenerators:fission_reactor_logic_adapter";
+const A_WIDTH: f32 = 196.0;
+/// Adapter menu data: the logic, the status (idle, outputting, powered), the redstone control.
+pub const A_DATA: usize = 3;
+/// Menu buttons: 20 + i picks the logic.
+const A_LOGIC_BUTTON: i32 = 20;
+/// `GuiElementHolder` 26,31 130×90, four buttons of 128×22 from 27,32, the scroll bar at 156,31.
+const A_HOLDER: [f32; 4] = [26.0, 31.0, 130.0, 90.0];
+const A_SHOWN: usize = 4;
+const A_SCROLL: [f32; 4] = [156.0, 31.0, 14.0, 90.0];
+
+fn a_button(row: usize) -> [f32; 4] {
+    [27.0, 32.0 + 22.0 * row as f32, 128.0, 22.0]
+}
+
+/// `FissionReactorLogic`'s icons (gunpowder, flint and steel, redstone) and colours.
+static ICONS: OnceLock<[mod_api::ItemKey; 3]> = OnceLock::new();
+const LOGIC_COLOR: [u32; 6] = [0xFF_40_40_40, 0xFF_30_FF_F9, 0xFF_FF_38_3C, 0xFF_FF_38_3C, 0xFF_FF_38_3C, 0xFF_FF_38_3C];
+
+/// The adapter's redstone control: high, low or pulse (`supportsMode` refuses disabled, which
+/// `supportedOrNextType` turns into high).
+fn adapter_control(nbt: &Compound) -> usize {
+    crate::redstone::mode(nbt).max(1)
+}
+
+fn adapter_can_function(nbt: &Compound) -> bool {
+    crate::redstone::can_function(adapter_control(nbt), crate::redstone::powered(nbt), false)
+}
+
+/// A press on the adapter's screen: a logic, or the redstone tab cycling past disabled.
+fn adapter_press(nbt: &mut Compound, id: i32) -> bool {
+    if (A_LOGIC_BUTTON..A_LOGIC_BUTTON + LOGIC.len() as i32).contains(&id) {
+        nbt.insert("logic".into(), Tag::String(LOGIC[(id - A_LOGIC_BUTTON) as usize].into()));
+        return true;
+    }
+    let now = adapter_control(nbt);
+    let next = match id {
+        crate::redstone::button::NEXT => now % 3 + 1,
+        crate::redstone::button::PREVIOUS => (now + 1) % 3 + 1,
+        _ => return false,
+    };
+    crate::redstone::set_mode(nbt, next);
+    true
+}
+
+thread_local! {
+    /// The first logic shown in the adapter's list, and when its screen was last drawn.
+    static A_TOP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static A_DRAWN: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
+fn adapter_click(at: [f32; 2], right: bool) -> Option<i32> {
+    if let Some(id) = crate::redstone::click(A_WIDTH, at, right) {
+        return Some(id);
+    }
+    if crate::mb_screen::inside(at, A_SCROLL) {
+        // The bar jumps to where it was pressed.
+        let f = ((at[1] - A_SCROLL[1]) / A_SCROLL[3]).clamp(0.0, 1.0);
+        A_TOP.with(|t| t.set((f * (LOGIC.len() - A_SHOWN) as f32).round() as usize));
+        return None;
+    }
+    let top = A_TOP.with(|t| t.get());
+    (0..A_SHOWN).find(|row| crate::mb_screen::inside(at, a_button(*row))).map(|row| A_LOGIC_BUTTON + (top + row) as i32)
+}
+
+/// The mouse wheel over the adapter's screen scrolls its list.
+pub fn scrolled(event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> mod_api::Flow {
+    if !A_DRAWN.with(|d| d.get()).is_some_and(|t| t.elapsed().as_millis() < 250) {
+        return mod_api::Flow::Continue;
+    }
+    let by: isize = if event.scroll[1] > 0.0 { -1 } else if event.scroll[1] < 0.0 { 1 } else { 0 };
+    A_TOP.with(|t| t.set(t.get().saturating_add_signed(by).min(LOGIC.len() - A_SHOWN)));
+    mod_api::Flow::Cancel
+}
+
+fn adapter_tooltip(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+    let d = event.data;
+    if d.len() < A_DATA {
+        return;
+    }
+    if let Some(line) = crate::redstone::tooltip(host, A_WIDTH, event.at, d[2].clamp(1, 3) as usize) {
+        event.lines.push(line);
+        return;
+    }
+    let top = A_TOP.with(|t| t.get());
+    for row in 0..A_SHOWN {
+        if crate::mb_screen::inside(event.at, a_button(row)) && top + row < LOGIC.len() {
+            let mode = LOGIC[top + row];
+            let pct = format!("{}%", (EXCESS_WASTE_RATIO * 100.0).round());
+            event.lines.push(crate::mb_screen::tr(host, &format!("description.mekanismgenerators.reactor.logic.{mode}"), &[&pct]));
+        }
+    }
+    crate::gui::screen_tooltip(host, event);
+}
+
+fn draw_adapter(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
+    A_DRAWN.with(|d| d.set(Some(std::time::Instant::now())));
+    let [ox, oy] = event.origin;
+    crate::gui::background(&mut *event.draw, event.origin, [A_WIDTH, 232.0], &[], |_| crate::gui::SlotKind::Normal, [17.0, 149.0]);
+    let d = event.data;
+    if d.len() < A_DATA {
+        return;
+    }
+    let draw = &mut *event.draw;
+    let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+    let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+    let logic = (d[0].max(0) as usize).min(LOGIC.len() - 1);
+    let title = tr("block.mekanismgenerators.fission_reactor_logic_adapter", &[]);
+    draw.text(&title, [ox + (A_WIDTH - draw.text_width(&title)) / 2.0, oy + 6.0], crate::gui::TEXT, false);
+    crate::gui::holder(draw, at(A_HOLDER));
+    let top = A_TOP.with(|t| t.get()).min(LOGIC.len() - A_SHOWN);
+    for row in 0..A_SHOWN {
+        let i = top + row;
+        let r = at(a_button(row));
+        let colour = LOGIC_COLOR[i];
+        let sprite = if i == logic { "mekanism:list/selected" } else { "mekanism:list/base" };
+        if !draw.sprite(sprite, [0.0, 0.0, 128.0, 22.0], r, Some(colour)) {
+            draw.fill(r, if i == logic { 0xFF_5A_A0_5A } else { 0xFF_C6_C6_C6 });
+        }
+        crate::gui::slot_frame(draw, [r[0] + 3.0, r[1] + 3.0], crate::gui::SlotKind::Normal);
+        if let Some(icons) = ICONS.get() {
+            let icon = icons[match i { 0 => 0, 1 => 1, _ => 2 }];
+            draw.item_stack(&mod_api::ItemStack::of(icon), [r[0] + 3.0, r[1] + 3.0], 16.0);
+        }
+        draw.text(&tr(&format!("reactor.mekanismgenerators.logic.{}", LOGIC[i]), &[]), [r[0] + 22.0, r[1] + 7.0], 0xFF_FF_FF_FF, false);
+    }
+    let scroll = top as f32 / (LOGIC.len() - A_SHOWN) as f32;
+    crate::gui::scroll_bar(draw, [ox + A_SCROLL[0] + 5.0, oy + A_SCROLL[1] + 1.0, 4.0, A_SCROLL[3] - 2.0], scroll);
+    let mode = tr(&format!("reactor.mekanismgenerators.logic.{}", LOGIC[logic]), &[]);
+    let line = tr("reactor.mekanismgenerators.logic.redstone_output_mode", &[&mode]);
+    draw.text(&line, [ox + (A_WIDTH - draw.text_width(&line)) / 2.0, oy + 123.0], crate::gui::TEXT, false);
+    let status = tr(
+        match d[1] {
+            1 => "reactor.mekanismgenerators.logic.outputting",
+            2 => "reactor.mekanismgenerators.logic.powered",
+            _ => "chemical_mode.mekanism.idle",
+        },
+        &[],
+    );
+    let line = tr("status.mekanism.format", &[&status]);
+    draw.text(&line, [ox + (A_WIDTH - draw.text_width(&line)) / 2.0, oy + 136.0], crate::gui::TEXT, false);
+    crate::redstone::draw_tab(draw, event.origin, A_WIDTH, d[2].clamp(1, 3) as usize);
+}
+
 /// `getStatusServer() == OUTPUTTING` for a formed reactor in state `s`.
 pub fn outputting(logic: usize, s: &State, reactor: &Reactor, air: f64) -> bool {
     match LOGIC.get(logic).copied().unwrap_or("disabled") {
@@ -1295,8 +1486,7 @@ impl mod_api::BlockPart for AdapterSignal {
 }
 
 /// A sneaking configurator click in a configurating mode: steps a port to its next mode
-/// (`TileEntityFissionReactorPort.onSneakRightClick`), or a logic adapter to its next
-/// `FissionReactorLogic` (Mekanism picks it in the adapter's screen).
+/// (`TileEntityFissionReactorPort.onSneakRightClick`).
 pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], player: u128) -> Option<InteractionResult> {
     let keys = KEYS.get()?;
     let player = host.player(player)?;
@@ -1313,16 +1503,6 @@ pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], player: u128) -> Opti
         };
         host.set_block_property(pos, "mode", next);
         format!("{{\"translate\":\"fission.mekanismgenerators.port_mode_change\",\"color\":\"gray\",\"with\":[{{\"translate\":\"fission.mekanismgenerators.port_mode_{next}\",\"color\":\"{color}\"}}]}}")
-    } else if block == keys.adapter {
-        let be = host.block_entity(level, pos)?;
-        let data = be.data(&*host).unwrap_or_default();
-        let next = LOGIC[(adapter_logic(&data) + 1) % LOGIC.len()];
-        let mut patch = Compound::new();
-        patch.insert("logic".into(), Tag::String(next.into()));
-        // Read the redstone afresh once switched on.
-        patch.insert("powered".into(), Tag::Byte(0));
-        be.merge_data(host, patch).ok()?;
-        format!("{{\"translate\":\"tooltip.mekanism.mode\",\"color\":\"gray\",\"with\":[{{\"translate\":\"reactor.mekanismgenerators.logic.{next}\",\"color\":\"#75FF89\"}}]}}")
     } else {
         return None;
     };
@@ -1343,11 +1523,13 @@ pub fn register(r: &mut dyn Registrar) {
     };
     r.block_part(keys.adapter, AdapterSignal);
     let _ = KEYS.set(keys);
+    let _ = ICONS.set([r.item_key("minecraft:gunpowder"), r.item_key("minecraft:flint_and_steel"), r.item_key("minecraft:redstone")]);
     for name in ["fission_reactor_casing", "fission_reactor_port", "fission_reactor_logic_adapter"] {
         let id = format!("mekanismgenerators:{name}");
         let block = r.block_key(&id);
         // Horizon menus have at least one slot; the screen leaves it out, so nothing reaches it.
-        r.block_container(&block, mod_api::ModContainer { slots: 1, menu: Some("mekanismgenerators:fission_reactor".to_owned()), ..Default::default() });
+        let menu = if name == "fission_reactor_logic_adapter" { ADAPTER } else { "mekanismgenerators:fission_reactor" };
+        r.block_container(&block, mod_api::ModContainer { slots: 1, menu: Some(menu.to_owned()), ..Default::default() });
         let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, ReactorBlock).expect("mekanism fission type");
         crate::machine_sound::attach(r, &kind, &id);

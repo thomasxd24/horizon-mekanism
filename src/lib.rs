@@ -593,6 +593,9 @@ impl Hooks for Mekanism {
     }
 
     fn screen_mouse_scrolled_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> Flow {
+        if fission::scrolled(event) == Flow::Cancel {
+            return Flow::Cancel;
+        }
         seismic::scrolled(host, event)
     }
 

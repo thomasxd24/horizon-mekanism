@@ -21,6 +21,7 @@ mod tests {
             ("mekanism:sps".into(), 1, crate::sps::DATA),
             ("mekanismgenerators:fission_reactor".into(), 1, crate::fission::DATA),
             ("mekanismgenerators:industrial_turbine".into(), 1, crate::turbine::SCREEN_DATA),
+            (crate::fission::ADAPTER.into(), 1, crate::fission::A_DATA),
             ("mekanismgenerators:fusion_reactor".into(), 1, crate::fusion::DATA),
         ]
     }
