@@ -15,7 +15,8 @@ use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, BlockKey, Compound, Direction, Host, LevelRef, LevelSide, ModFluidTanks, Registrar,
     ServerHost,
 };
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 /// Tube tiers: mB a tube holds and passes on each tick (`assumed`, PORT.md).
 pub const TUBES: [(&str, u64); 4] = [("basic", 4_000), ("advanced", 16_000), ("elite", 256_000), ("ultimate", 1_024_000)];
@@ -80,7 +81,43 @@ enum Kind {
 struct Holder(Kind);
 
 #[mod_api::horizon_part]
-impl mod_api::BlockPart for Holder {}
+impl mod_api::BlockPart for Holder {
+    /// `BlockFluidTank.getLightEmission`: a tank holding a glowing fluid glows as it does.
+    fn light_emission(&self, host: &dyn Host, event: &mut mod_api::LightEmissionEvent) -> Option<u8> {
+        let Kind::FluidTank { capacity, .. } = self.0 else { return None };
+        let dim = event.dimension.key().to_string();
+        let pos = [event.pos.x, event.pos.y, event.pos.z];
+        let read = host
+            .level(&dim)
+            .and_then(|level| host.block_entity(level, pos))
+            .and_then(|be| be.data(host))
+            .map(|nbt| tank_light(host, &nbt, capacity));
+        Some(read.unwrap_or_else(|| TANK_LIGHT.lock().unwrap().as_ref().and_then(|m| m.get(&(dim, pos)).copied()).unwrap_or(0)))
+    }
+}
+
+/// Each fluid tank's light, by dimension and position, as its last tick (server) or draw
+/// (client) saw it, for when its data can't be read.
+type LightMap = HashMap<(String, [i32; 3]), u8>;
+static TANK_LIGHT: Mutex<Option<LightMap>> = Mutex::new(None);
+
+/// The light level of the fluid in a tank's data (`FluidType.getLightLevel`), 0 when empty.
+fn tank_light(host: &dyn Host, nbt: &Compound, capacity: u32) -> u8 {
+    let tank = tanks::read_fluids(nbt, &[capacity]).remove(0);
+    tank.fluid
+        .filter(|_| tank.amount > 0)
+        .and_then(|f| host.fluid_key(&f))
+        .and_then(|k| mod_api::HostFluidStates::fluid_states(host).type_properties(k))
+        .map_or(0, |p| p.light_level.min(15))
+}
+
+/// Notes a tank's light; whether it changed.
+fn note_light(dim: &str, pos: [i32; 3], light: u8) -> bool {
+    let mut map = TANK_LIGHT.lock().unwrap();
+    let map = map.get_or_insert_with(HashMap::new);
+    let before = if light == 0 { map.remove(&(dim.to_owned(), pos)) } else { map.insert((dim.to_owned(), pos), light) };
+    before.unwrap_or(0) != light
+}
 
 #[mod_api::horizon_part]
 impl mod_api::BlockEntityPart for Holder {
@@ -108,7 +145,10 @@ impl mod_api::BlockEntityPart for Holder {
     fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
         match self.0 {
             Kind::Tube { .. } | Kind::Pipe { .. } => crate::transmitter_model::submit_with_contents(host, event),
-            Kind::FluidTank { capacity, .. } => crate::visuals::tank_submit(host, event, capacity),
+            Kind::FluidTank { capacity, .. } => {
+                note_light(host.dimension(), event.pos, tank_light(host, &event.entity.nbt, capacity));
+                crate::visuals::tank_submit(host, event, capacity);
+            }
             Kind::ChemicalTank { .. } => {}
         }
     }
@@ -187,7 +227,12 @@ impl mod_api::BlockEntityPart for Holder {
                         *event.reply = mod_api::BlockEntityTickReply::Changed;
                     }
                 }
+                // `TileEntityFluidTank.checkLight`: a glowing fluid coming or going relights it.
                 tanks::write_fluids(&mut nbt, &[tank]);
+                let light = tank_light(&*host, &nbt, capacity);
+                if note_light(host.dimension(), pos, light) {
+                    let _ = level.check_light(host, pos);
+                }
             }
         }
         if nbt == before {

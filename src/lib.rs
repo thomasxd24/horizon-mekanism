@@ -494,6 +494,15 @@ impl Hooks for Mekanism {
         block_fx::animate_tick(host, event);
     }
 
+    fn block_highlight(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::BlockHighlightEvent) -> Flow {
+        mekatool::highlighted(event.pos);
+        Flow::Continue
+    }
+
+    fn render_level_stage(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderLevelStageEvent<'_>) {
+        mekatool::outline_area(host, event);
+    }
+
     fn submit_custom_geometry(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::SubmitCustomGeometryEvent<'_>) {
         stabilizer::draw_visuals(host, event);
     }

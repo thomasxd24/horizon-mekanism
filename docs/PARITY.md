@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 281 | 128 | 4 | 10 |
+| Now | 284 | 129 | 0 | 10 |
 
 ## Next (by priority)
 
@@ -357,7 +357,7 @@ Mekanism paths are under `refs/mekanism/src/main/java/mekanism/`; port paths are
 | Fluid tank click with bucket | `BlockFluidTank.useItemOn`: a fluid container fills or empties the tank (`ContainerType.FLUID.interactWithHandler`, block/basic/BlockFluidTank.java:47-77) | `FluidTankBlock::use_item_on` with `fluid_util::interact_with_fluid_handler` | ✅ | Fixed |
 | Fluid tank item bucket mode | `BUCKET_MODE` component (default off), toggled by the mode key with a message (`BUCKET_MODE` On/Off); in bucket mode the item picks up and places fluid in the world, works in dispensers, milks cows, works on cauldrons (item/block/ItemBlockFluidTank.java:69-356) | `fluid_tank_item.rs`: the item answers `ITEM_FLUIDS` over its kept fluid (so it also fills and empties in fluid container slots, game test `system/fluid_tank_item`); `mekanism:bucket_mode` toggled by the mode key (`Bucket Mode: on/off`); in bucket mode it isn't placed, picks up the source looked at (sneaking: places a bucket on the block or against its face), milks grown cows, goats and mooshrooms, fills from and empties into cauldrons, and a dispenser uses it as a bucket | ✅ | Fixed (the world clicks are not played yet; milking needs a milk fluid, which Horizon may not register) |
 | Fluid tank top valve | inserting from the top marks the valve fluid for 20 ticks; it's drawn as flowing fluid (ValveJournal, :368-430) | not drawn (Debt B146) | 🟡 | visual only |
-| Fluid tank light from fluid | rechecks the light when the tank goes empty↔filled; a glowing fluid lights the block (:127-165) | not checked | ⛔ (unverified) | visual |
+| Fluid tank light from fluid | rechecks the light when the tank goes empty↔filled; a glowing fluid lights the block (:127-165) | `logistics.rs`: the fluid tank's `light_emission` is its fluid's `light_level` (lava 15); the tank tick calls `check_light` when it changes | ✅ | Fixed; relights at once when emptied (Mekanism waits `blockDeactivationDelay`) |
 | Cube / tank rendering | energy core, LEDs, fluid in stages (B146); tank frame tinted by tier (`registerBlockColorHandler`) | ported, with Debt: item core doesn't spin, the fluid rises smoothly, water sprite tinted (src/visuals.rs); tank frame tier tint (`looks::register_block_tints`, task #79) | 🟡 | per Debt B146 |
 | Item tooltips (tiered blocks) | tier components add `Capacity: X` (EnergyCubeTier.java:90, FluidTankTier.java:85, ChemicalTankTier.java:85, BinTier.java:75 `CAPACITY_ITEMS`); bin lock `Locked: <item>` (component/LockData.java:39); stored energy/fluid/chemical/items come from the attachment tooltips; fluid tank `Bucket Mode: Off` | `tooltips.rs` (`item_tooltip` hook): stored energy, chemicals and fluids, tier capacities in the tier's colour, bin contents, count and lock, bucket mode | ✅ | Fixed |
 | Bins | 4,096/8,192/32,768/262,144, creative Long.MAX (BinTier.java:25-29); no GUI; `without(Security, Redstone)` (MekanismBlockTypes.java:927-932) | same numbers and click behaviour; lock (src/bins.rs, B47) | ✅ | drop keeps contents only on a player break or explosion (Debt B47, horizon#25223) |
@@ -383,7 +383,7 @@ Mekanism paths are under `refs/mekanism/src/main/java/mekanism/`; port paths are
 7. **Resistive heater looping sound** (volume √(used/100k)); the fuelwood heater's smoke and redstone particles. Size S-M. API: sounds yes (alarm.rs plays one); looping machine sounds are a port-wide gap.
 8. **Visuals**: fluid tank valve flow, light from glowing fluids, energy cube slot overlays as sprites. Size S-M. API: per Debt B146.
 
-Counts: ✅ 23 · 🟡 3 · ⛔ 1 · 🚫 1
+Counts: ✅ 24 · 🟡 3 · ⛔ 0 · 🚫 1
 
 ## D1 — Digital miner, teleporter (+portable), QIO, logistical sorter, security desk, personal chest/barrel
 
@@ -519,7 +519,7 @@ Paths: Mekanism = `refs/mekanism/src/main/java/mekanism/...`; port = `.worktrees
 | Item tooltips: stored energy / chemicals / fluids, tier capacities, modes, "Hold Shift/description" (`ItemTooltipUtils`, `MekanismDataComponents.java:436,457,592`, tier enums implement `TooltipProvider`, `DriveMetadata`, `LockData`, `BlockData`, `ConfigurationData`) | Every Mekanism item with energy/chemical/fluid shows amounts; mode items show mode; DESCRIPTION component → "Hold [key] for description" | `tooltips.rs` | 🟡 | Done: security, upgrades (type and installed), modules (type, installed), energy, chemicals, fluids, bins, inventory, bucket mode, gear modes (configurator, disassembler, bow, flamethrower, free runners, jetpack, scuba tank), descriptions. Left: owner line, transmitter, induction and factory tier lines |
 | HUD (configurator, disassembler, bow, flamethrower, jetpack, scuba, free runners) | `IItemHUDProvider` implementors listed above, scale 0.6 | `hud.rs` all of them | ✅ | PORT Debt B71 "no gear HUD" is stale |
 | Shields (mekanismtools) | own special renderer per material | `minecraft:shield` template + durability (`convert.py:836`); look: converter builds ShieldModel's plate and handle with `entity/shield/<material>` (`shield_model`, task #79) | 🟡 | No banner patterns or enchantment glint on the shield model |
-| QIO drive array item | `mekanism:qio_drive_item` item model (`ClientRegistration.java:420`) shows inserted drives | base model | ⛔ | API: `hook:register_item_models` exists (surface.json:50640) |
+| QIO drive array item | `mekanism:qio_drive_item` item model (`ClientRegistration.java:420`) shows inserted drives | `visuals.rs` `DriveArrayItem` (special model `mekanism:qio_drive_item`): the array with each drive it held in its status model, from the statuses kept in its saved data | ✅ | Fixed. The status is the one the array had when broken (Mekanism recomputes it from the drives and frequency) |
 | Wind generator item blades | blades drawn by Java (spinning) | `mekanismgenerators:wind_generator_model` special renderer (frame context), blades at 16°/tick (`looks::WindItem`, task #79) | ✅ | — |
 | Cardboard box filled look | conditional look when holding a block | `has_component mekanism:block_data` becomes condition property `mekanism:block_data` (`looks::condition`, task #79) | ✅ | — |
 | Jetpack / scuba / free runner body models | `MekCustomArmorRenderProperties` Java models (`ClientRegistration.java:609-612`) | `gear_model.rs`: a player layer draws the jetpack (plain, armoured) and scuba tank item models on the body and the left/right free runner models on the legs with `ChestArmor`/`FreeRunnerArmor`'s offsets, scale and flip, glint when enchanted | 🟡 | Adapted: players only, no baby scaling, the cape still shows under a jetpack or tank |
@@ -537,7 +537,7 @@ Paths: Mekanism = `refs/mekanism/src/main/java/mekanism/...`; port = `.worktrees
 8. Item looks: geiger level (`mekanism:client_radiation` select), config card / cardboard box filled (conditional property), crafting formula `invalid`, QIO drive array item model, wind generator blades — extend `visuals.rs` select/conditional props and `convert.py` `NATIVE_SELECT_PROPERTIES`. S–M. yes.
 9. Energy tablet/cube vertical bar decorator (GenericBarDecorator). S. probably (item_bar only gives one bar) — unverified.
 
-Counts: ✅ 12 · 🟡 17 · ⛔ 1 · 🚫 1
+Counts: ✅ 13 · 🟡 17 · ⛔ 0 · 🚫 1
 
 ## E2: Modules, MekaSuit, Meka-Tool, modification station, module tweaker, radial menus
 
@@ -791,7 +791,7 @@ Mekanism paths are relative to `refs/mekanism/src/`. Port paths are relative to 
 | Particle `scuba_bubble` | `MekanismParticleTypes.java:21`; `RenderTickHandler.java:177-181` | `gear.rs` `scuba_particles` | 🟡 | Done for the local player: a bubble in front of the mask every 4 ticks under water (vanilla bubble, which lives half as long). Left: other players |
 | Particle `radiation` (radioactive blocks) | `MekanismParticleTypes.java:22`; `BlockMekanism.java:277-290` `animateTick` | `radiation.rs` `client_tick`, `RadiationMote` | 🟡 | Done: the ambient motes around a player standing in radiation (`ClientRadiation.tickClient`: every other tick up to scale × 100 within 30 blocks), as a green smoke particle with its own provider. Left: motes on blocks holding radioactive chemicals (`ITileRadioactive`), which needs their contents on the client |
 | Block animateTick smoke/flame while active (`AttributeParticleFX`) | `BlockTile.java:80-98`. Smoke at `MekanismBlockTypes.java:509` (fuelwood heater); smoke and flame at `GeneratorsBlockTypes.java:70-71` (heat generator?); smoke at `:84` (bio or gas generator?). Block names inferred from line order, not opened. | `block_fx.rs` (`hook:block_animate_tick`) for every block with `AttributeParticleFX` and an `active` state | ✅ | Fixed |
-| Portable teleporter portal particles (100 PORTAL a tick before the jump) | `ClientTickHandler.java:170-182` | None; the port teleports at once on use (Debt B79) | ⛔ | Cosmetic. |
+| Portable teleporter portal particles (100 PORTAL a tick before the jump) | `ClientTickHandler.java:170-182` | In Mekanism 26.3 `portableTeleporterDelay` defaults to 0 (`GearConfig.java:230`): the jump is sent at once and no particles show | ✅ | Row corrected: with the default delay there are none to draw; the delay config itself isn't ported |
 | Meka-Tool / flamethrower / laser-dig particles | (the port's substitutes) | `mekatool.rs:164` electric sparks and `weapons.rs:290` flame, both through `/particle` commands; `weapons.rs:406` smoke | 🟡 | Uses vanilla particles through commands. |
 | Entity `flame` | `MekanismEntityTypes.java:19` (projectile: 0.5 blocks/tick, 4 s, 40 blocks) | Not an entity. Instant 10-block raycast each tick (`weapons.rs`, Debt B112). | 🟡 | Shorter reach, no arc. |
 | Entity `robit` | `MekanismEntityTypes.java:27` | Item only | 🚫 | API gap 5 |
@@ -801,7 +801,7 @@ Mekanism paths are relative to `refs/mekanism/src/`. Port paths are relative to 
 | Damage type `disassembling` | `MekanismDamageTypes.java:12` (Atomic Disassembler / Meka-Tool hits) | Never used (no match). Hits are normal player attacks with Mekanism's attack values (`paxel.rs`/`mekatool.rs`). | ✅ | Fixed: the atomic disassembler and the Meka-Tool carry `minecraft:damage_type` `mekanism:disassembling`, as Mekanism's `delayedHolderComponent(DAMAGE_TYPE, DISASSEMBLING)` |
 | Damage type `mekanismgenerators:fusion` | `GeneratorsDamageTypes.java:11` | `fusion.rs:624` (50,000 to entities inside) | ✅ | None |
 | Item/block tooltips: "Hold Shift for details" / "Hold Alt for description" (energy, tanks, upgrades, tier stats, descriptions on every machine item) | `ItemBlockTooltip` / `MekanismLang.HOLD_FOR_DETAILS`, `HOLD_FOR_DESCRIPTION` (client keys) | `tooltips.rs` | ✅ | Fixed: also modules and installed upgrades |
-| Multi-block outline for Meka-Tool / disassembler blasting area | `RenderTickHandler.java:274-313` (`onBlockHover` outlines every `getBlastedBlocks` position) | None | ⛔ | The API has `hook:block_highlight` (surface.json:4612). Whether it can draw extra boxes needs checking, otherwise it only cancels or replaces the outline. |
+| Multi-block outline for Meka-Tool / disassembler blasting area | `RenderTickHandler.java:274-313` (`onBlockHover` outlines every `getBlastedBlocks` position) | `mekatool.rs` `outline_area`: `block_highlight` notes the aimed block, `render_level_stage` (after translucent blocks) draws vanilla-style black 40% box outlines of every other block `blasted_blocks` (= `getBlastedBlocks`) takes | 🟡 | Adapted: full-block boxes (Mekanism: each block's own shape) |
 | Client gear effects: scuba mask speeds up effects ×9, vision enhancement night vision, jetpack client motion | `ClientTickHandler.java:186-218` | Jetpack client motion is in `gear.rs` (B71). Vision is night vision in `mekasuit.rs`. Scuba effect speed-up was not checked here. | ✅ | Scuba speed-up done (e119c04: at full air with the tank on, each effect loses 9 extra ticks a tick); vision is night vision (`mekasuit.rs`); jetpack client motion in `gear.rs` |
 | Radial menu (mode selector) | `ClientTickHandler.java:220-228` | None; mode keys step through modes instead (Debt B80) | 🟡 | Different interaction. |
 
@@ -816,5 +816,5 @@ Mekanism paths are relative to `refs/mekanism/src/`. Port paths are relative to 
 8. **Holiday greetings and Christmas sounds; portable teleporter portal particles.** Size **S**. API: yes.
 9. **Robit and baby mobs.** Blocked by API gap 5.
 
-Counts: ✅ 11 · 🟡 12 · ⛔ 2 · 🚫 2
+Counts: ✅ 12 · 🟡 13 · ⛔ 0 · 🚫 2
 

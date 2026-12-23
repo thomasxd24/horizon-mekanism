@@ -277,11 +277,75 @@ pub fn destroyed(host: &mut dyn ServerHost, pos: [i32; 3], hardness: f32, roll: 
         }
 }
 
+/// `IBlastingItem.canBlastBlock`: not air, not a liquid, not a bounding block, breakable.
+pub fn blastable(host: &dyn mod_api::Host, level: mod_api::LevelRef, p: [i32; 3]) -> bool {
+    let states = mod_api::HostBlockStates::block_states(host);
+    let Some(state) = level.block_state(host, p) else { return false };
+    let air = states.is_air(state).unwrap_or(true);
+    let hard = states.destroy_speed(state).unwrap_or(-1.0);
+    let liquid = hard >= 100.0 && states.replaceable(state).unwrap_or(false);
+    let bounding = state.block().id(host) == "mekanism:bounding_block";
+    !air && !liquid && !bounding && hard > 0.0
+}
+
+/// `ItemMekaTool.getBlastedBlocks`: the blocks a blast from `pos` takes with the held tool's
+/// enabled blasting unit (none while sneaking or at radius 0), the aimed block first.
+pub fn blasted_blocks(host: &dyn mod_api::Host, entity: mod_api::EntityRef, stack: &ItemStack, pos: [i32; 3]) -> Vec<[i32; 3]> {
+    if !is_tool(stack) || entity.is_shift_key_down(host).unwrap_or(false) {
+        return Vec::new();
+    }
+    let c = Container::of(stack);
+    let Some(m) = c.enabled("mekanism:blasting_unit") else { return Vec::new() };
+    let r = modules::BLAST_RADIUS[m.choice("blast_radius")];
+    let (Some(level), Some(eye), Some(rot)) = (entity.level(host), entity.eye_position(host), entity.rotation(host)) else { return Vec::new() };
+    if r <= 0 || !blastable(host, level, pos) {
+        return Vec::new();
+    }
+    let Some(face) = entry_face(eye, view(rot), pos) else { return Vec::new() };
+    let mut out = vec![pos];
+    out.extend(blast_plane(pos, face, r).into_iter().filter(|p| *p != pos && blastable(host, level, *p)));
+    out
+}
+
+/// The block the local player's crosshair outlines, and when (`block_highlight`).
+static HIGHLIGHT: std::sync::Mutex<Option<([i32; 3], std::time::Instant)>> = std::sync::Mutex::new(None);
+
+/// `block_highlight`: notes the aimed block for [`outline_area`].
+pub fn highlighted(pos: [i32; 3]) {
+    *HIGHLIGHT.lock().unwrap() = Some((pos, std::time::Instant::now()));
+}
+
+/// `RenderTickHandler.onBlockHover`: the outline of every other block a blast from the aimed
+/// block takes, drawn as vanilla's block outline (black, 40%).
+pub fn outline_area(host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderLevelStageEvent<'_>) {
+    if event.stage != mod_api::RenderLevelStage::AfterTranslucentBlocks {
+        return;
+    }
+    let Some((pos, at)) = *HIGHLIGHT.lock().unwrap() else { return };
+    if at.elapsed() > std::time::Duration::from_millis(100) {
+        return;
+    }
+    let Some(player) = host.local_player() else { return };
+    let Some(living) = host.living(player.entity()) else { return };
+    let Some(stack) = living.hand_item(host, Hand::Main) else { return };
+    let blocks = blasted_blocks(host, player.entity(), &stack, pos);
+    let mut lines = Vec::new();
+    for p in blocks.iter().filter(|p| **p != pos) {
+        let [x, y, z] = p.map(f64::from);
+        let c = |i: usize| [x + (i & 1) as f64, y + ((i >> 1) & 1) as f64, z + ((i >> 2) & 1) as f64];
+        for (a, b) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
+            lines.push(mod_api::WorldLine::new(c(a), c(b), 0x66_00_00_00, 2.0, mod_api::WorldDepth::Tested));
+        }
+    }
+    if !lines.is_empty() {
+        let _ = event.draw.lines(&lines);
+    }
+}
+
 /// The extra blocks of a blast or vein: breaks what the energy pays for, returns what is left.
 #[allow(clippy::too_many_arguments)]
 fn area(host: &mut dyn ServerHost, player: PlayerRef, pos: [i32; 3], c: &Container, base: i64, silk: i64, mut held: i64, roll: f64) -> i64 {
     let Some(level) = player.entity().level(&*host) else { return held };
-    let states = mod_api::HostBlockStates::block_states(&*host);
     let mut blocks: Vec<[i32; 3]> = Vec::new();
     let sneaking = player.entity().is_shift_key_down(&*host).unwrap_or(false);
     if let Some(m) = c.enabled("mekanism:blasting_unit").filter(|_| !sneaking) {
@@ -294,19 +358,7 @@ fn area(host: &mut dyn ServerHost, player: PlayerRef, pos: [i32; 3], c: &Contain
         {
             // The mined block is air now; it was blastable to be mined.
             blocks.push(pos);
-            for p in blast_plane(pos, face, r) {
-                if p == pos {
-                    continue;
-                }
-                let Some(state) = level.block_state(&*host, p) else { continue };
-                let air = states.is_air(state).unwrap_or(true);
-                let hard = states.destroy_speed(state).unwrap_or(-1.0);
-                let liquid = hard >= 100.0 && states.replaceable(state).unwrap_or(false);
-                let bounding = state.block().id(&*host) == "mekanism:bounding_block";
-                if !air && !liquid && !bounding && hard > 0.0 {
-                    blocks.push(p);
-                }
-            }
+            blocks.extend(blast_plane(pos, face, r).into_iter().filter(|p| *p != pos && blastable(&*host, level, *p)));
         }
     }
     let vein_unit = c.enabled("mekanism:vein_mining_unit");

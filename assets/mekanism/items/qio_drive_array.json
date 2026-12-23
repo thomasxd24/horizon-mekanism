@@ -1,6 +1,9 @@
 {
   "model": {
-    "model": "mekanism:block/qio_drive_array",
-    "type": "minecraft:model"
+    "base": "mekanism:block/qio_drive_array",
+    "model": {
+      "type": "mekanism:qio_drive_item"
+    },
+    "type": "minecraft:special"
   }
 }

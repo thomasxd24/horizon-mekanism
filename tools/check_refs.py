@@ -55,7 +55,7 @@ SPECIAL_TYPES = {
 }
 # Special model types the mod registers itself (`register_special_model_renderer` in
 # `src/visuals.rs` and `src/looks.rs`); each must appear there.
-NATIVE_SPECIAL_TYPES = {"mekanism:energy_cube", "mekanism:fluid_tank", "mekanismgenerators:wind_generator_model"}
+NATIVE_SPECIAL_TYPES = {"mekanism:energy_cube", "mekanism:qio_drive_item", "mekanism:fluid_tank", "mekanismgenerators:wind_generator_model"}
 BIOME_MODIFIER_TYPES = {
     "neoforge:add_features", "neoforge:remove_features", "neoforge:add_spawns", "neoforge:remove_spawns",
     "neoforge:add_carvers", "neoforge:remove_carvers", "neoforge:add_spawn_costs", "neoforge:remove_spawn_costs",

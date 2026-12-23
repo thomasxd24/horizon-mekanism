@@ -207,7 +207,7 @@ VANILLA_SPECIAL_TYPES = {
 SUPPORTED_LOADERS = {"neoforge:composite", "neoforge:obj"}
 # Mekanism's special item model types this port draws natively (`src/visuals.rs` and
 # `src/looks.rs` register a special model renderer for each), kept as they are.
-NATIVE_SPECIAL_TYPES = {"mekanism:energy_cube", "mekanism:fluid_tank", "mekanismgenerators:wind_generator_model"}
+NATIVE_SPECIAL_TYPES = {"mekanism:energy_cube", "mekanism:qio_drive_item", "mekanism:fluid_tank", "mekanismgenerators:wind_generator_model"}
 # Mekanism's blockstate model types whose Java-drawn parts this port's block entity renderers
 # draw (energy cube sides and QIO drives in `src/visuals.rs`, transmitter arms in `src/transmitter_model.rs`).
 NATIVE_BLOCKSTATE_TYPES = {"mekanism:energy_cube_sided", "mekanism:special/transmitter", "mekanism:qio_drive"}
@@ -1069,6 +1069,10 @@ class Converter:
                 self.report.note("item models drawn by Java renderers (static base model for now)", f"{rel} ({special})")
                 return {"type": "minecraft:model", "model": node["base"]}
             return node
+        if kind == "mekanism:qio_drive_item":
+            # `QIODriveArrayItemModel`: drawn by the port's special renderer (`src/visuals.rs`).
+            self.report.count("item_models.native_special")
+            return {"type": "minecraft:special", "base": node["model"], "model": {"type": kind}}
         if kind == "neoforge:trimmed_armor":
             return self.trimmed_armor(node, rel)
         if kind == "mekanism:component_item":

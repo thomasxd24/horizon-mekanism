@@ -402,15 +402,51 @@ pub fn select(event: &mut mod_api::ItemModelSelectPropertyEvent<'_>) {
     }
 }
 
+/// `QIODriveArrayItemModel`: the array with the drives it held when broken, each in its
+/// status's model on the face (the statuses `qio.rs` kept in the saved `drives`).
+struct DriveArrayItem;
+
+/// The QIO block tint (`QIOBlockTintSource`) is the frequency colour; the item shows white.
+pub fn drive_item_parts(drives: &[u8]) -> Vec<SpecialModelPart> {
+    let mut parts = vec![SpecialModelPart::new("mekanism:block/qio_drive_array").with_tints(vec![0xFFFF_FFFF, 0xFFFF_FFFF])];
+    for (slot, status) in drives.iter().take(12).enumerate() {
+        let Some(model) = drive_model(*status) else { continue };
+        let [x, y] = DRIVE_PLACEMENTS[slot];
+        parts.push(SpecialModelPart::new(model).with_transform(transform([x / 16.0, y / 16.0, 0.0], 1.0, [0.0, 1.0, 0.0], 0.0)));
+    }
+    parts
+}
+
+impl SpecialModelRenderer for DriveArrayItem {
+    fn extract(&self, _: &dyn ClientHost, stack: &ItemStack, _: &Tag) -> Result<Vec<SpecialModelPart>, String> {
+        let drives = match saved(stack).get(&"drives".into()) {
+            Some(Tag::ByteArray(d)) => d.clone(),
+            _ => Vec::new(),
+        };
+        Ok(drive_item_parts(&drives))
+    }
+}
+
 /// `register_special_model_renderer`: the energy cube's and fluid tank's items.
 pub fn register_special(event: &mut mod_api::RegisterSpecialModelRendererEvent<'_>) {
     event.renderers.register("mekanism:energy_cube".into(), Arc::new(CubeItem));
     event.renderers.register("mekanism:fluid_tank".into(), Arc::new(TankItem));
+    event.renderers.register("mekanism:qio_drive_item".into(), Arc::new(DriveArrayItem));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_drive_array_item_shows_its_drives() {
+        let parts = drive_item_parts(&[2, 0, 4, 1]);
+        assert_eq!(parts.len(), 4, "the array and three drives");
+        assert!(drive_item_parts(&[]).len() == 1);
+        let at = |p: &SpecialModelPart| [p.transform[3], p.transform[7], p.transform[11]];
+        assert_eq!(at(&parts[1]), [DRIVE_PLACEMENTS[0][0] / 16.0, DRIVE_PLACEMENTS[0][1] / 16.0, 0.0]);
+        assert_eq!(at(&parts[2]), [DRIVE_PLACEMENTS[2][0] / 16.0, DRIVE_PLACEMENTS[2][1] / 16.0, 0.0]);
+    }
 
     #[test]
     fn cube_faces_follow_the_energy_configuration() {
