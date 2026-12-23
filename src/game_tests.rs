@@ -45,6 +45,10 @@ pub enum Check {
     Empty { pos: [i32; 3], slot: u32 },
     /// The block entity's first upgrade slot has `count` upgrades installed (`upgrade_install.rs`).
     Installed { pos: [i32; 3], count: u32 },
+    /// The chest's first nine slots, as a 3×3 crafting grid, craft `result` through the game's
+    /// recipes (`minecraft:crafting`), and the result kept at least `min` of `item` in its saved
+    /// slots (`mekanism:saved_data`; `item` "" for none) and `energy` joules.
+    Craft { pos: [i32; 3], result: &'static str, item: &'static str, min: u32, energy: i64 },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -178,7 +182,81 @@ pub const TESTS: &[Test] = &[
         checks: &[Check::Module { pos: M, slot: 1, module: "mekanism:silk_touch_unit", min: 1 }, Check::Empty { pos: M, slot: 0 }],
         known_failure: None,
     },
+    // Tier-up crafting (`mek_data`, `RecipeUpgradeData`): an energized smelter holding five raw
+    // iron becomes a basic smelting factory holding them in an input; a charged basic energy
+    // cube becomes an advanced one keeping its energy.
+    Test {
+        id: "craft/tier_up_keeps_items",
+        structure: "craft_smelting_factory",
+        setup_ticks: 1,
+        checks: &[Check::Craft { pos: [0, 0, 0], result: "mekanism:basic_smelting_factory", item: "minecraft:raw_iron", min: 5, energy: 0 }],
+        known_failure: None,
+    },
+    Test {
+        id: "craft/tier_up_keeps_energy",
+        structure: "craft_energy_cube",
+        setup_ticks: 1,
+        checks: &[Check::Craft { pos: [0, 0, 0], result: "mekanism:advanced_energy_cube", item: "", min: 0, energy: 4_000 }],
+        known_failure: None,
+    },
 ];
+
+/// [`Check::Craft`]: crafts the chest's grid and reads what the result kept.
+fn craft(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], result: &str, item: &str, min: u32, energy: i64) -> Result<(), String> {
+    let pos = context.absolute_pos(rel);
+    let cap = context.level.capability(host, &mod_api::ITEMS, pos, None).ok_or_else(|| format!("no items at {rel:?}"))?;
+    let slots: Vec<Option<mod_api::ItemStack>> = (0..9)
+        .map(|slot| {
+            let n = cap.amount(host, slot);
+            cap.resource(host, slot).filter(|_| n > 0).and_then(|r| r.to_stack(1))
+        })
+        .collect();
+    let id = mod_api::Identifier::parse("minecraft:crafting").map_err(|e| format!("{e:?}"))?;
+    let found = context
+        .level
+        .recipe_for(&*host, &id, &mod_api::RecipeInput::Crafting { width: 3, height: 3, slots: slots.clone() })
+        .map_err(|e| format!("recipe lookup failed: {e:?}"))?;
+    let Some(found) = found else {
+        let grid: Vec<String> = slots.iter().map(|s| s.as_ref().map_or("-".into(), |s| s.item().id(&*host))).collect();
+        return Err(format!("no recipe for {grid:?}"));
+    };
+    let out = found.output;
+    let out_id = out.item().id(&*host);
+    if out_id != result {
+        return Err(format!("crafted {out_id}, expected {result}"));
+    }
+    let comps = out.components().map(|c| c.as_nbt().clone()).unwrap_or_default();
+    if !item.is_empty() {
+        let saved = match comps.get(&crate::keep::COMPONENT.into()) {
+            Some(Tag::Compound(c)) => c.clone(),
+            _ => mod_api::Compound::new(),
+        };
+        let kept: u32 = match saved.get(&"items".into()) {
+            Some(Tag::List(list)) => list
+                .iter()
+                .filter_map(|e| match e {
+                    Tag::Compound(c) => match c.get(&"item".into()) {
+                        Some(Tag::Compound(i)) if i.get(&"id".into()) == Some(&Tag::String(item.into())) => match i.get(&"count".into()) {
+                            Some(Tag::Int(n)) => Some((*n).max(0) as u32),
+                            _ => Some(1),
+                        },
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .sum(),
+            _ => 0,
+        };
+        if kept < min {
+            return Err(format!("{result} kept {kept}x {item}, expected {min} (components {comps:?})"));
+        }
+    }
+    let joules = crate::energy_items::stored(&out).unwrap_or(0);
+    if joules < energy {
+        return Err(format!("{result} kept {joules} J, expected at least {energy}"));
+    }
+    Ok(())
+}
 
 struct Run(&'static Test);
 
@@ -189,6 +267,9 @@ impl GameTestFunction for Run {
             .checks
             .iter()
             .filter_map(|c| {
+                if let Check::Craft { pos, result, item, min, energy } = c {
+                    return craft(host, context, *pos, result, item, *min, *energy).err();
+                }
                 let via_items = match c {
                     Check::AnyItem { pos, item, .. } | Check::NoItem { pos, item } => held(host, context, *pos, item),
                     _ => None,
@@ -246,7 +327,8 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::State { pos, .. }
         | Check::Module { pos, .. }
         | Check::Empty { pos, .. }
-        | Check::Installed { pos, .. } => *pos,
+        | Check::Installed { pos, .. }
+        | Check::Craft { pos, .. } => *pos,
     };
     let pos = context.absolute_pos(rel);
     if let Check::State { property, value, .. } = check {
@@ -273,7 +355,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
             .unwrap_or_default()
     };
     match check {
-        Check::Formed { .. } | Check::State { .. } => unreachable!(),
+        Check::Formed { .. } | Check::State { .. } | Check::Craft { .. } => unreachable!(),
         Check::AnyItem { item, min, .. } => {
             let slots: u32 = (0..27).map(slot_of).filter(|(id, _)| id == item).map(|(_, c)| c).sum();
             let count = slots.max(via_items.unwrap_or(0));

@@ -272,6 +272,36 @@ STRUCTURES.update({
 })
 
 
+def grid_chest(cells):
+    """A chest whose first nine slots are a 3×3 crafting grid (rows of three)."""
+    return [((0, 0, 0), "minecraft:chest", {"facing": "north"},
+             {"id": "minecraft:chest", "Items": [c(i) for i, c in enumerate(cells) if c]})]
+
+
+def ing(id, components=None):
+    return lambda slot: item(slot, id, 1, components)
+
+
+# Tier-up crafting (src/game_tests.rs `Check::Craft`): the smelter holds five raw iron in its
+# input (`mekanism:saved_data` items), the basic cube 4,000 of its 5,000 J (the advanced one
+# holds 10,000; Mekanism caps what doesn't fit, `EnergyRecipeData.applyToStack`).
+STRUCTURES.update({
+    "craft_smelting_factory": grid_chest([
+        ing("minecraft:redstone"), ing("mekanism:basic_control_circuit"), ing("minecraft:redstone"),
+        ing("minecraft:iron_ingot"),
+        ing("mekanism:energized_smelter", {"mekanism:saved_data": {"items": [{"slot": Int(0), "item": {"id": "minecraft:raw_iron", "count": Int(5)}}]}}),
+        ing("minecraft:iron_ingot"),
+        ing("minecraft:redstone"), ing("mekanism:basic_control_circuit"), ing("minecraft:redstone"),
+    ]),
+    "craft_energy_cube": grid_chest([
+        ing("mekanism:alloy_infused"), ing("mekanism:energy_tablet"), ing("mekanism:alloy_infused"),
+        ing("mekanism:ingot_osmium"),
+        ing("mekanism:basic_energy_cube", {"mekanism:energy": Long(4_000)}),
+        ing("mekanism:ingot_osmium"),
+        ing("mekanism:alloy_infused"), ing("mekanism:energy_tablet"), ing("mekanism:alloy_infused"),
+    ]),
+})
+
 # The solar tests need open sky: a tall box of air clears whatever terrain stands above the spot
 # the runner picks (the basic panel's test once landed under it: no sky at +1..+4).
 TALL = {"solar_generator": 24, "advanced_solar_generator": 24}

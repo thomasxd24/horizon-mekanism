@@ -78,6 +78,7 @@ To add one: a layout in `gen_test_structures.py`, a `Test` in `TESTS`, run the g
 | system/logistical_transporter | hopper -> transporter -> chest: the hopper and the transporter end empty, the chest holds all 4 |
 | multiblock/dynamic_tank, multiblock/induction_matrix, multiblock/fission_reactor | form (smallest valid shape) |
 | station/install, station/install_charged | the modification station installs a module into a bare Meka-Tool, and into a charged one already holding modules (the showcase's format); the module slot ends empty |
+| craft/tier_up_keeps_items, craft/tier_up_keeps_energy | a chest's 3×3 grid crafted through the game's recipes (`Check::Craft`): an energized smelter's input items go into the basic smelting factory, a basic cube's energy into the advanced one |
 
 Not covered, because a game test can't reach it: QIO storing and returning an item (needs a
 frequency set through the GUI text input and a player), a tier-up recipe keeping its energy (no
