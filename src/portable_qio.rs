@@ -5,8 +5,9 @@
 //! or frequency item), or from the frequency item in the other hand by sneak-using it in the
 //! air. Using it opens Mekanism's dashboard screen (its own menu type, no block): the
 //! frequency's items 45 a page, a search field (`GuiQIOItemViewer`: words of the id, `@mod`,
-//! `#tag`), sorting by size, name or mod, ascending or descending (`ListSortType`,
-//! `SortDirection`), the items and types stored, and a 3×3 crafting grid (`QIOCraftingWindow`).
+//! `#tag`), sorting by name, count, mod or item id, ascending or descending (`ListSortType`,
+//! `SortDirection`), the items and types stored, and three crafting windows (`QIOCraftingWindow`,
+//! a tab each) kept in the item (`PortableQIODashboardInventory`).
 //!
 //! Clicks work as in Mekanism's item viewer: a click on an item puts a stack (right: half) on the
 //! cursor, shift-click into the inventory; a click with something on the cursor stores it; a
@@ -14,9 +15,9 @@
 //! cursor as vanilla slots do; taking the result crafts one (shift: as many as fit), refilling
 //! the grid from the frequency.
 //!
-//! Adapted: one crafting grid (Mekanism: three windows); the grid empties into the frequency when
-//! the screen closes (Mekanism keeps it in the item); drags, number keys and double clicks do
-//! nothing; search matches ids, not translated names.
+//! Adapted: the crafting windows are tabs beside one grid (Mekanism: floating windows); when the
+//! dashboard left the hand before the screen closed, the grids empty into the frequency; drags,
+//! number keys and double clicks do nothing; search matches ids, not translated names.
 
 use crate::machine::Stack;
 use crate::qio;
@@ -30,6 +31,8 @@ use std::sync::{Mutex, OnceLock};
 pub const ID: &str = "mekanism:portable_qio_dashboard";
 /// The frequency the dashboard is linked to (`teleporter::frequency` of the item).
 pub const LINK: &str = "mekanism:qio_link";
+/// The crafting windows' items kept in the item.
+pub const GRIDS: &str = "mekanism:qio_crafting_windows";
 const VIEW: usize = qio::VIEW;
 /// The crafting grid's slots, then its result.
 const GRID: std::ops::Range<usize> = VIEW..VIEW + 9;
@@ -40,15 +43,11 @@ const MENU_SLOTS: i32 = SLOTS as i32;
 const H: f32 = 280.0;
 const INV_Y: f32 = 198.0;
 const SEARCH_FIELD: [f32; 4] = [8.0, 4.0, 70.0, 12.0];
-/// Buttons: page back and on, sort type, sort direction.
+/// Buttons: page back and on; sort and crafting windows are `qio`'s ([`qio::SORT_BUTTON`]).
 const PREV: i32 = 0;
 const NEXT: i32 = 1;
-const SORT: i32 = 2;
-const DIRECTION: i32 = 3;
-const BUTTONS: [(i32, [f32; 4]); 4] = [(SORT, [80.0, 4.0, 22.0, 12.0]), (DIRECTION, [104.0, 4.0, 12.0, 12.0]), (PREV, [128.0, 4.0, 16.0, 12.0]), (NEXT, [152.0, 4.0, 16.0, 12.0])];
+const BUTTONS: [(i32, [f32; 4]); 2] = [(PREV, [128.0, 4.0, 16.0, 12.0]), (NEXT, [152.0, 4.0, 16.0, 12.0])];
 const SEARCH_PREFIX: &str = "search:";
-/// `ListSortType`: size, name, mod.
-const SORTS: [&str; 3] = ["Size", "Name", "Mod"];
 
 struct Link;
 impl mod_api::Component for Link {
@@ -77,7 +76,63 @@ struct Open {
     descending: bool,
     /// What each view slot shows (the item's key).
     shown: Vec<Option<Compound>>,
+    /// The shown crafting window's grid; `windows` holds all three, `active` the shown one.
     grid: Vec<Option<ItemStack>>,
+    windows: Vec<Vec<Option<ItemStack>>>,
+    active: usize,
+    /// The hand holding the dashboard, where the grids go back on closing.
+    hand: Hand,
+    /// What was last sent (slots, then the info), so an unchanged refresh sends nothing.
+    sent: Option<(Vec<Option<ItemStack>>, String)>,
+}
+
+struct Grids;
+impl mod_api::Component for Grids {
+    type Value = Tag;
+    fn id(&self) -> &str {
+        GRIDS
+    }
+    fn decode(&self, value: &Tag) -> Option<Tag> {
+        Some(value.clone())
+    }
+    fn encode(&self, value: Tag) -> Tag {
+        value
+    }
+}
+
+/// The crafting windows saved in a dashboard item: entries of window, slot, item and count.
+pub fn read_grids(host: &dyn Host, tag: Option<&Tag>) -> Vec<Vec<Option<ItemStack>>> {
+    let mut out = vec![vec![None; 9]; qio::CRAFTING_WINDOWS];
+    let Some(Tag::List(list)) = tag else { return out };
+    for t in list {
+        let Tag::Compound(c) = t else { continue };
+        let int = |k: &str| match c.get(&k.into()) {
+            Some(Tag::Int(v)) => Some(*v),
+            _ => None,
+        };
+        let (Some(w), Some(slot), Some(n), Some(Tag::Compound(item))) = (int("window"), int("slot"), int("count"), c.get(&"item".into())) else { continue };
+        if let Some(cell) = out.get_mut(w as usize).and_then(|g| g.get_mut(slot as usize)) {
+            *cell = qio::stack_of(host, item, n.max(1) as u32);
+        }
+    }
+    out
+}
+
+pub fn grids_tag(host: &dyn Host, windows: &[Vec<Option<ItemStack>>]) -> Tag {
+    let mut list = Vec::new();
+    for (w, grid) in windows.iter().enumerate() {
+        for (i, st) in grid.iter().enumerate() {
+            let Some(st) = st else { continue };
+            let Some(item) = qio::key_of(host, st) else { continue };
+            let mut c = Compound::new();
+            c.insert("window".into(), Tag::Int(w as i32));
+            c.insert("slot".into(), Tag::Int(i as i32));
+            c.insert("count".into(), Tag::Int(st.count() as i32));
+            c.insert("item".into(), Tag::Compound(item));
+            list.push(Tag::Compound(c));
+        }
+    }
+    Tag::List(list)
 }
 
 static OPEN: Mutex<Option<HashMap<u128, Open>>> = Mutex::new(None);
@@ -99,20 +154,6 @@ pub fn inventory_slot(slot: i32) -> Option<u32> {
 /// The page a list of `types` types shows, `page` asked for.
 pub fn clamp_page(page: usize, types: usize) -> usize {
     page.min(types.div_ceil(VIEW).max(1) - 1)
-}
-
-/// Sorts `(id, count)` rows (`ListSortType`): by size, by id path, or by mod then size.
-pub fn sort_rows<T>(rows: &mut [(String, u64, T)], sort: usize, descending: bool) {
-    rows.sort_by(|a, b| {
-        let path = |id: &str| id.split_once(':').map_or(id.to_owned(), |(_, p)| p.to_owned());
-        let ns = |id: &str| id.split_once(':').map_or("minecraft".to_owned(), |(n, _)| n.to_owned());
-        let order = match sort {
-            1 => path(&a.0).cmp(&path(&b.0)),
-            2 => ns(&a.0).cmp(&ns(&b.0)).then(a.1.cmp(&b.1)),
-            _ => a.1.cmp(&b.1).then_with(|| path(&b.0).cmp(&path(&a.0))),
-        };
-        if descending { order.reverse() } else { order }
-    });
 }
 
 /// A vanilla pickup click (`AbstractContainerMenu.doClick`, `PICKUP`) in counts: a slot of
@@ -163,15 +204,16 @@ fn rows(host: &dyn Host, freq: &str, search: &str, sort: usize, descending: bool
     let (all, cap, cap_types) = qio::stored(host, freq);
     let total: u64 = all.iter().map(|(_, n)| n).sum();
     let types = all.len();
-    let mut rows: Vec<(String, u64, Compound)> = all
+    let mut named: Vec<(String, String, u64, Compound)> = all
         .into_iter()
         .filter_map(|(item, n)| {
             let stack = ItemStack::from_nbt(host, &item)?;
             let id = stack.item().id(host);
-            (search.is_empty() || qio::search_matches(search, &id, &crate::filters::item_tags(host, &stack))).then_some((id, n, item))
+            (search.is_empty() || qio::search_matches(search, &id, &crate::filters::item_tags(host, &stack))).then(|| (qio::sort_name(host, &item), id, n, item))
         })
         .collect();
-    sort_rows(&mut rows, sort, descending);
+    qio::sort_rows(&mut named, sort, descending);
+    let rows: Vec<(String, u64, Compound)> = named.into_iter().map(|(_, id, n, item)| (id, n, item)).collect();
     (rows, total, cap, types, cap_types)
 }
 
@@ -185,13 +227,20 @@ pub struct Info {
     search: String,
     sort: i32,
     descending: bool,
+    window: i32,
 }
 
 static INFO_TOKEN: OnceLock<ToClient<Info>> = OnceLock::new();
 static SHOWN: Mutex<Option<Info>> = Mutex::new(None);
 
+/// Sends the open dashboard's slots and info (after a click, even unchanged: the client may have
+/// predicted something else).
 fn refresh(host: &mut dyn ServerHost, uuid: u128) {
-    let Some((window, freq, page, search, sort, descending, grid)) = with_open(uuid, |s| (s.window, s.freq.clone(), s.page, s.search.clone(), s.sort, s.descending, s.grid.clone())) else { return };
+    send(host, uuid, true);
+}
+
+fn send(host: &mut dyn ServerHost, uuid: u128, force: bool) {
+    let Some((window, freq, page, search, sort, descending, grid, active)) = with_open(uuid, |s| (s.window, s.freq.clone(), s.page, s.search.clone(), s.sort, s.descending, s.grid.clone(), s.active)) else { return };
     let Some(player) = host.player(uuid) else { return };
     let (list, total, cap, types, cap_types) = rows(&*host, &freq, &search, sort, descending);
     let page = clamp_page(page, list.len());
@@ -207,11 +256,6 @@ fn refresh(host: &mut dyn ServerHost, uuid: u128) {
     if let Some(level) = player.level(&*host) {
         items[RESULT] = qio::craft_output(&*host, level, &grid).map(|(out, _)| out);
     }
-    let _ = host.menu_set_items(uuid, window, items);
-    with_open(uuid, |s| {
-        s.shown = shown;
-        s.page = page;
-    });
     let info = Info {
         page: page as i32,
         pages: pages as i32,
@@ -220,7 +264,21 @@ fn refresh(host: &mut dyn ServerHost, uuid: u128) {
         search,
         sort: sort as i32,
         descending,
+        window: active as i32,
     };
+    let key = format!("{} {} {} {} {} {} {} {}", info.page, info.pages, info.items, info.types, info.search, info.sort, info.descending, info.window);
+    let sent = (items.clone(), key);
+    let changed = with_open(uuid, |s| {
+        s.shown = shown;
+        s.page = page;
+        let changed = s.sent.as_ref() != Some(&sent);
+        s.sent = Some(sent);
+        changed
+    });
+    if !force && changed != Some(true) {
+        return;
+    }
+    let _ = host.menu_set_items(uuid, window, items);
     if let Some(token) = INFO_TOKEN.get() {
         let _ = token.send(host, player, &info);
     }
@@ -228,7 +286,7 @@ fn refresh(host: &mut dyn ServerHost, uuid: u128) {
 
 static MENU_KEY: OnceLock<mod_api::MenuKey> = OnceLock::new();
 
-fn open(host: &mut dyn ServerHost, player: PlayerRef, freq: String) {
+fn open(host: &mut dyn ServerHost, player: PlayerRef, freq: String, hand: Hand, saved: Option<Tag>) {
     let uuid = player.uuid();
     let key = match MENU_KEY.get() {
         Some(k) => *k,
@@ -240,7 +298,9 @@ fn open(host: &mut dyn ServerHost, player: PlayerRef, freq: String) {
     let title = Text::translate("item.mekanism.portable_qio_dashboard", vec![]);
     let Ok(Some(window)) = player.open_mod_menu(host, key, title, Vec::new(), None, MenuReplace::CloseFirst) else { return };
     if let Ok(mut o) = OPEN.lock() {
-        o.get_or_insert_with(HashMap::new).insert(uuid, Open { window, freq, page: 0, search: String::new(), sort: 1, descending: false, shown: vec![None; VIEW], grid: vec![None; 9] });
+        let windows = read_grids(&*host, saved.as_ref());
+        let grid = windows[0].clone();
+        o.get_or_insert_with(HashMap::new).insert(uuid, Open { window, freq, page: 0, search: String::new(), sort: 0, descending: false, shown: vec![None; VIEW], grid, windows, active: 0, hand, sent: None });
     }
     refresh(host, uuid);
 }
@@ -397,15 +457,41 @@ pub fn set_search(host: &mut dyn ServerHost, player: u128, _: [i32; 3], text: &s
     }
 }
 
-/// `menu_closed`: the grid goes back into the frequency (else the inventory).
+/// Every half second the open dashboards show the frequency as it is now (Mekanism syncs the
+/// item list live).
+pub fn tick(host: &mut dyn ServerHost) {
+    static TICKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if !TICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed).is_multiple_of(10) {
+        return;
+    }
+    let open: Vec<u128> = OPEN.lock().ok().and_then(|o| o.as_ref().map(|m| m.keys().copied().collect())).unwrap_or_default();
+    for uuid in open {
+        send(host, uuid, false);
+    }
+}
+
+/// `menu_closed`: the crafting windows go back into the dashboard in the hand; when it left the
+/// hand, into the frequency (else the inventory).
 pub fn closed(host: &mut dyn ServerHost, event: &mod_api::MenuClosedEvent) {
-    let Some(open) = OPEN.lock().ok().and_then(|mut o| {
+    let Some(mut open) = OPEN.lock().ok().and_then(|mut o| {
         let m = o.as_mut()?;
         m.get(&event.uuid).is_some_and(|s| s.window == event.window).then(|| m.remove(&event.uuid)).flatten()
     }) else {
         return;
     };
-    for stack in open.grid.into_iter().flatten() {
+    open.windows[open.active] = std::mem::take(&mut open.grid);
+    if let Some(player) = host.player(event.uuid)
+        && let Some(living) = host.living(player.entity())
+        && let Some(mut stack) = living.hand_item(&*host, open.hand)
+        && stack.item().id(&*host) == ID
+        && stack.get(&Link).as_deref() == Some(open.freq.as_str())
+    {
+        let tag = grids_tag(&*host, &open.windows);
+        if stack.set(&Grids, tag).is_ok() && living.set_hand_item(host, open.hand, Some(stack)).is_ok() {
+            return;
+        }
+    }
+    for stack in open.windows.into_iter().flatten().flatten() {
         if let Some(left) = store(host, &open.freq, &stack)
             && let Some(p) = host.player(event.uuid)
         {
@@ -437,18 +523,14 @@ impl mod_api::MenuPart for Screen {
             return Some(crate::sides::button::NOTHING);
         }
         crate::text_input::set_focus(ID, false);
-        BUTTONS.iter().find(|(_, r)| crate::mb_screen::inside(event.at, *r)).map(|(id, _)| *id)
+        qio::sort_and_window_click(event.at).or_else(|| BUTTONS.iter().find(|(_, r)| crate::mb_screen::inside(event.at, *r)).map(|(id, _)| *id))
     }
 
     fn menu_screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::MenuScreenTooltipEvent<'_>) {
-        let key = match BUTTONS.iter().find(|(_, r)| crate::mb_screen::inside(event.at, *r)).map(|(id, _)| *id) {
-            Some(SORT) => "gui.mekanism.sort_type",
-            Some(DIRECTION) => "gui.mekanism.sort_direction",
-            _ => return,
-        };
-        if let Some(t) = host.translate(key) {
-            event.lines.push(t);
-        }
+        let guard = SHOWN.lock().unwrap();
+        let (sort, descending) = guard.as_ref().map_or((0, false), |i| (i.sort, i.descending));
+        drop(guard);
+        qio::sort_and_window_tooltip(host, event.at, sort, descending, event.lines);
     }
 
     fn menu_screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::MenuScreenDrawEvent<'_>) {
@@ -472,16 +554,11 @@ impl mod_api::MenuPart for Screen {
             saved
         };
         draw.text_scaled(&text, [f[0] + 3.0, f[1] + 3.0], 0xFF_E0_E0_E0, false, 0.65);
-        let sort = info.map_or(0, |i| i.sort.clamp(0, 2) as usize);
-        let descending = info.is_none_or(|i| i.descending);
         for (id, r) in BUTTONS {
-            let label = match id {
-                SORT => SORTS[sort],
-                DIRECTION => if descending { "↓" } else { "↑" },
-                PREV => "<",
-                _ => ">",
-            };
-            crate::mb_screen::button(draw, [ox + r[0], oy + r[1], r[2], r[3]], label, true, 0xFF_55_55_55);
+            crate::mb_screen::button(draw, [ox + r[0], oy + r[1], r[2], r[3]], if id == PREV { "<" } else { ">" }, true, 0xFF_55_55_55);
+        }
+        if let Some(i) = info {
+            qio::draw_sort_and_windows(host, draw, event.origin, i.sort, i.descending, i.window);
         }
         if let Some(i) = info {
             draw.text_scaled(&format!("{}/{}", i.page + 1, i.pages.max(1)), [ox + 146.0, oy + 116.0], 0xFF_40_40_40, false, 0.7);
@@ -498,8 +575,14 @@ impl mod_api::MenuPart for Screen {
         let done = with_open(uuid, |s| match event.context.id {
             PREV => s.page = s.page.saturating_sub(1),
             NEXT => s.page += 1,
-            SORT => s.sort = (s.sort + 1) % SORTS.len(),
-            DIRECTION => s.descending = !s.descending,
+            qio::SORT_BUTTON => s.sort = (s.sort + 1) % qio::SORTS.len(),
+            qio::DIRECTION_BUTTON => s.descending = !s.descending,
+            id if (qio::WINDOW_BUTTON..qio::WINDOW_BUTTON + qio::CRAFTING_WINDOWS as i32).contains(&id) => {
+                let to = (id - qio::WINDOW_BUTTON) as usize;
+                s.windows[s.active] = std::mem::take(&mut s.grid);
+                s.grid = s.windows[to].clone();
+                s.active = to;
+            }
             _ => {}
         });
         if done.is_some() {
@@ -548,7 +631,8 @@ impl mod_api::ItemPart for Portable {
             let _ = player.tell(host, Text::translate("frequency.mekanism.none", vec![]));
             return Some(InteractionResult::Fail);
         };
-        open(host, player, freq);
+        let saved = event.stack.get(&Grids);
+        open(host, player, freq, event.hand, saved);
         Some(InteractionResult::SuccessServer)
     }
 }
@@ -589,18 +673,6 @@ mod tests {
         assert_eq!(pickup_counts(60, 10, true, false, 64), (64, 6, false));
         assert_eq!(pickup_counts(60, 10, true, true, 64), (61, 9, false));
         assert_eq!(pickup_counts(3, 7, false, false, 64), (7, 3, true));
-    }
-
-    #[test]
-    fn rows_sort_by_size_name_and_mod() {
-        let mut rows = vec![("minecraft:stone".to_owned(), 5, ()), ("mekanism:osmium_ingot".to_owned(), 50, ()), ("minecraft:apple".to_owned(), 7, ())];
-        sort_rows(&mut rows, 0, true);
-        assert_eq!(rows.iter().map(|r| r.1).collect::<Vec<_>>(), [50, 7, 5]);
-        sort_rows(&mut rows, 1, false);
-        assert_eq!(rows[0].0, "minecraft:apple");
-        assert_eq!(rows[2].0, "minecraft:stone");
-        sort_rows(&mut rows, 2, false);
-        assert_eq!(rows[0].0, "mekanism:osmium_ingot");
     }
 
     #[test]
