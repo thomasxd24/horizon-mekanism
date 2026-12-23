@@ -389,7 +389,7 @@ impl mod_api::BlockEntityPart for Generator {
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
         let slots = slot_positions(self.0);
-        Some(crate::gui::ARMOR_GENERATOR.place(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slots), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() }))
+        Some(crate::gui::ARMOR_GENERATOR.place(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slots), inventory_y: 84.0, inventory_x: 8.0, own_background: true, own_labels: true, ..Default::default() }))
     }
 
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {

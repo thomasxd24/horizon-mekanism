@@ -908,9 +908,8 @@ fn draw_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, origin: [f32; 
     let focused = FOCUS.with(|f| f.get()).filter(|_| crate::text_input::shown(ID).1);
     // Title right of the back button, the inventory label 50 in.
     crate::gui::image_button(draw, at(BACK), "mekanism:button/back", true);
-    let title = tr(host, "miner.mekanism.config", &[]);
-    centred(draw, &title, ox + 14.0, W - 14.0, oy + 6.0);
-    draw.text(&tr(host, "container.inventory", &[]), [ox + INV[0], oy + H - 94.0], crate::gui::TEXT, false);
+    crate::gui::title(draw, origin, &tr(host, "miner.mekanism.config", &[]), [14.0, W], 6.0);
+    crate::gui::inventory_label(draw, origin, &tr(host, "container.inventory", &[]), [INV[0], H - 94.0]);
     // The left screen.
     crate::mb_screen::inner_screen(draw, at(LEFT_SCREEN), &[], 0.8);
     let green = 0xFF_3C_FE_9A;
@@ -1071,7 +1070,7 @@ impl mod_api::MenuPart for ConfigScreen {
     fn menu_screen(&self, _: &dyn ClientHost, _: &mut mod_api::MenuScreenEvent<'_>) -> Option<mod_api::Screen> {
         FOCUS.with(|f| f.set(None));
         TOP.with(|s| s.set(0));
-        Some(mod_api::Screen { width: W, height: H, slots: crate::machine::screen_slots(vec![Some([-10_000.0, -10_000.0])]), inventory_x: INV[0], inventory_y: INV[1], own_background: true, ..Default::default() })
+        Some(mod_api::Screen { width: W, height: H, slots: crate::machine::screen_slots(vec![Some([-10_000.0, -10_000.0])]), inventory_x: INV[0], inventory_y: INV[1], own_background: true, own_labels: true, ..Default::default() })
     }
 
     fn menu_screen_click(&self, host: &dyn ClientHost, event: &mut mod_api::MenuScreenClickEvent<'_>) -> Option<i32> {

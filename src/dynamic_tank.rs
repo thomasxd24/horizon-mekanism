@@ -650,6 +650,7 @@ impl mod_api::BlockEntityPart for TankBlock {
             inventory_y: 84.0,
             inventory_x: 8.0,
             own_background: true,
+            own_labels: true,
             ..Default::default()
         }))
     }
@@ -706,8 +707,9 @@ impl mod_api::BlockEntityPart for TankBlock {
         if !draw.sprite(&format!("mekanism:container_edit_mode/{mode}"), [0.0, 0.0, 18.0, 18.0], [tab[0] + 4.0, tab[1], 18.0, 18.0], None) {
             draw.text_scaled(&mode[..1].to_uppercase(), [tab[0] + 10.0, tab[1] + 5.0], 0xFF_40_40_40, false, 0.9);
         }
-        let title = crate::mb_screen::tr(host, "gui.mekanism.dynamic_tank", &[]);
-        draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 1.0);
+        // `GuiDynamicTank`: the title at y 6, the inventory label at (8, 74).
+        crate::gui::title(draw, [ox, oy], &crate::mb_screen::tr(host, "gui.mekanism.dynamic_tank", &[]), [0.0, 176.0], 6.0);
+        crate::gui::inventory_label(draw, [ox, oy], &crate::mb_screen::tr(host, "container.inventory", &[]), [8.0, 74.0]);
     }
 }
 

@@ -613,6 +613,7 @@ impl mod_api::BlockEntityPart for TowerBlock {
             inventory_y: 84.0,
             inventory_x: 18.0,
             own_background: true,
+            own_labels: true,
             ..Default::default()
         })
     }
@@ -661,8 +662,10 @@ impl mod_api::BlockEntityPart for TowerBlock {
         for x in [32.0, 156.0] {
             draw.sprite("mekanism:arrow/down", [0.0, 0.0, 8.0, 10.0], at([x, 39.0, 8.0, 10.0]), None);
         }
-        let title = tr("evaporation.mekanism.evaporation_plant", &[]);
-        draw.text_scaled(&title, [ox + 26.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
+        // `GuiThermalEvaporationController`: the title between the gauges, the inventory label at (18, 74).
+        let span = [IN_GAUGE[0] + IN_GAUGE[2], OUT_GAUGE[0]];
+        crate::gui::title(draw, [ox, oy], &tr("evaporation.mekanism.evaporation_plant", &[]), span, 6.0);
+        crate::gui::inventory_label(draw, [ox, oy], &tr("container.inventory", &[]), [18.0, 74.0]);
         // `GuiHeatTab` (what the tower loses to the air) and `GuiWarningTab` on the right.
         crate::gui::heat_tab(draw, [ox, oy]);
         crate::gui::warning_tab(draw, [ox, oy], 196.0, &v.warnings());

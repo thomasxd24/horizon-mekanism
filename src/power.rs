@@ -304,6 +304,7 @@ impl mod_api::BlockEntityPart for Holder {
                 inventory_x: 8.0,
                 inventory_y: 84.0,
                 own_background: true,
+                own_labels: true,
                 ..Default::default()
             }));
         }
@@ -315,6 +316,7 @@ impl mod_api::BlockEntityPart for Holder {
                 inventory_x: 8.0,
                 inventory_y: 84.0,
                 own_background: true,
+                own_labels: true,
                 ..Default::default()
             })
         })
@@ -373,16 +375,16 @@ impl mod_api::BlockEntityPart for Holder {
         let g = CUBE_GAUGE;
         crate::gui::gauge(draw, [ox + g[0], oy + g[1], g[2], g[3]], fill, 0xFF_3C_FE_9A);
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+        // `GuiEnergyCube.drawForegroundText`: the title and the inventory label.
         let title = tr(&format!("block.{}", event.block.replacen(':', ".", 1)), &[]);
-        draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.8);
+        crate::gui::title(draw, event.origin, &title, [0.0, 176.0], 6.0);
+        crate::gui::inventory_label(draw, event.origin, &tr("container.inventory", &[]), [8.0, 72.0]);
         // `SlotOverlay.MINUS` (gives the cube energy) and `PLUS` (charged) over the slots.
         for (at, overlay) in CUBE_SLOTS.iter().flatten().zip(["mekanism:slot/overlay/minus", "mekanism:slot/overlay/plus"]) {
             draw.sprite(overlay, [0.0, 0.0, 18.0, 18.0], [ox + at[0] - 1.0, oy + at[1] - 1.0, 18.0, 18.0], None);
         }
         crate::gui::energy_tab(draw, [ox + crate::machine_screen::ENERGY_TAB[0], oy + crate::machine_screen::ENERGY_TAB[1], 26.0, 26.0]);
-        let max = tr("gui.mekanism.max_output", &[&crate::mb_screen::joules(crate::mb_screen::join64(&d[8..12]))]);
-        draw.text_scaled(&format!("{} / {}", crate::mb_screen::joules(energy), crate::mb_screen::joules(cap)), [ox + 55.0, oy + 70.0], 0xFF_40_40_40, false, 0.6);
-        draw.text_scaled(&max, [ox + 55.0, oy + 76.0], 0xFF_40_40_40, false, 0.6);
+        // Mekanism draws no energy text under the gauge: the gauge and the energy tab tell it.
         crate::redstone::draw_tab(draw, event.origin, 176.0, crate::sides::shown_redstone(&d[CUBE_SIDE_DATA..]));
         // `GuiMekanismTile.addSecurityTab`: the security tab at y 34 on the right edge.
         crate::security_tab::machine_screen();

@@ -575,7 +575,7 @@ impl mod_api::BlockEntityPart for TurbineBlock {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
-        Some(mod_api::Screen { width: WIDTH, height: 166.0, slots: Vec::new(), inventory_y: 84.0, inventory_x: 15.0, own_background: true, ..Default::default() })
+        Some(mod_api::Screen { width: WIDTH, height: 166.0, slots: Vec::new(), inventory_y: 84.0, inventory_x: 15.0, own_background: true, own_labels: true, ..Default::default() })
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
@@ -620,8 +620,8 @@ impl mod_api::BlockEntityPart for TurbineBlock {
         crate::gui::energy_tab(draw, at(ENERGY_TAB));
         if STATS.with(|s| s.get()) {
             // `GuiTurbineStats`.
-            let title = tr("turbine.mekanismgenerators.stats", &[]);
-            draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
+            // Only the title: the stats screen has no inventory label.
+            crate::gui::title(draw, event.origin, &tr("turbine.mekanismgenerators.stats", &[]), [0.0, WIDTH], 6.0);
             if let Some(s) = Stats::read(event.data) {
                 let limiting = tr("turbine.mekanismgenerators.stats.limiting", &[]);
                 let lim = |on: bool| if on { limiting.clone() } else { String::new() };
@@ -660,8 +660,9 @@ impl mod_api::BlockEntityPart for TurbineBlock {
             tr("turbine.mekanismgenerators.stats.max_flow", &[&f(v.max_flow)]),
         ];
         crate::mb_screen::inner_screen(draw, at([50.0, 13.0, 126.0, 60.0]), &lines, 0.7);
-        let title = tr("turbine.mekanismgenerators.industrial_turbine", &[]);
-        draw.text_scaled(&title, [ox + 50.0, oy + 4.0], 0xFF_40_40_40, false, 0.9);
+        // `GuiIndustrialTurbine`: the title at y 5, the inventory label at (15, 74).
+        crate::gui::title(draw, event.origin, &tr("turbine.mekanismgenerators.industrial_turbine", &[]), [0.0, WIDTH], 5.0);
+        crate::gui::inventory_label(draw, event.origin, &tr("container.inventory", &[]), [15.0, 74.0]);
     }
 }
 

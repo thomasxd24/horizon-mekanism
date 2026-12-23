@@ -940,6 +940,7 @@ impl mod_api::BlockEntityPart for Miner {
             inventory_y: INVENTORY_Y,
             inventory_x: 8.0,
             own_background: true,
+            own_labels: true,
             ..Default::default()
         })
     }

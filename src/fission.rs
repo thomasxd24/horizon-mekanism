@@ -858,9 +858,9 @@ impl mod_api::BlockEntityPart for ReactorBlock {
 
     fn screen(&self, _: &dyn Host, event: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
         if event.block == ADAPTER {
-            return Some(mod_api::Screen { width: A_WIDTH, height: 232.0, slots: Vec::new(), inventory_y: 149.0, inventory_x: 17.0, own_background: true, ..Default::default() });
+            return Some(mod_api::Screen { width: A_WIDTH, height: 232.0, slots: Vec::new(), inventory_y: 149.0, inventory_x: 17.0, own_background: true, own_labels: true, ..Default::default() });
         }
-        Some(mod_api::Screen { width: WIDTH, height: HEIGHT, slots: Vec::new(), inventory_y: 173.0, inventory_x: 17.0, own_background: true, ..Default::default() })
+        Some(mod_api::Screen { width: WIDTH, height: HEIGHT, slots: Vec::new(), inventory_y: 173.0, inventory_x: 17.0, own_background: true, own_labels: true, ..Default::default() })
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
@@ -979,8 +979,9 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         });
         let scale = history.iter().copied().max().unwrap_or(0).max(160_000);
         crate::boiler::graph(draw, at(GRAPH), &history, Some(scale));
-        let title = tr("fission.mekanismgenerators.fission_reactor", &[]);
-        draw.text_scaled(&title, [ox + 50.0, oy + 4.0], 0xFF_40_40_40, false, 0.9);
+        // `GuiFissionReactor`: the title at y 5, the inventory label at (6, imageHeight - 92).
+        crate::gui::title(draw, [ox, oy], &tr("fission.mekanismgenerators.fission_reactor", &[]), [0.0, WIDTH], 5.0);
+        crate::gui::inventory_label(draw, [ox, oy], &tr("container.inventory", &[]), [6.0, HEIGHT - 92.0]);
     }
 }
 
@@ -989,8 +990,9 @@ impl mod_api::BlockEntityPart for ReactorBlock {
 fn draw_stats(host: &dyn mod_api::ClientHost, draw: &mut dyn mod_api::DrawContext, [ox, oy]: [f32; 2], v: &Shown) {
     let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
     let f = |n: i64| crate::mb_screen::format(n.max(0) as u64);
-    let title = tr("fission.mekanismgenerators.stats", &[]);
-    draw.text(&title, [ox + (WIDTH - draw.text_width(&title)) / 2.0, oy + 6.0], crate::gui::TEXT, false);
+    crate::gui::title(draw, [ox, oy], &tr("fission.mekanismgenerators.stats", &[]), [0.0, WIDTH], 6.0);
+    // The page keeps the reactor screen's inventory, so its label stays too.
+    crate::gui::inventory_label(draw, [ox, oy], &tr("container.inventory", &[]), [6.0, HEIGHT - 92.0]);
     let heading = 0xFF_20_20_80;
     let rows: [(f32, String, u32); 8] = [
         (20.0, tr("fission.mekanismgenerators.heat_statistics", &[]), heading),
@@ -1383,8 +1385,9 @@ fn draw_adapter(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawE
     let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
     let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
     let logic = (d[0].max(0) as usize).min(LOGIC.len() - 1);
-    let title = tr("block.mekanismgenerators.fission_reactor_logic_adapter", &[]);
-    draw.text(&title, [ox + (A_WIDTH - draw.text_width(&title)) / 2.0, oy + 6.0], crate::gui::TEXT, false);
+    crate::gui::title(draw, [ox, oy], &tr("block.mekanismgenerators.fission_reactor_logic_adapter", &[]), [0.0, A_WIDTH], 6.0);
+    // Mekanism's adapter screen has no inventory; this one shows it, so it gets its label.
+    crate::gui::inventory_label(draw, [ox, oy], &tr("container.inventory", &[]), [17.0, 149.0 - 11.0]);
     crate::gui::holder(draw, at(A_HOLDER));
     let top = A_TOP.with(|t| t.get()).min(LOGIC.len() - A_SHOWN);
     for row in 0..A_SHOWN {

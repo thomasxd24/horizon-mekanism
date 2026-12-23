@@ -106,6 +106,7 @@ impl mod_api::BlockEntityPart for Vibrator {
             inventory_x: 8.0,
             inventory_y: 84.0,
             own_background: true,
+            own_labels: true,
             ..Default::default()
         })
     }

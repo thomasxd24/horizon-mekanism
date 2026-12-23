@@ -564,7 +564,7 @@ impl mod_api::BlockEntityPart for Holder {
             // The muffling upgrade lives in the upgrade window: its real slot sits off the screen.
             slots.push(Some([-10_000.0, -10_000.0]));
         }
-        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slots), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
+        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slots), inventory_y: 84.0, inventory_x: 8.0, own_background: true, own_labels: true, ..Default::default() })
     }
 
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
@@ -684,7 +684,8 @@ fn draw_resistive(host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_
 const R_UPGRADE: usize = 1;
 
 fn resistive_spec() -> crate::machine_screen::Spec {
-    crate::machine_screen::Spec::single("resistive_heater", 0, R_UPGRADE, false)
+    // `GuiResistiveHeater`: the inventory label 2 lower than vanilla's.
+    crate::machine_screen::Spec { inventory_label: [8.0, 74.0], ..crate::machine_screen::Spec::single("resistive_heater", 0, R_UPGRADE, false) }
 }
 
 /// Only a muffling upgrade goes in the resistive heater's upgrade slot.

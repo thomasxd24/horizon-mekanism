@@ -458,6 +458,7 @@ impl mod_api::BlockEntityPart for Desk {
             inventory_x: 8.0,
             inventory_y: 148.0,
             own_background: true,
+            own_labels: true,
             ..Default::default()
         })
     }
@@ -564,9 +565,14 @@ impl mod_api::BlockEntityPart for Desk {
         let o = at(OVERRIDE);
         crate::mb_screen::button(draw, o, "!", true, if d[D_OVERRIDE] != 0 { 0xFF_00_A0_00 } else { 0xFF_A0_00_00 });
         let owner = crate::mb_screen::unpack_text(&d[D_OWNER..D_OWNER + NAME]);
-        draw.text_scaled(&owner, [ox + 140.0, oy + 136.0], 0xFF_40_40_40, false, 0.6);
-        let title = tr("container.mekanism.security_desk", &[]);
-        draw.text_scaled(&title, [ox + 8.0, oy + 3.0], 0xFF_40_40_40, false, 0.8);
+        // `GuiSecurityDesk`: the title at y 4; `renderInventoryTextAndOther`: the inventory label at
+        // (8, 136) and the owner right-aligned on the same line, from x 58 to 6 short of the edge.
+        crate::gui::title(draw, [ox, oy], &tr("container.mekanism.security_desk", &[]), [0.0, 176.0], 4.0);
+        crate::gui::inventory_label(draw, [ox, oy], &tr("container.inventory", &[]), [8.0, 136.0]);
+        let owner = if owner.is_empty() { tr("owner.mekanism.none", &[]) } else { tr("owner.mekanism.format", &[&owner]) };
+        let w = draw.text_width(&owner);
+        let scale = if w > 112.0 { 112.0 / w } else { 1.0 };
+        draw.text_scaled(&owner, [ox + 170.0 - w * scale, oy + 136.0], crate::gui::TEXT, false, scale);
     }
 }
 

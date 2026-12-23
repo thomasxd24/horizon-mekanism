@@ -465,6 +465,7 @@ impl mod_api::BlockEntityPart for Sorter {
             inventory_x: 8.0,
             inventory_y: 114.0,
             own_background: true,
+            own_labels: true,
             ..Default::default()
         })
     }

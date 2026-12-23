@@ -822,7 +822,7 @@ impl mod_api::BlockEntityPart for ReactorBlock {
 
     fn screen(&self, _: &dyn Host, event: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
         if event.block == ADAPTER {
-            return Some(mod_api::Screen { width: WIDTH, height: 232.0, slots: Vec::new(), inventory_y: 149.0, inventory_x: 17.0, own_background: true, ..Default::default() });
+            return Some(mod_api::Screen { width: WIDTH, height: 232.0, slots: Vec::new(), inventory_y: 149.0, inventory_x: 17.0, own_background: true, own_labels: true, ..Default::default() });
         }
         // `GuiFusionReactorController`: 186 wide, the reactor slot, the inventory 5 to the right.
         Some(mod_api::Screen {
@@ -832,6 +832,7 @@ impl mod_api::BlockEntityPart for ReactorBlock {
             inventory_y: 84.0,
             inventory_x: 13.0,
             own_background: true,
+            own_labels: true,
             ..Default::default()
         })
     }
@@ -1137,7 +1138,10 @@ fn draw_adapter(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawE
     let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
     let logic = (d[0].max(0) as usize).min(3);
     let cooled = d[1] != 0;
-    draw.text_scaled(&tr("block.mekanismgenerators.fusion_reactor_logic_adapter", &[]), [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
+    // `GuiFusionReactorLogicAdapter.renderTitleText`; Mekanism's adapter shows no inventory, this
+    // one does, so it gets its label.
+    crate::gui::title(draw, [ox, oy], &tr("block.mekanismgenerators.fusion_reactor_logic_adapter", &[]), [0.0, WIDTH], 6.0);
+    crate::gui::inventory_label(draw, [ox, oy], &tr("container.inventory", &[]), [17.0, 149.0 - 11.0]);
     let c = at(COOLING);
     draw.fill(c, 0xFF_37_37_37);
     draw.fill([c[0] + 1.0, c[1] + 1.0, c[2] - 2.0, c[3] - 2.0], if cooled { 0xFF_3C_FE_9A } else { 0xFF_8B_8B_8B });

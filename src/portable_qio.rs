@@ -593,7 +593,7 @@ struct Screen;
 #[mod_api::horizon_part]
 impl mod_api::MenuPart for Screen {
     fn menu_screen(&self, _: &dyn mod_api::ClientHost, _: &mut mod_api::MenuScreenEvent<'_>) -> Option<mod_api::Screen> {
-        Some(mod_api::Screen { width: 176.0, height: H, slots: crate::machine::screen_slots(slot_positions()), inventory_x: 8.0, inventory_y: INV_Y, own_background: true, ..Default::default() })
+        Some(mod_api::Screen { width: 176.0, height: H, slots: crate::machine::screen_slots(slot_positions()), inventory_x: 8.0, inventory_y: INV_Y, own_background: true, own_labels: true, ..Default::default() })
     }
 
     fn menu_screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::MenuScreenClickEvent<'_>) -> Option<i32> {
@@ -656,6 +656,7 @@ impl mod_api::MenuPart for Screen {
             draw.text_scaled(&format!("{types}: {}", i.types), [ox + 8.0, oy + 124.0], 0xFF_40_40_40, false, 0.7);
         }
         crate::gui::progress(draw, [ox + 66.0, oy + 154.0], 0.0);
+        qio::dashboard_labels(host, draw, event.origin);
         if let Some(i) = info {
             freq_window().draw(host, draw, event.origin, &PUBLIC, &i.freq);
         }

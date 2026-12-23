@@ -363,6 +363,7 @@ impl mod_api::BlockEntityPart for MatrixBlock {
             inventory_y: 84.0,
             inventory_x: 8.0,
             own_background: true,
+            own_labels: true,
             ..Default::default()
         }))
     }
@@ -448,7 +449,12 @@ impl mod_api::BlockEntityPart for MatrixBlock {
             ];
             crate::mb_screen::inner_screen(draw, at([49.0, 21.0, 84.0, 46.0]), &lines, 0.65);
         }
-        draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 1.0);
+        // `GuiInductionMatrix`: the title at y 6 and the inventory label at (8, 74); `GuiMatrixStats`:
+        // the title at y 5 only (its rows run where the label would be).
+        crate::gui::title(draw, [ox, oy], &title, [0.0, 176.0], if stats { 5.0 } else { 6.0 });
+        if !stats {
+            crate::gui::inventory_label(draw, [ox, oy], &tr("container.inventory", &[]), [8.0, 74.0]);
+        }
     }
 }
 

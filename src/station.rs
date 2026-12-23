@@ -269,6 +269,7 @@ impl mod_api::BlockEntityPart for Station {
             inventory_y: INVENTORY_Y,
             inventory_x: 8.0,
             own_background: true,
+            own_labels: true,
             ..Default::default()
         })
     }
@@ -299,8 +300,10 @@ impl mod_api::BlockEntityPart for Station {
         let draw = &mut *event.draw;
         crate::redstone::draw_tab(draw, event.origin, SCREEN_W, crate::redstone::shown(d[data::REDSTONE]));
         let tr = |key: &str| host.translate(key).unwrap_or_else(|| key.to_owned());
-        let title = tr("container.mekanism.modification_station");
-        draw.text_scaled(&title, [ox + 8.0, oy + 6.0], 0xFF_40_40_40, false, 0.8);
+        // `GuiModificationStation`: the title right of the progress bar (`renderTitleTextWithOffset(24)`),
+        // the inventory label 2 lower than vanilla's.
+        crate::gui::title(draw, event.origin, &tr("container.mekanism.modification_station"), [24.0, SCREEN_W], 6.0);
+        crate::gui::inventory_label(draw, event.origin, &tr("container.inventory"), [8.0, SCREEN_H - 94.0 + 2.0]);
         // Progress from the module slot down to the container slot.
         let p = (d[data::PROGRESS] as f32 / TICKS as f32).clamp(0.0, 1.0);
         draw.fill([ox + 13.0, oy + 38.0, 6.0, 22.0], 0xFF_37_37_37);

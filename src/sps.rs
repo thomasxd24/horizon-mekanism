@@ -578,7 +578,7 @@ impl mod_api::BlockEntityPart for SpsBlock {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
-        Some(mod_api::Screen { width: 176.0, height: 182.0, slots: Vec::new(), inventory_y: 100.0, inventory_x: 8.0, own_background: true, ..Default::default() })
+        Some(mod_api::Screen { width: 176.0, height: 182.0, slots: Vec::new(), inventory_y: 100.0, inventory_x: 8.0, own_background: true, own_labels: true, ..Default::default() })
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
@@ -620,8 +620,9 @@ impl mod_api::BlockEntityPart for SpsBlock {
         draw.fill(bar, 0xFF_3C_2D_4A);
         let w = (v.progress.clamp(0.0, 1.0) * f64::from(bar[2] - 2.0)) as f32;
         draw.fill([bar[0] + 1.0, bar[1] + 1.0, w, bar[3] - 2.0], 0xFF_64_1E_AA);
-        let title = tr("sps.mekanism.sps", &[]);
-        draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
+        // `GuiSPS`: the title at y 6, the inventory label 2 lower than vanilla's.
+        crate::gui::title(draw, event.origin, &tr("sps.mekanism.sps", &[]), [0.0, 176.0], 6.0);
+        crate::gui::inventory_label(draw, event.origin, &tr("container.inventory", &[]), [8.0, 182.0 - 94.0 + 2.0]);
     }
 }
 

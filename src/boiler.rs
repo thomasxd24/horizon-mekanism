@@ -613,7 +613,7 @@ impl mod_api::BlockEntityPart for BoilerBlock {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
-        Some(mod_api::Screen { width: WIDTH, height: 166.0, slots: Vec::new(), inventory_y: 84.0, inventory_x: 29.0, own_background: true, ..Default::default() })
+        Some(mod_api::Screen { width: WIDTH, height: 166.0, slots: Vec::new(), inventory_y: 84.0, inventory_x: 29.0, own_background: true, own_labels: true, ..Default::default() })
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
@@ -684,8 +684,8 @@ impl mod_api::BlockEntityPart for BoilerBlock {
         crate::gui::heat_tab(draw, [ox, oy]);
         if stats {
             // `GuiBoilerStats`: the tanks' sizes and what the superheaters can boil.
-            let title = tr("boiler.mekanism.stats", &[]);
-            draw.text_scaled(&title, [ox + (WIDTH - draw.text_width(&title)) / 2.0, oy + 5.0], 0xFF_40_40_40, false, 1.0);
+            // Only the title: the stats screen has no inventory label.
+            crate::gui::title(draw, [ox, oy], &tr("boiler.mekanism.stats", &[]), [0.0, WIDTH], 6.0);
             let rows: [(f32, f32, String, u32); 5] = [
                 (0.0, 26.0, tr("boiler.mekanism.max_water", &[&f(v.tanks[1].capacity)]), 0xFF_40_40_40),
                 (0.0, 35.0, tr("boiler.mekanism.max_steam", &[&f(v.tanks[2].capacity)]), 0xFF_40_40_40),
@@ -723,8 +723,9 @@ impl mod_api::BlockEntityPart for BoilerBlock {
             tr("boiler.mekanism.max_boil", &[&f(v.max_boil)]),
         ];
         crate::mb_screen::inner_screen(draw, at([54.0, 23.0, 110.0, 40.0]), &lines, 0.7);
-        let title = tr("boiler.mekanism.thermoelectric_boiler", &[]);
-        draw.text_scaled(&title, [ox + 50.0, oy + 4.0], 0xFF_40_40_40, false, 0.9);
+        // `GuiThermoelectricBoiler`: the title at y 5, the inventory label at (29, 74).
+        crate::gui::title(draw, [ox, oy], &tr("boiler.mekanism.thermoelectric_boiler", &[]), [0.0, WIDTH], 5.0);
+        crate::gui::inventory_label(draw, [ox, oy], &tr("container.inventory", &[]), [29.0, 74.0]);
     }
 }
 

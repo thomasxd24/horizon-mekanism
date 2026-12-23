@@ -219,6 +219,7 @@ impl mod_api::BlockEntityPart for Personal {
             inventory_x: 8.0,
             inventory_y: 140.0,
             own_background: true,
+            own_labels: true,
             ..Default::default()
         })
     }
@@ -242,8 +243,10 @@ impl mod_api::BlockEntityPart for Personal {
         let r = [ox + TAB[0], oy + TAB[1], TAB[2], TAB[3]];
         crate::mb_screen::panel(draw, r);
         draw.sprite(&format!("mekanism:security/button_{}", MODES[mode]), [0.0, 0.0, 18.0, 18.0], [r[0] + 4.0, r[1] + 4.0, 18.0, 18.0], None);
+        // `GuiPersonalStorageTile`: the title at y 6, the inventory label at (8, imageHeight - 94).
         let title = crate::mb_screen::tr(host, &format!("container.{}", event.block.replacen(':', ".", 1)), &[]);
-        draw.text_scaled(&title, [ox + 8.0, oy + 6.0], 0xFF_40_40_40, false, 1.0);
+        crate::gui::title(draw, [ox, oy], &title, [0.0, 176.0], 6.0);
+        crate::gui::inventory_label(draw, [ox, oy], &crate::mb_screen::tr(host, "container.inventory", &[]), [8.0, 222.0 - 94.0]);
     }
 }
 

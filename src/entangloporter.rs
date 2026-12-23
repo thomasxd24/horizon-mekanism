@@ -794,7 +794,7 @@ impl mod_api::BlockEntityPart for Qe {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
-        Some(mod_api::Screen { width: 176.0, height: 220.0, slots: vec![None], inventory_x: 8.0, inventory_y: 138.0, own_background: true, ..Default::default() })
+        Some(mod_api::Screen { width: 176.0, height: 220.0, slots: vec![None], inventory_x: 8.0, inventory_y: 138.0, own_background: true, own_labels: true, ..Default::default() })
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
@@ -848,8 +848,9 @@ impl mod_api::BlockEntityPart for Qe {
         crate::text_input::set_prefix(ID, if public { "public:" } else { "private:" });
         let draw = &mut *event.draw;
         let tr = |k: &str, a: &[&str]| mb_screen::tr(host, k, a);
-        let title = tr("block.mekanism.quantum_entangloporter", &[]);
-        draw.text_scaled(&title, [ox + 8.0, oy + 4.0], 0xFF_40_40_40, false, 0.8);
+        // `GuiQuantumEntangloporter`: the title at y 4, the inventory label 1 lower than vanilla's.
+        crate::gui::title(draw, [ox, oy], &tr("block.mekanism.quantum_entangloporter", &[]), [0.0, 176.0], 4.0);
+        crate::gui::inventory_label(draw, [ox, oy], &tr("container.inventory", &[]), [8.0, 220.0 - 94.0 + 1.0]);
         // Frequency list.
         let list = at([8.0, 14.0, 160.0, 52.0]);
         draw.fill(list, 0xFF_00_00_00);

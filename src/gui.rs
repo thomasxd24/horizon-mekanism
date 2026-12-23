@@ -262,6 +262,23 @@ pub fn holder(draw: &mut dyn DrawContext, rect: [f32; 4]) {
 /// Mekanism's title colour (`titleTextColor`).
 pub const TEXT: u32 = 0xFF_40_40_40;
 
+/// `GuiMekanism.renderTitleText` / `renderTitleTextWithOffset`: `title` centred between `span`
+/// (x from the screen's left) at `y`, 4 pixels clear of each end, shrunk to fit where Mekanism
+/// would scroll it. Screens that draw it set `own_labels`, so Horizon draws no title of its own.
+pub fn title(draw: &mut dyn DrawContext, origin: [f32; 2], title: &str, span: [f32; 2], y: f32) {
+    let room = (span[1] - span[0] - 8.0).max(1.0);
+    let w = draw.text_width(title);
+    let scale = if w > room { room / w } else { 1.0 };
+    let x = span[0] + (span[1] - span[0] - w * scale) / 2.0;
+    draw.text_scaled(title, [origin[0] + x, origin[1] + y + (1.0 - scale) * 4.0], TEXT, false, scale);
+}
+
+/// `GuiMekanism.renderInventoryText`: the player inventory's label (`container.inventory`) at
+/// `at` (`inventoryLabelX`, `inventoryLabelY`: 8 and `imageHeight - 94` unless the screen moves it).
+pub fn inventory_label(draw: &mut dyn DrawContext, origin: [f32; 2], label: &str, at: [f32; 2]) {
+    draw.text(label, [origin[0] + at[0], origin[1] + at[1]], TEXT, false);
+}
+
 /// Mekanism's panel `w` × `h` at `origin`, with a slot sprite under each visible slot (top
 /// left at its item position) and the player inventory's 36 slots from `inventory`.
 pub fn background(draw: &mut dyn DrawContext, origin: [f32; 2], size: [f32; 2], slots: &[Option<[f32; 2]>], kind: impl Fn(usize) -> SlotKind, inventory: [f32; 2]) {
@@ -531,6 +548,97 @@ mod tests {
         // The pieces tile the destination exactly.
         let area: f32 = parts.iter().map(|(_, d)| d[2] * d[3]).sum();
         assert_eq!(area, 176.0 * 166.0);
+    }
+
+    /// Records text draws; every character is 6 pixels wide.
+    #[derive(Default)]
+    struct Texts(Vec<(String, [f32; 2], f32)>);
+
+    impl DrawContext for Texts {
+        fn text(&mut self, text: &str, at: [f32; 2], _: u32, _: bool) {
+            self.0.push((text.to_owned(), at, 1.0));
+        }
+        fn text_scaled(&mut self, text: &str, at: [f32; 2], _: u32, _: bool, scale: f32) {
+            self.0.push((text.to_owned(), at, scale));
+        }
+        fn text_width(&self, text: &str) -> f32 {
+            6.0 * text.chars().count() as f32
+        }
+    }
+
+    #[test]
+    fn titles_are_centred_once_and_shrink_to_fit() {
+        let mut d = Texts::default();
+        title(&mut d, [100.0, 50.0], "Energy Cube", [0.0, 176.0], 6.0);
+        assert_eq!(d.0, vec![("Energy Cube".to_owned(), [100.0 + (176.0 - 66.0) / 2.0, 56.0], 1.0)]);
+        // Too long for 24..176 less 4 each side: scaled to 144 pixels, still centred.
+        let mut d = Texts::default();
+        title(&mut d, [0.0, 0.0], &"x".repeat(36), [24.0, 176.0], 6.0);
+        let (_, at, scale) = d.0[0].clone();
+        assert!((216.0 * scale - 144.0).abs() < 1e-3, "{scale}");
+        assert!((at[0] - 28.0).abs() < 1e-3, "{at:?}");
+        let mut d = Texts::default();
+        inventory_label(&mut d, [10.0, 20.0], "Inventory", [8.0, 72.0]);
+        assert_eq!(d.0, vec![("Inventory".to_owned(), [18.0, 92.0], 1.0)]);
+    }
+
+    /// Every `Screen` this mod declares sets `own_labels` and its file draws a title and the
+    /// inventory label: with Horizon's labels on too, each screen showed its title and
+    /// "Inventory" twice (task #101).
+    #[test]
+    fn every_screen_draws_its_own_labels_and_horizon_none() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut screens = 0;
+        for entry in std::fs::read_dir(&src).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let file = path.file_name().unwrap().to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let mut declared = false;
+            for (at, _) in text.match_indices("Screen {") {
+                let before = &text[..at];
+                // A struct literal, not `struct Screen {` or `impl … for Screen {`.
+                let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+                let line = &text[line_start..at];
+                if line.contains("struct") || line.contains("impl") || line.contains("fn ") || line.contains("->") {
+                    continue;
+                }
+                let mut depth = 0;
+                let mut end = at;
+                for (i, c) in text[at..].char_indices() {
+                    match c {
+                        '{' => depth += 1,
+                        '}' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                end = at + i;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let body = &text[at..end];
+                if !body.contains("inventory_y") {
+                    continue;
+                }
+                screens += 1;
+                declared = true;
+                assert!(body.contains("own_labels: true"), "{file}: a Screen without own_labels: Horizon draws a second title and inventory label: {body}");
+            }
+            if declared {
+                let shared = ["machine_screen::draw(", "pump_screen::draw("];
+                // The portable dashboard's title row holds its search field (`qio::dashboard_labels`).
+                let titled = shared.iter().any(|s| text.contains(s)) || text.contains("gui::title(") || text.contains("draw.text(&title") || file == "portable_qio.rs";
+                // `GuiModuleTweaker` draws no inventory label (only `renderTitleTextWithOffset`).
+                let labelled = shared.iter().any(|s| text.contains(s)) || text.contains("inventory_label(") || text.contains("\"container.inventory\"") || text.contains("dashboard_labels(") || file == "tweaker.rs";
+                assert!(titled, "{file} declares a screen but draws no title");
+                assert!(labelled, "{file} declares a screen but draws no inventory label");
+            }
+        }
+        assert!(screens >= 40, "found only {screens} screens: the scan missed some");
     }
 
     #[test]

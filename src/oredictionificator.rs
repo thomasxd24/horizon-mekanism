@@ -334,7 +334,7 @@ impl mod_api::BlockEntityPart for Oredictionificator {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
-        Some(Screen { width: W, height: H, slots: crate::machine::screen_slots(SCREEN_SLOTS.to_vec()), inventory_x: 8.0, inventory_y: INV_Y, own_background: true, ..Default::default() })
+        Some(Screen { width: W, height: H, slots: crate::machine::screen_slots(SCREEN_SLOTS.to_vec()), inventory_x: 8.0, inventory_y: INV_Y, own_background: true, own_labels: true, ..Default::default() })
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
@@ -404,7 +404,9 @@ impl mod_api::BlockEntityPart for Oredictionificator {
         crate::text_input::attach(ID, pos, 40, valid_char);
         let draw = &mut *event.draw;
         let tr = |k: &str| mb_screen::tr(host, k, &[]);
-        draw.text_scaled(&tr("container.mekanism.oredictionificator"), [ox + 8.0, oy + 4.0], 0xFF_40_40_40, false, 0.8);
+        // `GuiOredictionificator`: the title at y 6, the inventory label 30 further right.
+        crate::gui::title(draw, event.origin, &tr("container.mekanism.oredictionificator"), [0.0, W], 6.0);
+        crate::gui::inventory_label(draw, event.origin, &tr("container.inventory"), [38.0, H - 94.0]);
         let list = at([8.0, 15.0, 160.0, 62.0]);
         draw.fill(list, 0xFF_00_00_00);
         draw.fill([list[0] + 1.0, list[1] + 1.0, list[2] - 2.0, list[3] - 2.0], 0xFF_8B_8B_8B);

@@ -42,7 +42,8 @@ const VISUALS_TAB: [f32; 4] = [-26.0, 6.0, 26.0, 26.0];
 /// The machine frame: title, inventory label, the upgrade window (energy upgrades), redstone
 /// and security tabs; the energy tab is drawn here (it uses per chunk, not per process).
 fn spec() -> crate::machine_screen::Spec {
-    crate::machine_screen::Spec::single("dimensional_stabilizer", USAGE as u32, UPGRADE_SLOT, false)
+    // `GuiDimensionalStabilizer`: the inventory label 2 lower than vanilla's.
+    crate::machine_screen::Spec { inventory_label: [8.0, 74.0], ..crate::machine_screen::Spec::single("dimensional_stabilizer", USAGE as u32, UPGRADE_SLOT, false) }
 }
 
 static CONTROLLER: OnceLock<TicketController> = OnceLock::new();
@@ -417,6 +418,7 @@ impl mod_api::BlockEntityPart for Stabilizer {
             inventory_x: 8.0,
             inventory_y: 84.0,
             own_background: true,
+            own_labels: true,
             ..Default::default()
         })
     }

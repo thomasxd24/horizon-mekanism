@@ -718,7 +718,7 @@ impl mod_api::BlockEntityPart for Laser {
 
     fn screen(&self, _: &dyn Host, event: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
         if event.block == AMPLIFIER {
-            return Some(mod_api::Screen { width: 176.0, height: 166.0, slots: Vec::new(), inventory_x: 8.0, inventory_y: 84.0, own_background: true, ..Default::default() });
+            return Some(mod_api::Screen { width: 176.0, height: 166.0, slots: Vec::new(), inventory_x: 8.0, inventory_y: 84.0, own_background: true, own_labels: true, ..Default::default() });
         }
         (event.block == "mekanism:laser_tractor_beam").then(|| mod_api::Screen {
             width: TRACTOR_SCREEN[0],
@@ -727,6 +727,7 @@ impl mod_api::BlockEntityPart for Laser {
             inventory_x: 8.0,
             inventory_y: 84.0,
             own_background: true,
+            own_labels: true,
             ..Default::default()
         })
     }

@@ -286,6 +286,7 @@ impl mod_api::BlockEntityPart for Holder {
                 inventory_x: 8.0,
                 inventory_y: 84.0,
                 own_background: true,
+                own_labels: true,
                 ..Default::default()
             }));
         }
@@ -297,6 +298,7 @@ impl mod_api::BlockEntityPart for Holder {
                 inventory_x: 8.0,
                 inventory_y: 84.0,
                 own_background: true,
+                own_labels: true,
                 ..Default::default()
             })
         })
@@ -349,8 +351,9 @@ impl mod_api::BlockEntityPart for Holder {
         let creative = d[TANK_CREATIVE] != 0;
         let draw = &mut *event.draw;
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
-        let title = tr(&format!("block.{}", event.block.replacen(':', ".", 1)), &[]);
-        draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.8);
+        // `GuiChemicalTank`: the title at y 6, the inventory label at (8, 72).
+        crate::gui::title(draw, event.origin, &tr(&format!("block.{}", event.block.replacen(':', ".", 1)), &[]), [0.0, 176.0], 6.0);
+        crate::gui::inventory_label(draw, event.origin, &tr("container.inventory", &[]), [8.0, 72.0]);
         // `GuiChemicalBar` at 42, 16, 116 × 10, filling to the right.
         let bar = [ox + 42.0, oy + 16.0, 116.0, 10.0];
         draw.fill(bar, 0xFF_37_37_37);
@@ -426,8 +429,10 @@ fn fluid_tank_draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDr
     if !draw.sprite(&format!("mekanism:container_edit_mode/{mode}"), [0.0, 0.0, 18.0, 18.0], [tab[0] + 4.0, tab[1], 18.0, 18.0], None) {
         draw.text_scaled(&mode[..1].to_uppercase(), [tab[0] + 10.0, tab[1] + 5.0], 0xFF_40_40_40, false, 0.9);
     }
+    // `GuiFluidTank`: the title at y 6, the inventory label at (8, 72).
     let title = crate::mb_screen::tr(host, &format!("block.{}", event.block.replacen(':', ".", 1)), &[]);
-    draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
+    crate::gui::title(draw, [ox, oy], &title, [0.0, 176.0], 6.0);
+    crate::gui::inventory_label(draw, [ox, oy], &crate::mb_screen::tr(host, "container.inventory", &[]), [8.0, 72.0]);
 }
 
 /// `TileEntityChemicalTank.GasMode`, saved as `dumping`.

@@ -536,7 +536,7 @@ impl mod_api::BlockEntityPart for DriveArray {
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
         let mut slots = grid(44.0, 18.0, 6, DRIVE_SLOTS);
         slots.push(Some([8.0, 27.0]));
-        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slots), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
+        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slots), inventory_y: 84.0, inventory_x: 8.0, own_background: true, own_labels: true, ..Default::default() })
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
@@ -554,6 +554,10 @@ impl mod_api::BlockEntityPart for DriveArray {
         let label_t = host.translate("qio.mekanism.types").unwrap_or_else(|| "Types".into());
         event.draw.text_scaled(&format!("{label}: {items}"), [ox + 44.0, oy + 58.0], 0xFF_40_40_40, false, 0.75);
         event.draw.text_scaled(&format!("{label_t}: {types}"), [ox + 44.0, oy + 67.0], 0xFF_40_40_40, false, 0.75);
+        // `GuiQIODriveArray`: the title at y 6, the inventory label at (8, 72).
+        let tr = |k: &str| host.translate(k).unwrap_or_else(|| k.to_owned());
+        crate::gui::title(&mut *event.draw, event.origin, &tr("block.mekanism.qio_drive_array"), [0.0, 176.0], 6.0);
+        crate::gui::inventory_label(&mut *event.draw, event.origin, &tr("container.inventory"), [8.0, 72.0]);
         window_of(DRIVE_ARRAY).draw(host, &mut *event.draw, event.origin, &PUBLIC, &d[ARRAY_OWN..]);
     }
 
@@ -902,7 +906,7 @@ impl mod_api::BlockEntityPart for Dashboard {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
-        Some(Screen { width: 176.0, height: DASH_H, slots: crate::machine::screen_slots(dash_slots()), inventory_y: DASH_INV_Y, inventory_x: 8.0, own_background: true, ..Default::default() })
+        Some(Screen { width: 176.0, height: DASH_H, slots: crate::machine::screen_slots(dash_slots()), inventory_y: DASH_INV_Y, inventory_x: 8.0, own_background: true, own_labels: true, ..Default::default() })
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
@@ -983,8 +987,18 @@ impl mod_api::BlockEntityPart for Dashboard {
         draw.text_scaled(&format!("{items}: {} / {}", join(d, 2), join(d, 4)), [ox + 8.0, oy + 116.0], 0xFF_40_40_40, false, 0.7);
         draw.text_scaled(&format!("{types}: {} / {}", d[6], d[7]), [ox + 8.0, oy + 124.0], 0xFF_40_40_40, false, 0.7);
         draw_sort_and_windows(host, draw, event.origin, d[DASH_SORT], d[DASH_DESCENDING] != 0, d[DASH_WINDOW]);
+        dashboard_labels(host, draw, event.origin);
         window_of(DASHBOARD).draw(host, draw, event.origin, &PUBLIC, &d[DASH_OWN..]);
     }
+}
+
+/// Both dashboards' labels. Their title row holds the frequency slot, the search field and the
+/// page buttons (this port pages the item list where `GuiQIOItemViewer` scrolls it), so there is
+/// no room for `renderTitleText`; the inventory label sits between the crafting grid and the
+/// inventory (Mekanism's `imageHeight - 93` would cut the grid's last row here).
+pub fn dashboard_labels(host: &dyn mod_api::ClientHost, draw: &mut dyn mod_api::DrawContext, origin: [f32; 2]) {
+    let label = host.translate("container.inventory").unwrap_or_else(|| "Inventory".into());
+    crate::gui::inventory_label(draw, origin, &label, [8.0, DASH_INV_Y - 9.0]);
 }
 
 /// A click on the sort buttons or a crafting window tab (both dashboards).
@@ -1306,7 +1320,7 @@ impl mod_api::BlockEntityPart for Mover {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
-        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(io_slots()), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
+        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(io_slots()), inventory_y: 84.0, inventory_x: 8.0, own_background: true, own_labels: true, ..Default::default() })
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
@@ -1314,6 +1328,11 @@ impl mod_api::BlockEntityPart for Mover {
         let d = event.data;
         crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &io_slots(), |_| crate::gui::SlotKind::Extra, [8.0, 84.0]);
         let id = if self.export { EXPORTER } else { IMPORTER };
+        // `GuiQIOFilterHandler`: the title at y 6, the inventory label 30 right of vanilla's.
+        let tr = |k: &str| host.translate(k).unwrap_or_else(|| k.to_owned());
+        let title = tr(if self.export { "block.mekanism.qio_exporter" } else { "block.mekanism.qio_importer" });
+        crate::gui::title(&mut *event.draw, event.origin, &title, [0.0, 176.0], 6.0);
+        crate::gui::inventory_label(&mut *event.draw, event.origin, &tr("container.inventory"), [38.0, 72.0]);
         if d.len() >= IO_DATA {
             let pos: [i32; 3] = std::array::from_fn(|i| (d[2 * i] << 16) | (d[2 * i + 1] & 0xFFFF));
             io_window(id).draw(host, &mut *event.draw, event.origin, &d[IO_FILTER_DATA..], pos);
@@ -1554,6 +1573,7 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
             inventory_y: RA_SIZE[1] - 82.0,
             inventory_x: 8.0,
             own_background: true,
+            own_labels: true,
             ..Default::default()
         })
     }

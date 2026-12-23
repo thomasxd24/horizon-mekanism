@@ -614,7 +614,7 @@ impl mod_api::BlockEntityPart for Assemblicator {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
-        Some(mod_api::Screen { width: 176.0, height: 230.0, slots: machine::screen_slots(slot_positions()), inventory_x: 8.0, inventory_y: 148.0, own_background: true, ..Default::default() })
+        Some(mod_api::Screen { width: 176.0, height: 230.0, slots: machine::screen_slots(slot_positions()), inventory_x: 8.0, inventory_y: 148.0, own_background: true, own_labels: true, ..Default::default() })
     }
 
     fn screen_click(&self, host: &dyn ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
