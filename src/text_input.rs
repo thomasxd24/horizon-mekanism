@@ -70,6 +70,11 @@ pub fn set_default_prefix(menu: &'static str, prefix: &str) {
     });
 }
 
+/// The prefix the field of `menu` sends with (which of a screen's fields has it).
+pub fn prefix(menu: &'static str) -> String {
+    with(|f| if f.menu == Some(menu) { f.prefix.clone() } else { String::new() })
+}
+
 /// What the field shows: the text, with a cursor while focused.
 pub fn shown(menu: &'static str) -> (String, bool) {
     with(|f| if f.menu == Some(menu) { (if f.focused { format!("{}_", f.typed) } else { f.typed.clone() }, f.focused) } else { (String::new(), false) })

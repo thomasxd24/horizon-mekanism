@@ -602,7 +602,11 @@ impl mod_api::BlockEntityPart for Laser {
             if crate::mb_screen::viewed(host.dimension(), pos) {
                 let e = crate::mb_screen::split64(now.max(0) as u64);
                 let control = text(&event.entity.nbt, "redstone_control").and_then(|c| CONTROLS.iter().position(|k| *k == c)).unwrap_or(0);
-                let shown = [e[0], e[1], e[2], e[3], amp.min as i32, amp.max as i32, amp.delay.min(i64::from(i32::MAX)) as i32, amp.output as i32, control as i32];
+                let p = pos.map(|c| [c >> 16, c & 0xFFFF]);
+                let shown = [
+                    e[0], e[1], e[2], e[3], amp.min as i32, amp.max as i32, amp.delay.min(i64::from(i32::MAX)) as i32, amp.output as i32, control as i32,
+                    p[0][0], p[0][1], p[1][0], p[1][1], p[2][0], p[2][1],
+                ];
                 if event.entity.data.len() < AMP_DATA || event.entity.data[..AMP_DATA] != shown {
                     let mut fields = (*event.entity).clone();
                     fields.data.resize(fields.data.len().max(AMP_DATA), 0);
@@ -657,16 +661,19 @@ impl mod_api::BlockEntityPart for Laser {
     }
 
     /// The tractor beam's experience button (0): the stored experience goes to the player
-    /// (`popExperience`). The amplifier's settings (10 and up, [`amp_press`]).
+    /// (`popExperience`). The amplifier's settings (10 to 19, [`amp_press`]).
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
-        if event.context.id >= AMP_BUTTON_ID {
+        // The amplifier's: its redstone tab and settings (10 to 19); the tractor beam's: the
+        // upgrade window's uninstall and the experience.
+        let id = event.context.id;
+        if [crate::redstone::button::NEXT, crate::redstone::button::PREVIOUS].contains(&id) || (AMP_BUTTON_ID..AMP_BUTTON_ID + 10).contains(&id) {
             let mut fields = (*event.entity).clone();
-            if amp_press(&mut fields.nbt, event.context.id - AMP_BUTTON_ID) {
+            if crate::redstone::press(&mut fields.nbt, id) || (id >= AMP_BUTTON_ID && amp_press(&mut fields.nbt, id - AMP_BUTTON_ID)) {
                 *event.entity = fields;
             }
             return;
         }
-        {
+        if crate::machine_screen::UNINSTALL_ONE.contains(&id) {
             let mut fields = (*event.entity).clone();
             fields.items.resize(fields.items.len().max(UPGRADE_SLOT + 1), None);
             if crate::machine_screen::press(host, &mut fields.items, [UPGRADE_SLOT; 2], event.context) {
@@ -689,7 +696,18 @@ impl mod_api::BlockEntityPart for Laser {
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
         if event.block == AMPLIFIER {
-            return AMP_BUTTONS.iter().position(|r| crate::mb_screen::inside(event.at, *r)).map(|i| AMP_BUTTON_ID + i as i32);
+            // `GuiTextField`s: a click focuses one, which sends with its prefix on Enter.
+            let field = AMP_FIELDS.iter().find(|(_, r, _)| crate::mb_screen::inside(event.at, *r));
+            crate::text_input::set_focus(AMPLIFIER, field.is_some());
+            if let Some((prefix, _, max)) = field {
+                crate::text_input::set_prefix(AMPLIFIER, prefix);
+                crate::text_input::set_rules(AMPLIFIER, *max, |c| c.is_ascii_digit());
+                return None;
+            }
+            if crate::mb_screen::inside(event.at, AMP_TAB) {
+                return Some(AMP_BUTTON_ID + if event.right { AMP_OUTPUT_BACK } else { AMP_OUTPUT_NEXT });
+            }
+            return crate::redstone::click(176.0, event.at, event.right);
         }
         if let Some(b) = crate::machine_screen::click(&tractor_spec(), event.at, event.right) {
             return Some(b);
@@ -714,23 +732,18 @@ impl mod_api::BlockEntityPart for Laser {
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         if event.block == AMPLIFIER {
-            if crate::mb_screen::inside(event.at, AMP_ENERGY) && event.data.len() >= AMP_DATA {
-                let e = crate::mb_screen::join64(&event.data[..4]);
-                event.lines.push(format!("{} / {}", crate::mb_screen::joules(e), crate::mb_screen::joules(AMPLIFIER_STORAGE as u64)));
-            }
             if event.data.len() >= AMP_DATA {
                 let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+                let e = crate::mb_screen::join64(&event.data[..4]);
+                // `GuiEnergyTab`: what it stores.
+                if crate::mb_screen::inside(event.at, crate::machine_screen::ENERGY_TAB) {
+                    event.lines.push(tr("gui.mekanism.storing", &[&crate::mb_screen::joules(e)]));
+                }
                 // `GuiAmplifierTab` (`MekanismLang.REDSTONE_OUTPUT`) and `GuiRedstoneControlTab`.
-                if crate::mb_screen::inside(event.at, AMP_BUTTONS[6]) {
-                    let output = match OUTPUTS[(event.data[7].max(0) as usize).min(2)] {
-                        "off" => tr("boolean.mekanism.off", &[]),
-                        mode => tr(&format!("laser_amplifier.mekanism.{mode}"), &[]),
-                    };
-                    event.lines.push(tr("laser_amplifier.mekanism.redstone_output", &[&output]));
+                if crate::mb_screen::inside(event.at, AMP_TAB) {
+                    event.lines.push(tr("laser_amplifier.mekanism.redstone_output", &[&output_name(host, event.data[7])]));
                 }
-                if crate::mb_screen::inside(event.at, AMP_BUTTONS[7]) {
-                    event.lines.push(tr(&format!("redstone_control.mekanism.{}", CONTROLS[(event.data[8].max(0) as usize).min(3)]), &[]));
-                }
+                event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(event.data[8])));
             }
             crate::gui::screen_tooltip(host, event);
             return;
@@ -766,23 +779,22 @@ impl mod_api::BlockEntityPart for Laser {
     }
 }
 
-const AMPLIFIER: &str = "mekanism:laser_amplifier";
-/// Menu data: energy (4), min, max, delay, output mode, redstone control.
-const AMP_DATA: usize = 9;
+pub const AMPLIFIER: &str = "mekanism:laser_amplifier";
+/// Menu data: energy (4), min, max, delay, output mode, redstone control, position (6).
+const AMP_DATA: usize = 15;
 const AMP_BUTTON_ID: i32 = 10;
-const AMP_ENERGY: [f32; 4] = [165.0, 16.0, 6.0, 52.0];
-/// `GuiLaserAmplifier`'s settings as step buttons: min and max by ∓/± 100 kJ, the delay by
-/// ∓/± 1 tick, then the output mode and the redstone control.
-const AMP_BUTTONS: [[f32; 4]; 8] = [
-    [112.0, 18.0, 20.0, 12.0],
-    [134.0, 18.0, 20.0, 12.0],
-    [112.0, 32.0, 20.0, 12.0],
-    [134.0, 32.0, 20.0, 12.0],
-    [112.0, 46.0, 20.0, 12.0],
-    [134.0, 46.0, 20.0, 12.0],
-    [8.0, 64.0, 98.0, 14.0],
-    [110.0, 64.0, 50.0, 14.0],
-];
+/// `GuiEnergyGauge` (STANDARD) at 6, 10.
+const AMP_GAUGE: [f32; 4] = [6.0, 10.0, 18.0, 60.0];
+/// `GuiAmplifierTab`: the right edge at 109, 26 × 18.
+const AMP_TAB: [f32; 4] = [176.0, 109.0, 26.0, 18.0];
+/// The output mode buttons (`NEXT_MODE`, `PREVIOUS_MODE`), after [`AMP_BUTTON_ID`].
+const AMP_OUTPUT_NEXT: i32 = 6;
+const AMP_OUTPUT_BACK: i32 = 8;
+/// Where the block's position sits in the menu data (for the text fields).
+const AMP_POS: usize = 9;
+/// `GuiLaserAmplifier`'s text fields at `TEXT_BOX_START` 96: delay (4 digits), min and max
+/// (10 digits), as (prefix sent, rect, length).
+const AMP_FIELDS: [(&str, [f32; 4], usize); 3] = [("delay:", [96.0, 28.0, 36.0, 11.0], 4), ("min:", [96.0, 43.0, 72.0, 11.0], 10), ("max:", [96.0, 58.0, 72.0, 11.0], 10)];
 const THRESHOLD_STEP: i64 = 100_000;
 
 /// One amplifier button: changes its saved settings; false when nothing changed.
@@ -796,7 +808,8 @@ pub fn amp_press(nbt: &mut Compound, button: i32) -> bool {
         3 => a.set_max(a.max + THRESHOLD_STEP),
         4 => a.delay = (a.delay - 1).max(0),
         5 => a.delay += 1,
-        6 => a.output = (a.output + 1) % OUTPUTS.len(),
+        AMP_OUTPUT_NEXT => a.output = (a.output + 1) % OUTPUTS.len(),
+        AMP_OUTPUT_BACK => a.output = (a.output + OUTPUTS.len() - 1) % OUTPUTS.len(),
         7 => {
             let now = text(nbt, "redstone_control").unwrap_or_else(|| CONTROLS[0].into());
             let next = CONTROLS[(CONTROLS.iter().position(|c| *c == now).unwrap_or(0) + 1) % CONTROLS.len()];
@@ -812,6 +825,16 @@ pub fn amp_press(nbt: &mut Compound, button: i32) -> bool {
     true
 }
 
+/// `RedstoneOutput`'s name (`MekanismLang.OFF`, `ENTITY_DETECTION`, `ENERGY_CONTENTS`).
+fn output_name(host: &dyn mod_api::ClientHost, mode: i32) -> String {
+    match OUTPUTS[(mode.max(0) as usize).min(2)] {
+        "off" => crate::mb_screen::tr(host, "boolean.mekanism.off", &[]),
+        mode => crate::mb_screen::tr(host, &format!("laser_amplifier.mekanism.{mode}"), &[]),
+    }
+}
+
+/// `GuiLaserAmplifier`: the energy gauge, title from its right edge, delay, min and max with
+/// their typed fields, the energy, amplifier (output mode), redstone and security tabs.
 fn draw_amplifier(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
     let [ox, oy] = event.origin;
     crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &[], |_| crate::gui::SlotKind::Normal, [8.0, 84.0]);
@@ -819,30 +842,71 @@ fn draw_amplifier(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDra
     if d.len() < AMP_DATA {
         return;
     }
+    let pos: [i32; 3] = std::array::from_fn(|i| (d[AMP_POS + 2 * i] << 16) | (d[AMP_POS + 2 * i + 1] & 0xFFFF));
+    crate::text_input::attach(AMPLIFIER, pos, 10, |c| c.is_ascii_digit());
     let draw = &mut *event.draw;
+    let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
     let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
-    draw.text_scaled(&tr("block.mekanism.laser_amplifier", &[]), [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
     let e = crate::mb_screen::join64(&d[..4]);
-    crate::gui::power_bar(draw, [ox + AMP_ENERGY[0], oy + AMP_ENERGY[1], AMP_ENERGY[2], AMP_ENERGY[3]], (e as f64 / AMPLIFIER_STORAGE as f64) as f32);
+    crate::gui::gauge(draw, at(AMP_GAUGE), (e as f64 / AMPLIFIER_STORAGE as f64) as f32, 0xFF_3C_FE_9A);
+    crate::gui::retip(crate::gui::Tip::Energy(e, AMPLIFIER_STORAGE as u64));
+    // `renderTitleTextWithOffset(start)`: centred right of the gauge.
+    let start = AMP_GAUGE[0] + AMP_GAUGE[2];
+    let title = tr("block.mekanism.laser_amplifier", &[]);
+    let w = draw.text_width(&title);
+    draw.text(&title, [ox + start + (176.0 - start - w) / 2.0, oy + 6.0], crate::gui::TEXT, false);
+    draw.text(&tr("container.inventory", &[]), [ox + 8.0, oy + 72.0], crate::gui::TEXT, false);
     let joules = |v: i32| crate::mb_screen::joules(v.max(0) as u64);
-    let rows = [
-        tr("gui.mekanism.min", &[&joules(d[4])]),
-        tr("gui.mekanism.max", &[&joules(d[5])]),
-        tr("gui.mekanism.delay", &[&format!("{}", d[6])]),
-    ];
-    for (i, line) in rows.iter().enumerate() {
-        draw.text_scaled(line, [ox + 8.0, oy + 20.0 + 14.0 * i as f32], 0xFF_40_40_40, false, 0.75);
+    let delay = if d[6] > 0 { tr("gui.mekanism.delay", &[&d[6].to_string()]) } else { tr("gui.mekanism.no_delay", &[]) };
+    let rows = [(delay, 30.0), (tr("gui.mekanism.min", &[&joules(d[4])]), 45.0), (tr("gui.mekanism.max", &[&joules(d[5])]), 60.0)];
+    for (line, y) in rows {
+        let width = draw.text_width(&line);
+        let scale = ((AMP_FIELDS[0].1[0] - start - 2.0) / width.max(1.0)).min(1.0);
+        draw.text_scaled(&line, [ox + start, oy + y], crate::gui::TEXT, false, scale);
     }
-    // `RedstoneOutput`'s names (`MekanismLang.OFF`, `ENTITY_DETECTION`, `ENERGY_CONTENTS`).
-    let output = match OUTPUTS[(d[7].max(0) as usize).min(2)] {
-        "off" => tr("boolean.mekanism.off", &[]),
-        mode => tr(&format!("laser_amplifier.mekanism.{mode}"), &[]),
-    };
-    let control = tr(&format!("redstone_control.mekanism.{}", CONTROLS[(d[8].max(0) as usize).min(3)]), &[]);
-    let labels = ["-", "+", "-", "+", "-", "+", output.as_str(), control.as_str()];
-    for (r, label) in AMP_BUTTONS.iter().zip(labels) {
-        crate::mb_screen::button(draw, [ox + r[0], oy + r[1], r[2], r[3]], label, true, 0xFF_40_40_40);
+    let (typed, focused) = crate::text_input::shown(AMPLIFIER);
+    let prefix = crate::text_input::prefix(AMPLIFIER);
+    for (p, r, _) in AMP_FIELDS {
+        let mine = focused && prefix == p;
+        let r = at(r);
+        draw.fill(r, if mine { 0xFF_FF_FF_FF } else { 0xFF_A0_A0_A0 });
+        draw.fill([r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], 0xFF_00_00_00);
+        if mine {
+            draw.text_scaled(&typed, [r[0] + 2.0, r[1] + 2.0], 0xFF_E0_E0_E0, false, 0.8);
+        }
     }
+    crate::gui::energy_tab(draw, at([crate::machine_screen::ENERGY_TAB[0], crate::machine_screen::ENERGY_TAB[1], 26.0, 26.0]));
+    let overlay = ["mekanism:amplifier/off", "mekanism:amplifier/entity", "mekanism:amplifier/contents"][(d[7].max(0) as usize).min(2)];
+    // `SpecialColors.TAB_LASER_AMPLIFIER`: white.
+    crate::gui::side_tab(draw, at(AMP_TAB), false, crate::gui::tab_color::PLAIN, overlay);
+    crate::redstone::draw_tab(draw, event.origin, 176.0, crate::redstone::shown(d[8]));
+    crate::security_tab::machine_screen();
+}
+
+/// A value typed in an amplifier's field (`delay:`, `min:` or `max:` and digits): Mekanism's
+/// `SET_TIME`, `MIN_THRESHOLD`, `MAX_THRESHOLD` (an int, so a number past it is dropped).
+pub fn set_amp_text(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text: &str) {
+    let Some(level) = crate::text_input::near(host, player, pos, AMPLIFIER) else { return };
+    let Some((key, value)) = text.split_once(':') else { return };
+    let Ok(v) = value.trim().parse::<i32>() else { return };
+    let Some(be) = host.block_entity(level, pos) else { return };
+    let mut nbt = be.data(&*host).unwrap_or_default();
+    let mut a = Amp::read(&nbt);
+    let v = i64::from(v.max(0));
+    match key {
+        "delay" => a.delay = v,
+        "min" => a.set_min(v),
+        "max" => a.set_max(v),
+        _ => return,
+    }
+    a.write(&mut nbt);
+    let mut patch = Compound::new();
+    for k in ["min", "max", "delay"] {
+        if let Some(t) = nbt.get(&k.into()) {
+            patch.insert(k.into(), t.clone());
+        }
+    }
+    let _ = be.merge_data(host, patch);
 }
 
 /// Experience of removed tractor beams to drop: where, and how much.
@@ -1052,7 +1116,7 @@ mod tests {
         assert_eq!((a.signal(AMPLIFIER_STORAGE, false), a.signal(0, true)), (15, 0));
         // Buttons: thresholds by 100 kJ, the mode cycles; saved and read back.
         assert!(amp_press(&mut nbt, 1));
-        assert!(amp_press(&mut nbt, 6));
+        assert!(amp_press(&mut nbt, AMP_OUTPUT_NEXT));
         assert!(!amp_press(&mut nbt, 4));
         let back = Amp::read(&nbt);
         assert_eq!((back.min, back.output), (100_000, 1));

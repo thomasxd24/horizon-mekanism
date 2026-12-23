@@ -220,6 +220,7 @@ impl Hooks for Mekanism {
             &[
                 (security::ID, security::add_trusted),
                 (heat::RESISTIVE_ID, heat::set_usage),
+                (laser::AMPLIFIER, laser::set_amp_text),
                 (fission::ID, fission::set_rate_limit),
                 (fusion::ID, fusion::set_injection),
                 (entangloporter::ID, entangloporter::set_frequency),
