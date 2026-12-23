@@ -552,8 +552,9 @@ impl mod_api::BlockEntityPart for DriveArray {
         let types = format!("{} / {}", join(d, 4), join(d, 6));
         let label = host.translate("qio.mekanism.items").unwrap_or_else(|| "Items".into());
         let label_t = host.translate("qio.mekanism.types").unwrap_or_else(|| "Types".into());
-        event.draw.text_scaled(&format!("{label}: {items}"), [ox + 44.0, oy + 58.0], 0xFF_40_40_40, false, 0.75);
-        event.draw.text_scaled(&format!("{label_t}: {types}"), [ox + 44.0, oy + 67.0], 0xFF_40_40_40, false, 0.75);
+        // Under the drives (which end at y 54) and clear of the inventory label at y 72.
+        event.draw.text_scaled(&format!("{label}: {items}"), [ox + 44.0, oy + 56.0], 0xFF_40_40_40, false, 0.75);
+        event.draw.text_scaled(&format!("{label_t}: {types}"), [ox + 44.0, oy + 63.0], 0xFF_40_40_40, false, 0.75);
         // `GuiQIODriveArray`: the title at y 6, the inventory label at (8, 72).
         let tr = |k: &str| host.translate(k).unwrap_or_else(|| k.to_owned());
         crate::gui::title(&mut *event.draw, event.origin, &tr("block.mekanism.qio_drive_array"), [0.0, 176.0], 6.0);
@@ -998,7 +999,8 @@ impl mod_api::BlockEntityPart for Dashboard {
 /// inventory (Mekanism's `imageHeight - 93` would cut the grid's last row here).
 pub fn dashboard_labels(host: &dyn mod_api::ClientHost, draw: &mut dyn mod_api::DrawContext, origin: [f32; 2]) {
     let label = host.translate("container.inventory").unwrap_or_else(|| "Inventory".into());
-    crate::gui::inventory_label(draw, origin, &label, [8.0, DASH_INV_Y - 9.0]);
+    // The grid's frames end at 189 and the inventory's begin at 197.
+    crate::gui::inventory_label(draw, origin, &label, [8.0, DASH_INV_Y - 8.0]);
 }
 
 /// A click on the sort buttons or a crafting window tab (both dashboards).
