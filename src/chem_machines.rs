@@ -881,13 +881,18 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
 /// For the solar neutron activator, how many operations the sun allows this tick: up to 64 at
 /// noon under open sky (the wiki's peak), a fifth of that in rain, none at night. Other machines
 /// always may.
+///
+/// Mekanism asks the sky at the block above (`canSeeSun(worldPosition.above())`), which is the
+/// activator's own bounding block: Mekanism's lets sky light through, but the port's is a
+/// stone-templated block that dims it by one, so the sky is asked one block higher, just over
+/// the activator.
 fn sunny(def: &ChemDef, host: &dyn ServerHost, pos: [i32; 3]) -> u64 {
     if def.power != Power::Sun {
         return u64::MAX;
     }
     let host: &dyn Host = host;
     let Some(level) = host.level(host.dimension()) else { return 0 };
-    if level.can_see_sky(host, [pos[0], pos[1] + 1, pos[2]]) != Some(true) {
+    if level.can_see_sky(host, [pos[0], pos[1] + 2, pos[2]]) != Some(true) {
         return 0;
     }
     let mut factor = level.day_time(host).map_or(0.0, crate::power::sun_brightness);
