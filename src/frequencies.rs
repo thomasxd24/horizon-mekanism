@@ -89,7 +89,7 @@ pub fn menu_data(kind: &str, nbt: &Compound, viewer: u128) -> Vec<i32> {
         d[1] = i32::from(k.owner.is_none());
         d[D_NAME..D_NAME + NAME].copy_from_slice(&mb_screen::pack_text(&k.name)[..NAME]);
     }
-    for (i, k) in listed(kind, viewer).iter().take(LIST).enumerate() {
+    for (i, k) in listed(kind, viewer).iter().skip(scroll(nbt)).take(LIST).enumerate() {
         let at = D_LIST + i * (NAME + 1);
         d[at] = 1 + i32::from(k.owner.is_none());
         d[at + 1..at + 1 + NAME].copy_from_slice(&mb_screen::pack_text(&k.name)[..NAME]);
@@ -97,17 +97,37 @@ pub fn menu_data(kind: &str, nbt: &Compound, viewer: u128) -> Vec<i32> {
     d
 }
 
-/// Buttons: 199 leaves the frequency, 200 + i picks listed one i.
+/// How far the block's frequency list is scrolled (`GuiFrequencySelector`'s scroll bar).
+fn scroll(nbt: &Compound) -> usize {
+    match nbt.get(&SCROLL.into()) {
+        Some(Tag::Int(v)) => (*v).max(0) as usize,
+        _ => 0,
+    }
+}
+
+const SCROLL: &str = "frequency_scroll";
+/// Buttons that scroll the list up and down a row.
+pub const SCROLL_UP: i32 = 195;
+pub const SCROLL_DOWN: i32 = 196;
+
+/// Buttons: 195 and 196 scroll, 199 leaves the frequency, 200 + i picks listed one i.
 pub fn press(kind: &str, nbt: &mut Compound, id: i32, player: u128) -> bool {
     press_in(&listed(kind, player), nbt, id)
 }
 
 /// [`press`] with the player's list.
 pub fn press_in(list: &[Key], nbt: &mut Compound, id: i32) -> bool {
+    let top = scroll(nbt).min(list.len().saturating_sub(LIST));
     match id {
+        SCROLL_UP | SCROLL_DOWN => {
+            let next = if id == SCROLL_UP { top.saturating_sub(1) } else { (top + 1).min(list.len().saturating_sub(LIST)) };
+            let changed = next != scroll(nbt);
+            nbt.insert(SCROLL.into(), Tag::Int(next as i32));
+            changed
+        }
         199 => nbt.remove(&"frequency".into()).is_some(),
         200..210 => {
-            let Some(k) = list.get((id - 200) as usize).cloned() else { return false };
+            let Some(k) = list.get(top + (id - 200) as usize).cloned() else { return false };
             nbt.insert("frequency".into(), Tag::String(k.encode().as_str().into()));
             true
         }
@@ -133,6 +153,12 @@ impl Panel {
     fn leave(&self) -> [f32; 4] {
         [self.at[0] + 146.0, self.at[1] + 54.0, 14.0, 14.0]
     }
+    fn up(&self) -> [f32; 4] {
+        [self.at[0] + 150.0, self.at[1] + 1.0, 9.0, 10.0]
+    }
+    fn down(&self) -> [f32; 4] {
+        [self.at[0] + 150.0, self.at[1] + 41.0, 9.0, 10.0]
+    }
 
     /// A click: focuses the field, flips public and private, or a button (199, 200 + i).
     pub fn click(&self, menu: &'static str, public: &Mutex<bool>, at: [f32; 2], d: &[i32]) -> Option<i32> {
@@ -152,6 +178,12 @@ impl Panel {
         }
         if mb_screen::inside(at, self.leave()) {
             return Some(199);
+        }
+        if mb_screen::inside(at, self.up()) {
+            return Some(SCROLL_UP);
+        }
+        if mb_screen::inside(at, self.down()) {
+            return Some(SCROLL_DOWN);
         }
         (0..LIST).find(|i| mb_screen::inside(at, self.row(*i))).filter(|i| d.get(D_LIST + i * (NAME + 1)).is_some_and(|v| *v > 0)).map(|i| 200 + i as i32)
     }
@@ -185,6 +217,9 @@ impl Panel {
             let mode = tr(if is_public { "security.mekanism.public" } else { "security.mekanism.private" });
             draw.text_scaled(&format!("{name} ({mode})"), [r[0] + 2.0, r[1] + 1.0], 0xFF_FF_FF_FF, false, 0.7);
         }
+        // The list scrolls a row at a time (Mekanism: a scroll bar).
+        mb_screen::button(draw, at(self.up()), "^", true, 0xFF_40_40_40);
+        mb_screen::button(draw, at(self.down()), "v", true, 0xFF_40_40_40);
         crate::security::field(draw, at(self.field()), menu);
         let mode = tr(if public_now { "security.mekanism.public" } else { "security.mekanism.private" });
         mb_screen::button(draw, at(self.mode()), &mode, true, 0xFF_40_40_40);
@@ -324,6 +359,15 @@ mod tests {
         assert!(press_in(&list, &mut nbt, 199));
         assert_eq!(of(&nbt), None);
         assert!(!press_in(&list, &mut nbt, 205));
+        // Seven names: the list scrolls by a row, at most two, and picks from where it is.
+        let seven: Vec<Key> = (0..7).map(|i| Key { owner: None, name: format!("f{i}") }).collect();
+        let mut nbt = Compound::new();
+        assert!(!press_in(&seven, &mut nbt, SCROLL_UP));
+        assert!(press_in(&seven, &mut nbt, SCROLL_DOWN));
+        assert!(press_in(&seven, &mut nbt, SCROLL_DOWN));
+        assert!(!press_in(&seven, &mut nbt, SCROLL_DOWN));
+        assert!(press_in(&seven, &mut nbt, 200));
+        assert_eq!(of(&nbt).map(|k| k.name), Some("f2".to_owned()));
         assert_ne!(link(&public), link(&mine));
         const { assert!(DATA < 64) };
     }
