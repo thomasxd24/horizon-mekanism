@@ -65,7 +65,7 @@ pub fn parse(value: Option<&str>, default: bool) -> bool {
 
 /// A toggle as the world's side reads it.
 pub fn server_bool(host: &dyn Host, key: &str, default: bool) -> bool {
-    parse(host.setting("mekanism", key).as_deref(), default)
+    parse(host.setting(crate::MOD_ID, key).as_deref(), default)
 }
 
 /// A toggle as the player chose it.
@@ -76,7 +76,7 @@ pub fn client_bool(host: &dyn ClientHost, key: &str, default: bool) -> bool {
 /// Flips a client toggle and keeps it; the new value.
 pub fn toggle_client(host: &dyn ClientHost, key: &str, default: bool) -> bool {
     let on = !client_bool(host, key, default);
-    host.set_setting("mekanism", key, if on { "true" } else { "false" });
+    host.set_setting(crate::MOD_ID, key, if on { "true" } else { "false" });
     on
 }
 
@@ -85,7 +85,7 @@ const HUD_KEY: &str = "key_hud";
 
 /// Client tick: each press of the HUD key flips `enableHUD` (`MekanismKeyHandler`).
 pub fn client_tick(host: &mut dyn ClientHost) {
-    while host.consume_click("mekanism", HUD_KEY) {
+    while host.consume_click(crate::MOD_ID, HUD_KEY) {
         toggle_client(&*host, HUD, true);
     }
 }

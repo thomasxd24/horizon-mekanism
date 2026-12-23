@@ -2,7 +2,7 @@
   End-to-end check of horizon-mekanism in the real game, on a Windows machine with the Horizon
   launcher installed, signed in and a Nightly prepared (VM Windows). See docs/E2E.md.
 
-  1. Builds the given mekanism.hmod into its own instance (default "Mekanism E2E"), never the
+  1. Builds the given mekanism_horizon.hmod into its own instance (default "Mekanism E2E"), never the
      instance Thomas plays.
   2. Load test: a dedicated server on a fresh world with the mod; it must reach "Done", place
      a few Mekanism blocks and stop cleanly, with no crash, panic, refused part/recipe/tag or
@@ -80,8 +80,11 @@ if (-not $SkipBuild) {
     Launcher "instance version $Instance $($base.Name)" $buildLog | Out-Null
     New-Item -ItemType Directory -Force "$instDir\horizon-native-mods" | Out-Null
     Remove-Item "$instDir\horizon-native-mods\*" -Force -ErrorAction SilentlyContinue
-    Copy-Item $Hmod "$instDir\horizon-native-mods\mekanism.hmod" -Force
-    "mod.mekanism:true" | Set-Content "$instDir\horizon-mods.txt"
+    # The file is named after the mod's id (horizon-mod.toml `id`, mekanism_horizon), which
+    # horizon-mods.txt turns on.
+    $modId = [IO.Path]::GetFileNameWithoutExtension($Hmod)
+    Copy-Item $Hmod "$instDir\horizon-native-mods\$modId.hmod" -Force
+    "mod.${modId}:true" | Set-Content "$instDir\horizon-mods.txt"
     $t = Get-Date
     $code = Launcher "native-build --trust-native-code --instance $Instance" $buildLog
     $result.steps.build = @{ exit = $code; seconds = [int]((Get-Date) - $t).TotalSeconds }

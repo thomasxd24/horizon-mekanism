@@ -98,7 +98,7 @@ pub fn register(r: &mut dyn Registrar) {
         &block,
         ModEnergyBuffer { capacity: STORAGE as i32, max_insert: STORAGE as i32, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() },
     );
-    let kind = r.block_entity_type("chargepad").blocks(&["mekanism:chargepad"]).build();
+    let kind = r.block_entity_type(&crate::mek_id("chargepad")).blocks(&["mekanism:chargepad"]).build();
     r.block_entity_part(&kind, Chargepad).expect("mekanism chargepad type");
     crate::machine_sound::attach(r, &kind, "mekanism:chargepad");
 }

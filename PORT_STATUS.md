@@ -107,5 +107,5 @@ These blocks and items load (model, recipe, loot) but do nothing yet. Found by c
 
 - `cargo test`: unit tests for energy and upgrade math, chemicals, recipe parsing (every converted recipe), processing ticks, slots, data packing, cable pushing, solar and wind output, and facing.
 - `cargo clippy --all-targets -- -D warnings`
-- `cargo horizon-mod check` and `cargo horizon-mod check target/horizon-mod/mekanism.hmod`
+- `cargo horizon-mod check` and `cargo horizon-mod check target/horizon-mod/mekanism_horizon.hmod`
 - CI (`.github/workflows/check.yml`) runs all of these. It also re-runs the converter against the pinned Mekanism commit and fails if the committed files differ.

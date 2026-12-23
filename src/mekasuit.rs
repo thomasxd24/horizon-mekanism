@@ -772,7 +772,7 @@ fn client_tick(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> Option<
     }
     let entity = player.entity();
     LOCAL_ID.store(entity.id(), Ordering::Relaxed);
-    let down = host.is_down("mekanism", BOOST_KEY);
+    let down = host.is_down(crate::MOD_ID, BOOST_KEY);
     LOCAL_BOOST.store(down, Ordering::Relaxed);
     {
         let mut sent = SENT_BOOST.lock().unwrap();

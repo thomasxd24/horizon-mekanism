@@ -356,7 +356,7 @@ pub fn register(r: &mut dyn Registrar) {
     fluids.faces = std::array::from_fn(|i| if i == 1 { vec![0] } else { vec![] });
     fluids.inputs = vec![0];
     r.block_fluids(&block, fluids);
-    let be = r.block_entity_type(ID).blocks(&[ID]).build();
+    let be = r.block_entity_type(&crate::mek_id(ID)).blocks(&[ID]).build();
     r.block_entity_part(&be, Plenisher).expect("mekanism fluidic plenisher type");
     crate::own_block_part(r, block, Plenisher);
     crate::use_prediction::open_menu(r, block);

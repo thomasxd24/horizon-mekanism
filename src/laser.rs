@@ -1033,7 +1033,7 @@ pub fn register(r: &mut dyn Registrar) {
     let _ = KEYS.set(keys);
     for name in ["laser", "laser_amplifier", "laser_tractor_beam"] {
         let id = format!("mekanism:{name}");
-        let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
+        let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, Laser).expect("mekanism laser type");
         crate::machine_sound::attach(r, &kind, &id);
     }

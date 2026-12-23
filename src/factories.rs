@@ -609,7 +609,7 @@ pub fn register(r: &mut dyn Registrar) {
             &block,
             ModEnergyBuffer { capacity: cap, max_insert: cap, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() },
         );
-        let kind = r.block_entity_type(&def.id).blocks(&[id.as_str()]).build();
+        let kind = r.block_entity_type(&crate::mek_id(&def.id)).blocks(&[id.as_str()]).build();
         crate::machine_sound::attach(r, &kind, &id);
         let items = crate::sides::provide(r, block, &kind, sides, machines::charges);
         let chem = if def.tank_capacity() > 0 { crate::sides::chem_config_of(def.machine.id) } else { None };

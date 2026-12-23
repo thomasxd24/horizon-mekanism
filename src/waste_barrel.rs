@@ -190,7 +190,7 @@ pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], player: u128) -> Opti
 
 pub fn register(r: &mut dyn Registrar) {
     let _ = BARREL.set(r.block_key("mekanism:radioactive_waste_barrel"));
-    let kind = r.block_entity_type("radioactive_waste_barrel").blocks(&["mekanism:radioactive_waste_barrel"]).build();
+    let kind = r.block_entity_type(&crate::mek_id("radioactive_waste_barrel")).blocks(&["mekanism:radioactive_waste_barrel"]).build();
     r.block_entity_part(&kind, Barrel).expect("mekanism waste barrel type");
     r.block_entity_capability(
         &CHEMICAL,

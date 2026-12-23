@@ -51,19 +51,27 @@ def horizon_commit(repo):
     return m.group(1)[:7] if m else "c666da0"
 
 
+def manifest_id(repo):
+    """The mod's id (horizon-mod.toml `id`): `cargo horizon-mod build` names the .hmod after it."""
+    with open(os.path.join(repo, "horizon-mod.toml")) as f:
+        m = re.search(r'^id\s*=\s*"([a-z0-9_]+)"', f.read(), re.M)
+    return m.group(1) if m else "mekanism_horizon"
+
+
 def start(repo, sha, game_tests):
-    print(f"building mekanism.hmod at {sha} in {repo}", flush=True)
+    mod_id = manifest_id(repo)
+    print(f"building {mod_id}.hmod at {sha} in {repo}", flush=True)
     r = sh(f". {HZ_ENV} && cargo horizon-mod build", repo)
     if r.returncode != 0:
         print(r.stdout[-3000:], r.stderr[-3000:])
         sys.exit("cargo horizon-mod build failed")
-    hmod = os.path.join(repo, "target/horizon-mod/mekanism.hmod")
+    hmod = os.path.join(repo, f"target/horizon-mod/{mod_id}.hmod")
     vm_dir = f"{VM_ROOT}\\{sha}"
-    call("computer_file_put", {"computer": COMPUTER, "file": hmod, "path": f"{vm_dir}\\mekanism.hmod", "overwrite": True})
+    call("computer_file_put", {"computer": COMPUTER, "file": hmod, "path": f"{vm_dir}\\{mod_id}.hmod", "overwrite": True})
     call("computer_file_put", {"computer": COMPUTER, "file": os.path.join(repo, "tools/e2e/vm_e2e.ps1"), "path": f"{VM_ROOT}\\vm_e2e.ps1", "overwrite": True})
     flags = " -GameTests" if game_tests else ""
     cmd = (
-        f"powershell -NoProfile -ExecutionPolicy Bypass -File {VM_ROOT}\\vm_e2e.ps1 -Hmod {vm_dir}\\mekanism.hmod "
+        f"powershell -NoProfile -ExecutionPolicy Bypass -File {VM_ROOT}\\vm_e2e.ps1 -Hmod {vm_dir}\\{mod_id}.hmod "
         f"-Out {vm_dir}\\out -HorizonCommit {horizon_commit(repo)}{flags}; \"exit $LASTEXITCODE\""
     )
     out = call("computer_shell", {"computer": COMPUTER, "command": cmd, "background": True})

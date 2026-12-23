@@ -561,7 +561,7 @@ pub fn register(r: &mut dyn Registrar) {
             &block,
             mod_api::ModContainer { slots: 2, inputs: vec![INPUT, OUTPUT], menu: Some("mekanism:induction_matrix".to_owned()), ..Default::default() },
         );
-        let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
+        let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, MatrixBlock).expect("mekanism induction matrix type");
         if name == "induction_port" {
             r.block_entity_capability(&ENERGY, &kind, crate::transfer::always(|at| Box::new(Port { at }) as Box<dyn EnergyHandler>));

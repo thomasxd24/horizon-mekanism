@@ -378,7 +378,7 @@ pub fn register(r: &mut dyn Registrar) {
     fluids.faces = std::array::from_fn(|_| vec![0]);
     fluids.outputs = vec![0];
     r.block_fluids(&block, fluids);
-    let be = r.block_entity_type(ID).blocks(&[ID]).build();
+    let be = r.block_entity_type(&crate::mek_id(ID)).blocks(&[ID]).build();
     r.block_entity_part(&be, Pump).expect("mekanism electric pump type");
     crate::use_prediction::open_menu(r, block);
 }

@@ -8,7 +8,7 @@ Horizon launcher signed in and the Nightly the mod pins prepared.
 
 `tools/e2e/vm_e2e.ps1` (on the VM):
 
-1. **Build**: installs the given `mekanism.hmod` into its own instance, `Mekanism E2E`
+1. **Build**: installs the given `mekanism_horizon.hmod` into its own instance, `Mekanism E2E`
    (`mekanism-e2e`, pinned to the Nightly of `[native] horizon`), and runs
    `horizon-launcher native-build --trust-native-code --instance mekanism-e2e`. The instance
    Thomas plays (`Mekanism Test`) is never touched. (`native-build --server-output` would be

@@ -120,7 +120,7 @@ static GREETED: Mutex<Option<(i64, HashSet<String>)>> = Mutex::new(None);
 pub fn logged_in(host: &mut dyn ServerHost, player: u128) {
     let (m, d, y, days) = today();
     let Some(holiday) = on(m, d) else { return };
-    if !crate::settings::parse(host.setting("mekanism", SETTING).as_deref(), true) {
+    if !crate::settings::parse(host.setting(crate::MOD_ID, SETTING).as_deref(), true) {
         return;
     }
     let Some(name) = host.player(player).and_then(|p| p.name(&*host)) else { return };

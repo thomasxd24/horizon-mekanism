@@ -99,7 +99,7 @@ static FORCED: Mutex<VecDeque<[i32; 2]>> = Mutex::new(VecDeque::new());
 /// `/mek retrogen`: queues the loaded overworld chunks of `chunks`; how many. None when
 /// retrogen is off.
 pub fn force(host: &mut dyn ServerHost, chunks: &[[i32; 2]]) -> Option<Vec<[i32; 2]>> {
-    if !enabled(host.setting("mekanism", SETTING).as_deref()) {
+    if !enabled(host.setting(crate::MOD_ID, SETTING).as_deref()) {
         return None;
     }
     let Some(level) = host.level(OVERWORLD).filter(|_| host.dimension() == OVERWORLD) else { return Some(Vec::new()) };
@@ -113,7 +113,7 @@ pub fn tick(host: &mut dyn ServerHost, level: mod_api::LevelRef) {
     if host.dimension() != OVERWORLD || host.level(OVERWORLD) != Some(level) {
         return;
     }
-    let on = enabled(host.setting("mekanism", SETTING).as_deref());
+    let on = enabled(host.setting(crate::MOD_ID, SETTING).as_deref());
     for _ in 0..PER_TICK {
         let forced = FORCED.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
         let Some((chunk, new)) = forced.map(|c| (c, false)).or_else(|| QUEUE.lock().unwrap_or_else(|e| e.into_inner()).pop_front()) else { return };

@@ -808,7 +808,7 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_container(&block, ModContainer { slots: SLOTS, faces: std::array::from_fn(|_| all.clone()), inputs, outputs, menu: Some(ID.to_owned()), ..Default::default() });
     let most = crate::energy::clamp_i32(max_capacity());
     r.block_energy(&block, ModEnergyBuffer { capacity: most, max_insert: most, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });
-    let be = r.block_entity_type("formulaic_assemblicator").blocks(&[ID]).build();
+    let be = r.block_entity_type(&crate::mek_id("formulaic_assemblicator")).blocks(&[ID]).build();
     let items = sides::provide_with_rule(r, block, &be, layout, crate::machines::charges, Some(accepts));
     r.menu_part(ID, AsmSlots);
     let _ = SIDES.set(Arc::new(BlockSides { items: Some(items), chem: None, fluid: None, energy: true, qe: false }));

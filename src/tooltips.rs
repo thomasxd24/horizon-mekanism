@@ -203,12 +203,12 @@ fn description_key(host: &dyn ClientHost, id: &str) -> Option<String> {
 /// Whether the key bound to Mekanism's mapping `id` is held (`MekKeyHandler.isKeyPressed`: the
 /// key itself, as a key mapping isn't updated behind a screen).
 fn held(host: &dyn ClientHost, id: &str) -> bool {
-    host.mod_key("mekanism", id).is_some_and(|(key, _)| host.is_key_down(&key))
+    host.mod_key(crate::MOD_ID, id).is_some_and(|(key, _)| host.is_key_down(&key))
 }
 
 /// The bound key's name, as `getTranslatedKeyMessage` gives it.
 fn key_name(host: &dyn ClientHost, id: &str, default: &str) -> String {
-    let key = host.mod_key("mekanism", id).map_or_else(|| default.to_owned(), |(k, _)| k);
+    let key = host.mod_key(crate::MOD_ID, id).map_or_else(|| default.to_owned(), |(k, _)| k);
     host.translate(&key).unwrap_or(key)
 }
 

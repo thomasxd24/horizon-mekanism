@@ -1012,14 +1012,14 @@ pub fn register(r: &mut dyn Registrar) {
         let block = r.block_key(&id);
         // Horizon menus have at least one slot; the screen leaves it out, so nothing reaches it.
         r.block_container(&block, mod_api::ModContainer { slots: 1, menu: Some("mekanismgenerators:industrial_turbine".to_owned()), ..Default::default() });
-        let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
+        let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, TurbineBlock).expect("mekanism turbine type");
         if name == "turbine_valve" {
             r.block_entity_capability(&CHEMICAL, &kind, crate::transfer::always(|at| Box::new(Steam { at }) as Box<dyn ChemicalHandler>));
             r.block_entity_capability(&ENERGY, &kind, crate::transfer::always(|at| Box::new(Power { at }) as Box<dyn EnergyHandler>));
         }
     }
-    let kind = r.block_entity_type("turbine_rotor").blocks(&["mekanismgenerators:turbine_rotor"]).build();
+    let kind = r.block_entity_type(&crate::mek_id("turbine_rotor")).blocks(&["mekanismgenerators:turbine_rotor"]).build();
     r.block_entity_part(&kind, Rotor).expect("mekanism turbine rotor type");
 }
 

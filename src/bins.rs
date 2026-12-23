@@ -554,7 +554,7 @@ pub fn register(r: &mut dyn Registrar) {
             },
         );
         let name = id.split(':').nth(1).unwrap_or(id);
-        let kind = r.block_entity_type(name).blocks(&[id]).build();
+        let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id]).build();
         r.block_entity_part(&kind, Bin(capacity)).expect("mekanism bin type");
     }
     let _ = KEYS.set(keys);

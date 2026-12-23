@@ -1300,7 +1300,7 @@ pub fn register(r: &mut dyn Registrar) {
             "fusion_reactor_logic_adapter" => r.block_container(&block, mod_api::ModContainer { slots: 1, menu: Some(ADAPTER.to_owned()), ..Default::default() }),
             _ => {}
         }
-        let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
+        let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         crate::machine_sound::attach(r, &kind, &id);
         r.block_entity_part(&kind, ReactorBlock).expect("mekanism fusion type");
         if name == "fusion_reactor_port" {

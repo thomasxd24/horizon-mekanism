@@ -634,7 +634,7 @@ pub fn register(r: &mut dyn Registrar) {
     let block = r.block_key(ID);
     r.block_container(&block, ModContainer { slots: UPGRADE + 1, faces: std::array::from_fn(|_| vec![]), menu: Some(ID.to_owned()), ..Default::default() });
     r.menu_part(ID, UpgradeSlot);
-    let be = r.block_entity_type("logistical_sorter").blocks(&[ID]).build();
+    let be = r.block_entity_type(&crate::mek_id("logistical_sorter")).blocks(&[ID]).build();
     crate::machine_sound::attach(r, &be, ID);
     r.block_entity_part(&be, Sorter).expect("mekanism logistical sorter type");
     crate::own_block_part(r, block, Sorter);

@@ -1530,7 +1530,7 @@ pub fn register(r: &mut dyn Registrar) {
         // Horizon menus have at least one slot; the screen leaves it out, so nothing reaches it.
         let menu = if name == "fission_reactor_logic_adapter" { ADAPTER } else { "mekanismgenerators:fission_reactor" };
         r.block_container(&block, mod_api::ModContainer { slots: 1, menu: Some(menu.to_owned()), ..Default::default() });
-        let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
+        let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, ReactorBlock).expect("mekanism fission type");
         crate::machine_sound::attach(r, &kind, &id);
         if name == "fission_reactor_port" {

@@ -1112,7 +1112,7 @@ pub fn register(r: &mut dyn Registrar) {
     );
     let most = energy::clamp_i32(energy_per_tick(energy::energy_per_tick(BASE_USAGE, &Upgrades { speed: energy::MAX_UPGRADES, ..Default::default() }), &State { silk: true, radius: MAX_RADIUS, min_y: -64, max_y: 319, ..State::default() }, 384) * energy::STORAGE_MULTIPLIER);
     r.block_energy(&block, ModEnergyBuffer { capacity: most, max_insert: most, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });
-    let be = r.block_entity_type(ID).blocks(&[ID]).build();
+    let be = r.block_entity_type(&crate::mek_id(ID)).blocks(&[ID]).build();
     r.block_entity_part(&be, Miner).expect("mekanism digital miner type");
     crate::use_prediction::open_menu(r, block);
 }

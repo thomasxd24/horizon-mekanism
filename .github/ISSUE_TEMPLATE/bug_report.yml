@@ -1,0 +1,51 @@
+name: Bug report
+description: Something in Mekanism for Horizon doesn't work, or works differently from Mekanism.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing! This is an unofficial port: report problems here, not to the Mekanism team.
+        Known gaps are listed in [docs/PARITY.md](https://github.com/thomasxd24/horizon-mekanism/blob/main/docs/PARITY.md) and [docs/API_GAPS.md](https://github.com/thomasxd24/horizon-mekanism/blob/main/docs/API_GAPS.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected (what Mekanism does), and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen
+      description: The blocks and items involved and the steps, as precisely as you can.
+      placeholder: |
+        1. Place an Enrichment Chamber next to a Basic Energy Cube
+        2. Put iron ore in
+        3. ...
+  - type: input
+    id: version
+    attributes:
+      label: Mod version
+      description: The registry version (e.g. 0.1.0) or the GitHub release tag (e.g. build-20261223-abc1234).
+    validations:
+      required: true
+  - type: input
+    id: horizon
+    attributes:
+      label: Horizon build and system
+      description: The Nightly or game build (Settings or the launcher's instance page), and Windows, macOS or Linux.
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options:
+        - Single player
+        - Multiplayer / LAN
+        - Both
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log or crash report
+      description: The game's latest.log or crash report, if there is one. Screenshots help too.
+      render: text

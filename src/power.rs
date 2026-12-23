@@ -823,7 +823,7 @@ pub fn register(r: &mut dyn Registrar) {
         let name = id.split(':').nth(1).unwrap_or(family);
         let ns = id.split(':').next().unwrap_or("mekanism");
         let type_id = format!("{ns}:{name}");
-        let be = r.block_entity_type(&type_id).blocks(&[id.as_str()]).build();
+        let be = r.block_entity_type(&crate::mek_id(&type_id)).blocks(&[id.as_str()]).build();
         if matches!(kind, HolderKind::Cable) {
             crate::networks::provide_sided(r, crate::networks::Medium::Energy, &be);
         }

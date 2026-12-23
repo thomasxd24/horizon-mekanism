@@ -584,7 +584,7 @@ pub fn register(r: &mut dyn Registrar) {
             ..Default::default()
         },
     );
-    let be = r.block_entity_type("security_desk").blocks(&[ID]).build();
+    let be = r.block_entity_type(&crate::mek_id("security_desk")).blocks(&[ID]).build();
     r.block_entity_part(&be, Desk).expect("mekanism security desk type");
     crate::own_block_part(r, block, Desk);
     crate::use_prediction::opens_on_use(block);

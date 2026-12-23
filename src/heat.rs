@@ -760,7 +760,7 @@ pub fn register(r: &mut dyn Registrar) {
             Kind::Conductor(_) => {}
         }
         let name = id.split(':').nth(1).unwrap_or(&id).to_owned();
-        let be = r.block_entity_type(&name).blocks(&[id.as_str()]).build();
+        let be = r.block_entity_type(&crate::mek_id(&name)).blocks(&[id.as_str()]).build();
         crate::machine_sound::attach(r, &be, &id);
         let spec = Arc::new(kind.spec());
         let spec = *spec;

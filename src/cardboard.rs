@@ -293,7 +293,7 @@ pub fn register(r: &mut dyn mod_api::Registrar) {
     let keys = Keys { item: r.item_key(ID), block: r.block_key(ID) };
     r.item_part(keys.item, BoxItem);
     crate::own_block_part(r, keys.block, BoxBlock);
-    let be = r.block_entity_type(ID).blocks(&[ID]).build();
+    let be = r.block_entity_type(&crate::mek_id(ID)).blocks(&[ID]).build();
     r.block_entity_part(&be, BoxBlock).expect("mekanism cardboard box type");
     let _ = KEYS.set(keys);
 }

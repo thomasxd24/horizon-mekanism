@@ -620,7 +620,7 @@ pub fn register(r: &mut dyn Registrar) {
     for (id, kind) in holders {
         let block = r.block_key(&id);
         let name = id.split(':').nth(1).unwrap_or(&id).to_owned();
-        let be = r.block_entity_type(&name).blocks(&[id.as_str()]).build();
+        let be = r.block_entity_type(&crate::mek_id(&name)).blocks(&[id.as_str()]).build();
         match kind {
             Kind::Tube { capacity } => {
                 transfer::provide_tube(r, &be, ChemicalPorts { capacities: vec![capacity], inputs: vec![0], outputs: vec![0], accepts: Box::new(any_chemical) });

@@ -554,7 +554,7 @@ impl mod_api::MenuPart for StabilizerSlots {
 }
 
 pub fn register(r: &mut dyn Registrar) {
-    let _ = CONTROLLER.set(r.register_ticket_controller("dimensional_stabilizer", true));
+    let _ = CONTROLLER.set(r.register_ticket_controller("mekanism:dimensional_stabilizer", true));
     let block = r.block_key(ID);
     r.block_container(
         &block,
@@ -562,7 +562,7 @@ pub fn register(r: &mut dyn Registrar) {
     );
     let most = energy::clamp_i32(capacity(&Chunks([true; 25]), energy::MAX_UPGRADES));
     r.block_energy(&block, ModEnergyBuffer { capacity: most, max_insert: most, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });
-    let be = r.block_entity_type(ID).blocks(&[ID]).build();
+    let be = r.block_entity_type(&crate::mek_id(ID)).blocks(&[ID]).build();
     r.block_entity_part(&be, Stabilizer).expect("mekanism dimensional stabilizer type");
     crate::use_prediction::open_menu(r, block);
     r.menu_part(ID, StabilizerSlots);

@@ -920,7 +920,7 @@ pub fn register(r: &mut dyn Registrar) {
     let block = r.block_key(ID);
     // One unused, hidden slot: a menu type has at least one (`data/.../menu/*.json`).
     r.block_container(&block, ModContainer { slots: 1, faces: std::array::from_fn(|_| vec![]), menu: Some(ID.to_owned()), ..Default::default() });
-    let be = r.block_entity_type("quantum_entangloporter").blocks(&[ID]).build();
+    let be = r.block_entity_type(&crate::mek_id("quantum_entangloporter")).blocks(&[ID]).build();
     r.block_entity_part(&be, Qe).expect("mekanism quantum entangloporter type");
     crate::own_block_part(r, block, Qe);
     crate::use_prediction::open_menu(r, block);

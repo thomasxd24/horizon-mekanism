@@ -732,7 +732,7 @@ pub fn register(r: &mut dyn Registrar) {
                 ..Default::default()
             },
         );
-        let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
+        let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, TankBlock).expect("mekanism dynamic tank type");
         let is_valve = block == valve;
         // Valves answer on every face; a casing only without a side (a bucket click).

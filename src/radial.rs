@@ -16,7 +16,7 @@ use mod_api::{ClientHost, Compound, Flow, Hand, ItemStack, PayloadCodec, Payload
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-const MOD_ID: &str = "mekanism";
+use crate::MOD_ID;
 /// Ticks the key is held before the ring opens.
 const HOLD: u32 = 5;
 const INNER: f32 = 34.0;

@@ -404,7 +404,7 @@ static FALL_GUARDS: Mutex<BTreeMap<u32, i64>> = Mutex::new(BTreeMap::new());
 /// Joules owed by free runners for falls they absorbed, by entity id.
 static FALL_BILLS: Mutex<BTreeMap<u32, i64>> = Mutex::new(BTreeMap::new());
 
-const MOD: &str = "mekanism";
+const MOD: &str = crate::MOD_ID;
 const HEAD_KEY: &str = "head_mode";
 const CHEST_KEY: &str = "chest_mode";
 const LEGS_KEY: &str = "legs_mode";

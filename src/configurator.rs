@@ -41,7 +41,7 @@ static TURNABLE: OnceLock<Vec<(BlockKey, bool)>> = OnceLock::new();
 
 /// The key's id within the mod, and the mod's id.
 const KEY: &str = "mode";
-const MOD: &str = "mekanism";
+const MOD: &str = crate::MOD_ID;
 
 /// `PacketModeChange`: step the mode of the configurator in hand, backwards with sneak.
 #[derive(PayloadCodec)]

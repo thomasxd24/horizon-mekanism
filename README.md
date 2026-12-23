@@ -23,7 +23,7 @@ a full port: [docs/API_GAPS.md](docs/API_GAPS.md).
 
 | Path | What |
 | --- | --- |
-| `horizon-mod.toml` | The manifest (id `mekanism`, owns the three other namespaces) |
+| `horizon-mod.toml` | The manifest (id `mekanism_horizon`, the Horizon registry's; owns Mekanism's four namespaces) |
 | `src/` | The native code: energy, machines, recipes, side config, upgrades, transmitters, generators |
 | `assets/`, `data/` | Generated from Mekanism by `tools/convert.py`: never edit by hand |
 | `tools/convert.py` | The converter: Mekanism's resources and generated data to Horizon's content format |
@@ -44,7 +44,7 @@ rustup target add wasm32-unknown-unknown   # cargo horizon-mod check also checks
 Then, from this folder:
 
 ```sh
-cargo horizon-mod build      # target/horizon-mod/mekanism.hmod (+ a local native library)
+cargo horizon-mod build      # target/horizon-mod/mekanism_horizon.hmod (+ a local native library)
 cargo horizon-mod check      # the registry's checks on the project
 cargo test                   # unit tests of the machine logic
 python3 tools/host_tests.py  # the tests on the SDK's fake host (the launcher refuses SDK features in Cargo.toml)
@@ -68,11 +68,22 @@ png files in `textures.txt`, then run `python3 tools/check_refs.py --snapshot <t
 
 ## Play
 
-In Horizon Launcher, install it from GitHub (it is not in the Horizon registry):
+It is in testing: please play it and [report what breaks](https://github.com/thomasxd24/horizon-mekanism/issues/new/choose).
+
+**From the Horizon registry** (reviewed releases): in Horizon Launcher, open **Mods**, pick **Horizon**
+(beside Modrinth), search for **Mekanism: Horizon Edition** and install it into a Horizon instance. It
+is a native mod, so the launcher asks you to allow native code, then compiles it for your instance
+before the next play. Its registry id is `mekanism_horizon`.
+
+Don't turn it on together with the registry's other Mekanism entries (`mekanism`,
+`mekanismgenerators`, `mekanismtools`...): that is a different port, and both use Mekanism's
+namespaces, so the game refuses to load the two at once.
+
+**From GitHub** (every green commit on `main`, newer than the registry's version):
 
 ```sh
 horizon-launcher mods add-github https://github.com/thomasxd24/horizon-mekanism --trust-native-code
-horizon-launcher mods update-github mekanism   # later, for each new version
+horizon-launcher mods update-github mekanism_horizon   # later, for each new version
 ```
 
 Use the repository link as above, not a `commit/` or `tree/` link: the repository link follows the
@@ -80,10 +91,12 @@ latest release, a single `.hmod` that CI publishes for every green commit on `ma
 makes the launcher unpack the whole repository archive instead, which often fails on Windows with
 "Could not unpack the source" ([docs/issues/launcher-unpack-stream.md](docs/issues/launcher-unpack-stream.md)).
 A mod installed before releases existed follows commits: run the `add-github` line once to switch.
+A copy installed before the mod's id became `mekanism_horizon` (December 2026): remove the old
+`mekanism` mod from the instance and run the `add-github` line again.
 
 By hand:
-This is a native mod: copy `target/horizon-mod/mekanism.hmod` into your game folder's
-`horizon-native-mods/` folder (the folder that holds `options.txt`) and add `mod.mekanism:true` to
+This is a native mod: copy `target/horizon-mod/mekanism_horizon.hmod` into your game folder's
+`horizon-native-mods/` folder (the folder that holds `options.txt`) and add `mod.mekanism_horizon:true` to
 `horizon-mods.txt` beside it (or run `cargo horizon-mod run -- --resources <path>`). The launcher
 compiles the native code for your instance before the next play. Native code is not sandboxed: it
 runs with your rights.

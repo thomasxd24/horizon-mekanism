@@ -375,7 +375,7 @@ pub fn register(r: &mut dyn Registrar) {
     // `Direction` numbers: down, up, north (the front, for a block facing north), south, west, east.
     faces[2] = false;
     r.block_energy(&block, ModEnergyBuffer { capacity: cap, max_insert: cap, max_extract: 0, insert_faces: faces, extract_faces: [false; 6], facing: Some("facing".to_owned()), ..Default::default() });
-    let be = r.block_entity_type(ID).blocks(&[ID]).build();
+    let be = r.block_entity_type(&crate::mek_id(ID)).blocks(&[ID]).build();
     r.block_entity_part(&be, Station).expect("mekanism modification station type");
     crate::own_block_part(r, block, Station);
     crate::use_prediction::open_menu(r, block);

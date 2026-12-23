@@ -9,6 +9,22 @@
 // adds doesn't break the mod (`cargo horizon-mod check` asks for it).
 #![allow(clippy::needless_update)]
 
+/// The mod's id, as `horizon-mod.toml` and the Horizon registry name it (`mekanism` there is another
+/// author's port). Key mappings, settings and mod screens go by it. Content does not: every block,
+/// item and data id stays in Mekanism's own namespaces (`mekanism:`, `mekanismgenerators:` ...),
+/// which the manifest owns, so saved worlds and Mekanism's data keep working.
+pub(crate) const MOD_ID: &str = "mekanism_horizon";
+
+/// `id` with Mekanism's namespace when it has none. The game puts a bare id the mod declares in
+/// the mod id's namespace, which is not Mekanism's.
+pub(crate) fn mek_id(id: &str) -> std::borrow::Cow<'_, str> {
+    if id.contains(':') {
+        std::borrow::Cow::Borrowed(id)
+    } else {
+        std::borrow::Cow::Owned(format!("mekanism:{id}"))
+    }
+}
+
 /// Attach `part` to `block` as a block Part under its own kind name (`<type> (block)`).
 ///
 /// The game keeps one Part of a kind per id: a type attached both as a block Part and as the

@@ -701,7 +701,7 @@ pub fn register(r: &mut dyn Registrar) {
         let id = format!("mekanism:{name}");
         // Horizon menus have at least one slot; the screen leaves it out, so nothing reaches it.
         r.block_container(&block, mod_api::ModContainer { slots: 1, menu: Some("mekanism:sps".to_owned()), ..Default::default() });
-        let kind = r.block_entity_type(name).blocks(&[id.as_str()]).build();
+        let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, SpsBlock).expect("mekanism sps type");
         crate::machine_sound::attach(r, &kind, &id);
         if name == "sps_port" {
