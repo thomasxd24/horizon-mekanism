@@ -72,21 +72,24 @@ pub struct Spec {
     pub energy_tab: bool,
     /// Whether it has the redstone control tab (`supportsRedstone`; not the tractor beam).
     pub redstone: bool,
+    /// `renderTitleTextWithOffset`: the title between these x (centred, or from the start with
+    /// `true`) instead of centred on the whole width.
+    pub title_span: Option<(f32, f32, bool)>,
 }
 
 impl Spec {
     /// A basic machine (`GuiElectricMachine`, 176 × 166).
     pub fn machine(def: &'static MachineDef) -> Self {
-        Spec { id: def.id, base_usage: def.base_usage, upgrades: def.layout.slots().upgrades, width: 176.0, title_y: 6.0, inventory_label: [8.0, 72.0], energy_tab: true, redstone: true }
+        Spec { id: def.id, base_usage: def.base_usage, upgrades: def.layout.slots().upgrades, width: 176.0, title_y: 6.0, inventory_label: [8.0, 72.0], energy_tab: true, redstone: true, title_span: None }
     }
     /// A chemical machine (`GuiMekanismTile` of its own size).
     pub fn chemical(def: &'static crate::chem_engine::ChemDef, width: f32, height: f32) -> Self {
         let id = def.id.rsplit(':').next().unwrap_or(def.id);
-        Spec { id, base_usage: def.base_usage, upgrades: def.layout.upgrades, width, title_y: 6.0, inventory_label: [8.0, height - 94.0], energy_tab: def.power == crate::chem_engine::Power::Electric, redstone: true }
+        Spec { id, base_usage: def.base_usage, upgrades: def.layout.upgrades, width, title_y: 6.0, inventory_label: [8.0, height - 94.0], energy_tab: def.power == crate::chem_engine::Power::Electric, redstone: true, title_span: None }
     }
     /// A block with one upgrade slot, shown as the window's first.
     pub fn single(id: &'static str, base_usage: u32, slot: usize, energy_tab: bool) -> Self {
-        Spec { id, base_usage, upgrades: [slot, slot], width: 176.0, title_y: 6.0, inventory_label: [8.0, 72.0], energy_tab, redstone: true }
+        Spec { id, base_usage, upgrades: [slot, slot], width: 176.0, title_y: 6.0, inventory_label: [8.0, 72.0], energy_tab, redstone: true, title_span: None }
     }
     /// How many of the window's slots it uses.
     fn slot_count(&self) -> usize {
@@ -214,7 +217,12 @@ pub fn draw(host: &dyn ClientHost, spec: Spec, draw: &mut dyn DrawContext, origi
         None => format!("block.mekanism.{}", spec.id),
     });
     let w = draw.text_width(&title);
-    draw.text(&title, [ox + (spec.width - w) / 2.0, oy + spec.title_y], crate::gui::TEXT, false);
+    let x = match spec.title_span {
+        Some((start, _, true)) => start + 2.0,
+        Some((start, end, false)) => start + (end - start - w) / 2.0,
+        None => (spec.width - w) / 2.0,
+    };
+    draw.text(&title, [ox + x, oy + spec.title_y], crate::gui::TEXT, false);
     let [lx, ly] = spec.inventory_label;
     draw.text(&tr(host, "container.inventory"), [ox + lx, oy + ly], crate::gui::TEXT, false);
     if spec.energy_tab {

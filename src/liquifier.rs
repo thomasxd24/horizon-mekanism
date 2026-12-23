@@ -77,6 +77,7 @@ fn spec() -> crate::machine_screen::Spec {
         inventory_label: [8.0, 72.0],
         energy_tab: true,
         redstone: true,
+        title_span: None,
     }
 }
 

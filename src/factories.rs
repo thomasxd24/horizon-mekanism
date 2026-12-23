@@ -453,6 +453,7 @@ fn spec(def: &'static FactoryDef) -> crate::machine_screen::Spec {
         inventory_label: [8.0 + if def.layout.processes >= 9 { 18.0 } else { 0.0 }, height(def) - 94.0 + label_dy],
         energy_tab: true,
         redstone: true,
+        title_span: None,
     }
 }
 

@@ -742,7 +742,7 @@ fn slot_positions() -> Vec<Option<[f32; 2]>> {
 /// The machine frame: title, inventory label at 136, energy tab, upgrade window, redstone and
 /// security tabs.
 fn spec() -> crate::machine_screen::Spec {
-    crate::machine_screen::Spec { id: "formulaic_assemblicator", base_usage: USAGE as u32, upgrades: UPGRADES, width: 176.0, title_y: 6.0, inventory_label: [8.0, 136.0], energy_tab: true, redstone: true }
+    crate::machine_screen::Spec { id: "formulaic_assemblicator", base_usage: USAGE as u32, upgrades: UPGRADES, width: 176.0, title_y: 6.0, inventory_label: [8.0, 136.0], energy_tab: true, redstone: true, title_span: None }
 }
 
 fn slot_kind(i: usize) -> crate::gui::SlotKind {

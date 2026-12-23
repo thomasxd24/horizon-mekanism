@@ -338,9 +338,8 @@ pub mod dump {
     use mod_api::Compound;
 
     pub const KEYS: [&str; 2] = ["dump_left", "dump_right"];
-    /// `GuiGasMode` buttons, left output then right (Mekanism: 7, 72 and 159, 72; the right one
-    /// sits lower here, under this screen's energy slot).
-    pub const BUTTONS: [[f32; 4]; 2] = [[7.0, 72.0, 10.0, 10.0], [159.0, 84.0, 10.0, 10.0]];
+    /// `GuiGasMode` buttons, left output then right (7, 72 and 159, 72).
+    pub const BUTTONS: [[f32; 4]; 2] = [[7.0, 72.0, 10.0, 10.0], [159.0, 72.0, 10.0, 10.0]];
     /// Menu button ids.
     pub const IDS: [i32; 2] = [60, 61];
     /// `BASE_DUMP_RATE`: mB a tick while dumping, times the speed upgrades' operations.
@@ -481,29 +480,6 @@ pub fn total_slots(def: &ChemDef) -> usize {
     def.layout.slots + chem_slots(def).len()
 }
 
-/// Where each chemical tank's gauge and then each fluid tank's sits: inputs from the left, outputs
-/// from the right.
-fn gauge_xs(def: &ChemDef) -> Vec<f32> {
-    let l = &def.layout;
-    let mut left_x = 28.0;
-    let mut right_x = 132.0;
-    let mut out = Vec::new();
-    for k in 0..l.chems.len() {
-        if l.chem_in.contains(&k) {
-            out.push(left_x);
-            left_x += 14.0;
-        } else {
-            out.push(right_x);
-            right_x -= 14.0;
-        }
-    }
-    for _ in l.fluids {
-        out.push(left_x);
-        left_x += 14.0;
-    }
-    out
-}
-
 /// Moves chemicals between the chemical item slots' items and their tanks (`ChemicalInventorySlot`
 /// `fillTank` / `drainTank`): an item is emptied into an input tank only of a chemical the
 /// machine uses there.
@@ -599,7 +575,7 @@ impl mod_api::BlockEntityPart for ChemMachine {
         if let Some(b) = crate::machine_screen::click(&spec(self.0), event.at, event.right) {
             return Some(b);
         }
-        if let Some(b) = crate::side_screen::screen_click(host, event, data_count(self.0), 176.0) {
+        if let Some(b) = crate::side_screen::screen_click(host, event, data_count(self.0), mek(self.0).size[0]) {
             return Some(b);
         }
         if is_separator(self.0) {
@@ -623,7 +599,7 @@ impl mod_api::BlockEntityPart for ChemMachine {
                 return;
             }
         }
-        crate::side_screen::screen_tooltip(host, event, data_count(self.0), 176.0);
+        crate::side_screen::screen_tooltip(host, event, data_count(self.0), mek(self.0).size[0]);
         if is_rotary(self.0) && crate::mb_screen::inside(event.at, rotary::BUTTON) {
             event.lines.push(crate::mb_screen::tr(host, "condensentrator.mekanism.toggle", &[]));
         }
@@ -651,6 +627,10 @@ impl mod_api::BlockEntityPart for ChemMachine {
             let [ox, oy] = event.origin;
             let sprite = if flipped { "mekanism:button/toggle_flipped" } else { "mekanism:button/toggle" };
             event.draw.sprite(sprite, [0.0, 0.0, 18.0, 18.0], [ox + b[0], oy + b[1], b[2], b[3]], None);
+            // The mode where the inventory label would be (4, imageHeight - 92).
+            let key = if flipped { "condensentrator.mekanism.decondensentrating" } else { "condensentrator.mekanism.condensentrating" };
+            let text = crate::mb_screen::tr(host, key, &[]);
+            event.draw.text(&text, [ox + 4.0, oy + 74.0], crate::gui::TEXT, false);
         }
         if is_separator(self.0) && event.data.len() >= at + 2 {
             // `GuiGasMode`: the button's colour says the mode (grey idle, orange excess, red all).
@@ -662,7 +642,7 @@ impl mod_api::BlockEntityPart for ChemMachine {
                 event.draw.fill([ox + b[0] + 3.0, oy + b[1] + 3.0, b[2] - 6.0, b[3] - 6.0], color);
             }
         }
-        crate::side_screen::screen_draw(host, event, data_count(self.0), 176.0);
+        crate::side_screen::screen_draw(host, event, data_count(self.0), mek(self.0).size[0]);
     }
 }
 
@@ -862,7 +842,12 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
     }
     let [e0, e1] = machine::split_data(state.energy);
     let [m0, m1] = machine::split_data(cap);
-    let mut values = vec![state.progress.min(0xFFFF) as i32, ticks_required.min(0xFFFF) as i32, e0, e1, m0, m1];
+    // A machine working every tick shows its arrow full while active (`getActive`).
+    let (shown_progress, shown_ticks) = match def.timing {
+        Timing::PerTick => (i32::from(active), 1),
+        Timing::Ticks(_) => (state.progress.min(0xFFFF) as i32, ticks_required.min(0xFFFF) as i32),
+    };
+    let mut values = vec![shown_progress, shown_ticks, e0, e1, m0, m1];
     let permille = |amount: u64, capacity: u64| (amount.min(capacity) * 1000).checked_div(capacity).unwrap_or(0) as i32;
     for t in &inv.chems {
         let id = t.chemical.as_deref().filter(|_| t.amount > 0);
@@ -991,29 +976,172 @@ pub fn register(r: &mut dyn Registrar) {
     }
 }
 
-/// Slot positions: input left of centre, output right, energy under the input, upgrades on the
-/// left edge, each chemical item slot under its tank's gauge (moved aside where two would meet).
+/// Mekanism's screen for one chemical machine (`Gui<Machine>` and its tile's slots).
+struct Mek {
+    size: [f32; 2],
+    title_y: f32,
+    /// The inventory label (None: the rotary condensentrator's mode text instead).
+    inventory_label: Option<[f32; 2]>,
+    /// (gauge: chemical tank k, or the fluid tank after them; x, y; height: STANDARD 60,
+    /// SMALL_MED 48, SMALL 30).
+    gauges: &'static [(usize, f32, f32, f32)],
+    item_in: [f32; 2],
+    item_out: [f32; 2],
+    energy: [f32; 2],
+    /// The chemical item slot of tank k.
+    chem_slots: &'static [(usize, [f32; 2])],
+    /// `ProgressType` sprite folder, x, y.
+    progress: &'static [(&'static str, f32, f32)],
+    /// `GuiHorizontalPowerBar` (115, 75) or `GuiVerticalPowerBar`, with its border; none on the
+    /// solar neutron activator and the nucleosynthesizer (an energy gauge).
+    power: Option<[f32; 4]>,
+}
+
+const H_POWER: Option<[f32; 4]> = Some([115.0, 75.0, 54.0, 6.0]);
+const fn v_power(x: f32, y: f32) -> Option<[f32; 4]> {
+    Some([x, y, 6.0, 54.0])
+}
+const NONE: [f32; 2] = [0.0, 0.0];
+const LR: &str = "large_right";
+
+/// The layouts, from each machine's GUI class and tile (`getInitialInventory`).
+fn mek(def: &ChemDef) -> Mek {
+    let base = Mek { size: [176.0, 166.0], title_y: 6.0, inventory_label: Some([8.0, 72.0]), gauges: &[], item_in: NONE, item_out: NONE, energy: NONE, chem_slots: &[], progress: &[], power: H_POWER };
+    match def.id {
+        "mekanism:chemical_oxidizer" | "mekanism:pigment_extractor" => Mek {
+            title_y: if def.id == "mekanism:chemical_oxidizer" { 5.0 } else { 6.0 },
+            gauges: &[(0, 131.0, 13.0, 60.0)],
+            item_in: [26.0, 36.0],
+            energy: [152.0, 14.0],
+            chem_slots: &[(0, [152.0, 55.0])],
+            progress: &[(LR, 64.0, 40.0)],
+            ..base
+        },
+        "mekanism:chemical_dissolution_chamber" => Mek {
+            title_y: 4.0,
+            gauges: &[(0, 7.0, 4.0, 60.0), (1, 131.0, 13.0, 60.0)],
+            item_in: [28.0, 36.0],
+            energy: [152.0, 14.0],
+            chem_slots: &[(0, [8.0, 65.0]), (1, [152.0, 55.0])],
+            progress: &[(LR, 64.0, 40.0)],
+            ..base
+        },
+        "mekanism:chemical_washer" => Mek {
+            title_y: 4.0,
+            gauges: &[(0, 28.0, 13.0, 60.0), (2, 7.0, 13.0, 60.0), (1, 131.0, 13.0, 60.0)],
+            energy: [152.0, 14.0],
+            chem_slots: &[(1, [152.0, 56.0])],
+            progress: &[(LR, 64.0, 39.0)],
+            ..base
+        },
+        "mekanism:chemical_crystallizer" => Mek {
+            title_y: 4.0,
+            gauges: &[(0, 7.0, 4.0, 60.0)],
+            item_out: [129.0, 57.0],
+            energy: [152.0, 5.0],
+            chem_slots: &[(0, [8.0, 65.0])],
+            progress: &[(LR, 53.0, 61.0)],
+            power: v_power(157.0, 23.0),
+            ..base
+        },
+        "mekanism:chemical_infuser" | "mekanism:pigment_mixer" => Mek {
+            title_y: 5.0,
+            inventory_label: Some([8.0, 74.0]),
+            gauges: &[(0, 25.0, 13.0, 60.0), (2, 79.0, 4.0, 60.0), (1, 133.0, 13.0, 60.0)],
+            energy: [154.0, 14.0],
+            chem_slots: &[(0, [6.0, 56.0]), (1, [154.0, 56.0]), (2, [80.0, 65.0])],
+            progress: &[("small_right", 47.0, 39.0), ("small_left", 101.0, 39.0)],
+            ..base
+        },
+        "mekanism:electrolytic_separator" => Mek {
+            gauges: &[(2, 5.0, 10.0, 60.0), (0, 58.0, 18.0, 30.0), (1, 100.0, 18.0, 30.0)],
+            energy: [143.0, 35.0],
+            chem_slots: &[(0, [59.0, 52.0]), (1, [101.0, 52.0])],
+            progress: &[("bidirectional", 80.0, 30.0)],
+            power: v_power(164.0, 15.0),
+            ..base
+        },
+        "mekanism:rotary_condensentrator" => Mek {
+            title_y: 4.0,
+            inventory_label: None,
+            gauges: &[(1, 133.0, 13.0, 60.0), (0, 25.0, 13.0, 60.0)],
+            energy: [155.0, 5.0],
+            chem_slots: &[(0, [5.0, 25.0])],
+            // Only the current mode's arrow (`skipBackgroundIfInactive`): see [`draw`].
+            progress: &[(LR, 64.0, 39.0), ("large_left", 64.0, 39.0)],
+            ..base
+        },
+        "mekanism:isotopic_centrifuge" | "mekanism:solar_neutron_activator" => Mek {
+            title_y: 4.0,
+            inventory_label: Some([8.0, 74.0]),
+            gauges: &[(0, 25.0, 13.0, 60.0), (1, 133.0, 13.0, 60.0)],
+            energy: [155.0, 14.0],
+            chem_slots: &[(0, [5.0, 56.0]), (1, [155.0, 56.0])],
+            progress: &[(LR, 64.0, 39.0)],
+            power: if def.power == Power::Electric { H_POWER } else { None },
+            ..base
+        },
+        "mekanism:pressurized_reaction_chamber" => Mek {
+            size: [176.0, 171.0],
+            inventory_label: Some([8.0, 77.0]),
+            gauges: &[(2, 5.0, 15.0, 60.0), (0, 28.0, 15.0, 60.0), (1, 140.0, 45.0, 30.0)],
+            item_in: [54.0, 40.0],
+            item_out: [116.0, 40.0],
+            energy: [141.0, 22.0],
+            progress: &[("right", 77.0, 43.0)],
+            power: v_power(163.0, 21.0),
+            ..base
+        },
+        "mekanism:painting_machine" => Mek {
+            title_y: 4.0,
+            inventory_label: Some([8.0, 74.0]),
+            gauges: &[(0, 25.0, 13.0, 60.0)],
+            item_in: [45.0, 35.0],
+            item_out: [116.0, 35.0],
+            energy: [144.0, 35.0],
+            chem_slots: &[(0, [6.0, 56.0])],
+            progress: &[(LR, 64.0, 39.0)],
+            power: v_power(164.0, 15.0),
+            ..base
+        },
+        // `GuiAntiprotonicNucleosynthesizer`: 196 × 193, an energy gauge for a power bar and a
+        // rate bar for an arrow.
+        "mekanism:antiprotonic_nucleosynthesizer" => Mek {
+            size: [196.0, 193.0],
+            inventory_label: Some([8.0, 100.0]),
+            gauges: &[(0, 5.0, 18.0, 48.0)],
+            item_in: [26.0, 40.0],
+            item_out: [152.0, 40.0],
+            energy: [173.0, 69.0],
+            chem_slots: &[(0, [6.0, 69.0])],
+            power: None,
+            ..base
+        },
+        _ => base,
+    }
+}
+
+/// `GuiDynamicHorizontalRateBar` and `GuiEnergyGauge` of the nucleosynthesizer.
+const NUCLEO_RATE: [f32; 4] = [5.0, 88.0, 185.0, 10.0];
+const NUCLEO_ENERGY: [f32; 4] = [172.0, 18.0, 18.0, 48.0];
+const NUCLEO_SCREEN: [f32; 4] = [45.0, 18.0, 104.0, 68.0];
+
+/// Slot positions by index, from [`mek`]; the upgrade slots wait off the screen.
 fn slot_positions(def: &ChemDef) -> Vec<Option<[f32; 2]>> {
     let l = &def.layout;
+    let m = mek(def);
     let mut out = vec![None; total_slots(def)];
-    let xs = gauge_xs(def);
-    let mut taken: Vec<f32> = Vec::new();
     for (slot, k, _) in chem_slots(def) {
-        let mut x = xs[k] - 3.0;
-        while taken.iter().any(|t| (t - x).abs() < 18.0) {
-            x += if l.chem_in.contains(&k) { 1.0 } else { -1.0 };
-        }
-        taken.push(x);
-        out[slot] = Some([x, CHEM_SLOT_Y]);
+        out[slot] = m.chem_slots.iter().find(|(t, _)| *t == k).map(|(_, p)| *p);
     }
     if let Some(i) = l.item_in {
-        out[i] = Some([56.0, 26.0]);
+        out[i] = Some(m.item_in);
     }
     if let Some(i) = l.item_out {
-        out[i] = Some([116.0, 35.0]);
+        out[i] = Some(m.item_out);
     }
     if let Some(i) = l.energy {
-        out[i] = Some([152.0, 62.0]);
+        out[i] = Some(m.energy);
     }
     // In the upgrade window (`machine_screen.rs`), so off the screen; not `None`: Horizon
     // refuses every click on a slot a screen hides.
@@ -1026,20 +1154,29 @@ const OFF_SCREEN: Option<[f32; 2]> = Some([-10_000.0, -10_000.0]);
 
 /// The shared machine frame: title, inventory label, energy, upgrade and redstone tabs.
 fn spec(def: &'static ChemDef) -> crate::machine_screen::Spec {
-    crate::machine_screen::Spec::chemical(def, 176.0, HEIGHT)
+    let m = mek(def);
+    let mut spec = crate::machine_screen::Spec::chemical(def, m.size[0], m.size[1]);
+    spec.title_y = m.title_y;
+    // Titles kept clear of a gauge (`renderTitleTextWithOffset`).
+    spec.title_span = match def.id {
+        "mekanism:chemical_dissolution_chamber" => Some((25.0, m.size[0], false)),
+        "mekanism:electrolytic_separator" => Some((23.0, m.size[0], false)),
+        "mekanism:chemical_crystallizer" => Some((25.0, 152.0, false)),
+        "mekanism:chemical_infuser" | "mekanism:pigment_mixer" => Some((1.0, 79.0, true)),
+        _ => None,
+    };
+    // The rotary condensentrator's mode text stands where the label would (drawn off it).
+    spec.inventory_label = m.inventory_label.unwrap_or([-10_000.0, -10_000.0]);
+    spec
 }
 
-/// The chemical item slots' row, under the gauges; the inventory moves down to make room.
-const CHEM_SLOT_Y: f32 = 74.0;
-const HEIGHT: f32 = 184.0;
-const INVENTORY_Y: f32 = 102.0;
-
 fn screen_for(def: &ChemDef) -> Screen {
+    let m = mek(def);
     Screen {
-        width: 176.0,
-        height: HEIGHT,
+        width: m.size[0],
+        height: m.size[1],
         slots: crate::machine::screen_slots(slot_positions(def)),
-        inventory_y: INVENTORY_Y,
+        inventory_y: m.size[1] - 82.0,
         inventory_x: 8.0,
         own_background: true,
         own_labels: true,
@@ -1047,17 +1184,18 @@ fn screen_for(def: &ChemDef) -> Screen {
     }
 }
 
-/// Mekanism's panel and slots, gauges for chemical and fluid inputs on the left and outputs on
-/// the right, energy at the far right, a progress bar in the middle.
+/// Mekanism's panel, slots, gauges, arrows and power bar for this machine.
 fn draw(host: &dyn mod_api::ClientHost, def: &ChemDef, event: &mut ScreenDrawEvent<'_>) {
     let d = event.data;
     if d.len() < data_count(def) {
         return;
     }
     let [ox, oy] = event.origin;
+    let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
     let l = &def.layout;
+    let m = mek(def);
     let chem = chem_slots(def);
-    crate::gui::background(&mut *event.draw, event.origin, [176.0, HEIGHT], &slot_positions(def), |i| {
+    crate::gui::background(&mut *event.draw, event.origin, m.size, &slot_positions(def), |i| {
         if let Some((_, _, kind)) = chem.iter().find(|(s, _, _)| *s == i) {
             match kind {
                 ChemSlot::Fill => crate::gui::SlotKind::Input,
@@ -1073,31 +1211,47 @@ fn draw(host: &dyn mod_api::ClientHost, def: &ChemDef, event: &mut ScreenDrawEve
         } else {
             crate::gui::SlotKind::Normal
         }
-    }, [8.0, INVENTORY_Y]);
+    }, [8.0, m.size[1] - 82.0]);
     let draw = &mut *event.draw;
-    let bar = |draw: &mut dyn mod_api::DrawContext, x: f32, fill: i32, tint: u32| {
-        crate::gui::gauge(draw, [ox + x, oy + 14.0, 12.0, 56.0], fill.clamp(0, 1000) as f32 / 1000.0, tint);
-    };
     let tank_at = |k: usize| data::TANKS + data::PER_TANK * k;
-    let read = |at: usize| (d[at], machine::join_data(d[at + 1], d[at + 2]) as u32);
-    for (k, x) in gauge_xs(def).into_iter().enumerate() {
-        let (fill, tint) = read(tank_at(k));
-        bar(&mut *draw, x, fill, tint);
+    for &(k, x, y, h) in m.gauges {
+        let at_k = tank_at(k);
+        if at_k + 5 >= d.len() {
+            continue;
+        }
+        let fill = d[at_k].clamp(0, 1000) as f32 / 1000.0;
+        let tint = machine::join_data(d[at_k + 1], d[at_k + 2]) as u32;
+        crate::gui::gauge(draw, at([x, y, 18.0, h]), fill, tint);
         // `GuiChemicalGauge`/`GuiFluidGauge`: what it holds and how much.
-        let at = tank_at(k);
-        let amount = machine::join_data(d[at + 4], d[at + 5]).max(0) as u64;
-        let name = crate::chemical::resource_name(host, d[at + 3], k < l.chems.len());
+        let amount = machine::join_data(d[at_k + 4], d[at_k + 5]).max(0) as u64;
+        let name = crate::chemical::resource_name(host, d[at_k + 3], k < l.chems.len());
         crate::gui::retip(crate::gui::Tip::Amount { key: name, amount });
     }
-    let progress = d[data::PROGRESS].max(0) as f32;
-    let ticks = d[data::TICKS].max(1) as f32;
-    let fraction = if d[data::TICKS] > 0 { progress / ticks } else { 0.0 };
-    crate::gui::progress(draw, [ox + 80.0, oy + 38.0], fraction);
-    if def.power == Power::Electric {
-        let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]) as f32;
-        let max = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]).max(1) as f32;
-        crate::gui::power_bar(draw, [ox + 160.0, oy + 8.0, 8.0, 50.0], energy / max);
+    let fraction = if d[data::TICKS] > 0 { (d[data::PROGRESS].max(0) as f32 / d[data::TICKS] as f32).min(1.0) } else { 0.0 };
+    let decondensentrating = is_rotary(def) && d.get(data_count(def) + crate::sides::MENU_SLOTS).is_some_and(|v| *v != 0);
+    for (n, &(kind, x, y)) in m.progress.iter().enumerate() {
+        if is_rotary(def) && (n == 1) != decondensentrating {
+            continue;
+        }
+        crate::gui::progress_of(draw, kind, [ox + x, oy + y], fraction);
+    }
+    let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]) as f32;
+    let max = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]).max(1) as f32;
+    if let Some(bar) = m.power {
+        if bar[2] > bar[3] {
+            crate::gui::horizontal_bar(draw, at(bar), energy / max, 0xFF_3C_FE_9A);
+        } else {
+            crate::gui::power_bar(draw, at(bar), energy / max);
+        }
         crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max as u64));
+    }
+    if def.id == "mekanism:antiprotonic_nucleosynthesizer" {
+        crate::gui::gauge(draw, at(NUCLEO_ENERGY), energy / max, 0xFF_C0_20_20);
+        crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max as u64));
+        crate::mb_screen::inner_screen(draw, at(NUCLEO_SCREEN), &[], 0.8);
+        // The rate bar: the operation's progress, purple.
+        crate::gui::horizontal_bar(draw, at(NUCLEO_RATE), fraction, 0xFF_64_1E_AA);
+        crate::gui::retip(crate::gui::Tip::Progress(fraction));
     }
 }
 

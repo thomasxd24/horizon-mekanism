@@ -54,7 +54,7 @@ pub fn shown(fluid: Option<&str>, amount: u32, capacity: u32, fallback: Option<&
 }
 
 pub fn spec(id: &'static str, base_usage: u32) -> Spec {
-    Spec { id: id.rsplit(':').next().unwrap_or(id), base_usage, upgrades: [3, 4], width: 176.0, title_y: 6.0, inventory_label: [8.0, 72.0], energy_tab: true, redstone: true }
+    Spec { id: id.rsplit(':').next().unwrap_or(id), base_usage, upgrades: [3, 4], width: 176.0, title_y: 6.0, inventory_label: [8.0, 72.0], energy_tab: true, redstone: true, title_span: None }
 }
 
 struct Shown {

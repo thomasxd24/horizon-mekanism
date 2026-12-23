@@ -382,8 +382,41 @@ pub fn gauge(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32, argb: u3
     if filled > 0.0 {
         draw.fill([x + 1.0, y + 1.0 + inner - filled, w - 2.0, filled], 0xFF00_0000 | (argb & 0x00FF_FFFF));
     }
-    let overlay = if w > 18.0 { ("mekanism:gauge/overlay/medium", [32.0, 58.0]) } else { ("mekanism:gauge/overlay/standard", [16.0, 58.0]) };
+    // `GaugeType`'s overlay by size: WIDE, MEDIUM, SMALL_MED, SMALL, else STANDARD.
+    let overlay = match (w as i32, h as i32) {
+        (66, _) => ("mekanism:gauge/overlay/wide", [64.0, 48.0]),
+        (w, _) if w > 18 => ("mekanism:gauge/overlay/medium", [32.0, 58.0]),
+        (_, 48) => ("mekanism:gauge/overlay/small_med", [16.0, 46.0]),
+        (_, 30) => ("mekanism:gauge/overlay/small", [16.0, 28.0]),
+        _ => ("mekanism:gauge/overlay/standard", [16.0, 58.0]),
+    };
     draw.sprite(overlay.0, [0.0, 0.0, overlay.1[0], overlay.1[1]], [x + 1.0, y + 1.0, w - 2.0, h - 2.0], None);
+}
+
+/// A `GuiProgress` of `ProgressType` `kind` (its sprite folder) at `at`: the empty sprite, then
+/// the full one cut to `fraction`, from the right for the left-pointing kinds.
+pub fn progress_of(draw: &mut dyn DrawContext, kind: &str, at: [f32; 2], fraction: f32) {
+    let [w, h] = match kind {
+        "large_right" | "large_left" => [48.0, 8.0],
+        "tall_right" => [20.0, 15.0],
+        "right" => [32.0, 8.0],
+        "small_right" | "small_left" => [28.0, 8.0],
+        "bidirectional" => [16.0, 6.0],
+        _ => [25.0, 9.0],
+    };
+    let [x, y] = at;
+    let f = fraction.clamp(0.0, 1.0);
+    hover([x, y, w, h], Tip::Progress(f));
+    if !draw.sprite(&format!("mekanism:progress/{kind}/empty"), [0.0, 0.0, w, h], [x, y, w, h], None) {
+        draw.fill([x, y, w, h], 0xFF_37_37_37);
+    }
+    let filled = (w * f).round();
+    if filled <= 0.0 {
+        return;
+    }
+    let left = kind.ends_with("_left");
+    let sx = if left { w - filled } else { 0.0 };
+    draw.sprite(&format!("mekanism:progress/{kind}/full"), [sx, 0.0, filled, h], [x + sx, y, filled, h], None);
 }
 
 /// Mekanism's progress bar (`ProgressType.BAR`, 25 × 9) filling to the right.
