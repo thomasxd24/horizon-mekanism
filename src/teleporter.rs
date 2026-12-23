@@ -89,6 +89,9 @@ fn set_color(key: &crate::entangloporter::Key, color: usize) {
     crate::world_data::set_section(COLOR_SECTION, c);
 }
 
+/// The portal model was refused once (logged; flat faces are drawn instead).
+static PORTAL_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Full block and sky light, as `draw.light` packs it.
 const FULL_BRIGHT: u32 = 0xF0F0;
 
@@ -517,10 +520,17 @@ impl mod_api::BlockEntityPart for Teleporter {
             draw.push();
             draw.translate(min);
             draw.scale([0, 1, 2].map(|i| max[i] - min[i]));
-            let _ = draw.terrain_model_colored(model, mod_api::TerrainModelOptions::default(), portal_argb(rgb as u32));
+            let drawn = draw.terrain_model_colored(model, mod_api::TerrainModelOptions::default(), portal_argb(rgb as u32));
             draw.pop();
             draw.set_light(light);
-            return;
+            match drawn {
+                Ok(()) => return,
+                Err(e) => {
+                    if !PORTAL_REFUSED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        eprintln!("[mekanism] teleporter portal model refused ({e:?}); drawing flat faces");
+                    }
+                }
+            }
         }
         let thin = (0..3).find(|i| max[*i] - min[*i] < 0.5).unwrap_or(2);
         let (u, w) = match thin {
