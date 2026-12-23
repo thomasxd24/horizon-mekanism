@@ -141,7 +141,7 @@ pub fn change_mode(host: &mut dyn ServerHost, player: PlayerRef) -> bool {
     let on = !bucket_mode(&stack);
     let mut patch = Compound::new();
     patch.insert(BUCKET_MODE.into(), Tag::Byte(i8::from(on)));
-    if stack.set_components(patch).is_ok() && living.set_hand_item(host, hand, Some(stack)).is_ok() {
+    if stack.apply_components(&patch).is_ok() && living.set_hand_item(host, hand, Some(stack)).is_ok() {
         let (word, color) = if on { ("boolean.mekanism.on", "green") } else { ("boolean.mekanism.off", "red") };
         crate::configurator::actionbar(
             host,

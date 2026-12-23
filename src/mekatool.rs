@@ -598,7 +598,7 @@ impl mod_api::ItemPart for MekaTool {
         let mut stack = event.stack.clone();
         let mut patch = mod_api::Compound::new();
         patch.insert("minecraft:attribute_modifiers".into(), want);
-        if stack.set_components(patch).is_ok() {
+        if stack.apply_components(&patch).is_ok() {
             write_hand(host, player, Hand::Main, stack);
         }
     }

@@ -76,6 +76,7 @@ To add one: a layout in `gen_test_structures.py`, a `Test` in `TESTS`, run the g
 | system/universal_cable, system/mechanical_pipe, system/pressurized_tube | energy, water and hydrogen arrive through two cables, a pipe, a tube |
 | system/logistical_transporter | hopper -> transporter -> chest: the hopper and the transporter end empty, the chest holds all 4 |
 | multiblock/dynamic_tank, multiblock/induction_matrix, multiblock/fission_reactor | form (smallest valid shape) |
+| station/install, station/install_charged | the modification station installs a module into a bare Meka-Tool, and into a charged one already holding modules (the showcase's format); the module slot ends empty |
 
 Not covered, because a game test can't reach it: QIO storing and returning an item (needs a
 frequency set through the GUI text input and a player), a tier-up recipe keeping its energy (no
@@ -94,6 +95,11 @@ Item checks now also count through the items capability, which reads the game's 
   read `neoforge:or`; the converter now splits such recipes (12 files, also gasification and biofuel).
 - A basic solar panel made nothing in the rain (0.4 a tick rounded to 0); the remainder is now kept.
   `generator/solar_in_rain` covers it; the infuser test covers coal → carbon.
+- The modification station installed nothing (and the showcase world's write-back was refused):
+  `ItemStack::set_components` replaces a stack's whole component patch, so writing the attack
+  modifiers after the module container wiped the container and the energy. Every partial write
+  now merges (`apply_components`): the station, the radial menu, the configurator, the fluid tank's
+  bucket mode, the atomic disassembler and the Meka-Tool's modifiers. `station/*` cover it.
 
 ## Gotchas
 

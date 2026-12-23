@@ -213,7 +213,7 @@ impl mod_api::ItemPart for Disassembler {
         let mut stack = event.stack.clone();
         let mut patch = mod_api::Compound::new();
         patch.insert("minecraft:attribute_modifiers".into(), want);
-        if stack.set_components(patch).is_ok() {
+        if stack.apply_components(&patch).is_ok() {
             let _ = living.set_hand_item(host, Hand::Main, Some(stack));
         }
     }
@@ -229,7 +229,7 @@ pub fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, back: bool) -> 
     let next = mode(&stack).adjust(if back { -1 } else { 1 });
     let mut patch = mod_api::Compound::new();
     patch.insert(MODE.into(), Tag::String(next.name().into()));
-    if stack.set_components(patch).is_err() {
+    if stack.apply_components(&patch).is_err() {
         return true;
     }
     let _ = living.set_hand_item(host, Hand::Main, Some(stack));

@@ -320,7 +320,7 @@ fn apply(host: &mut dyn ServerHost, player: PlayerRef, pick: &RadialPick) -> Opt
         _ => return None,
     };
     if !patch.is_empty() {
-        stack.set_components(patch).ok()?;
+        stack.apply_components(&patch).ok()?;
     }
     living.set_hand_item(host, Hand::Main, Some(stack)).ok()?;
     crate::configurator::actionbar(host, player, &json);

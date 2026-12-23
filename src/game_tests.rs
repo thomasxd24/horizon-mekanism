@@ -39,6 +39,10 @@ pub enum Check {
     Formed { pos: [i32; 3], kind: Multiblock },
     /// The block at `pos` has `property` set to `value` (its `active` state reaching clients).
     State { pos: [i32; 3], property: &'static str, value: &'static str },
+    /// The module item (MekaSuit piece, Meka-Tool) in `slot` has at least `min` of `module`.
+    Module { pos: [i32; 3], slot: u32, module: &'static str, min: u8 },
+    /// The block entity's `slot` is empty.
+    Empty { pos: [i32; 3], slot: u32 },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -152,6 +156,23 @@ pub const TESTS: &[Test] = &[
     Test { id: "multiblock/dynamic_tank", structure: "dynamic_tank", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::DynamicTank }], known_failure: None },
     Test { id: "multiblock/induction_matrix", structure: "induction_matrix", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::InductionMatrix }], known_failure: None },
     Test { id: "multiblock/fission_reactor", structure: "fission_reactor", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::FissionReactor }], known_failure: None },
+    // The modification station installs a module from its module slot into the Meka-Tool in its
+    // container slot after 10 ticks: a bare tool (as crafted and put in by hand), and a charged
+    // one already holding modules (as the showcase world's, whose write-back Horizon refused).
+    Test {
+        id: "station/install",
+        structure: "station_install",
+        setup_ticks: 40,
+        checks: &[Check::Module { pos: M, slot: 1, module: "mekanism:excavation_escalation_unit", min: 1 }, Check::Empty { pos: M, slot: 0 }],
+        known_failure: None,
+    },
+    Test {
+        id: "station/install_charged",
+        structure: "station_install_charged",
+        setup_ticks: 40,
+        checks: &[Check::Module { pos: M, slot: 1, module: "mekanism:silk_touch_unit", min: 1 }, Check::Empty { pos: M, slot: 0 }],
+        known_failure: None,
+    },
 ];
 
 struct Run(&'static Test);
@@ -217,7 +238,9 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::Fluid { pos, .. }
         | Check::Chemical { pos, .. }
         | Check::Formed { pos, .. }
-        | Check::State { pos, .. } => *pos,
+        | Check::State { pos, .. }
+        | Check::Module { pos, .. }
+        | Check::Empty { pos, .. } => *pos,
     };
     let pos = context.absolute_pos(rel);
     if let Check::State { property, value, .. } = check {
@@ -292,6 +315,19 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         Check::EnergyBelow { max, .. } => {
             let e = entity.data(host).map_or(i64::MAX, |n| energy(&n));
             if e < *max { Ok(()) } else { Err(format!("energy at {rel:?} is {e}, expected below {max}")) }
+        }
+        Check::Module { slot, module, min, .. } => {
+            let stack = entity.item_slot(host, *slot).ok().flatten();
+            let c = stack.as_ref().map(crate::modules::Container::of).unwrap_or_default();
+            if c.count(module) >= *min {
+                return Ok(());
+            }
+            let have: Vec<String> = c.modules.iter().map(|m| format!("{}x{}", m.id, m.amount)).collect();
+            Err(format!("slot {slot} at {rel:?} ({:?}) has modules {have:?}, expected {min}x {module}", stack.and_then(|s| s.to_nbt(host))))
+        }
+        Check::Empty { slot, .. } => {
+            let (id, count) = slot_of(*slot);
+            if count == 0 { Ok(()) } else { Err(format!("slot {slot} at {rel:?} still holds {count}x {id}")) }
         }
     }
 }

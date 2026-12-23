@@ -158,6 +158,24 @@ STRUCTURES = {
         ((0, 0, 0), "mekanism:basic_energy_cube", {"facing": "east"}, be("mekanism:basic_energy_cube", energy=Int(1_000_000))),
         ((1, 0, 0), "mekanism:enrichment_chamber", {"facing": "north"}, be("mekanism:enrichment_chamber", [item(0, "minecraft:iron_ore")])),
     ],
+    # The modification station (src/station.rs; slots: module 0, item 1, energy 2), powered by
+    # the cube: one excavation escalation unit into a bare Meka-Tool.
+    "station_install": powered("modification_station", [
+        item(0, "mekanism:module", 1, {"mekanism:module_type": "mekanism:excavation_escalation_unit"}),
+        item(1, "mekanism:meka_tool"),
+    ], energy=Long(0), progress=Int(0)),
+    # A silk touch unit into a charged Meka-Tool that already holds modules, written as the
+    # showcase world writes it (tools/showcase/halls/gear.py `modules`).
+    "station_install_charged": powered("modification_station", [
+        item(0, "mekanism:module", 1, {"mekanism:module_type": "mekanism:silk_touch_unit"}),
+        item(1, "mekanism:meka_tool", 1, {
+            "mekanism:module_container": {"modules": [
+                {"type": "mekanism:energy_unit", "amount": Int(8), "enabled": Byte(1)},
+                {"type": "mekanism:excavation_escalation_unit", "amount": Int(4), "enabled": Byte(1)},
+            ]},
+            "mekanism:energy": Long(2_500 * 256),
+        }),
+    ], energy=Long(0), progress=Int(0)),
 }
 
 

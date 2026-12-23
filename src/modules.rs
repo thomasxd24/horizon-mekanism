@@ -781,7 +781,7 @@ pub fn rewrite(stack: &ItemStack, c: &Container) -> ItemStack {
     let energy = crate::energy_items::stored(&out).unwrap_or(0);
     let mut patch = Compound::new();
     patch.insert("minecraft:attribute_modifiers".into(), Tag::List(attribute_modifiers(kind, c, energy)));
-    let _ = out.set_components(patch);
+    let _ = out.apply_components(&patch);
     out
 }
 

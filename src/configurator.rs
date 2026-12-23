@@ -93,7 +93,7 @@ fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, back: bool) -> Opti
     let next = adjust(&mode(&stack), if back { -1 } else { 1 });
     let mut patch = Compound::new();
     patch.insert(COMPONENT.into(), Tag::String(next.into()));
-    stack.set_components(patch).ok()?;
+    stack.apply_components(&patch).ok()?;
     living.set_hand_item(host, hand, Some(stack)).ok()?;
     let text = mode_json(next);
     actionbar(host, player, &format!("{{\"translate\":\"configurator.mekanism.configure_state\",\"color\":\"gray\",\"with\":[{text}]}}"));

@@ -188,11 +188,11 @@ def build(h):
     facing = "south"
     h.fill((25, 0, 22), (30, 0, 26), "mekanismadditions:aqua_slick_plastic")
     h.creative_cube((27, 0, 24), "up")  # under the station: energy enters its bottom face
-    # It holds a Meka-Tool with its modules installed and no module waiting: installing one
-    # from template data had Horizon reject the station's writeback (InvalidStack, see
-    # docs/SHOWCASE.md), so the station shows a finished tool instead of working on one.
+    # It holds a Meka-Tool with its modules and a teleportation unit in its module slot, which it
+    # installs 10 ticks after the world loads (game tests station/* cover the same data).
     h.mek(st, "mekanism:modification_station", {"facing": facing},
-          [item(1, MEKA_TOOL[0], 1, MEKA_TOOL[1])],
+          [item(0, "mekanism:module", 1, {"mekanism:module_type": "mekanism:teleportation_unit"}),
+           item(1, MEKA_TOOL[0], 1, MEKA_TOOL[1])],
           energy=Long(0), progress=Int(0))
     # Its bounding blocks (src/bounding.rs Footprint::Station: above, right, right-above); a
     # template doesn't run on_place, so they are placed here.

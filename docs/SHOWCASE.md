@@ -62,7 +62,7 @@ the plaza point to each one. Coordinates are each hall's centre.
    entangloporter pair.
 7. **Gear.** Armour stands in the MekaSuit, jetpacks, free runners, hazmat and scuba gear and
    every material's armour; item frames with every tool, paxel, shield, gadget, upgrade and
-   module; a modification station holding a Meka-Tool with its modules.
+   module; a modification station installing a teleportation unit into a Meka-Tool.
 8. **Additions and decoration.** Every plastic block form in all 18 colours, glow panels,
    balloons, baby mob spawn eggs, obsidian TNT behind glass (unlit), a plastic rainbow.
 
@@ -108,7 +108,5 @@ multiblock state. Things learned on the way:
 
 - Horizon doesn't draw Mekanism's own armour models yet: the MekaSuit, jetpacks, free runners
   and scuba gear show as items on the stands, not worn (hazmat and material armour do show).
-- The modification station holds a finished Meka-Tool instead of installing modules: installing
-  from template data had Horizon reject the station's write-back (`InvalidStack`).
 - Balloons are in item frames: tied balloon entities can't be placed from a template yet.
 - Output chests fill after an hour or more of play; empty them to keep things moving.
