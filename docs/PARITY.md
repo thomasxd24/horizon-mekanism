@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 244 | 156 | 13 | 10 |
+| Now | 245 | 156 | 12 | 10 |
 
 ## Next (by priority)
 
@@ -781,7 +781,7 @@ Mekanism paths are relative to `refs/mekanism/src/`. Port paths are relative to 
 | `item.hydraulic` (free runner / hydraulic boots) | `MekanismSounds.java:49` | `gear.rs` `hydraulic`, `is_mode_item_for` | ✅ | Fixed: a mode key that reaches a mode item (hand or the worn slot, MekaSuit pieces and Meka-Tool only with a mode-key module) plays it as a UI sound |
 | Geiger sounds (`item.geiger_slow/medium/elevated/fast`) | `MekanismSounds.java:52-55`. `GeigerSound` loops and fades for each `RadiationScale` (`ClientTickHandler.java:235-240`). | `radiation.rs:165-171,416` plays each clip again every 150-160 ticks at volume 0.05. A new level starts over the old one (Debt B76). | 🟡 | Clips are replayed instead of looping and fading. |
 | UI beeps (`gui.digital_beep_on/off`) | `MekanismSounds.java:57-58`, played by GUI toggle buttons | Not played. Port buttons are silent, except the waste barrel, which plays `ui.button.click` (`waste_barrel.rs:186`). | 🟡 | Done: the digital miner's switches (eject, pull, silk touch, inverse) beep on or off (`gui::beep`). Left: QIO viewer sort toggle, module tweaker toggles, filter radio buttons, screen switches |
-| Christmas sounds (`tile.christmas.1-5`) and the holiday greeting | `MekanismSounds.java:60-64`. `HolidayManager.notify` runs on every client tick (`ClientTickHandler.java:151`) and sends Christmas/New Year chat greetings (and sounds). | Absent (no match for holiday or christmas) | ⛔ | Cosmetic. Easy to add with a date check on player login and `play_sound`/chat. |
+| Christmas sounds (`tile.christmas.1-5`) and the holiday greeting | `MekanismSounds.java:60-64`. `HolidayManager.notify` runs on every client tick (`ClientTickHandler.java:151`) and sends Christmas/New Year chat greetings (and sounds). | `holiday.rs` | ✅ | Fixed: `holiday.rs`: on 25 December the enrichment chamber, metallurgic infuser, purification chamber, energized smelter and crusher (and their factories) play the five nutcracker tunes; Christmas, New Year, 4 May and Pride greetings in chat once a day on login; a `holidays` setting. Adapted: greeted by the server on login, dates in UTC |
 | Additions `entity.balloon.pop` | `additions/.../AdditionsSounds.java:15` | `balloons.rs:28,147` plays it on pop | ✅ | Cosmetic gap: no pop dust particles (Debt B144). |
 | Particle `laser` | `MekanismParticleTypes.java:18` (`LaserParticle`) | Beam drawn as a full-bright red box by the laser's block-entity renderer (`laser.rs:479`, Debt B68) | 🟡 | Looks different, same function. |
 | Particles `jetpack_flame`, `jetpack_smoke` | `MekanismParticleTypes.java:19-20`; spawned in `RenderTickHandler.java:269,384-385` | `gear.rs` `jetpack_particles`, `pilot_flame` | 🟡 | Done for the local player: flame and smoke from the three nozzles each tick (standing and crouching placement), and the idle flamethrower's pilot flame. Vanilla flame and smoke stand in for Mekanism's brighter copies. Left: other players (their jetpack state isn't synced), swimming and elytra placement |

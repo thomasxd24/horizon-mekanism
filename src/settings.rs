@@ -65,6 +65,7 @@ pub fn register(r: &mut dyn Registrar) {
         SettingSpec::toggle(MODE_SCROLL, "Sneak + scroll changes the held item's mode", true),
         SettingSpec::toggle(HUD, "Show the HUD (toggled with the HUD key)", true),
         SettingSpec::toggle(crate::machine_sound::SETTING, "Machine sounds", true),
+        SettingSpec::toggle(crate::holiday::SETTING, "Holiday greetings and Christmas machine tunes", true),
         SettingSpec::toggle(RADIATION, "Radiation (server)", true),
         SettingSpec::toggle(WORLD_DAMAGE, "Lasers break blocks (server)", true),
         SettingSpec::toggle(ALLOY_UPGRADE, "Alloys upgrade transmitters (server)", true),

@@ -38,6 +38,7 @@ pub mod tanks;
 pub mod transfer;
 pub mod use_prediction;
 pub mod heat;
+mod holiday;
 pub mod transporters;
 mod turbine;
 mod generated {
@@ -422,6 +423,7 @@ impl Hooks for Mekanism {
 
     fn player_logged_in(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedInEvent<'_>) {
         advancements::fire(host, event.player, "mekanism:logged_in");
+        holiday::logged_in(host, event.player);
     }
 
     fn break_block(&self, host: &mut dyn ServerHost, event: &mut BreakBlockEvent<'_>) -> Flow {

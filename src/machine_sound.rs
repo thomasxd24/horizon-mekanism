@@ -175,6 +175,7 @@ impl mod_api::BlockEntityPart for Loop {
             return;
         }
         let Some(sound) = sound_of(&id) else { return };
+        let sound = crate::holiday::filter_sound(&*host, sound);
         let p = event.pos;
         let at = [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
         let play = SoundPlay::at(&sound, mod_api::SoundSource::Blocks, at).with_volume(level).looping(0);
