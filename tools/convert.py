@@ -147,6 +147,8 @@ ATOMIC_DISASSEMBLER = {
             "can_destroy_blocks_in_creative": True,
         },
         "minecraft:weapon": {"item_damage_per_attack": 0, "disable_blocking_for_seconds": 2.5},
+        # `delayedHolderComponent(DAMAGE_TYPE, DISASSEMBLING)`: its hits are `mekanism:disassembling`.
+        "minecraft:damage_type": "mekanism:disassembling",
         "minecraft:attribute_modifiers": [
             _modifier("attack_damage", "minecraft:base_attack_damage", 4.0, "mainhand"),
             _modifier("attack_speed", "minecraft:base_attack_speed", -2.4, "mainhand"),

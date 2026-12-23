@@ -19,6 +19,7 @@
     "minecraft:damage_resistant": {
       "types": "#minecraft:is_fire"
     },
+    "minecraft:damage_type": "mekanism:disassembling",
     "minecraft:tool": {
       "can_destroy_blocks_in_creative": true,
       "damage_per_block": 0,
