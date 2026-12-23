@@ -20,7 +20,7 @@ mod tests {
             ("mekanism:thermal_evaporation_controller".into(), 4, crate::evaporation::DATA),
             ("mekanism:sps".into(), 1, crate::sps::DATA),
             ("mekanismgenerators:fission_reactor".into(), 1, crate::fission::DATA),
-            ("mekanismgenerators:industrial_turbine".into(), 1, crate::turbine::DATA),
+            ("mekanismgenerators:industrial_turbine".into(), 1, crate::turbine::SCREEN_DATA),
             ("mekanismgenerators:fusion_reactor".into(), 1, crate::fusion::DATA),
         ]
     }

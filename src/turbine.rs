@@ -241,6 +241,10 @@ pub struct State {
     /// Steam used and energy made the last tick, for the click.
     pub flow: u64,
     pub production: u64,
+    /// Steam the valves took since the last tick (`steamInputJournal`), and what the last
+    /// tick saw of it (`lastSteamInput`).
+    pub input: u64,
+    pub last_input: u64,
 }
 
 impl State {
@@ -250,12 +254,29 @@ impl State {
             Some(Tag::Long(v)) => (*v).max(0) as u64,
             _ => 0,
         };
-        State { steam: long("steam"), water: long("water"), energy: long("energy"), flow: long("flow"), production: long("production") }
+        State {
+            steam: long("steam"),
+            water: long("water"),
+            energy: long("energy"),
+            flow: long("flow"),
+            production: long("production"),
+            input: long("input"),
+            last_input: long("last_input"),
+        }
     }
 
     pub fn write(&self) -> Compound {
         let mut c = Compound::new();
-        for (k, v) in [("steam", self.steam), ("water", self.water), ("energy", self.energy), ("flow", self.flow), ("production", self.production)] {
+        let values = [
+            ("steam", self.steam),
+            ("water", self.water),
+            ("energy", self.energy),
+            ("flow", self.flow),
+            ("production", self.production),
+            ("input", self.input),
+            ("last_input", self.last_input),
+        ];
+        for (k, v) in values {
             c.insert(k.into(), Tag::Long(v.min(i64::MAX as u64) as i64));
         }
         let mut patch = Compound::new();
@@ -266,6 +287,7 @@ impl State {
     /// One tick (`TurbineMultiblockData.tick`): uses steam, makes energy and water. Nothing
     /// changes when the water would not fit.
     pub fn run(&mut self, turbine: &Turbine) {
+        self.last_input = std::mem::take(&mut self.input);
         self.flow = 0;
         self.production = 0;
         if self.steam == 0 {
@@ -383,6 +405,7 @@ impl ChemicalHandler for Steam {
             return 0;
         }
         s.steam += went;
+        s.input += went;
         if save(host, corner, &s) { went } else { 0 }
     }
     fn extract(&self, _: &mut dyn ServerHost, _: &Transaction, _: Option<&str>, _: u64) -> Option<ChemicalStack> {
@@ -578,7 +601,7 @@ impl mod_api::BlockEntityPart for TurbineBlock {
         } else if crate::mb_screen::inside(event.at, POWER_BAR) {
             event.lines.push(format!("{} / {}", j(v.energy), j(v.energy_capacity)));
         } else if crate::mb_screen::inside(event.at, RATE_BAR) {
-            event.lines.push(tr("turbine.mekanismgenerators.flow_rate", &[&crate::mb_screen::format(v.flow), &format!("{:.0}", v.ratio * 100.0)]));
+            event.lines.push(tr("turbine.mekanismgenerators.steam_input", &[&crate::mb_screen::format(v.input)]));
         }
         crate::gui::screen_tooltip(host, event);
     }
@@ -625,7 +648,9 @@ impl mod_api::BlockEntityPart for TurbineBlock {
         crate::gui::power_bar(draw, at(POWER_BAR), fill);
         let r = at(RATE_BAR);
         draw.fill(r, 0xFF_37_37_37);
-        let h = (v.ratio.clamp(0.0, 1.0) * f64::from(r[3] - 2.0)) as f32;
+        // `lastSteamInput` against the most the dispersers and vents pass.
+        let level = if v.max_flow == 0 { 0.0 } else { (v.input as f64 / v.max_flow as f64).min(1.0) };
+        let h = (level * f64::from(r[3] - 2.0)) as f32;
         draw.fill([r[0] + 1.0, r[1] + r[3] - 1.0 - h, r[2] - 2.0, h], 0xFF_FF_6A_00);
         let lines = vec![
             tr("turbine.mekanismgenerators.production_amount", &[&format!("{}/t", crate::mb_screen::joules(v.production))]),
@@ -657,6 +682,8 @@ thread_local! {
 /// Menu data after [`DATA`] for the stats page: lower volume, dispersers, vents, blades, coils
 /// (one slot each), max production and max water output (four each).
 pub const STATS_DATA: usize = 5 + 8;
+/// Everything the screen reads: the main page, the stats, then `lastSteamInput` (four).
+pub const SCREEN_DATA: usize = DATA + STATS_DATA + 4;
 
 /// The stats page (`GuiTurbineStats`).
 #[derive(Debug, PartialEq, Eq)]
@@ -723,6 +750,8 @@ pub struct Shown {
     pub ratio: f64,
     pub min_ratio: f64,
     pub steam: crate::mb_screen::Tank,
+    /// `lastSteamInput`, after the stats.
+    pub input: u64,
 }
 
 impl Shown {
@@ -740,6 +769,7 @@ impl Shown {
             ratio: f64::from(d[20]) / 1000.0,
             min_ratio: f64::from(d[21]) / 1000.0,
             steam: crate::mb_screen::Tank::read(&d[22..DATA])?,
+            input: d.get(DATA + STATS_DATA..DATA + STATS_DATA + 4).map_or(0, crate::mb_screen::join64),
         })
     }
 }
@@ -769,7 +799,8 @@ fn show(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], event: &mut B
     };
     values.extend(steam.write());
     values.extend(Stats::of(&turbine).write());
-    let n = DATA + STATS_DATA;
+    values.extend(crate::mb_screen::split64(s.last_input));
+    let n = SCREEN_DATA;
     if event.entity.data.len() < n {
         event.entity.data.resize(n, 0);
     }
