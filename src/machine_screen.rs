@@ -13,10 +13,13 @@
 //! Horizon refuses clicks on hidden slots) and the window draws over everything from
 //! `screen_render_post`, swallowing the clicks that land on it.
 //!
-//! Adapted: Mekanism installs an upgrade over time from its one input slot and uninstalls into an
-//! output slot; here both slots hold installed upgrades (installed at once, so the install arrow
-//! stays empty), and Uninstall gives one of the selected kind back to the inventory, with shift
-//! its whole stack (a shift-click). The redstone tab is `redstone.rs`'s: it shows
+//! An upgrade put into a slot counts after 20 ticks, the install arrow filling meanwhile
+//! (`TileComponentUpgrade`, `upgrade_install.rs`; the machines, factories, chemical machines,
+//! liquifier and assemblicator).
+//!
+//! Adapted: Mekanism installs from its one input slot and uninstalls into an output slot; here
+//! both slots hold installed upgrades, and Uninstall gives one of the selected kind back to the
+//! inventory, with shift its whole stack (a shift-click). The redstone tab is `redstone.rs`'s: it shows
 //! the saved mode (from the side data) and steps it. "Using" is the machine's energy per tick while
 //! it runs (`lastEnergyUsed`), worked out from its upgrades.
 
@@ -112,6 +115,8 @@ type Frame = Spec;
 thread_local! {
     static OPEN: Cell<bool> = const { Cell::new(false) };
     static SELECTED: Cell<usize> = const { Cell::new(0) };
+    /// The install arrow's fill this frame, set by the screen's draw ([`installing`]).
+    static INSTALLING_FILL: Cell<f32> = const { Cell::new(0.0) };
     /// Set by the machine's draw, taken by the overlay in the same frame.
     static THIS_FRAME: Cell<Option<Frame>> = const { Cell::new(None) };
     /// The machine screen the last frame showed (what clicks find).
@@ -203,6 +208,12 @@ fn installed(host: &dyn ClientHost, spec: &Spec) -> Vec<(usize, u32, usize)> {
 fn usage(host: &dyn ClientHost, spec: &Spec) -> i64 {
     let [a, b] = upgrade_stacks(host, spec);
     crate::energy::energy_per_tick(spec.base_usage, &crate::machines::upgrades_in(&[a, b], [0, 1], host))
+}
+
+/// The upgrade install arrow's fill (0 to 1) for this frame's window, from the screen's data
+/// (`sides::shown_install`); call before [`draw`].
+pub fn installing(fill: f32) {
+    INSTALLING_FILL.with(|f| f.set(fill));
 }
 
 /// Draws the labels and the tabs (`screen_draw`, under the slots' items); `redstone` is the
@@ -321,11 +332,16 @@ pub fn render(host: &dyn ClientHost, event: &mut mod_api::ScreenRenderPostEvent<
     }
     // `GuiScrollList`'s bar, at its right edge (every kind fits, so it stays at the top).
     crate::gui::scroll_bar(draw, [list[0] + list[2] - 6.0, list[1] + 2.0, 4.0, list[3] - 4.0], 0.0);
-    // The arrows: an upgrade put in the input slot is installed at once (`upgradeTicks` never
-    // shows), so they stay empty, as Mekanism's uninstall arrow does.
+    // The arrows: the install one fills over an install (`getScaledUpgradeProgress`, top to
+    // bottom); the uninstall one stays empty, as Mekanism's does.
+    let fill = INSTALLING_FILL.with(|f| f.replace(0.0));
     for (r, name) in [(INSTALLING, "installing"), (UNINSTALLING, "uninstalling")] {
         let p = at(frame.in_window(r));
         let _ = draw.sprite(&format!("mekanism:progress/{name}/empty"), [0.0, 0.0, r[2], r[3]], p, None);
+        if name == "installing" && fill > 0.0 {
+            let h = (r[3] * fill).round();
+            let _ = draw.sprite("mekanism:progress/installing/full", [0.0, 0.0, r[2], h], [p[0], p[1], r[2], h], None);
+        }
     }
     // The readout: the selected upgrade's name and amount, and the uninstall button.
     let lines = match installed.get(selected) {

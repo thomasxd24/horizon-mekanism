@@ -618,6 +618,7 @@ impl mod_api::BlockEntityPart for ChemMachine {
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
         draw(host, self.0, event);
         let redstone = crate::sides::shown_redstone(event.data.get(data_count(self.0)..).unwrap_or(&[]));
+        crate::machine_screen::installing(crate::sides::shown_install(event.data.get(data_count(self.0)..).unwrap_or(&[])));
         crate::machine_screen::draw(host, spec(self.0), &mut *event.draw, event.origin, redstone);
         let at = data_count(self.0) + crate::sides::MENU_SLOTS;
         if is_rotary(self.0) {
@@ -687,7 +688,7 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
     let pos = event.pos;
     let level = server.level(server.dimension());
     let host: &dyn Host = &*server;
-    let upgrades = if def.power == Power::Electric { machines::upgrades_in(&inv.items, l.upgrades, host) } else { Upgrades::default() };
+    let upgrades = if def.power == Power::Electric { machines::installed_upgrades(&inv.items, l.upgrades, &mut fields.nbt, host) } else { Upgrades::default() };
     // `AttributeEnergy`: usage × max(ticks, 4); the reaction chamber also needs room for its
     // recipes' own energy, which Mekanism adds to the usage.
     let cap = if def.recipe_types.contains(&"mekanism:reaction") {

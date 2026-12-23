@@ -463,7 +463,7 @@ impl mod_api::BlockEntityPart for Assemblicator {
         let mut fields = before.clone();
         fields.items.resize(fields.items.len().max(SLOTS), None);
         fields.data.resize(fields.data.len().max(DATA), 0);
-        let upgrades = crate::machines::upgrades_in(&fields.items, UPGRADES, &*host);
+        let upgrades = crate::machines::installed_upgrades(&fields.items, UPGRADES, &mut fields.nbt, &*host);
         let upgrades = crate::energy::Upgrades { chemical: 0, muffling: 0, ..upgrades };
         let ticks_required = crate::energy::ticks_required(TICKS as u32, &upgrades) as i32;
         let usage = crate::energy::energy_per_tick(USAGE as u32, &upgrades);
@@ -704,6 +704,7 @@ impl mod_api::BlockEntityPart for Assemblicator {
             };
             crate::gui::image_button(draw, at(r), icon, enabled);
         }
+        crate::machine_screen::installing(crate::sides::shown_install(&d[SIDE_DATA..]));
         crate::machine_screen::draw(host, spec(), draw, event.origin, sides::shown_redstone(&d[SIDE_DATA..]));
         crate::side_screen::screen_draw(host, event, SIDE_DATA, 176.0);
     }

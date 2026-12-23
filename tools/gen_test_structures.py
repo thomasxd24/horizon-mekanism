@@ -139,6 +139,10 @@ STRUCTURES = {
     + [((1, 1, 0), "minecraft:redstone_block", {}, None)],
     # Eight speed upgrades: 20 ticks an operation instead of 200.
     "speed_upgrade": powered("enrichment_chamber", [item(0, "minecraft:iron_ore", 8), item(3, "mekanism:upgrade", 8, SPEED)]),
+    # Eight speed upgrades just put in (src/upgrade_install.rs: none installed yet): they count
+    # after 20 ticks (`TileComponentUpgrade`).
+    "upgrade_install": powered("enrichment_chamber", [item(3, "mekanism:upgrade", 8, SPEED)],
+                               upgrade_install={"kind0": "mekanism:speed", "count0": Int(0), "kind1": "", "count1": Int(0), "ticks": Int(0)}),
     # Generators: open sky (the test sets the time to noon), lava beside the heat generator.
     "solar_generator": [((0, 0, 0), "mekanismgenerators:solar_generator", {"facing": "north"}, be("mekanismgenerators:solar_generator"))],
     "advanced_solar_generator": [((0, 0, 0), "mekanismgenerators:advanced_solar_generator", {"facing": "north"}, be("mekanismgenerators:advanced_solar_generator"))],

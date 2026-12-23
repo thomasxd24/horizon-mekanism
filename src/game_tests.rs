@@ -43,6 +43,8 @@ pub enum Check {
     Module { pos: [i32; 3], slot: u32, module: &'static str, min: u8 },
     /// The block entity's `slot` is empty.
     Empty { pos: [i32; 3], slot: u32 },
+    /// The block entity's first upgrade slot has `count` upgrades installed (`upgrade_install.rs`).
+    Installed { pos: [i32; 3], count: u32 },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -105,6 +107,9 @@ pub const TESTS: &[Test] = &[
     // 8 speed upgrades: 20 ticks an operation, so 60 ticks make at least two (an unupgraded
     // chamber makes none).
     Test { id: "upgrade/speed", structure: "speed_upgrade", setup_ticks: 60, checks: &[out(1, "mekanism:dust_iron", 4)], known_failure: None },
+    // Upgrades put in count only after 20 ticks (`TileComponentUpgrade.UPGRADE_TICKS_REQUIRED`).
+    Test { id: "upgrade/install_waits", structure: "upgrade_install", setup_ticks: 10, checks: &[Check::Installed { pos: M, count: 0 }], known_failure: None },
+    Test { id: "upgrade/install_done", structure: "upgrade_install", setup_ticks: 30, checks: &[Check::Installed { pos: M, count: 8 }], known_failure: None },
     // A panel making energy shows it (`setActive(lastProductionAmount > 0)`), which is how its
     // clients hear it.
     Test {
@@ -240,7 +245,8 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::Formed { pos, .. }
         | Check::State { pos, .. }
         | Check::Module { pos, .. }
-        | Check::Empty { pos, .. } => *pos,
+        | Check::Empty { pos, .. }
+        | Check::Installed { pos, .. } => *pos,
     };
     let pos = context.absolute_pos(rel);
     if let Check::State { property, value, .. } = check {
@@ -328,6 +334,11 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         Check::Empty { slot, .. } => {
             let (id, count) = slot_of(*slot);
             if count == 0 { Ok(()) } else { Err(format!("slot {slot} at {rel:?} still holds {count}x {id}")) }
+        }
+        Check::Installed { count, .. } => {
+            let st = entity.data(host).and_then(|n| crate::upgrade_install::Install::read(&n));
+            let n = st.as_ref().map_or(0, |s| s.slots[0].1);
+            if n == *count { Ok(()) } else { Err(format!("{rel:?} has {n} installed ({st:?}), expected {count}")) }
         }
     }
 }

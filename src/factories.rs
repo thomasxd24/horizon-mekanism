@@ -256,7 +256,7 @@ impl mod_api::BlockEntityPart for Factory {
             fields.data.resize(data::total(l.processes), 0);
         }
         let mut state = State::read(&fields.nbt, def);
-        let upgrades = machines::upgrades_in(&fields.items, l.upgrades, host);
+        let upgrades = machines::installed_upgrades(&fields.items, l.upgrades, &mut fields.nbt, host);
         let ticks_required = m.ticks_required(&upgrades);
         let per_tick = m.energy_per_tick(&upgrades);
         let max = def.max_energy(&upgrades);
@@ -401,6 +401,7 @@ impl mod_api::BlockEntityPart for Factory {
         draw(host, self.0, event);
         let n = self.0.layout.processes;
         let redstone = crate::sides::shown_redstone(event.data.get(data::count(n)..).unwrap_or(&[]));
+        crate::machine_screen::installing(crate::sides::shown_install(event.data.get(data::count(n)..).unwrap_or(&[])));
         crate::machine_screen::draw(host, spec(self.0), &mut *event.draw, event.origin, redstone);
         let on = event.data.get(data::sorting(n)).is_some_and(|v| *v != 0);
         crate::factory_sort::draw(host, &mut *event.draw, event.origin, on);

@@ -49,6 +49,7 @@ mod boiler;
 mod chem_machines;
 pub mod machine;
 mod machine_screen;
+mod upgrade_install;
 pub mod recipe;
 pub mod tanks;
 pub mod transfer;
