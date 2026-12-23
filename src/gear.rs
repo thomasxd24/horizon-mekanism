@@ -723,7 +723,19 @@ fn server_player_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()
         };
     }
 
-    let chest = living.equipment(&*host, EquipmentSlot::Chest)?;
+    let chest = living.equipment(&*host, EquipmentSlot::Chest);
+    // The gas mask guard: a scuba mask over a scuba tank that is on and holds oxygen.
+    let masked = chest.as_ref().is_some_and(|c| c.item() == k.scuba_tank && scuba_on(c) && held(c, OXYGEN) > 0)
+        && living.equipment(&*host, EquipmentSlot::Head).is_some_and(|m| m.item() == k.scuba_mask);
+    {
+        let mut guarded = MASKED.lock().unwrap();
+        if masked {
+            guarded.insert(id as i32);
+        } else {
+            guarded.remove(&(id as i32));
+        }
+    }
+    let chest = chest?;
     if let Some((worn_mode, mult)) = jetpack_of(k, &chest) {
         let fuel = held(&chest, HYDROGEN);
         if fuel == 0 {
@@ -766,8 +778,32 @@ fn server_player_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()
         if needed > 0 {
             entity.set_air_supply(host, air + taken as i32);
         }
+        // With full air, every effect runs out ten times as fast (`speedUpEffectSafely` nine
+        // more times a tick). Adapted: `#mekanism:speed_up_blacklist` (empty as shipped) isn't
+        // read, since the API can't test an effect against a tag.
+        if entity.air_supply(&*host) == Some(max) {
+            for e in living.effects(&*host).unwrap_or_default() {
+                if e.duration <= 0 {
+                    continue;
+                }
+                let left = (e.duration - 9).max(0);
+                let _ = living.remove_effect(host, e.id);
+                if left > 0 {
+                    let _ = living.add_effect(host, &mod_api::ActiveEffect::new(e.id, left, e.amplifier, e.ambient, e.visible, e.show_icon));
+                }
+            }
+        }
     }
     Some(())
+}
+
+/// Entities whose scuba mask stops preventable magic this tick.
+static MASKED: Mutex<std::collections::BTreeSet<i32>> = Mutex::new(std::collections::BTreeSet::new());
+
+/// `onEntityAttacked`'s gas mask check: damage in `#mekanism:is_preventable_magic` doesn't reach
+/// a wearer of a scuba mask over a working scuba tank.
+pub fn masked(entity: i32) -> bool {
+    MASKED.lock().unwrap().contains(&entity)
 }
 
 pub fn player_tick_pre(host: HostSide<'_>, player: PlayerRef) {

@@ -323,6 +323,9 @@ static BILLS: Mutex<BTreeMap<i32, [i64; 4]>> = Mutex::new(BTreeMap::new());
 /// `onEntityAttacked`: the worn suit takes its share of the hit; the joules are billed on the
 /// wearer's next tick.
 pub fn incoming_damage(level: &dyn mod_api::LevelRandomHost, event: &mut mod_api::LivingIncomingDamageEvent<'_>) -> mod_api::Flow {
+    if crate::gear::masked(event.entity) && classify(event.source.damage_type, Some(level.tags())).preventable_magic {
+        return mod_api::Flow::Cancel;
+    }
     let worn = WORN.lock().unwrap();
     let Some(suit) = worn.get(&event.entity) else { return mod_api::Flow::Continue };
     let amount = event.container.new_damage();
