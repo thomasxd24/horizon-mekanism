@@ -43,9 +43,10 @@ const UNINSTALLING: [f32; 4] = [176.0, 58.0, 12.0, 12.0];
 const ROW: f32 = 12.0;
 
 /// Upgrade kinds, their lang key and most installable (`Upgrade.getMax`).
-const KINDS: [(&str, &str, u32); 4] = [
+const KINDS: [(&str, &str, u32); 5] = [
     ("mekanism:speed", "upgrade.mekanism.speed", 8),
     ("mekanism:energy", "upgrade.mekanism.energy", 8),
+    ("mekanism:filter", "upgrade.mekanism.filter", 1),
     ("mekanism:chemical", "upgrade.mekanism.chemical", 8),
     ("mekanism:muffling", "upgrade.mekanism.muffling", 1),
 ];

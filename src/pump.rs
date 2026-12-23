@@ -40,14 +40,8 @@ pub mod slot {
     pub const COUNT: usize = 5;
 }
 
-/// Menu data slots: energy (2), max energy (2), tank fill in thousandths, progress, ticks, the
-/// redstone control ([`crate::redstone::data`]).
-pub(crate) const DATA: usize = 8;
-/// The redstone control's menu data slot.
-const REDSTONE: usize = 7;
-
-/// Screen slots: bucket in, bucket out, energy, two upgrades.
-const SCREEN_SLOTS: [Option<[f32; 2]>; 5] = [Some([28.0, 20.0]), Some([28.0, 51.0]), Some([143.0, 35.0]), Some([8.0, 26.0]), Some([8.0, 44.0])];
+/// Menu data slots (`pump_screen::DATA`).
+pub(crate) const DATA: usize = crate::pump_screen::DATA;
 
 /// What one source gives: `(fluid, mB)`. A filter turns water into heavy water.
 pub fn output_of(fluid: &str, filter: bool) -> (&str, u32) {
@@ -315,10 +309,20 @@ impl mod_api::BlockEntityPart for Pump {
         let fill = (u64::from(tank.amount) * 1000 / u64::from(TANK)) as i32;
         // `TileEntityElectricPump.getRedstoneLevel`: its fluid tank.
         crate::comparator::report(host, level, pos, crate::comparator::from_contents(u128::from(tank.amount), u128::from(TANK)));
-        tanks::write_fluids(&mut fields.nbt, &[tank]);
+        tanks::write_fluids(&mut fields.nbt, std::slice::from_ref(&tank));
         let [e0, e1] = machine::split_data(state.energy);
         let [m0, m1] = machine::split_data(cap);
-        fields.data[..DATA].copy_from_slice(&[e0, e1, m0, m1, fill, state.progress as i32, ticks as i32, crate::redstone::data(&fields.nbt)]);
+        let mut flags = 0;
+        if state.energy < per_tick {
+            flags |= crate::pump_screen::flag::NO_ENERGY;
+        }
+        if tank.amount > 0 && next_amount(&tank) > tank.room() {
+            flags |= crate::pump_screen::flag::NO_SPACE;
+        }
+        let shown = crate::pump_screen::shown(tank.fluid.as_deref(), tank.amount, TANK, state.active.as_deref());
+        let mut values = vec![e0, e1, m0, m1, fill, state.progress as i32, ticks as i32, crate::redstone::data(&fields.nbt)];
+        values.extend(crate::pump_screen::tail(active, flags, &shown));
+        fields.data[..DATA].copy_from_slice(&values);
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {
@@ -327,44 +331,26 @@ impl mod_api::BlockEntityPart for Pump {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
-        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(SCREEN_SLOTS.to_vec()), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
+        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(crate::pump_screen::SLOTS.to_vec()), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
     }
 
-    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
-        if crate::redstone::press(&mut fields.nbt, event.context.id) {
+        if crate::machine_screen::press(host, &mut fields.items, slot::UPGRADES, event.context) || crate::redstone::press(&mut fields.nbt, event.context.id) {
             *event.entity = fields;
         }
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        crate::redstone::click(176.0, event.at, event.right)
+        crate::pump_screen::click(&crate::pump_screen::spec(ID, BASE_USAGE), event)
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
-        if let Some(v) = event.data.get(REDSTONE) {
-            event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(*v)));
-        }
-        crate::gui::screen_tooltip(host, event);
+        crate::pump_screen::tooltip(host, &crate::pump_screen::spec(ID, BASE_USAGE), event);
     }
 
-    fn screen_draw(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
-        let d = event.data;
-        if d.len() < DATA {
-            return;
-        }
-        let [ox, oy] = event.origin;
-        let kinds = [crate::gui::SlotKind::Input, crate::gui::SlotKind::Output, crate::gui::SlotKind::Power, crate::gui::SlotKind::Normal, crate::gui::SlotKind::Normal];
-        crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &SCREEN_SLOTS, |i| kinds[i], [8.0, 84.0]);
-        let draw = &mut *event.draw;
-        let energy = machine::join_data(d[0], d[1]) as f32;
-        let max = machine::join_data(d[2], d[3]).max(1) as f32;
-        crate::gui::power_bar(draw, [ox + 163.0, oy + 14.0, 6.0, 56.0], energy / max);
-        crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max as u64));
-        crate::gui::gauge(draw, [ox + 54.0, oy + 14.0, 16.0, 56.0], d[4].clamp(0, 1000) as f32 / 1000.0, 0xFF_30_60_E0);
-        let p = (d[5].max(0) as f32 / d[6].max(1) as f32).min(1.0);
-        crate::gui::progress(draw, [ox + 80.0, oy + 38.0], p);
-        crate::redstone::draw_tab(draw, event.origin, 176.0, crate::redstone::shown(d[REDSTONE]));
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        crate::pump_screen::draw(host, crate::pump_screen::spec(ID, BASE_USAGE), false, event);
     }
 }
 

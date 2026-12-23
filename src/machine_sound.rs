@@ -59,8 +59,8 @@ pub fn set_flag(host: &mut dyn mod_api::ServerHost, level: mod_api::LevelRef, po
         host.block_entity_sync(pos);
     }
 }
-/// `Upgrade.MUFFLING.max()`.
-const MUFFLING_MAX: u32 = 4;
+/// `Upgrade.MUFFLING.max()` (`data/mekanism/mekanism/upgrade/muffling.json`: one silences it).
+const MUFFLING_MAX: u32 = 1;
 
 /// Each machine's sound playing on this client.
 static PLAYING: Mutex<Option<HashMap<[i32; 3], SoundRef>>> = Mutex::new(None);
@@ -207,10 +207,9 @@ mod tests {
     }
 
     #[test]
-    fn muffling_turns_it_down_a_quarter_each() {
+    fn one_muffling_upgrade_silences_it() {
         assert_eq!(volume("mekanism:crusher", 0, None), Some(1.0));
-        assert_eq!(volume("mekanism:crusher", 2, None), Some(0.5));
-        assert_eq!(volume("mekanism:crusher", 4, None), None);
+        assert_eq!(volume("mekanism:crusher", 1, None), None);
         assert_eq!(volume("mekanism:laser", 0, None), Some(0.3));
         assert!((volume("mekanism:resistive_heater", 0, Some(100_000)).unwrap() - 1.0).abs() < 1e-6);
     }
