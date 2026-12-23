@@ -19,7 +19,7 @@
 //! items itself.
 
 use crate::modules::{self, Cfg, Container};
-use mod_api::{ClientHost, Flow, ItemStack, MenuReplace, PayloadCodec, PayloadId, Registrar, ServerHost, Text, ToServer};
+use mod_api::{ClientHost, EquipmentSlot, Flow, ItemStack, MenuReplace, PayloadCodec, PayloadId, Registrar, ServerHost, Text, ToServer};
 use std::cell::Cell;
 use std::sync::OnceLock;
 
@@ -88,8 +88,30 @@ fn tweakable(stack: &ItemStack) -> bool {
     modules::kind_of(stack).is_some()
 }
 
+/// The player's slots by `Inventory`'s numbers (server side).
 fn inventory(host: &dyn mod_api::Host, player: mod_api::PlayerRef) -> Vec<(u32, ItemStack)> {
     player.inventory_slots(host).unwrap_or_default()
+}
+
+/// The same numbers on the local client, which can't read `inventory_slots`: the hotbar from
+/// its own inventory copy, the armour and off hand from the player's equipment.
+fn local_inventory(host: &dyn ClientHost, player: mod_api::PlayerRef) -> Vec<(u32, ItemStack)> {
+    let mut out: Vec<(u32, ItemStack)> = host
+        .local_inventory()
+        .unwrap_or_default()
+        .into_iter()
+        .take(9)
+        .enumerate()
+        .filter_map(|(i, s)| Some((i as u32, s?)))
+        .collect();
+    if let Some(living) = host.living(player.entity()) {
+        for (slot, at) in [(EquipmentSlot::Feet, 36), (EquipmentSlot::Legs, 37), (EquipmentSlot::Chest, 38), (EquipmentSlot::Head, 39), (EquipmentSlot::OffHand, OFFHAND)] {
+            if let Some(s) = living.equipment(host, slot) {
+                out.push((at, s));
+            }
+        }
+    }
+    out
 }
 
 fn stack_in(all: &[(u32, ItemStack)], slot: u32) -> Option<&ItemStack> {
@@ -152,7 +174,7 @@ fn open(host: &mut dyn ServerHost, player: mod_api::PlayerRef) {
 pub fn client_tick(host: &mut dyn ClientHost) {
     while host.consume_click(crate::MOD_ID, KEY) {
         let Some(player) = host.local_player() else { continue };
-        if !inventory(&*host, player).iter().any(|(i, s)| (*i < 9 || *i >= 36) && tweakable(s)) {
+        if !local_inventory(&*host, player).iter().any(|(i, s)| (*i < 9 || *i >= 36) && tweakable(s)) {
             continue;
         }
         SELECTED.with(|s| s.set(None));
@@ -315,6 +337,7 @@ impl mod_api::MenuPart for Screen {
             inventory_x: -10_000.0,
             inventory_y: -10_000.0,
             own_background: true,
+            own_labels: true,
             ..Default::default()
         })
     }
@@ -329,7 +352,7 @@ impl mod_api::MenuPart for Screen {
             return nothing;
         }
         let player = host.local_player()?;
-        let all = inventory(host, player);
+        let all = local_inventory(host, player);
         for (slot, p) in slots() {
             if inside(at, [p[0] - 1.0, p[1] - 1.0, 18.0, 18.0]) {
                 if stack_in(&all, slot).is_some_and(tweakable) {
@@ -371,7 +394,7 @@ impl mod_api::MenuPart for Screen {
         let w = draw.text_width(&title);
         draw.text(&title, [ox + 24.0 + (W - 24.0 - w) / 2.0, oy + 6.0], crate::gui::TEXT, false);
         let Some(player) = host.local_player() else { return };
-        let all = inventory(host, player);
+        let all = local_inventory(host, player);
         let sel = selected(&all);
         for (slot, p) in slots() {
             crate::gui::slot_frame(draw, [ox + p[0] - 1.0, oy + p[1] - 1.0], crate::gui::SlotKind::Normal);
@@ -451,7 +474,7 @@ pub fn key_pressed(host: &dyn ClientHost, event: &mut mod_api::ScreenKeyPressedP
         _ => return Flow::Continue,
     };
     let Some(player) = host.local_player() else { return Flow::Continue };
-    step_selection(&inventory(host, player), forward);
+    step_selection(&local_inventory(host, player), forward);
     Flow::Cancel
 }
 

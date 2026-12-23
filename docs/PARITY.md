@@ -52,8 +52,13 @@ boiler, evaporation, SPS), bio generator fuel, digital miner, conductor heat col
     muffling); portable teleporter screen.
 12. Looks and sounds: ~~looping machine sounds~~ (`machine_sound.rs`; blocks without an `active` state on clients left),
     ~~gear sounds and local particles~~ (other players' left), ~~active block particles~~, ~~superheating elements lighting~~,
-    gear body models, wind blades, multiblock contents (~~boiler, evaporation, fission, fusion, turbine~~; SPS left),
-    Java-drawn item looks.
+    ~~gear body models~~ (`gear_model.rs`), wind blades, multiblock contents (~~boiler, evaporation, fission, fusion, turbine,
+    SPS effects~~), Java-drawn item looks (~~QIO drive array item~~).
+13. ~~Module Tweaker and MekaSuit helmet options~~ (`tweaker.rs`; sliders and the colour picker adapted to buttons and a
+    palette); ~~upgrade install timing~~ (`upgrade_install.rs`; pump, plenisher and miner left); ~~security on breaking~~;
+    ~~modification station after a reload~~. Left (round 5): digital miner full config screen, QIO dashboard crafting
+    grids and sorting, exporter round robin, `/mek build`, portable QIO frequency list, the upgrade output slot and
+    more than two upgrade types.
 
 ## A1 — Basic machines (9), factories (36), shared machine screen
 
