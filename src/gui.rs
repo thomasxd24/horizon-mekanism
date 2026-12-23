@@ -199,6 +199,15 @@ pub fn slot_frame(draw: &mut dyn DrawContext, at: [f32; 2], kind: SlotKind) {
     }
 }
 
+/// A `GuiSideHolder` with a slot in it: the side holder `rect`, on the screen's left edge
+/// (`left`) or right.
+pub fn slot_holder(draw: &mut dyn DrawContext, rect: [f32; 4], left: bool) {
+    let holder = if left { "mekanism:holder_left" } else { "mekanism:holder_right" };
+    if !sliced_tinted(draw, holder, [26.0, 9.0], 4.0, rect, None) {
+        draw.fill(rect, 0xFF_C6_C6_C6);
+    }
+}
+
 /// A nine-sliced holder for lists (`element_holder`).
 pub fn holder(draw: &mut dyn DrawContext, rect: [f32; 4]) {
     if !sliced(draw, "mekanism:element_holder", [16.0, 16.0], 2.0, rect) {

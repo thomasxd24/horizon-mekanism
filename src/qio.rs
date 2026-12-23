@@ -314,6 +314,10 @@ static PUBLIC: Mutex<bool> = Mutex::new(true);
 
 /// A frequency typed in a QIO block's frequency window.
 pub fn set_frequency(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text: &str) {
+    if let Some(digits) = text.strip_prefix(COUNT_PREFIX) {
+        let _ = set_adapter_count(host, player, pos, digits);
+        return;
+    }
     if let Some(query) = text.strip_prefix(SEARCH_PREFIX) {
         let _ = set_search(host, player, pos, query);
         return;
@@ -1177,6 +1181,34 @@ fn io_slots() -> Vec<Option<[f32; 2]>> {
 const RA_FREQ: usize = 0;
 const TARGET: usize = 1;
 
+/// The adapter's menu data after the frequency window's: inverted, fuzzy, trigger count (2),
+/// stored count (2), the target item's id (text).
+pub mod ra {
+    pub const INVERTED: usize = crate::frequencies::WINDOW_DATA;
+    pub const FUZZY: usize = INVERTED + 1;
+    pub const COUNT: usize = FUZZY + 1;
+    pub const STORED: usize = COUNT + 2;
+    pub const TARGET: usize = STORED + 2;
+    pub const DATA: usize = TARGET + crate::mb_screen::TEXT;
+}
+
+/// Buttons: the inversion toggle and fuzzy mode (`INVERSE_BUTTON`, `QIO_REDSTONE_ADAPTER_FUZZY`).
+const RA_INVERT: i32 = 60;
+const RA_FUZZY: i32 = 61;
+/// What the trigger count field sends (`QIO_REDSTONE_ADAPTER_COUNT`).
+const COUNT_PREFIX: &str = "count:";
+
+/// `GuiQIORedstoneAdapter`: 176 × 192.
+const RA_SIZE: [f32; 2] = [176.0, 192.0];
+/// The target slot (`GuiSlot` at 7, 30); the port's frequency item slot in a holder on the left.
+const RA_SLOTS: [[f32; 2]; 2] = [[-20.0, 31.0], [8.0, 31.0]];
+const RA_FREQ_HOLDER: [f32; 4] = [-26.0, 26.0, 26.0, 26.0];
+const RA_TOGGLE: [f32; 4] = [9.0, 64.0, 14.0, 14.0];
+const RA_FUZZY_BUTTON: [f32; 4] = [9.0, 80.0, 14.0, 14.0];
+const RA_FREQ_SCREEN: [f32; 4] = [7.0, 16.0, 161.0, 12.0];
+const RA_INFO: [f32; 4] = [27.0, 30.0, 141.0, 64.0];
+const RA_FIELD: [f32; 4] = [29.0, 80.0, 137.0, 12.0];
+
 struct RedstoneAdapter;
 
 #[mod_api::horizon_part]
@@ -1189,16 +1221,36 @@ impl mod_api::BlockPart for RedstoneAdapter {
         event.source = true;
     }
 
+    /// `getRedstoneLevel(side)`: 15 while emitting, on every side but its back.
     fn block_signal(&self, level: &dyn mod_api::LevelHost, event: &mut mod_api::BlockSignalEvent) {
-        if level.state_property(event.state, "emitting") == Some("true") {
+        if level.state_property(event.state, "emitting") != Some("true") {
+            return;
+        }
+        // `face` is vanilla's `getSignal` direction, which Mekanism compares with
+        // `getOppositeDirection()`.
+        let back = level.state_property(event.state, "facing").and_then(crate::transfer::direction).map(|f| f.opposite());
+        if back != Some(event.face) {
             event.signal = 15;
         }
     }
 }
 
-/// `TileEntityQIORedstoneAdapter.getRedstoneLevel`: on while at least `want` are stored.
-pub fn signal(stored: u64, want: u64) -> bool {
-    want > 0 && stored >= want
+/// `TileEntityQIORedstoneAdapter.onUpdateServer`: emitting while more than none and at least
+/// `count` are stored, flipped when inverted.
+pub fn signal(stored: u64, count: u64, inverted: bool) -> bool {
+    (stored > 0 && stored >= count) != inverted
+}
+
+fn long(nbt: &Compound, key: &str) -> u64 {
+    match nbt.get(&key.into()) {
+        Some(Tag::Long(v)) => (*v).max(0) as u64,
+        Some(Tag::Int(v)) => (*v).max(0) as u64,
+        _ => 0,
+    }
+}
+
+fn flag(nbt: &Compound, key: &str) -> bool {
+    matches!(nbt.get(&key.into()), Some(Tag::Byte(1)))
 }
 
 #[mod_api::horizon_part]
@@ -1215,19 +1267,35 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
         let Some(level) = host.level(host.dimension()) else { return };
         let before = (*event.entity).clone();
         let mut fields = before.clone();
-        resize(&mut fields, 2, crate::frequencies::WINDOW_DATA);
+        resize(&mut fields, 2, ra::DATA);
         let freq = freq_in(&*host, &fields.nbt, &fields.items, RA_FREQ);
         let online = freq.is_some();
         window(&*host, &mut fields, event.pos, 0);
-        let on = match (freq, fields.items[TARGET].as_ref()) {
+        let (inverted, fuzzy, count) = (flag(&fields.nbt, "inverse"), flag(&fields.nbt, "fuzzy"), long(&fields.nbt, "amount"));
+        // `getStored`: the item's exact type, or with fuzzy mode every type of its item.
+        let stored = match (&freq, fields.items[TARGET].as_ref()) {
             (Some(freq), Some(target)) => {
-                let key = key_of(&*host, target);
-                let (all, _, _) = stored(&*host, &freq);
-                let n = all.iter().find(|(i, _)| Some(i) == key.as_ref()).map_or(0, |(_, n)| *n);
-                signal(n, u64::from(target.count()))
+                let (all, _, _) = stored(&*host, freq);
+                if fuzzy {
+                    let item = target.item();
+                    all.iter().filter(|(k, _)| stack_of(&*host, k, 1).is_some_and(|s| s.item() == item)).map(|(_, n)| *n).sum()
+                } else {
+                    let key = key_of(&*host, target);
+                    all.iter().find(|(i, _)| Some(i) == key.as_ref()).map_or(0, |(_, n)| *n)
+                }
             }
-            _ => false,
+            _ => 0,
         };
+        // Only while online (`getActive`).
+        let on = online && signal(stored, count, inverted);
+        if crate::mb_screen::viewed(host.dimension(), event.pos) {
+            fields.data[ra::INVERTED] = i32::from(inverted);
+            fields.data[ra::FUZZY] = i32::from(fuzzy);
+            fields.data[ra::COUNT..ra::COUNT + 2].copy_from_slice(&crate::machine::split_data(count as i64));
+            fields.data[ra::STORED..ra::STORED + 2].copy_from_slice(&crate::machine::split_data(stored.min(i64::MAX as u64) as i64));
+            let id = fields.items[TARGET].as_ref().map(|s| s.item().id(&*host)).unwrap_or_default();
+            fields.data[ra::TARGET..ra::DATA].copy_from_slice(&crate::mb_screen::pack_text(&id));
+        }
         // `TileEntityQIOComponent`: online with a frequency; `EMITTING` picks the lit model
         // (`QIORedstoneAdapterModel`), an `emitting` state here.
         set_active(host, level, event.pos, online);
@@ -1239,21 +1307,128 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
-        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(vec![Some([8.0, 27.0]), Some([80.0, 34.0])]), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
+        Some(Screen {
+            width: RA_SIZE[0],
+            height: RA_SIZE[1],
+            slots: crate::machine::screen_slots(RA_SLOTS.iter().copied().map(Some).collect()),
+            inventory_y: RA_SIZE[1] - 82.0,
+            inventory_x: 8.0,
+            own_background: true,
+            ..Default::default()
+        })
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
-        crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &[Some([8.0, 27.0]), Some([80.0, 34.0])], |_| crate::gui::SlotKind::Extra, [8.0, 84.0]);
+        let [ox, oy] = event.origin;
+        let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+        crate::gui::slot_holder(&mut *event.draw, at(RA_FREQ_HOLDER), true);
+        crate::gui::background(&mut *event.draw, event.origin, RA_SIZE, &RA_SLOTS.map(Some), |_| crate::gui::SlotKind::Normal, [8.0, RA_SIZE[1] - 82.0]);
         window_of(REDSTONE_ADAPTER).draw(host, &mut *event.draw, event.origin, &PUBLIC, event.data);
+        let d = event.data;
+        if d.len() < ra::DATA {
+            return;
+        }
+        let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+        let draw = &mut *event.draw;
+        // `GuiQIOFilterHandler.getFrequencyText`.
+        let named = d.get(6).is_some_and(|v| *v != 0);
+        let freq = if named {
+            let name = crate::mb_screen::unpack_text(&d[6 + 2..6 + 2 + crate::frequencies::NAME]);
+            tr("frequency.mekanism.format", &[&name])
+        } else {
+            tr("frequency.mekanism.none", &[])
+        };
+        crate::mb_screen::inner_screen(draw, at(RA_FREQ_SCREEN), &[freq], 0.8);
+        let inverted = d[ra::INVERTED] != 0;
+        let count = crate::machine::join_data(d[ra::COUNT], d[ra::COUNT + 1]);
+        let stored = crate::machine::join_data(d[ra::STORED], d[ra::STORED + 1]);
+        // The target's name from its id (an item's, else its block's).
+        let id = crate::mb_screen::unpack_text(&d[ra::TARGET..ra::DATA]);
+        let target = (!id.is_empty()).then(|| {
+            let key = id.replacen(':', ".", 1);
+            host.translate(&format!("item.{key}")).or_else(|| host.translate(&format!("block.{key}"))).unwrap_or(id.clone())
+        });
+        let mut lines = vec![target.clone().unwrap_or_else(|| tr("qio.mekanism.item_type_undefined", &[]))];
+        let trigger = tr("qio.mekanism.trigger_count", &[]);
+        lines.push(tr(if inverted { "generic.mekanism.less_than" } else { "generic.mekanism.greater_equal" }, &[&trigger, &count.to_string()]));
+        if target.is_some() && named {
+            lines.push(tr("qio.mekanism.stored_count", &[&stored.to_string()]));
+        }
+        let fuzzy = tr(if d[ra::FUZZY] != 0 { "boolean.mekanism.on" } else { "boolean.mekanism.off" }, &[]);
+        lines.push(tr("qio.mekanism.fuzzy_mode", &[&fuzzy]));
+        crate::mb_screen::inner_screen(draw, at(RA_INFO), &lines, 0.8);
+        // `ToggleButton` (inverted) and the fuzzy `MekanismImageButton`.
+        let sprite = if inverted { "mekanism:button/toggle_flipped" } else { "mekanism:button/toggle" };
+        draw.sprite(sprite, [0.0, 0.0, 18.0, 18.0], at(RA_TOGGLE), None);
+        crate::gui::image_button(draw, at(RA_FUZZY_BUTTON), "mekanism:button/fuzzy", true);
+        // The trigger count field (`GuiTextField`, digits, 10 long).
+        let (typed, focused) = crate::text_input::shown(REDSTONE_ADAPTER);
+        let mine = focused && crate::text_input::prefix(REDSTONE_ADAPTER) == COUNT_PREFIX;
+        let r = at(RA_FIELD);
+        draw.fill(r, if mine { 0xFF_FF_FF_FF } else { 0xFF_A0_A0_A0 });
+        draw.fill([r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], 0xFF_00_00_00);
+        if mine {
+            draw.text_scaled(&typed, [r[0] + 2.0, r[1] + 2.0], 0xFF_E0_E0_E0, false, 0.8);
+        }
+        let title = tr("container.mekanism.qio_redstone_adapter", &[]);
+        let w = draw.text_width(&title);
+        draw.text(&title, [ox + (RA_SIZE[0] - w) / 2.0, oy + 6.0], crate::gui::TEXT, false);
+        draw.text(&tr("container.inventory", &[]), [ox + 8.0, oy + RA_SIZE[1] - 94.0], crate::gui::TEXT, false);
     }
 
-    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        window_of(REDSTONE_ADAPTER).click(&PUBLIC, event.at, event.data)
+    fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        if let Some(b) = window_of(REDSTONE_ADAPTER).click(&PUBLIC, event.at, event.data) {
+            return Some(b);
+        }
+        if crate::mb_screen::inside(event.at, RA_FIELD) {
+            crate::text_input::set_focus(REDSTONE_ADAPTER, true);
+            crate::text_input::set_prefix(REDSTONE_ADAPTER, COUNT_PREFIX);
+            crate::text_input::set_rules(REDSTONE_ADAPTER, 10, |c| c.is_ascii_digit());
+            return Some(crate::sides::button::NOTHING);
+        }
+        if crate::mb_screen::inside(event.at, RA_TOGGLE) {
+            crate::gui::beep(host, true);
+            return Some(RA_INVERT);
+        }
+        if crate::mb_screen::inside(event.at, RA_FUZZY_BUTTON) {
+            crate::gui::beep(host, true);
+            return Some(RA_FUZZY);
+        }
+        None
+    }
+
+    fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        if crate::mb_screen::inside(event.at, RA_TOGGLE) {
+            event.lines.push(crate::mb_screen::tr(host, "redstone_adapter.mekanism.toggle_signal", &[]));
+        } else if crate::mb_screen::inside(event.at, RA_FUZZY_BUTTON) {
+            event.lines.push(crate::mb_screen::tr(host, "filter.mekanism.fuzzy_mode", &[]));
+        }
     }
 
     fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
-        press(event);
+        let key = match event.context.id {
+            RA_INVERT => "inverse",
+            RA_FUZZY => "fuzzy",
+            _ => {
+                press(event);
+                return;
+            }
+        };
+        let mut fields = (*event.entity).clone();
+        let now = flag(&fields.nbt, key);
+        fields.nbt.insert(key.into(), Tag::Byte(i8::from(!now)));
+        *event.entity = fields;
     }
+}
+
+/// The typed trigger count (`QIO_REDSTONE_ADAPTER_COUNT`: at most `Integer.MAX_VALUE`).
+fn set_adapter_count(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], digits: &str) -> Option<()> {
+    let level = crate::text_input::near(host, player, pos, REDSTONE_ADAPTER)?;
+    let count = digits.trim().parse::<u64>().ok()?.min(i32::MAX as u64);
+    let be = host.block_entity(level, pos)?;
+    let mut patch = Compound::new();
+    patch.insert("amount".into(), Tag::Long(count as i64));
+    be.merge_data(host, patch).ok().map(|_| ())
 }
 
 fn container(r: &mut dyn Registrar, id: &str, slots: usize) -> mod_api::BlockKey {
@@ -1337,9 +1512,13 @@ mod tests {
     fn drives_match_mekanisms_sizes_and_the_adapter_needs_its_count() {
         assert_eq!(DRIVES[0], ("mekanism:qio_drive_base", 16_000, 128));
         assert_eq!(DRIVES[3].1, 16_000_000_000);
-        assert!(signal(10, 10));
-        assert!(!signal(9, 10));
-        assert!(!signal(5, 0));
+        assert!(signal(10, 10, false));
+        assert!(!signal(9, 10, false));
+        // A count of 0 still needs something stored; inverted flips it.
+        assert!(signal(5, 0, false));
+        assert!(!signal(0, 0, false));
+        assert!(signal(9, 10, true));
+        assert!(!signal(10, 10, true));
     }
 
     #[test]

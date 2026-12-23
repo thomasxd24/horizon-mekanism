@@ -41,7 +41,7 @@ mod tests {
             (crate::qio::DASHBOARD.into(), crate::qio::DASH_SLOTS, crate::qio::DASH_DATA),
             (crate::qio::IMPORTER.into(), crate::qio::IO_SLOTS, crate::qio::IO_DATA),
             (crate::qio::EXPORTER.into(), crate::qio::IO_SLOTS, crate::qio::IO_DATA),
-            (crate::qio::REDSTONE_ADAPTER.into(), 2, crate::frequencies::WINDOW_DATA),
+            (crate::qio::REDSTONE_ADAPTER.into(), 2, crate::qio::ra::DATA),
             (crate::security::ID.into(), 2, crate::security::DATA),
             (crate::seismic::VIBRATOR.into(), 1, crate::seismic::DATA),
             (crate::sorter::ID.into(), crate::sorter::FILTERS + 1, crate::sorter::DATA),
