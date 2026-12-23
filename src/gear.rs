@@ -470,7 +470,33 @@ pub fn client_tick(host: &mut dyn mod_api::ClientHost) {
             if let Some(token) = MODE_SWITCH.get() {
                 let _ = token.send(host, &ArmorMode { slot, back });
             }
+            let worn = [EquipmentSlot::Head, EquipmentSlot::Chest, EquipmentSlot::Legs, EquipmentSlot::Feet][slot as usize];
+            let id = host.local_player().and_then(|p| host.living(p.entity())).and_then(|l| l.equipment(&*host, worn)).map(|s| (s.item().id(&*host), s));
+            if id.as_ref().is_some_and(|(id, s)| is_mode_item_for(id, s, worn)) {
+                hydraulic(host);
+            }
         }
+    }
+}
+
+/// `MekanismKeyHandler.handlePotentialModeItem`: a mode key that reached a mode item clicks.
+pub fn hydraulic(host: &mut dyn mod_api::ClientHost) {
+    let _ = host.play_local_sound(&mod_api::SoundPlay::ui("mekanism:item.hydraulic"), 0);
+}
+
+/// `IModeItem.isModeItem(stack, slot)`: the item changes modes from `slot`. MekaSuit pieces and
+/// the Meka-Tool only with an enabled module that the mode key reaches (`handlesModeChange`).
+pub fn is_mode_item_for(id: &str, stack: &ItemStack, slot: EquipmentSlot) -> bool {
+    let by_modules = || crate::modules::Container::of(stack).modules.iter().any(|m| m.enabled && m.mode_key && m.def().is_some_and(|d| d.mode_key));
+    match (slot, id) {
+        (EquipmentSlot::Chest, "mekanism:jetpack" | "mekanism:jetpack_armored" | "mekanism:scuba_tank") => true,
+        (EquipmentSlot::Feet, "mekanism:free_runners" | "mekanism:free_runners_armored") => true,
+        (EquipmentSlot::Head, "mekanism:mekasuit_helmet")
+        | (EquipmentSlot::Chest, "mekanism:mekasuit_bodyarmor")
+        | (EquipmentSlot::Legs, "mekanism:mekasuit_pants")
+        | (EquipmentSlot::Feet, "mekanism:mekasuit_boots")
+        | (EquipmentSlot::MainHand, "mekanism:meka_tool") => by_modules(),
+        _ => false,
     }
 }
 

@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 232 | 165 | 16 | 10 |
+| Now | 233 | 166 | 14 | 10 |
 
 ## Next (by priority)
 
@@ -778,9 +778,9 @@ Mekanism paths are relative to `refs/mekanism/src/`. Port paths are relative to 
 | Industrial alarm loop | `tile.machine.industrial_alarm` (`MekanismSounds.java:38`), looped while active | `alarm.rs:13,73` replays the clip with `play_local_sound` each time the last one ends (PORT.md B89) | 🟡 | Replayed instead of looped; there may be a gap between plays. |
 | Generator and reactor loops (`tile.generator.bio/gas/heat/solar/wind`, `tile.machine.fusion_reactor`, `tile.machine.fission_reactor`) | `generators/.../GeneratorsSounds.java:15-21` | `machine_sound.rs`: all generators, the fusion controller and the fission reactor's corners | ✅ | Fixed |
 | Gear loops: jetpack, scuba mask, flamethrower idle/active, gravitational modulation (`item.jetpack`, `item.scuba_mask`, `item.flamethrower.*`, `item.gravitational_modulation_unit`) | `MekanismSounds.java:45-50`. Started from `ClientTickHandler.java:138-154` (`startFlamethrowerSound`, `restartSounds`, player state for jetpack/scuba/grav at 163-167). | `gear_sound.rs`: the local player's jetpack (while it thrusts), scuba mask (mask and a running tank with oxygen) and flamethrower idle/active loop at the listener, fading a tenth a tick | 🟡 | Other players' gear is not heard; gravitational modulation not played |
-| `item.hydraulic` (free runner / hydraulic boots) | `MekanismSounds.java:49` | Not played | ⛔ | Small. |
+| `item.hydraulic` (free runner / hydraulic boots) | `MekanismSounds.java:49` | `gear.rs` `hydraulic`, `is_mode_item_for` | ✅ | Fixed: a mode key that reaches a mode item (hand or the worn slot, MekaSuit pieces and Meka-Tool only with a mode-key module) plays it as a UI sound |
 | Geiger sounds (`item.geiger_slow/medium/elevated/fast`) | `MekanismSounds.java:52-55`. `GeigerSound` loops and fades for each `RadiationScale` (`ClientTickHandler.java:235-240`). | `radiation.rs:165-171,416` plays each clip again every 150-160 ticks at volume 0.05. A new level starts over the old one (Debt B76). | 🟡 | Clips are replayed instead of looping and fading. |
-| UI beeps (`gui.digital_beep_on/off`) | `MekanismSounds.java:57-58`, played by GUI toggle buttons | Not played. Port buttons are silent, except the waste barrel, which plays `ui.button.click` (`waste_barrel.rs:186`). | ⛔ | Screen buttons make no beep. Small. |
+| UI beeps (`gui.digital_beep_on/off`) | `MekanismSounds.java:57-58`, played by GUI toggle buttons | Not played. Port buttons are silent, except the waste barrel, which plays `ui.button.click` (`waste_barrel.rs:186`). | 🟡 | Done: the digital miner's switches (eject, pull, silk touch, inverse) beep on or off (`gui::beep`). Left: QIO viewer sort toggle, module tweaker toggles, filter radio buttons, screen switches |
 | Christmas sounds (`tile.christmas.1-5`) and the holiday greeting | `MekanismSounds.java:60-64`. `HolidayManager.notify` runs on every client tick (`ClientTickHandler.java:151`) and sends Christmas/New Year chat greetings (and sounds). | Absent (no match for holiday or christmas) | ⛔ | Cosmetic. Easy to add with a date check on player login and `play_sound`/chat. |
 | Additions `entity.balloon.pop` | `additions/.../AdditionsSounds.java:15` | `balloons.rs:28,147` plays it on pop | ✅ | Cosmetic gap: no pop dust particles (Debt B144). |
 | Particle `laser` | `MekanismParticleTypes.java:18` (`LaserParticle`) | Beam drawn as a full-bright red box by the laser's block-entity renderer (`laser.rs:479`, Debt B68) | 🟡 | Looks different, same function. |

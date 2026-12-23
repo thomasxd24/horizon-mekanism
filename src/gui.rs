@@ -100,6 +100,13 @@ pub fn tab_button(rect: [f32; 4], left: bool) -> [f32; 4] {
     [rect[0] + 4.0 + if left { 1.0 } else { -1.0 }, rect[1] + 4.0, 18.0, 18.0]
 }
 
+/// The beep of a digital switch or toggle (`GuiDigitalSwitch.clickSound`): `beep_off` when it
+/// turns off, `beep_on` when it turns on or for a plain digital button.
+pub fn beep(host: &dyn mod_api::ClientHost, on: bool) {
+    let id = if on { "mekanism:gui.digital_beep_on" } else { "mekanism:gui.digital_beep_off" };
+    let _ = host.play_local_sound(&mod_api::SoundPlay::ui(id), 0);
+}
+
 /// The energy info tab (`GuiEnergyTab`), 26 × 26 at `rect`.
 pub fn energy_tab(draw: &mut dyn DrawContext, rect: [f32; 4]) {
     if !draw.sprite("mekanism:tab/energy_info", [0.0, 0.0, 26.0, 26.0], rect, None) {

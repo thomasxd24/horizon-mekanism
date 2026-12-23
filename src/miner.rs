@@ -933,7 +933,20 @@ impl mod_api::BlockEntityPart for Miner {
         })
     }
 
-    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenClickEvent<'_>) -> Option<i32> {
+    fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenClickEvent<'_>) -> Option<i32> {
+        if !event.right
+            && !WINDOW.is_open()
+            && let Some(slot) = match button_at(event.at) {
+                Some(button::EJECT) => Some(data::EJECT),
+                Some(button::PULL) => Some(data::PULL),
+                Some(button::SILK) => Some(data::SILK),
+                Some(button::INVERSE) => Some(data::INVERSE),
+                _ => None,
+            }
+        {
+            // `GuiDigitalSwitch`: beeps off when it was on.
+            crate::gui::beep(host, event.data.get(slot).is_none_or(|v| *v == 0));
+        }
         if let Some(b) = crate::redstone::click(SCREEN_W, event.at, event.right) {
             return Some(b);
         }

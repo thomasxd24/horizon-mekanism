@@ -162,6 +162,14 @@ pub fn client_tick(host: &mut dyn mod_api::ClientHost, _: &mut ClientTickPostEve
         if let Some(token) = MODE_CHANGE.get() {
             let _ = token.send(host, &ModeChange { back });
         }
+        let held = host.local_player().and_then(|p| host.living(p.entity())).and_then(|l| l.hand_item(&*host, Hand::Main));
+        let mode = held.is_some_and(|s| {
+            let id = s.item().id(&*host);
+            if id == "mekanism:meka_tool" { crate::gear::is_mode_item_for(&id, &s, mod_api::EquipmentSlot::MainHand) } else { is_mode_item(&id) }
+        });
+        if mode {
+            crate::gear::hydraulic(host);
+        }
     });
 }
 
