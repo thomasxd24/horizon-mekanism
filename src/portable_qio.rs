@@ -15,6 +15,10 @@
 //! cursor as vanilla slots do; taking the result crafts one (shift: as many as fit), refilling
 //! the grid from the frequency.
 //!
+//! The frequency tab on the right opens the frequency list (`GuiQIOFrequencySelect` from
+//! `GuiQIOFrequencyTab`): pick a public or own frequency, type a new name, or leave; the item
+//! keeps the pick.
+//!
 //! Adapted: the crafting windows are tabs beside one grid (Mekanism: floating windows); when the
 //! dashboard left the hand before the screen closed, the grids empty into the frequency; drags,
 //! number keys and double clicks do nothing; search matches ids, not translated names.
@@ -84,6 +88,39 @@ struct Open {
     hand: Hand,
     /// What was last sent (slots, then the info), so an unchanged refresh sends nothing.
     sent: Option<(Vec<Option<ItemStack>>, String)>,
+    /// The frequency list's scroll (`frequency_scroll`) in a compound [`crate::frequencies`]
+    /// reads, with the named frequency picked.
+    freq_nbt: Compound,
+}
+
+/// The named frequency a link names (`named|<key>`), else none (an item-slot frequency).
+fn named(freq: &str) -> Option<crate::entangloporter::Key> {
+    crate::entangloporter::Key::decode(freq.strip_prefix("named|")?)
+}
+
+/// The frequency list's data for `viewer`: the picked one from `freq`, the scroll from `nbt`.
+fn freq_data(freq: &str, nbt: &Compound, viewer: u128) -> Vec<i32> {
+    let mut c = nbt.clone();
+    match named(freq) {
+        Some(k) => {
+            c.insert("frequency".into(), Tag::String(k.encode().as_str().into()));
+        }
+        None => {
+            c.remove(&"frequency".into());
+        }
+    }
+    crate::frequencies::window_data("qio", &c, viewer, [0, 0, 0])
+}
+
+static PUBLIC: Mutex<bool> = Mutex::new(true);
+
+thread_local! {
+    /// Whether the search field (not the frequency name) has the typing.
+    static SEARCHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn freq_window() -> crate::frequencies::Window {
+    crate::frequencies::Window { menu: ID, width: 176.0 }
 }
 
 struct Grids;
@@ -228,6 +265,8 @@ pub struct Info {
     sort: i32,
     descending: bool,
     window: i32,
+    /// The frequency list ([`crate::frequencies::window_data`]).
+    freq: Vec<i32>,
 }
 
 static INFO_TOKEN: OnceLock<ToClient<Info>> = OnceLock::new();
@@ -240,7 +279,11 @@ fn refresh(host: &mut dyn ServerHost, uuid: u128) {
 }
 
 fn send(host: &mut dyn ServerHost, uuid: u128, force: bool) {
-    let Some((window, freq, page, search, sort, descending, grid, active)) = with_open(uuid, |s| (s.window, s.freq.clone(), s.page, s.search.clone(), s.sort, s.descending, s.grid.clone(), s.active)) else { return };
+    let Some((window, freq, page, search, sort, descending, grid, active, freq_nbt)) =
+        with_open(uuid, |s| (s.window, s.freq.clone(), s.page, s.search.clone(), s.sort, s.descending, s.grid.clone(), s.active, s.freq_nbt.clone()))
+    else {
+        return;
+    };
     let Some(player) = host.player(uuid) else { return };
     let (list, total, cap, types, cap_types) = rows(&*host, &freq, &search, sort, descending);
     let page = clamp_page(page, list.len());
@@ -265,8 +308,9 @@ fn send(host: &mut dyn ServerHost, uuid: u128, force: bool) {
         sort: sort as i32,
         descending,
         window: active as i32,
+        freq: freq_data(&freq, &freq_nbt, uuid),
     };
-    let key = format!("{} {} {} {} {} {} {} {}", info.page, info.pages, info.items, info.types, info.search, info.sort, info.descending, info.window);
+    let key = format!("{} {} {} {} {} {} {} {} {:?}", info.page, info.pages, info.items, info.types, info.search, info.sort, info.descending, info.window, info.freq);
     let sent = (items.clone(), key);
     let changed = with_open(uuid, |s| {
         s.shown = shown;
@@ -300,7 +344,7 @@ fn open(host: &mut dyn ServerHost, player: PlayerRef, freq: String, hand: Hand, 
     if let Ok(mut o) = OPEN.lock() {
         let windows = read_grids(&*host, saved.as_ref());
         let grid = windows[0].clone();
-        o.get_or_insert_with(HashMap::new).insert(uuid, Open { window, freq, page: 0, search: String::new(), sort: 0, descending: false, shown: vec![None; VIEW], grid, windows, active: 0, hand, sent: None });
+        o.get_or_insert_with(HashMap::new).insert(uuid, Open { window, freq, page: 0, search: String::new(), sort: 0, descending: false, shown: vec![None; VIEW], grid, windows, active: 0, hand, sent: None, freq_nbt: Compound::new() });
     }
     refresh(host, uuid);
 }
@@ -334,6 +378,9 @@ pub(crate) fn set_cursor(host: &mut dyn ServerHost, place: &ItemPlace, stack: Op
 
 /// Stores `stack` in the frequency: what didn't fit.
 fn store(host: &mut dyn ServerHost, freq: &str, stack: &ItemStack) -> Option<ItemStack> {
+    if freq.is_empty() {
+        return Some(stack.clone());
+    }
     let Some(key) = qio::key_of(&*host, stack) else { return Some(stack.clone()) };
     let went = (qio::add(host, freq, &key, u64::from(stack.count())) as u32).min(stack.count());
     let left = stack.count() - went;
@@ -444,8 +491,16 @@ fn grid_now(uuid: u128) -> Vec<Option<ItemStack>> {
     with_open(uuid, |s| s.grid.clone()).unwrap_or_default()
 }
 
-/// A typed search (`mekanism:text_entry`, prefixed `search:`).
+/// A typed search (`mekanism:text_entry`, prefixed `search:`), or a new frequency name
+/// (`public:` or `private:`).
 pub fn set_search(host: &mut dyn ServerHost, player: u128, _: [i32; 3], text: &str) {
+    if !text.starts_with(SEARCH_PREFIX)
+        && let Some(key) = crate::frequencies::parse(text, player)
+    {
+        crate::frequencies::add("qio", &key);
+        set_link(host, player, Some(crate::frequencies::link(&key)));
+        return;
+    }
     let query = text.strip_prefix(SEARCH_PREFIX).unwrap_or(text).trim().to_lowercase();
     if with_open(player, |s| {
         s.search = query;
@@ -455,6 +510,31 @@ pub fn set_search(host: &mut dyn ServerHost, player: u128, _: [i32; 3], text: &s
     {
         refresh(host, player);
     }
+}
+
+/// Puts the open dashboard on `freq` (none: off any), in the menu and the item in the hand.
+fn set_link(host: &mut dyn ServerHost, uuid: u128, freq: Option<String>) {
+    let Some((hand, old)) = with_open(uuid, |s| (s.hand, s.freq.clone())) else { return };
+    // The grids stay with the dashboard; the list shows the new frequency.
+    with_open(uuid, |s| {
+        s.freq = freq.clone().unwrap_or_default();
+        s.page = 0;
+    });
+    if let Some(player) = host.player(uuid)
+        && let Some(living) = host.living(player.entity())
+        && let Some(mut stack) = living.hand_item(&*host, hand)
+        && stack.item().id(&*host) == ID
+        && stack.get(&Link).unwrap_or_default() == old
+    {
+        match &freq {
+            Some(f) => {
+                let _ = stack.set(&Link, f.clone());
+            }
+            None => stack.remove(&Link),
+        }
+        let _ = living.set_hand_item(host, hand, Some(stack));
+    }
+    refresh(host, uuid);
 }
 
 /// Every half second the open dashboards show the frequency as it is now (Mekanism syncs the
@@ -484,7 +564,7 @@ pub fn closed(host: &mut dyn ServerHost, event: &mod_api::MenuClosedEvent) {
         && let Some(living) = host.living(player.entity())
         && let Some(mut stack) = living.hand_item(&*host, open.hand)
         && stack.item().id(&*host) == ID
-        && stack.get(&Link).as_deref() == Some(open.freq.as_str())
+        && stack.get(&Link).unwrap_or_default() == open.freq
     {
         let tag = grids_tag(&*host, &open.windows);
         if stack.set(&Grids, tag).is_ok() && living.set_hand_item(host, open.hand, Some(stack)).is_ok() {
@@ -517,8 +597,15 @@ impl mod_api::MenuPart for Screen {
     }
 
     fn menu_screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::MenuScreenClickEvent<'_>) -> Option<i32> {
+        SEARCHING.with(|s| s.set(false));
+        let freq = SHOWN.lock().unwrap().as_ref().map(|i| i.freq.clone()).unwrap_or_default();
+        if let Some(b) = freq_window().click(&PUBLIC, event.at, &freq) {
+            return Some(b);
+        }
         if crate::mb_screen::inside(event.at, SEARCH_FIELD) {
+            SEARCHING.with(|s| s.set(true));
             crate::text_input::set_prefix(ID, SEARCH_PREFIX);
+            crate::text_input::set_rules(ID, 2 * crate::filters::TEXT_SLOTS, crate::frequencies::valid_char);
             crate::text_input::set_focus(ID, true);
             return Some(crate::sides::button::NOTHING);
         }
@@ -542,6 +629,7 @@ impl mod_api::MenuPart for Screen {
         let guard = SHOWN.lock().unwrap();
         let info = guard.as_ref();
         let (typed, focused) = crate::text_input::shown(ID);
+        let focused = focused && SEARCHING.with(std::cell::Cell::get);
         let f = [ox + SEARCH_FIELD[0], oy + SEARCH_FIELD[1], SEARCH_FIELD[2], SEARCH_FIELD[3]];
         draw.fill(f, if focused { 0xFF_FF_FF_FF } else { 0xFF_A0_A0_A0 });
         draw.fill([f[0] + 1.0, f[1] + 1.0, f[2] - 2.0, f[3] - 2.0], 0xFF_00_00_00);
@@ -568,10 +656,33 @@ impl mod_api::MenuPart for Screen {
             draw.text_scaled(&format!("{types}: {}", i.types), [ox + 8.0, oy + 124.0], 0xFF_40_40_40, false, 0.7);
         }
         crate::gui::progress(draw, [ox + 66.0, oy + 154.0], 0.0);
+        if let Some(i) = info {
+            freq_window().draw(host, draw, event.origin, &PUBLIC, &i.freq);
+        }
     }
 
     fn menu_button_click(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonClickEvent<'_>) {
         let uuid = event.context.player;
+        let id = event.context.id;
+        if matches!(id, crate::frequencies::SCROLL_UP | crate::frequencies::SCROLL_DOWN | 199..210) {
+            // The frequency list (`GuiQIOFrequencySelect`): scroll, leave or pick.
+            let list = crate::frequencies::listed("qio", uuid);
+            let Some((mut nbt, freq)) = with_open(uuid, |s| (s.freq_nbt.clone(), s.freq.clone())) else { return };
+            if let Some(k) = named(&freq) {
+                nbt.insert("frequency".into(), Tag::String(k.encode().as_str().into()));
+            }
+            if crate::frequencies::press_in(&list, &mut nbt, id) {
+                let picked = crate::frequencies::of(&nbt).map(|k| crate::frequencies::link(&k));
+                nbt.remove(&"frequency".into());
+                with_open(uuid, |s| s.freq_nbt = nbt);
+                if (199..210).contains(&id) {
+                    set_link(host, uuid, picked);
+                } else {
+                    refresh(host, uuid);
+                }
+            }
+            return;
+        }
         let done = with_open(uuid, |s| match event.context.id {
             PREV => s.page = s.page.saturating_sub(1),
             NEXT => s.page += 1,
