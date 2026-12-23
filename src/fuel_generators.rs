@@ -119,7 +119,7 @@ pub fn lava_for(burn: i32) -> u32 {
     (i64::from(LAVA_TANK) * i64::from(burn.max(0)) / LAVA_BUCKET_BURN) as u32
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Heat,
     Gas,
@@ -198,6 +198,12 @@ impl mod_api::BlockEntityPart for Generator {
         let cap = kind.capacity();
         let mut energy = int(&fields.nbt, "energy").clamp(0, cap);
         let mut active = false;
+        // What the screen shows: energy made this tick, chemical burnt (hundredths of a mB),
+        // the heat generator's temperature, heat passed on and lost (kelvin), and the tank.
+        let mut production = 0i64;
+        let mut used = 0u64;
+        let mut heat_shown = [0.0f64; 3];
+        let mut shown = crate::mb_screen::Tank::default();
         // `canFunction`: held by redstone, a generator burns nothing and gives nothing out.
         let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
         // `getRedstoneLevel` of the heat, gas-burning and bio generators: their fuel tank.
@@ -248,6 +254,7 @@ impl mod_api::BlockEntityPart for Generator {
                 let (lost, made, carry) = heat_to_energy(c.temperature(), ambient, carry, cap - energy);
                 c.handle(-lost);
                 energy += made;
+                production = made;
                 crate::heat::put_double(&mut fields.nbt, "partial_energy", carry);
                 // `getAdjacent`: only through the bottom face.
                 let below = [pos[0], pos[1] - 1, pos[2]];
@@ -255,6 +262,7 @@ impl mod_api::BlockEntityPart for Generator {
                     let sink = crate::heat::Sink { temperature: h.temperature(host), capacity: h.heat_capacity(host), inverse_conduction: h.inverse_conduction(host) };
                     let given = crate::heat::to_neighbour(&c, &sink);
                     if given > crate::heat::EPSILON {
+                        heat_shown[1] = given / HEAT_SPEC.capacity;
                         c.handle(-given);
                         let _: Result<bool, ()> = mod_api::HostTransaction::transaction(host, |hh, tx| Ok(h.handle_heat(hh, tx, given)));
                     }
@@ -264,9 +272,13 @@ impl mod_api::BlockEntityPart for Generator {
                     let insulation = if side == Direction::Down { 0.0 } else { HEAT_SPEC.inverse_insulation };
                     let inverse = crate::heat::AIR_INVERSE + insulation + HEAT_SPEC.inverse_conduction;
                     let t = c.temperature();
-                    c.handle(-(t - ambient) / inverse * HEAT_SPEC.capacity);
+                    let to_air = (t - ambient) / inverse;
+                    c.handle(-to_air * HEAT_SPEC.capacity);
+                    heat_shown[2] += to_air.max(0.0);
                 }
+                heat_shown[0] = c.temperature();
                 crate::heat::write(&mut fields.nbt, &c);
+                shown = fluid_shown(&tank);
                 let fill = (u64::from(tank.amount) * 1000 / u64::from(LAVA_TANK)) as i32;
                 let signal = crate::comparator::from_contents(u128::from(tank.amount), u128::from(LAVA_TANK));
                 tanks::write_fluids(&mut fields.nbt, &[tank]);
@@ -293,8 +305,15 @@ impl mod_api::BlockEntityPart for Generator {
                     if burnt > 0 {
                         tank.extract(burnt, false);
                         energy += made;
+                        production = made;
+                        used = burnt * 100;
                         active = true;
                     }
+                }
+                if let Some(id) = tank.chemical.clone().filter(|_| tank.amount > 0) {
+                    shown = crate::mb_screen::Tank { kind: 2, amount: tank.amount, capacity: tank.capacity, tint: crate::chemical::tint(&id), id };
+                } else {
+                    shown.capacity = tank.capacity;
                 }
                 let fill = (tank.amount * 1000 / GAS_TANK) as i32;
                 let signal = crate::comparator::from_contents(u128::from(tank.amount), u128::from(GAS_TANK));
@@ -317,8 +336,10 @@ impl mod_api::BlockEntityPart for Generator {
                 if can_function && tank.amount > 0 && cap - energy >= BIO_PER_TICK {
                     tank.extract(1);
                     energy += BIO_PER_TICK;
+                    production = BIO_PER_TICK;
                     active = true;
                 }
+                shown = fluid_shown(&tank);
                 let fill = (u64::from(tank.amount) * 1000 / u64::from(BIO_TANK)) as i32;
                 let signal = crate::comparator::from_contents(u128::from(tank.amount), u128::from(BIO_TANK));
                 tanks::write_fluids(&mut fields.nbt, &[tank]);
@@ -351,7 +372,14 @@ impl mod_api::BlockEntityPart for Generator {
         fields.nbt.insert("energy".into(), Tag::Int(crate::energy::clamp_i32(energy)));
         let [e0, e1] = machine::split_data(energy);
         let [m0, m1] = machine::split_data(cap);
-        fields.data[..DATA].copy_from_slice(&[e0, e1, m0, m1, fuel_fill, i32::from(active), crate::redstone::data(&fields.nbt)]);
+        let mut values = vec![e0, e1, m0, m1, fuel_fill, i32::from(active), crate::redstone::data(&fields.nbt)];
+        values.extend(machine::split_data(production));
+        values.extend(machine::split_data(used.min(i64::MAX as u64) as i64));
+        for v in heat_shown {
+            values.extend(machine::split_data((v * 10_000.0).round().clamp(0.0, i64::MAX as f64) as i64));
+        }
+        values.extend(shown.write());
+        fields.data[..DATA].copy_from_slice(&values);
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {
@@ -376,17 +404,33 @@ impl mod_api::BlockEntityPart for Generator {
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
-        if let Some(v) = event.data.get(REDSTONE) {
-            event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(*v)));
+        let Some(v) = Shown::read(event.data) else { return };
+        let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+        event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, v.redstone));
+        if crate::mb_screen::inside(event.at, crate::machine_screen::ENERGY_TAB) {
+            // `GuiEnergyTab`: what it makes a tick.
+            event.lines.push(tr("gui.mekanismgenerators.producing.amount", &[&crate::mb_screen::joules(v.production.max(0) as u64)]));
+            return;
+        }
+        if self.0 == Kind::Heat && crate::mb_screen::inside(event.at, crate::gui::HEAT_TAB) {
+            let k = |x: f64| format!("{} K", crate::gui::kelvin(x));
+            event.lines.push(tr("temperature.mekanism.short", &[&k(v.heat[0])]));
+            event.lines.push(tr("gui.mekanism.transferred_rate", &[&k(v.heat[1])]));
+            event.lines.push(tr("gui.mekanism.dissipated", &[&k(v.heat[2])]));
+            return;
+        }
+        let gauge = if self.0 == Kind::Bio { BIO_BAR } else { WIDE_GAUGE };
+        if crate::mb_screen::inside(event.at, gauge) {
+            // `GuiGauge.getTooltipText`: the contents' name and amount, or empty.
+            event.lines.push(if v.tank.kind == 0 { tr("gui.mekanism.empty", &[]) } else { format!("{}: {} mB", v.tank.name(host), crate::mb_screen::format(v.tank.amount)) });
+            return;
         }
         crate::gui::screen_tooltip(host, event);
     }
 
-    fn screen_draw(&self, _: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
+    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
         let d = event.data;
-        if d.len() < DATA {
-            return;
-        }
+        let Some(v) = Shown::read(d) else { return };
         let [ox, oy] = event.origin;
         let slots = slot_positions(self.0);
         // The fuel slot on the left, the charge slot on the right.
@@ -399,8 +443,47 @@ impl mod_api::BlockEntityPart for Generator {
         // `GuiVerticalPowerBar` at 164, 15.
         crate::gui::power_bar(draw, [ox + 164.0, oy + 15.0, 6.0, 54.0], energy / max);
         crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max as u64));
-        crate::gui::gauge(draw, [ox + 40.0, oy + 14.0, 12.0, 56.0], d[4].clamp(0, 1000) as f32 / 1000.0, 0xFF_E0_A0_30);
-        crate::redstone::draw_tab(draw, event.origin, 176.0, crate::redstone::shown(d[REDSTONE]));
+        let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+        let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+        // The title centred, the inventory label at 8, 72 (`renderTitleText`, `renderInventoryText`).
+        let block = match self.0 {
+            Kind::Heat => "block.mekanismgenerators.heat_generator",
+            Kind::Gas => "block.mekanismgenerators.gas_burning_generator",
+            Kind::Bio => "block.mekanismgenerators.bio_generator",
+        };
+        let title = tr(block, &[]);
+        draw.text(&title, [ox + (176.0 - draw.text_width(&title)) / 2.0, oy + 6.0], crate::gui::TEXT, false);
+        draw.text(&tr("container.inventory", &[]), [ox + 8.0, oy + 72.0], crate::gui::TEXT, false);
+        match self.0 {
+            Kind::Bio => {
+                // `GuiFluidBar` 7,15 4×52 and the inner screen 48,23 80×40.
+                let r = at(BIO_BAR);
+                draw.fill(r, 0xFF_37_37_37);
+                let h = ((r[3] - 2.0) * v.tank.fill()).round();
+                draw.fill([r[0] + 1.0, r[1] + r[3] - 1.0 - h, r[2] - 2.0, h], v.tank.tint | 0xFF_00_00_00);
+                let producing = crate::mb_screen::joules(v.production.max(0) as u64);
+                let lines = [
+                    crate::mb_screen::joules(energy.max(0.0) as u64),
+                    tr("gui.mekanismgenerators.bio_generator.bio_fuel", &[&crate::mb_screen::format(v.tank.amount)]),
+                    tr("gui.mekanismgenerators.producing.amount", &[&producing]),
+                ];
+                crate::mb_screen::inner_screen(draw, at([48.0, 23.0, 80.0, 40.0]), &lines, 0.8);
+            }
+            _ => {
+                // `GuiFluidGauge` / `GuiChemicalGauge`, `GaugeType.WIDE` at 55,18.
+                crate::gui::gauge(draw, at(WIDE_GAUGE), v.tank.fill(), v.tank.tint | 0xFF_00_00_00);
+            }
+        }
+        if self.0 == Kind::Gas {
+            // `renderInventoryTextAndOther`: the burn rate right-aligned on the inventory line.
+            let rate = tr("gui.mekanismgenerators.gas_burning_generator.burn_rate", &[&crate::gui::kelvin(v.used as f64 / 100.0)]);
+            draw.text(&rate, [ox + 170.0 - draw.text_width(&rate), oy + 72.0], crate::gui::TEXT, false);
+        }
+        crate::gui::energy_tab(draw, at(crate::machine_screen::ENERGY_TAB));
+        if self.0 == Kind::Heat {
+            crate::gui::heat_tab(draw, [ox, oy]);
+        }
+        crate::redstone::draw_tab(draw, event.origin, 176.0, v.redstone);
         // `GuiMekanismTile.addSecurityTab`: the security tab at y 34 on the right edge.
         crate::security_tab::machine_screen();
     }
@@ -417,9 +500,47 @@ fn slot_positions(kind: Kind) -> Vec<Option<[f32; 2]>> {
 }
 
 /// Menu data slots: energy (2), max energy (2), fuel fill in thousandths, burning, the redstone
-/// control.
-const DATA: usize = 7;
+/// control, energy made this tick (2), chemical burnt (hundredths of a mB, 2), the heat
+/// generator's temperature, heat passed on and lost (ten-thousandths of a kelvin, 2 each), then
+/// the fuel tank.
+pub(crate) const DATA: usize = 17 + crate::mb_screen::TANK;
 const REDSTONE: usize = 6;
+/// `GaugeType.WIDE` (64 × 48 inside its border) at 55,18; the bio-generator's fluid bar.
+const WIDE_GAUGE: [f32; 4] = [55.0, 18.0, 66.0, 50.0];
+const BIO_BAR: [f32; 4] = [7.0, 15.0, 4.0, 52.0];
+
+/// What a generator's screen shows, read back from its menu data.
+struct Shown {
+    production: i64,
+    used: i64,
+    heat: [f64; 3],
+    redstone: usize,
+    tank: crate::mb_screen::Tank,
+}
+
+impl Shown {
+    fn read(d: &[i32]) -> Option<Self> {
+        if d.len() < DATA {
+            return None;
+        }
+        let j = |i: usize| machine::join_data(d[i], d[i + 1]);
+        Some(Shown {
+            production: j(7),
+            used: j(9),
+            heat: [j(11) as f64 / 10_000.0, j(13) as f64 / 10_000.0, j(15) as f64 / 10_000.0],
+            redstone: crate::redstone::shown(d[REDSTONE]),
+            tank: crate::mb_screen::Tank::read(&d[17..DATA])?,
+        })
+    }
+}
+
+/// A fluid tank as the screen shows it.
+fn fluid_shown(tank: &FluidTank) -> crate::mb_screen::Tank {
+    match tank.fluid.clone().filter(|_| tank.amount > 0) {
+        Some(id) => crate::mb_screen::Tank { kind: 1, amount: u64::from(tank.amount), capacity: u64::from(tank.capacity), tint: crate::chem_machines::fluid_tint(&id), id },
+        None => crate::mb_screen::Tank { capacity: u64::from(tank.capacity), ..Default::default() },
+    }
+}
 
 /// Pushes up to `stored` joules into the energy handlers on `sides`; what went.
 fn push_energy(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], sides: &[Direction], stored: i64) -> i64 {
