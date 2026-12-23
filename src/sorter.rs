@@ -353,7 +353,7 @@ impl mod_api::BlockEntityPart for Sorter {
         let pos = event.pos;
         let before = (*event.entity).clone();
         let mut fields = before.clone();
-        fields.items.resize(fields.items.len().max(FILTERS), None);
+        fields.items.resize(fields.items.len().max(UPGRADE + 1), None);
         fields.data.resize(fields.data.len().max(DATA), 0);
         let mut s = Settings::read(&fields.nbt);
         let mut delay = match fields.nbt.get(&"delay".into()) {
@@ -405,7 +405,8 @@ impl mod_api::BlockEntityPart for Sorter {
     /// min, 220.. its max (300.., 320.. down).
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
-        if crate::redstone::press(&mut fields.nbt, event.context.id) {
+        fields.items.resize(fields.items.len().max(UPGRADE + 1), None);
+        if crate::machine_screen::press(host, &mut fields.items, [UPGRADE; 2], event.context) || crate::redstone::press(&mut fields.nbt, event.context.id) {
             *event.entity = fields;
             return;
         }
@@ -460,7 +461,7 @@ impl mod_api::BlockEntityPart for Sorter {
         Some(mod_api::Screen {
             width: 176.0,
             height: 196.0,
-            slots: crate::machine::screen_slots((0..FILTERS).map(|i| Some(slot_position(i))).collect()),
+            slots: crate::machine::screen_slots(screen_slots()),
             inventory_x: 8.0,
             inventory_y: 114.0,
             own_background: true,
@@ -469,7 +470,7 @@ impl mod_api::BlockEntityPart for Sorter {
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        if let Some(b) = crate::redstone::click(176.0, event.at, event.right) {
+        if let Some(b) = crate::machine_screen::click(&spec(), event.at, event.right) {
             return Some(b);
         }
         let back = if event.right { 100 } else { 0 };
@@ -510,6 +511,10 @@ impl mod_api::BlockEntityPart for Sorter {
         if d.len() < DATA {
             return;
         }
+        event.lines.extend(crate::machine_screen::tooltip(host, &spec(), 0, 0, 0, event.at, crate::redstone::shown(d[D_REDSTONE])));
+        if crate::machine_screen::window_covers(&spec(), event.at) || !event.lines.is_empty() {
+            return;
+        }
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         let color_name = |v: i32| if v <= 0 { tr("gui.mekanism.none", &[]) } else { tr(&format!("color.mekanism.{}", COLORS[(v - 1) as usize % COLORS.len()].0), &[]) };
         if let Some(i) = (0..FILTERS).find(|i| crate::mb_screen::inside(event.at, color_rect(*i))) {
@@ -535,7 +540,6 @@ impl mod_api::BlockEntityPart for Sorter {
             }
         }
         WINDOW.tooltip(host, &d[D_FILTERS..], event.at, event.lines);
-        event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(d[D_REDSTONE])));
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
@@ -579,9 +583,34 @@ impl mod_api::BlockEntityPart for Sorter {
         }
         swatch(draw, at(DEFAULT), d[D_DEFAULT]);
         draw.text_scaled(&tr("filter.mekanism.filters", &[]), [ox + 8.0, oy + 12.0], 0xFF_40_40_40, false, 0.7);
-        let title = tr("container.mekanism.logistical_sorter", &[]);
-        draw.text_scaled(&title, [ox + 8.0, oy + 3.0], 0xFF_40_40_40, false, 0.8);
-        crate::redstone::draw_tab(draw, event.origin, 176.0, crate::redstone::shown(d[D_REDSTONE]));
+        // The title, inventory label, upgrade window (muffling), redstone and security tabs.
+        crate::machine_screen::draw(host, spec(), draw, event.origin, crate::redstone::shown(d[D_REDSTONE]));
+    }
+}
+
+/// The upgrade slot after the filters (`AttributeUpgradeSupport.MUFFLING_ONLY`), shown in the
+/// upgrade window: its real slot sits off the screen.
+const UPGRADE: usize = FILTERS;
+
+fn screen_slots() -> Vec<Option<[f32; 2]>> {
+    let mut slots: Vec<Option<[f32; 2]>> = (0..FILTERS).map(|i| Some(slot_position(i))).collect();
+    slots.push(Some([-10_000.0, -10_000.0]));
+    slots
+}
+
+fn spec() -> crate::machine_screen::Spec {
+    crate::machine_screen::Spec { inventory_label: [8.0, 102.0], ..crate::machine_screen::Spec::single("logistical_sorter", 0, UPGRADE, false) }
+}
+
+/// Only a muffling upgrade goes in the upgrade slot.
+struct UpgradeSlot;
+
+#[mod_api::horizon_part]
+impl mod_api::MenuPart for UpgradeSlot {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
+        if event.container == mod_api::MenuContainer::Main && event.slot == UPGRADE {
+            event.may_place &= crate::machines::upgrade_fits(host, ID, event.stack);
+        }
     }
 }
 
@@ -603,7 +632,8 @@ pub fn set_filter_text(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], t
 
 pub fn register(r: &mut dyn Registrar) {
     let block = r.block_key(ID);
-    r.block_container(&block, ModContainer { slots: FILTERS, faces: std::array::from_fn(|_| vec![]), menu: Some(ID.to_owned()), ..Default::default() });
+    r.block_container(&block, ModContainer { slots: UPGRADE + 1, faces: std::array::from_fn(|_| vec![]), menu: Some(ID.to_owned()), ..Default::default() });
+    r.menu_part(ID, UpgradeSlot);
     let be = r.block_entity_type("logistical_sorter").blocks(&[ID]).build();
     crate::machine_sound::attach(r, &be, ID);
     r.block_entity_part(&be, Sorter).expect("mekanism logistical sorter type");

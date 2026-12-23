@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 260 | 143 | 10 | 10 |
+| Now | 261 | 142 | 10 | 10 |
 
 ## Next (by priority)
 
@@ -417,7 +417,7 @@ Mekanism = refs/mekanism/src/main/java/mekanism/...; Port = .worktrees/horizon-m
 | Sorter core behaviour | Every 10 t, filters in order, auto-eject default colour, single item, round robin, `active` 4 t (`TileEntityLogisticalSorter.java:121`) | Same (`sorter.rs`, B108/B138); RR limited to first 64 inventories | ✅ | — |
 | Sorter filters GUI | Filter list w/ per-filter window; item/tag/modid/material; typed min/max sizes | 12 fixed rows; no material filters; min/max clicked by steps (B108 Debt) | 🟡 | No material filter, ≤12 filters |
 | Sorter redstone control | Machine ⇒ REDSTONE; `canFunction()` (`TileEntityLogisticalSorter.java:121`) | `redstone.rs`: `redstone_control` + last-tick `powered` in NBT, `check` gates the work, tab at (width, 137) cycles it (left next, right previous) with Mekanism's lang tooltip; held, nothing is sorted | ✅ | — |
-| Sorter sound / muffling | `.withSound(LOGISTICAL_SORTER)` looping, MUFFLING_ONLY upgrade (`MekanismBlockTypes.java:535-538`) | `machine_sound.rs`: loops while active | 🟡 | No upgrade slot, so no muffling |
+| Sorter sound / muffling | `.withSound(LOGISTICAL_SORTER)` looping, MUFFLING_ONLY upgrade (`MekanismBlockTypes.java:535-538`) | `machine_sound.rs`: loops while active | ✅ | Fixed: a muffling upgrade slot (after the filters) in Mekanism's upgrade window; one silences the sorter |
 | Security desk | Per-owner frequency (mode, override, trusted list), unlock/lock slots, owner-only | Same; trusted list capped at 12 (`security.rs:27`) | 🟡 | 12 trusted max |
 | Security on machines | `ISecurityTile` guards GUI, configurator, wrench, capabilities | Guards screen opening only; tab cycles public→private→trusted; multiblock screens unguarded; pre-round-8 machines ownerless (`security_tab.rs:11-13`, B107 Debt) | 🟡 | Configurator/wrench/automation not guarded |
 | Personal chest/barrel blocks | 54 slots, owner, mode tab, automation only while public, barrel `open`, chest lid | Same (`personal.rs`); lid timing client-side, sound pitch not random | ✅ | — |

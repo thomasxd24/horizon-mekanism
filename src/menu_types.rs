@@ -44,7 +44,7 @@ mod tests {
             (crate::qio::REDSTONE_ADAPTER.into(), 2, crate::frequencies::WINDOW_DATA),
             (crate::security::ID.into(), 2, crate::security::DATA),
             (crate::seismic::VIBRATOR.into(), 1, crate::seismic::DATA),
-            (crate::sorter::ID.into(), crate::sorter::FILTERS, crate::sorter::DATA),
+            (crate::sorter::ID.into(), crate::sorter::FILTERS + 1, crate::sorter::DATA),
             (crate::station::ID.into(), crate::station::slot::COUNT, crate::station::data::COUNT),
             (crate::teleporter::ID.into(), crate::teleporter::slot::COUNT, crate::teleporter::DATA),
             (crate::portable_qio::ID.into(), crate::portable_qio::SLOTS, 0),
