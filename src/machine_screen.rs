@@ -43,12 +43,15 @@ const UNINSTALLING: [f32; 4] = [176.0, 58.0, 12.0, 12.0];
 const ROW: f32 = 12.0;
 
 /// Upgrade kinds, their lang key and most installable (`Upgrade.getMax`).
-const KINDS: [(&str, &str, u32); 5] = [
+const KINDS: [(&str, &str, u32); 8] = [
     ("mekanism:speed", "upgrade.mekanism.speed", 8),
     ("mekanism:energy", "upgrade.mekanism.energy", 8),
     ("mekanism:filter", "upgrade.mekanism.filter", 1),
     ("mekanism:chemical", "upgrade.mekanism.chemical", 8),
     ("mekanism:muffling", "upgrade.mekanism.muffling", 1),
+    ("mekanism:anchor", "upgrade.mekanism.anchor", 1),
+    ("mekanism:stone_generator", "upgrade.mekanism.stone_generator", 1),
+    ("mekanism:xp_containment", "upgrade.mekanism.xp_containment", 1),
 ];
 
 /// A screen with this frame: a basic machine, a factory or a chemical machine.
@@ -58,7 +61,7 @@ pub struct Spec {
     pub id: &'static str,
     /// Joules a tick of one process at base (the factory's machine's), for the energy tab.
     pub base_usage: u32,
-    /// Its two upgrade menu slots.
+    /// Its two upgrade menu slots; the same one twice for a block with one ([`Spec::single`]).
     pub upgrades: [usize; 2],
     pub width: f32,
     /// `titleLabelY` (6; a factory's 4).
@@ -78,6 +81,14 @@ impl Spec {
     pub fn chemical(def: &'static crate::chem_engine::ChemDef, width: f32, height: f32) -> Self {
         let id = def.id.rsplit(':').next().unwrap_or(def.id);
         Spec { id, base_usage: def.base_usage, upgrades: def.layout.upgrades, width, title_y: 6.0, inventory_label: [8.0, height - 94.0], energy_tab: def.power == crate::chem_engine::Power::Electric }
+    }
+    /// A block with one upgrade slot, shown as the window's first.
+    pub fn single(id: &'static str, base_usage: u32, slot: usize, energy_tab: bool) -> Self {
+        Spec { id, base_usage, upgrades: [slot, slot], width: 176.0, title_y: 6.0, inventory_label: [8.0, 72.0], energy_tab }
+    }
+    /// How many of the window's slots it uses.
+    fn slot_count(&self) -> usize {
+        if self.upgrades[0] == self.upgrades[1] { 1 } else { 2 }
     }
     fn upgrade_tab(&self) -> [f32; 4] {
         [self.width, 6.0, 26.0, 26.0]
@@ -117,6 +128,9 @@ pub const UNINSTALL_ONE: [i32; 2] = [9980, 9981];
 /// player's inventory (back if it is full). True when the block changed.
 pub fn press(host: &mut dyn mod_api::ServerHost, items: &mut [Option<ItemStack>], upgrades: [usize; 2], context: &mod_api::item::menu::MenuButtonContext) -> bool {
     let Some(i) = UNINSTALL_ONE.iter().position(|&b| b == context.id) else { return false };
+    if i == 1 && upgrades[0] == upgrades[1] {
+        return false;
+    }
     let Some(Some(stack)) = items.get(upgrades[i]) else { return false };
     let Some(player) = host.player(context.player) else { return false };
     let mut one = stack.clone();
@@ -154,7 +168,12 @@ fn supported(id: &str) -> Vec<(&'static str, &'static str, u32)> {
 fn upgrade_stacks(host: &dyn ClientHost, spec: &Spec) -> [Option<ItemStack>; 2] {
     let slots = spec.upgrades;
     let menu = host.local_player().and_then(|p| p.container_menu(host));
-    slots.map(|i| menu.and_then(|m| m.slot(host, i)).flatten())
+    let n = spec.slot_count();
+    let mut k = 0;
+    slots.map(|i| {
+        k += 1;
+        if k > n { None } else { menu.and_then(|m| m.slot(host, i)).flatten() }
+    })
 }
 
 /// Installed upgrades as (kind, count, menu slot), in Mekanism's order.
@@ -301,7 +320,7 @@ pub fn render(host: &dyn ClientHost, event: &mut mod_api::ScreenRenderPostEvent<
     let supported_at = at(frame.in_window([6.0, 70.0, 0.0, 0.0]));
     draw.text_scaled(&tr(host, "gui.mekanism.upgrades.supported"), [supported_at[0], supported_at[1]], crate::gui::TEXT, false, 0.7);
     draw.text_scaled(&names.join(", "), [supported_at[0], supported_at[1] + 9.0], crate::gui::TEXT, false, 0.6);
-    for (i, pos) in SLOTS.iter().enumerate() {
+    for (i, pos) in SLOTS.iter().enumerate().take(frame.slot_count()) {
         let p = at(frame.in_window([pos[0], pos[1], 16.0, 16.0]));
         crate::gui::slot_frame(draw, [p[0], p[1]], crate::gui::SlotKind::Normal);
         if let Some(stack) = &stacks[i] {
@@ -332,7 +351,7 @@ pub fn clicked(host: &dyn ClientHost, event: &mut mod_api::ScreenMouseButtonPres
     }
     let slots = frame.upgrades;
     let sneak = crate::side_screen::sneaking(host);
-    for (i, pos) in SLOTS.iter().enumerate() {
+    for (i, pos) in SLOTS.iter().enumerate().take(frame.slot_count()) {
         if inside(at, frame.in_window([pos[0], pos[1], 16.0, 16.0])) {
             let click = if sneak {
                 MenuClick::QuickMove { slot: slots[i] }
@@ -432,7 +451,11 @@ mod tests {
     #[test]
     fn chemical_upgrades_only_where_the_machine_takes_them() {
         let names = |id: &str| supported(id).iter().map(|k| k.0).collect::<Vec<_>>();
-        assert_eq!(names("enrichment_chamber"), ["mekanism:speed", "mekanism:energy", "mekanism:muffling"]);
+        assert_eq!(names("enrichment_chamber"), ["mekanism:speed", "mekanism:energy", "mekanism:muffling", "mekanism:xp_containment"]);
         assert!(names("purification_chamber").contains(&"mekanism:chemical"));
+        assert_eq!(names("teleporter"), ["mekanism:anchor"]);
+        assert_eq!(names("laser_tractor_beam"), ["mekanism:xp_containment"]);
+        assert_eq!(Spec::single("dimensional_stabilizer", 0, 1, true).slot_count(), 1);
+        assert_eq!(chamber().slot_count(), 2);
     }
 }

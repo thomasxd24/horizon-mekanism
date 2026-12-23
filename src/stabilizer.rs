@@ -28,15 +28,22 @@ const ENERGY_SLOT: usize = 0;
 const UPGRADE_SLOT: usize = 1;
 /// Menu data: the 25 chunks (x * 5 + z), energy (4), chunk x and z (two halves each), capacity (4),
 /// the block's x (two halves), y and z (two halves), the redstone control
-/// ([`crate::redstone::data`]).
-pub(crate) const DATA: usize = 25 + 4 + 4 + 4 + 5 + 1;
+/// ([`crate::redstone::data`]), what it used last tick (two halves).
+pub(crate) const DATA: usize = 25 + 4 + 4 + 4 + 5 + 1 + 2;
 /// The redstone control's menu data slot.
 const REDSTONE: usize = 42;
 const GRID: [f32; 2] = [63.0, 19.0];
 const POWER_BAR: [f32; 4] = [164.0, 15.0, 6.0, 54.0];
-const UPGRADE_AT: [f32; 2] = [4.0, 26.0];
-/// The visuals tab (`GuiVisualsTab`), right of the panel.
-const VISUALS_TAB: [f32; 4] = [176.0, 6.0, 26.0, 26.0];
+/// The upgrade lives in the upgrade window, so its real slot sits off the screen.
+const UPGRADE_AT: [f32; 2] = [-10_000.0, -10_000.0];
+/// The visuals tab (`GuiVisualsTab`, -26, 6), left of the panel.
+const VISUALS_TAB: [f32; 4] = [-26.0, 6.0, 26.0, 26.0];
+
+/// The machine frame: title, inventory label, the upgrade window (energy upgrades), redstone
+/// and security tabs; the energy tab is drawn here (it uses per chunk, not per process).
+fn spec() -> crate::machine_screen::Spec {
+    crate::machine_screen::Spec::single("dimensional_stabilizer", USAGE as u32, UPGRADE_SLOT, false)
+}
 
 static CONTROLLER: OnceLock<TicketController> = OnceLock::new();
 
@@ -372,6 +379,7 @@ impl mod_api::BlockEntityPart for Stabilizer {
         data.push(pos[1]);
         data.extend(halves(pos[2]));
         data.push(crate::redstone::data(&fields.nbt));
+        data.extend(crate::machine::split_data(if active { per_tick } else { 0 }));
         fields.data[..DATA].copy_from_slice(&data);
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
@@ -382,9 +390,9 @@ impl mod_api::BlockEntityPart for Stabilizer {
 
     /// 0 to 24 toggle a chunk; 30 and 31 are the centre's left and right click; the redstone
     /// tab's buttons.
-    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
-        if crate::redstone::press(&mut fields.nbt, event.context.id) {
+        if crate::machine_screen::press(host, &mut fields.items, [UPGRADE_SLOT; 2], event.context) || crate::redstone::press(&mut fields.nbt, event.context.id) {
             *event.entity = fields;
             return;
         }
@@ -423,7 +431,7 @@ impl mod_api::BlockEntityPart for Stabilizer {
             });
             return None;
         }
-        if let Some(b) = crate::redstone::click(176.0, event.at, event.right) {
+        if let Some(b) = crate::machine_screen::click(&spec(), event.at, event.right) {
             return Some(b);
         }
         let i = square_at(event.at)?;
@@ -435,8 +443,20 @@ impl mod_api::BlockEntityPart for Stabilizer {
         if d.len() < DATA {
             return;
         }
-        event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(d[REDSTONE])));
+        let stored = crate::mb_screen::join64(&d[25..29]);
+        let cap = crate::mb_screen::join64(&d[33..37]);
+        event.lines.extend(crate::machine_screen::tooltip(host, &spec(), 0, stored as i64, cap as i64, event.at, crate::redstone::shown(d[REDSTONE])));
+        if crate::machine_screen::window_covers(&spec(), event.at) || !event.lines.is_empty() {
+            return;
+        }
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+        if crate::mb_screen::inside(event.at, crate::machine_screen::ENERGY_TAB) {
+            // `GuiEnergyTab(energyContainer, getActive)`: the chunks' use while it loads them.
+            let used = crate::machine::join_data(d[43], d[44]).max(0) as u64;
+            event.lines.push(tr("gui.mekanism.using", &[&crate::mb_screen::joules(used)]));
+            event.lines.push(tr("gui.mekanism.needed", &[&crate::mb_screen::joules(cap.saturating_sub(stored))]));
+            return;
+        }
         if crate::mb_screen::inside(event.at, VISUALS_TAB) {
             let on = pos_of(d).is_some_and(|p| VISUALS.with(|v| v.borrow().contains_key(&p)));
             event.lines.push(tr("gui.mekanism.visuals", &[&tr(if on { "boolean.mekanism.on" } else { "boolean.mekanism.off" }, &[])]));
@@ -484,8 +504,7 @@ impl mod_api::BlockEntityPart for Stabilizer {
             });
         }
         let tab = [ox + VISUALS_TAB[0], oy + VISUALS_TAB[1], VISUALS_TAB[2], VISUALS_TAB[3]];
-        crate::mb_screen::panel(draw, tab);
-        draw.sprite("mekanism:button/visuals", [0.0, 0.0, 18.0, 18.0], [tab[0] + 4.0, tab[1] + 4.0, 18.0, 18.0], None);
+        crate::gui::side_tab(draw, tab, true, crate::gui::tab_color::PLAIN, "mekanism:button/visuals");
         let cap = crate::mb_screen::join64(&d[33..37]).max(1);
         crate::gui::power_bar(draw, [ox + POWER_BAR[0], oy + POWER_BAR[1], POWER_BAR[2], POWER_BAR[3]], (crate::mb_screen::join64(&d[25..29]) as f64 / cap as f64) as f32);
         for (i, on) in c.0.iter().enumerate() {
@@ -495,9 +514,8 @@ impl mod_api::BlockEntityPart for Stabilizer {
             let color = if i == CENTRE { 0xFF_00_00_AA } else if *on { 0xFF_55_55_FF } else { 0xFF_8B_8B_8B };
             draw.fill([r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], color);
         }
-        let title = crate::mb_screen::tr(host, "container.mekanism.dimensional_stabilizer", &[]);
-        draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.9);
-        crate::redstone::draw_tab(draw, event.origin, 176.0, crate::redstone::shown(d[REDSTONE]));
+        crate::gui::energy_tab(draw, [ox + crate::machine_screen::ENERGY_TAB[0], oy + crate::machine_screen::ENERGY_TAB[1], 26.0, 26.0]);
+        crate::machine_screen::draw(host, spec(), draw, event.origin, crate::redstone::shown(d[REDSTONE]));
     }
 }
 
@@ -575,7 +593,7 @@ mod tests {
         assert_eq!(walls.len(), 12);
         assert!(!walls.contains(&([0, 0], [0, 16])));
         assert!(walls.contains(&([-16, -16], [-16, 0])));
-        let d: Vec<i32> = { let mut d = vec![0; 37]; d.extend(halves(-70)); d.push(-12); d.extend(halves(1_000_000)); d.push(0); d };
+        let d: Vec<i32> = { let mut d = vec![0; 37]; d.extend(halves(-70)); d.push(-12); d.extend(halves(1_000_000)); d.extend([0; 3]); d };
         assert_eq!(pos_of(&d), Some([-70, -12, 1_000_000]));
     }
 
