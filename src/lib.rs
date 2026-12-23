@@ -51,6 +51,7 @@ pub mod machine;
 mod machine_screen;
 mod upgrade_install;
 mod tweaker;
+mod sps_render;
 pub mod recipe;
 pub mod tanks;
 pub mod transfer;

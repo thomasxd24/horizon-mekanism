@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 281 | 126 | 6 | 10 |
+| Now | 281 | 127 | 5 | 10 |
 
 ## Next (by priority)
 
@@ -274,7 +274,7 @@ Mekanism paths are relative to `refs/mekanism/src/main/java/mekanism/`. Port pat
 | Dynamic tank contents render (B130) | `client/render/tileentity/RenderDynamicTank.java`: box 0.01 in from the walls, `ModelRenderer.getMaxY` stages, still texture + tint, gaseous chemicals fill the whole inside with alpha min(1, fill + 0.2); smoothed `prevScale`; **valve streams** (`ValveRenderData`, `renderValves` :49-50,72-73) while a valve is moving fluid | Corner draws a `fluid_box` with the same bounds and gaseous alpha (`dynamic_tank.rs:48-100,569-579`) | ✅ | Fixed: streams from valves that moved fluid in the last 1.5 s; the fill eases a tenth a tick (`getScale`) |
 | Evaporation contents render | `RenderThermalEvaporationPlant.java:36-66`: input fluid cuboid to `getMaxY`, plus valve streams | `mb_render.rs`: the controller draws the input fluid inside, 0.01 in from the walls, to `getMaxY` of its fill | ✅ | Fixed: valve streams and the eased fill (`mb_render`) |
 | Boiler contents render | `RenderThermoelectricBoiler.java:53-81`: water below the dispersers (smoothed `prevWaterScale`) with valve streams, steam above (`prevSteamScale`, gaseous) | `mb_render.rs`: the corner draws the water below the dispersers and the steam above them (gaseous: all of it, fading in with its fill) | ✅ | Fixed: valve streams and the eased fill (`mb_render`) |
-| SPS effect render | `RenderSPS.java:60-164`: billboarded energy core at the centre (`render/energy_effect.png`), orbit effects, electricity bolts from each active coil to the centre and random bolts | none (Debt B64: "coils don't light up") | ⛔ | Needs billboard quads + bolt geometry. Grep surface.json for custom quads in `BlockEntitySubmit` before calling this possible |
+| SPS effect render | `RenderSPS.java:60-164`: billboarded energy core at the centre (`render/energy_effect.png`), orbit effects, electricity bolts from each active coil to the centre and random bolts | `sps_render.rs`: the keeper casing draws the energy core (4×4 frames, `lerpEnergy(0.1, 4)`), `lerpEnergy(10, 120)` orbiting orbs, wall bolts and a bolt set from each fed coil (`CoilData` levels), from an `sps_fx` update tag | 🟡 | Adapted: bolts without branches or segment fade, seeded randoms, block-atlas blending (Mekanism: additive `SPS` render type) |
 | Formed look / block states | No "formed" block state. Casings keep their look and nothing is hidden (only attribute states: induction/SPS port `ACTIVE` = output, boiler valve mode, evaporation controller `ACTIVE` + facing, superheating `ACTIVE_LIGHT`). Structural glass is plain, `AttributeMobSpawn.NEVER` (`MekanismBlockTypes.java:803-806`) | Port/valve modes use the `active` property (`induction.rs:181`, `sps.rs:379-381,644`) | ✅ (except the superheating and controller active states, see rows above / not checked) | Evaporation controller `ACTIVE` texture not verified |
 | Comparators (tank valve, boiler valve water fill, evaporation valve input fill, matrix, SPS port) | `Attributes.COMPARATOR`, `getMultiblockRedstoneLevel` | `dynamic_tank.rs:505-515`, `boiler.rs:468-471`, `evaporation.rs:~507`; matrix/SPS not re-checked | ✅ | — |
 | Multiblock screen security | Multiblock tiles are secured via the owner | Not secured (Debt B107) | 🟡 | Covered by the security slice |
@@ -292,7 +292,7 @@ Mekanism paths are relative to `refs/mekanism/src/main/java/mekanism/`. Port pat
 10. **Armor side holder** (armor slots) on the dynamic tank and matrix screens. Size S–M. API: likely (extra menu slots).
 11. **Stale docs:** fix the Debt rows B63/B64/B65 ("no screen", "plain click says", "doesn't hurt") and the doc comments in `boiler.rs:18-22` and `sps.rs:16-19`. Size S.
 
-Counts: ✅ 18 · 🟡 5 · ⛔ 1 · 🚫 0
+Counts: ✅ 18 · 🟡 6 · ⛔ 0 · 🚫 0
 
 ## C2 — Transmitters (cables, pipes, tubes, logistical transporters, thermodynamic conductors)
 

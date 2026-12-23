@@ -1035,6 +1035,14 @@ class Converter:
                 dst = self.out / "assets/mekanism/textures/block/transmitter_energy" f"{ext}"
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, dst)
+        # The SPS's effects (`RenderSPS`: `render/energy_effect.png`, `render/sps_orbit_effect.png`)
+        # are drawn by its keeper's block entity from the block atlas: copies under `block/sps/`.
+        for name, out in (("energy_effect", "energy_effect"), ("sps_orbit_effect", "orbit_effect")):
+            src = self.assets.get(f"mekanism/render/{name}.png")
+            if src:
+                dst = self.out / "assets/mekanism/textures/block/sps" / f"{out}.png"
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, dst)
         self.fluid_tank_fill_models()
         for rel, model in sorted(self.extra_models.items()):
             dump(self.out / "assets" / rel, model)

@@ -15,8 +15,8 @@
 //!
 //! Everything is kept in the block entity of the casing at the middle of the lowest west edge,
 //! which the grid always makes casing. The port lowest in the list runs the SPS each tick. A
-//! plain click on its casing or a port opens its screen; the SPS doesn't hurt what is inside
-//! it, and its coils don't light up.
+//! plain click on its casing or a port opens its screen. Its effects (core, orbs, bolts) are
+//! `sps_render.rs`'s.
 
 use crate::chemical::ChemicalStack;
 use crate::transfer::{ChemicalHandler, CHEMICAL};
@@ -177,6 +177,8 @@ pub struct State {
     pub last_received: u64,
     /// The polonium it processed the last time it ran (`lastProcessed`), for the screen.
     pub last_processed: f64,
+    /// Each port's coil level this tick (`CoilData.laserLevel`), by its index in `Sps::ports`.
+    pub coils: Vec<i32>,
 }
 
 const KEY: &str = "sps";
@@ -197,6 +199,10 @@ impl State {
             received: long("received"),
             last_received: long("last_received"),
             last_processed: crate::heat::double(c, "last_processed").unwrap_or(0.0),
+            coils: match c.get(&"coils".into()) {
+                Some(Tag::IntArray(v)) => v.clone(),
+                _ => Vec::new(),
+            },
         }
     }
 
@@ -214,6 +220,7 @@ impl State {
         }
         crate::heat::put_double(&mut c, "progress", self.progress);
         crate::heat::put_double(&mut c, "last_processed", self.last_processed);
+        c.insert("coils".into(), Tag::IntArray(self.coils.clone()));
         let mut patch = Compound::new();
         patch.insert(KEY.into(), Tag::Compound(c));
         patch
@@ -482,6 +489,15 @@ impl mod_api::BlockEntityPart for SpsBlock {
             if crate::mb_screen::viewed(host.dimension(), pos) && let Some((_, _, s)) = open(host, level, pos) {
                 show(&s, event);
             }
+            // A keeper of an SPS that broke stops showing its effects.
+            if event.entity.nbt.contains_key(&crate::sps_render::KEY.into())
+                && level.game_time(&*host).unwrap_or(0) % 20 == 0
+                && sps_at(&*host, level, pos).is_none_or(|s| s.keeper() != pos)
+            {
+                event.entity.nbt.remove(&crate::sps_render::KEY.into());
+                host.block_entity_sync(pos);
+                *event.reply = mod_api::BlockEntityTickReply::Changed;
+            }
             // A casing left playing by an SPS that broke or stopped falls silent.
             if crate::machine_sound::flagged(&event.entity.nbt) && level.game_time(&*host).unwrap_or(0) % 20 == 0 {
                 let still = open(host, level, pos).is_some_and(|(sps, _, s)| s.last_processed > 0.0 && sound_spots(&sps).contains(&pos));
@@ -501,13 +517,20 @@ impl mod_api::BlockEntityPart for SpsBlock {
         let index = sps.ports.iter().position(|(p, _)| *p == pos);
         let coiled = find_coiled(&sps, host, level);
         let stored = crate::power::energy_of(&event.entity.nbt);
-        if stored > 0 && s.can_operate() && index.is_some_and(|i| i < coiled) {
+        if stored > 0 && s.can_operate() && let Some(i) = index.filter(|i| *i < coiled) {
             s.received = s.received.saturating_add(stored as u64);
             crate::power::set_energy(&mut event.entity.nbt, 0);
+            if s.coils.len() <= i {
+                s.coils.resize(i + 1, 0);
+            }
+            s.coils[i] = s.coils[i].saturating_add(crate::sps_render::coil_level(stored));
         }
         if index == Some(0) {
             let could_operate = s.can_operate();
+            // `SyncableCoilData.tick`: this tick's levels are shown, and start again.
+            let levels = std::mem::take(&mut s.coils);
             s.run();
+            show_fx(host, &sps, keeper, &s, &levels);
             // Two casings hum while it processes (`handlesSound`, `lastProcessed > 0`).
             for spot in sound_spots(&sps) {
                 crate::machine_sound::set_flag(host, level, spot, s.last_processed > 0.0);
@@ -535,7 +558,23 @@ impl mod_api::BlockEntityPart for SpsBlock {
     fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
         let mut tag = Compound::new();
         crate::machine_sound::copy_flag(&event.entity.nbt, &mut tag);
+        if let Some(fx) = event.entity.nbt.get(&crate::sps_render::KEY.into()) {
+            tag.insert(crate::sps_render::KEY.into(), fx.clone());
+        }
         Some(tag)
+    }
+
+    /// The keeper draws the SPS's effects (`RenderSPS`).
+    fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
+        if let Some(fx) = crate::sps_render::Fx::read(&event.entity.nbt) {
+            crate::sps_render::submit(host, event.pos, &fx, &mut *event.draw);
+        }
+    }
+
+    fn block_entity_render_bounding_box(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntityRenderBoundingBoxEvent<'_>) {
+        if event.entity.nbt.contains_key(&crate::sps_render::KEY.into()) {
+            *event.bounds = [0.0, 0.0, -3.0, 7.0, 7.0, 4.0];
+        }
     }
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
@@ -644,6 +683,31 @@ fn show(s: &State, event: &mut BlockEntityTickEvent<'_>) {
     if event.entity.data[..DATA] != v[..] {
         event.entity.data[..DATA].copy_from_slice(&v);
         *event.reply = mod_api::BlockEntityTickReply::Changed;
+    }
+}
+
+/// Hands the keeper what its effects show (`RenderSPS`), when that changed, and resyncs it.
+fn show_fx(host: &mut dyn ServerHost, sps: &Sps, keeper: mod_api::BlockEntityRef, s: &State, levels: &[i32]) {
+    let k = sps.keeper();
+    let coils = levels
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| **l > 0)
+        .filter_map(|(i, l)| {
+            let (p, side) = sps.ports.get(i)?;
+            let d = Direction::ALL.iter().position(|x| x == side)? as i32;
+            Some([p[0] - k[0], p[1] - k[1], p[2] - k[2], d, *l])
+        })
+        .collect();
+    let fx = crate::sps_render::Fx { processed: s.last_processed, received: s.last_received, coils };
+    let data = keeper.data(&*host).unwrap_or_default();
+    if crate::sps_render::Fx::read(&data).as_ref() == Some(&fx) {
+        return;
+    }
+    let mut patch = Compound::new();
+    patch.insert(crate::sps_render::KEY.into(), Tag::Compound(fx.write()));
+    if keeper.merge_data(host, patch).is_ok() {
+        host.block_entity_sync(k);
     }
 }
 
