@@ -591,11 +591,10 @@ impl mod_api::BlockEntityPart for TurbineBlock {
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         let f = crate::mb_screen::format;
-        for (tab, sprite) in [(STAT_TAB, "mekanism:button/stats"), (ENERGY_TAB, "mekanism:tab/energy_info")] {
-            let r = at(tab);
-            crate::mb_screen::panel(draw, r);
-            draw.sprite(sprite, [0.0, 0.0, 18.0, 18.0], [r[0] + 4.0, r[1] + 4.0, 18.0, 18.0], None);
-        }
+        // The page tab (`GuiTabElementType`, -26, 6) and `GuiEnergyTab` (-26, 137), both left.
+        let icon = if STATS.with(|s| s.get()) { "mekanism:transmission/chemicals" } else { "mekanism:button/stats" };
+        crate::gui::side_tab(draw, at(STAT_TAB), true, crate::gui::tab_color::PLAIN, icon);
+        crate::gui::energy_tab(draw, at(ENERGY_TAB));
         if STATS.with(|s| s.get()) {
             // `GuiTurbineStats`.
             let title = tr("turbine.mekanismgenerators.stats", &[]);
@@ -646,9 +645,9 @@ const WIDTH: f32 = 190.0;
 const GAUGE: [f32; 4] = [6.0, 13.0, 34.0, 56.0];
 const RATE_BAR: [f32; 4] = [40.0, 13.0, 8.0, 60.0];
 const POWER_BAR: [f32; 4] = [178.0, 13.0, 6.0, 58.0];
-/// The stats tab (`GuiTurbineTab`) and the energy tab, right of the panel.
-const STAT_TAB: [f32; 4] = [WIDTH, 6.0, 26.0, 26.0];
-const ENERGY_TAB: [f32; 4] = [WIDTH, 34.0, 26.0, 26.0];
+/// The stats tab (`GuiTurbineTab`, -26, 6) and the energy tab (`GuiEnergyTab`, -26, 137).
+const STAT_TAB: [f32; 4] = [-26.0, 6.0, 26.0, 26.0];
+const ENERGY_TAB: [f32; 4] = [-26.0, 137.0, 26.0, 26.0];
 
 thread_local! {
     /// Whether this client shows the stats page (`GuiTurbineStats`).

@@ -676,10 +676,10 @@ impl mod_api::BlockEntityPart for BoilerBlock {
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         let f = crate::mb_screen::format;
-        // The stats tab (`GuiBoilerTab`) right of the panel, the heat tab (`GuiHeatTab`) left.
+        // The stats tab (`GuiBoilerTab`) and the heat tab (`GuiHeatTab`), both on the left edge.
         let stats = STATS.with(|s| s.get());
         let icon = if stats { "mekanism:transmission/chemicals" } else { "mekanism:button/stats" };
-        crate::gui::side_tab(draw, at(STAT_TAB), false, crate::gui::tab_color::PLAIN, icon);
+        crate::gui::side_tab(draw, at(STAT_TAB), true, crate::gui::tab_color::PLAIN, icon);
         crate::gui::heat_tab(draw, [ox, oy]);
         if stats {
             // `GuiBoilerStats`: the tanks' sizes and what the superheaters can boil.
@@ -733,8 +733,8 @@ const WIDTH: f32 = 218.0;
 const GAUGES: [[f32; 4]; 4] = [[6.0, 13.0, 18.0, 60.0], [26.0, 13.0, 18.0, 60.0], [174.0, 13.0, 18.0, 60.0], [194.0, 13.0, 18.0, 60.0]];
 const BOIL_BAR: [f32; 4] = [44.0, 13.0, 8.0, 60.0];
 const MAX_BAR: [f32; 4] = [166.0, 13.0, 8.0, 60.0];
-/// `GuiBoilerTab` (stats) on the right edge, `GuiHeatTab` on the left at 109.
-const STAT_TAB: [f32; 4] = [WIDTH, 6.0, 26.0, 26.0];
+/// `GuiBoilerTab` (`GuiTabElementType`: the left edge at 6), `GuiHeatTab` on the left at 109.
+const STAT_TAB: [f32; 4] = [-26.0, 6.0, 26.0, 26.0];
 
 /// The stats page's graphs (`GuiLongGraph`): boil rate at 7,82 and max boil at 7,121.
 const BOIL_GRAPH: [f32; 4] = [7.0, 82.0, 162.0, 38.0];
@@ -774,7 +774,7 @@ impl Graphs {
 
 /// `GuiGraph.drawBackground` on an inner screen: each value a column, its top a bright pixel and
 /// its body fading in from the left; the scale is `fixed` or the largest value seen (at least 10).
-fn graph(draw: &mut dyn mod_api::DrawContext, r: [f32; 4], values: &[u64], fixed: Option<u64>) {
+pub(crate) fn graph(draw: &mut dyn mod_api::DrawContext, r: [f32; 4], values: &[u64], fixed: Option<u64>) {
     crate::mb_screen::inner_screen(draw, r, &[], 1.0);
     let scale = fixed.unwrap_or_else(|| values.iter().copied().max().unwrap_or(0).max(10)).max(1);
     let height = r[3] - 2.0;

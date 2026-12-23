@@ -401,11 +401,10 @@ impl mod_api::BlockEntityPart for MatrixBlock {
         let j = crate::mb_screen::joules;
         let fill = if v.capacity == 0 { 0.0 } else { (v.energy as f64 / v.capacity as f64) as f32 };
         crate::gui::gauge(draw, at(GAUGE), fill, 0xFF_3C_FE_9A);
-        for (tab, sprite) in [(STAT_TAB, "mekanism:button/stats"), (ENERGY_TAB, "mekanism:tab/energy_info")] {
-            let r = at(tab);
-            crate::mb_screen::panel(draw, r);
-            draw.sprite(sprite, [0.0, 0.0, 18.0, 18.0], [r[0] + 4.0, r[1] + 4.0, 18.0, 18.0], None);
-        }
+        // The page tab (`GuiTabElementType`, -26, 6) and `GuiEnergyTab` (-26, 137), both left.
+        let icon = if STATS.with(|s| s.get()) { "mekanism:transmission/energy" } else { "mekanism:button/stats" };
+        crate::gui::side_tab(draw, at(STAT_TAB), true, crate::gui::tab_color::PLAIN, icon);
+        crate::gui::energy_tab(draw, at(ENERGY_TAB));
         let title = tr(if STATS.with(|s| s.get()) { "matrix.mekanism.stats" } else { "matrix.mekanism.induction_matrix" }, &[]);
         if STATS.with(|s| s.get()) {
             // `GuiMatrixStats`: the matrix's make-up and rates.
@@ -445,8 +444,8 @@ const OUTPUT: usize = 1;
 /// The energy gauge (`GuiEnergyGauge`, medium).
 const GAUGE: [f32; 4] = [7.0, 16.0, 34.0, 56.0];
 /// The stats tab and the energy tab, right of and above the panel.
-const STAT_TAB: [f32; 4] = [176.0, 6.0, 26.0, 26.0];
-const ENERGY_TAB: [f32; 4] = [176.0, 34.0, 26.0, 26.0];
+const STAT_TAB: [f32; 4] = [-26.0, 6.0, 26.0, 26.0];
+const ENERGY_TAB: [f32; 4] = [-26.0, 137.0, 26.0, 26.0];
 
 /// What the screen shows, read back from menu data.
 #[derive(Debug, PartialEq, Eq)]

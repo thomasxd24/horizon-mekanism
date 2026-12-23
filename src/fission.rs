@@ -834,12 +834,40 @@ impl mod_api::BlockEntityPart for ReactorBlock {
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        if crate::mb_screen::inside(event.at, STAT_TAB) {
+            // `GuiFissionReactorTab`: the other page.
+            STATS.with(|s| s.set(!s.get()));
+            crate::text_input::set_focus(ID, false);
+            return None;
+        }
+        if STATS.with(|s| s.get()) {
+            crate::text_input::set_focus(ID, crate::mb_screen::inside(event.at, RATE_FIELD));
+            return None;
+        }
         BUTTONS.iter().position(|r| crate::mb_screen::inside(event.at, *r)).map(|i| i as i32)
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         let Some(v) = Shown::read(event.data) else { return };
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+        let stats = STATS.with(|s| s.get());
+        if crate::mb_screen::inside(event.at, STAT_TAB) {
+            event.lines.push(tr(if stats { "tab.mekanism.main" } else { "reactor.mekanismgenerators.stats" }, &[]));
+            return;
+        }
+        event.lines.extend(crate::gui::heat_tab_tooltip(host, event.at, v.loss));
+        if stats {
+            if crate::mb_screen::inside(event.at, BURN_BAR) {
+                event.lines.push(tr("gui.mekanismgenerators.gas_burning_generator.burn_rate", &[&format!("{}", v.burn_rate)]));
+            }
+            return;
+        }
+        if let Some(i) = graph_column(event.at) {
+            // `GuiGraph.updateTooltip`: the hovered column's temperature.
+            if let Some(t) = HISTORY.with(|h| h.borrow().0.get(i).copied()) {
+                event.lines.push(format!("{} K", crate::gui::kelvin(t as f64 / 100.0)));
+            }
+        }
         let labels = ["fission.mekanismgenerators.coolant_tank", "fission.mekanismgenerators.fuel_tank", "fission.mekanismgenerators.heated_coolant_tank", "fission.mekanismgenerators.waste_tank"];
         for (i, r) in GAUGES.iter().enumerate() {
             if crate::mb_screen::inside(event.at, *r) {
@@ -854,7 +882,6 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         if crate::mb_screen::inside(event.at, TEMP_BAR) {
             event.lines.push(format!("{:.2} K", v.temperature));
         }
-        event.lines.extend(crate::gui::heat_tab_tooltip(host, event.at, v.loss));
         crate::gui::screen_tooltip(host, event);
     }
 
@@ -865,6 +892,14 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         let draw = &mut *event.draw;
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+        // `GuiFissionReactorTab` on the left edge, `GuiHeatTab` below it.
+        let stats = STATS.with(|s| s.get());
+        crate::gui::side_tab(draw, at(STAT_TAB), true, crate::gui::tab_color::PLAIN, if stats { "mekanism:button/radioactive" } else { "mekanism:button/stats" });
+        crate::gui::heat_tab(draw, [ox, oy]);
+        if stats {
+            draw_stats(host, draw, [ox, oy], &v);
+            return;
+        }
         for (r, t) in GAUGES.iter().zip(&v.tanks) {
             crate::gui::gauge(draw, at(*r), t.fill(), t.tint);
         }
@@ -877,16 +912,9 @@ impl mod_api::BlockEntityPart for ReactorBlock {
             tr("fission.mekanismgenerators.damage", &[&format!("{:.0}%", v.damage)]),
         ];
         crate::mb_screen::inner_screen(draw, at([45.0, 17.0, 105.0, 56.0]), &lines, 0.7);
-        let labels = [
-            tr("fission.mekanismgenerators.activate", &[]),
-            tr("fission.mekanismgenerators.scram", &[]),
-            "-1".to_owned(),
-            "-0.1".to_owned(),
-            "+0.1".to_owned(),
-            "+1".to_owned(),
-        ];
-        let enabled = [!v.active && !v.force_disabled, v.active, true, true, true, true];
-        let colors = [0xFF_00_AA_00, 0xFF_AA_00_00, 0xFF_40_40_40, 0xFF_40_40_40, 0xFF_40_40_40, 0xFF_40_40_40];
+        let labels = [tr("fission.mekanismgenerators.activate", &[]), tr("fission.mekanismgenerators.scram", &[])];
+        let enabled = [!v.active && !v.force_disabled, v.active];
+        let colors = [0xFF_00_AA_00, 0xFF_AA_00_00];
         for (i, r) in BUTTONS.iter().enumerate() {
             let r = at(*r);
             draw.fill(r, 0xFF_37_37_37);
@@ -902,18 +930,104 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         draw.fill(bar, 0xFF_37_37_37);
         let w = ((v.temperature / MAX_DAMAGE_TEMP).clamp(0.0, 1.0) * f64::from(bar[2] - 2.0)) as f32;
         draw.fill([bar[0] + 1.0, bar[1] + 1.0, w, bar[3] - 2.0], if v.temperature >= MIN_DAMAGE_TEMP { 0xFF_FF_38_3C } else { 0xFF_FF_6A_00 });
-        // The rate limit (`GuiFissionReactorStats`): its line, the step buttons, the burn bar.
-        draw.text_scaled(&tr("fission.mekanismgenerators.rate_limit", &[&format!("{}", v.rate_limit)]), [ox + 6.0, oy + 117.0], 0xFF_40_40_40, false, 0.75);
-        draw.text_scaled(&tr("fission.mekanismgenerators.max_burn_rate", &[&format!("{}", v.max_burn)]), [ox + 6.0, oy + 127.0], 0xFF_40_40_40, false, 0.75);
-        let bar = at([5.0, 156.0, WIDTH - 12.0, 8.0]);
-        draw.fill(bar, 0xFF_37_37_37);
-        let level = if v.max_burn > 0.0 { (v.burn_rate / v.max_burn).min(1.0) } else { 0.0 };
-        draw.fill([bar[0] + 1.0, bar[1] + 1.0, (level * f64::from(bar[2] - 2.0)) as f32, bar[3] - 2.0], 0xFF_FF_6A_00);
+        // `GuiDoubleGraph` at 5,123: the temperature a tick, scaled to at least 1,600 K.
+        let history = HISTORY.with(|h| {
+            let mut h = h.borrow_mut();
+            h.sample((v.temperature * 100.0).round().max(0.0) as u64);
+            h.0.clone()
+        });
+        let scale = history.iter().copied().max().unwrap_or(0).max(160_000);
+        crate::boiler::graph(draw, at(GRAPH), &history, Some(scale));
         let title = tr("fission.mekanismgenerators.fission_reactor", &[]);
         draw.text_scaled(&title, [ox + 50.0, oy + 4.0], 0xFF_40_40_40, false, 0.9);
-        // `GuiHeatTab`: what the reactor loses to the air.
-        crate::gui::heat_tab(draw, [ox, oy]);
     }
+}
+
+/// `GuiFissionReactorStats`: heat and fuel statistics, the burn rate bar and the rate limit
+/// field (typed, sent with Enter).
+fn draw_stats(host: &dyn mod_api::ClientHost, draw: &mut dyn mod_api::DrawContext, [ox, oy]: [f32; 2], v: &Shown) {
+    let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+    let f = |n: i64| crate::mb_screen::format(n.max(0) as u64);
+    let title = tr("fission.mekanismgenerators.stats", &[]);
+    draw.text(&title, [ox + (WIDTH - draw.text_width(&title)) / 2.0, oy + 6.0], crate::gui::TEXT, false);
+    let heading = 0xFF_20_20_80;
+    let rows: [(f32, String, u32); 8] = [
+        (20.0, tr("fission.mekanismgenerators.heat_statistics", &[]), heading),
+        (32.0, tr("fission.mekanismgenerators.heat_capacity", &[&f(v.heat_capacity)]), crate::gui::TEXT),
+        (42.0, tr("fission.mekanismgenerators.surface_area", &[&f(i64::from(v.surface))]), crate::gui::TEXT),
+        (52.0, tr("fission.mekanismgenerators.boil_efficiency", &[&format!("{}", v.boil_efficiency)]), crate::gui::TEXT),
+        (68.0, tr("fission.mekanismgenerators.fuel_statistics", &[]), heading),
+        (80.0, tr("fission.mekanismgenerators.max_burn_rate", &[&f(v.max_burn as i64)]), crate::gui::TEXT),
+        (90.0, tr("fission.mekanismgenerators.rate_limit", &[&format!("{}", v.rate_limit)]), crate::gui::TEXT),
+        (104.0, tr("fission.mekanismgenerators.burn_rate", &[]), crate::gui::TEXT),
+    ];
+    for (y, text, colour) in rows {
+        draw.text_scaled(&text, [ox + 6.0, oy + y], colour, false, 1.0);
+    }
+    let bar = [ox + BURN_BAR[0], oy + BURN_BAR[1], BURN_BAR[2], BURN_BAR[3]];
+    draw.fill(bar, 0xFF_37_37_37);
+    let level = if v.max_burn > 0.0 { (v.burn_rate / v.max_burn).min(1.0) } else { 0.0 };
+    draw.fill([bar[0] + 1.0, bar[1] + 1.0, (level * f64::from(bar[2] - 2.0)) as f32, bar[3] - 2.0], 0xFF_FF_6A_00);
+    let label = tr("fission.mekanismgenerators.set_rate_limit", &[]);
+    let w = draw.text_width(&label);
+    draw.text(&label, [ox + RATE_FIELD[0] - 2.0 - w, oy + 130.0], crate::gui::TEXT, false);
+    // `setMaxLength`: the max burn's digits less one, a point and two decimals.
+    let digits = ((v.max_burn as i64 - 1).max(0).to_string().len() + 3).max(4);
+    crate::text_input::attach(ID, v.pos, digits, |c| c.is_ascii_digit() || c == '.');
+    crate::security::field(draw, [ox + RATE_FIELD[0], oy + RATE_FIELD[1], RATE_FIELD[2], RATE_FIELD[3]], ID);
+}
+
+/// The text field's key, and the menu its screen belongs to.
+pub const ID: &str = "mekanismgenerators:fission_reactor";
+
+/// A typed rate limit from the stats page (`setRateLimit`, `INJECTION_RATE`): between 0 and the
+/// max burn rate, rounded to hundredths; anything else is ignored.
+pub fn set_rate_limit(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text: &str) {
+    let Some(p) = host.player(player) else { return };
+    let Some(level) = p.level(&*host) else { return };
+    let Some(here) = p.entity().position(&*host) else { return };
+    if (0..3).any(|i| (here[i] - f64::from(pos[i]) - 0.5).abs() > 10.0) {
+        return;
+    }
+    let Ok(limit) = text.trim().parse::<f64>() else { return };
+    let Some(reactor) = reactor_at(&*host, level, pos) else { return };
+    if !(0.0..=reactor.max_burn()).contains(&limit) {
+        return;
+    }
+    let Some(corner) = host.block_entity(level, reactor.cuboid.min) else { return };
+    let mut s = State::read(&corner.data(&*host).unwrap_or_default());
+    s.set_rate_limit(&reactor, limit);
+    let _ = corner.merge_data(host, s.write());
+}
+
+/// The graph's column under `at`, if any.
+fn graph_column(at: [f32; 2]) -> Option<usize> {
+    let column = (at[0] - GRAPH[0] - 1.0).floor();
+    (crate::mb_screen::inside(at, GRAPH) && column >= 0.0).then_some(column as usize)
+}
+
+/// The main page's temperature history, one value a tick (50 ms) while it shows.
+#[derive(Default)]
+struct History(Vec<u64>, Option<std::time::Instant>);
+
+impl History {
+    fn sample(&mut self, v: u64) {
+        let now = std::time::Instant::now();
+        if self.1.is_some_and(|t| now.duration_since(t).as_millis() < 50) {
+            return;
+        }
+        self.1 = Some(now);
+        if self.0.len() >= GRAPH[2] as usize - 2 {
+            self.0.remove(0);
+        }
+        self.0.push(v);
+    }
+}
+
+thread_local! {
+    /// Whether this client shows the stats page (`GuiFissionReactorStats`).
+    static STATS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static HISTORY: std::cell::RefCell<History> = std::cell::RefCell::new(History::default());
 }
 
 /// A screen button pressed (`GeneratorsGuiInteraction.FISSION_ACTIVE`, `setRateLimit`).
@@ -934,20 +1048,22 @@ const WIDTH: f32 = 195.0;
 const HEIGHT: f32 = 255.0;
 const GAUGES: [[f32; 4]; 4] = [[6.0, 13.0, 18.0, 60.0], [25.0, 13.0, 18.0, 60.0], [152.0, 13.0, 18.0, 60.0], [171.0, 13.0, 18.0, 60.0]];
 const TEMP_BAR: [f32; 4] = [5.0, 102.0, WIDTH - 12.0, 8.0];
-/// Activate, SCRAM, then the rate limit steps.
-const BUTTONS: [[f32; 4]; 6] = [
-    [6.0, 75.0, 81.0, 16.0],
-    [89.0, 75.0, 81.0, 16.0],
-    [6.0, 137.0, 40.0, 14.0],
-    [50.0, 137.0, 40.0, 14.0],
-    [94.0, 137.0, 40.0, 14.0],
-    [138.0, 137.0, 40.0, 14.0],
-];
+/// `GuiFissionReactorTab` (-26, 6), the heat graph, and the stats page's burn bar and field.
+const STAT_TAB: [f32; 4] = [-26.0, 6.0, 26.0, 26.0];
+const GRAPH: [f32; 4] = [5.0, 123.0, WIDTH - 10.0, 38.0];
+const BURN_BAR: [f32; 4] = [5.0, 114.0, WIDTH - 12.0, 8.0];
+const RATE_FIELD: [f32; 4] = [77.0, 128.0, 54.0, 12.0];
+/// Activate and SCRAM.
+const BUTTONS: [[f32; 4]; 2] = [[6.0, 75.0, 81.0, 16.0], [89.0, 75.0, 81.0, 16.0]];
 /// Menu data: active, force disabled, burn rate, rate limit, max burn (thousandths, two slots
 /// each), boil rate (four), temperature (hundredths, two), damage
 /// (hundredths of a percent, two), then coolant, fuel, heated coolant and waste, then the heat
-/// lost to the air (ten-thousandths of a kelvin, two).
-pub const DATA: usize = 16 + 4 * crate::mb_screen::TANK + 2;
+/// lost to the air (ten-thousandths of a kelvin, two), the stats page's heat capacity (two),
+/// fuel surface and boil efficiency (thousandths), and the opened block's position (six, for
+/// the rate limit field).
+pub const DATA: usize = 16 + 4 * crate::mb_screen::TANK + 2 + 4 + 6;
+const D_STATS: usize = 16 + 4 * crate::mb_screen::TANK + 2;
+const D_POS: usize = D_STATS + 4;
 
 pub struct Shown {
     pub active: bool,
@@ -960,6 +1076,10 @@ pub struct Shown {
     pub damage: f64,
     pub tanks: Vec<crate::mb_screen::Tank>,
     pub loss: f64,
+    pub heat_capacity: i64,
+    pub surface: i32,
+    pub boil_efficiency: f64,
+    pub pos: [i32; 3],
 }
 
 impl Shown {
@@ -981,6 +1101,10 @@ impl Shown {
             damage: j(14) / 100.0,
             tanks,
             loss: j(16 + 4 * t) / 10_000.0,
+            heat_capacity: crate::machine::join_data(d[D_STATS], d[D_STATS + 1]),
+            surface: d[D_STATS + 2],
+            boil_efficiency: f64::from(d[D_STATS + 3]) / 1000.0,
+            pos: std::array::from_fn(|i| (d[D_POS + 2 * i] << 16) | (d[D_POS + 2 * i + 1] & 0xFFFF)),
         })
     }
 }
@@ -1011,6 +1135,11 @@ pub fn values(s: &State, reactor: &Reactor, temperature: f64) -> Vec<i32> {
     v.extend(chem(s.heated.as_deref().unwrap_or(STEAM), s.heated_amount, reactor.heated_capacity()).write());
     v.extend(chem(WASTE, s.waste, reactor.fuel_capacity()).write());
     v.extend(crate::machine::split_data((s.loss * 10_000.0).round().clamp(0.0, i64::MAX as f64) as i64));
+    // `GuiFissionReactorStats`: heat capacity as a whole number, boil efficiency to thousandths.
+    v.extend(crate::machine::split_data(reactor.heat_capacity() as i64));
+    v.push(reactor.surface as i32);
+    v.push((reactor.boil_efficiency() * 1000.0).round() as i32);
+    v.extend([0; 6]);
     v
 }
 
@@ -1022,7 +1151,11 @@ fn show(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], event: &mut B
         State::read(&host.block_entity(level, reactor.cuboid.min).and_then(|e| e.data(&*host)).unwrap_or_default())
     };
     let t = s.temperature.unwrap_or_else(|| ambient(&*host, level, &reactor));
-    let v = values(&s, &reactor, t);
+    let mut v = values(&s, &reactor, t);
+    for (i, c) in pos.into_iter().enumerate() {
+        v[D_POS + 2 * i] = c >> 16;
+        v[D_POS + 2 * i + 1] = c & 0xFFFF;
+    }
     if event.entity.data.len() < DATA {
         event.entity.data.resize(DATA, 0);
     }
