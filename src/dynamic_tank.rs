@@ -643,7 +643,7 @@ impl mod_api::BlockEntityPart for TankBlock {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
-        Some(crate::gui::ARMOR_TANK.place(mod_api::Screen {
+        Some(mod_api::Screen {
             width: 176.0,
             height: 166.0,
             slots: crate::machine::screen_slots(vec![Some([146.0, 21.0]), Some([146.0, 51.0])]),
@@ -652,7 +652,7 @@ impl mod_api::BlockEntityPart for TankBlock {
             own_background: true,
             own_labels: true,
             ..Default::default()
-        }))
+        })
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
@@ -723,6 +723,7 @@ pub fn register(r: &mut dyn Registrar) {
     let air = [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")];
     crate::mb_cache::add_family("dynamic_tank", vec![casing], &["fluid", "chemical", "amount"]);
     let _ = KEYS.set(Keys { casing, valve, glass, air });
+    crate::gui::ARMOR_TANK.declare(r, "mekanism:dynamic_tank");
     for (name, block) in [("dynamic_tank", casing), ("dynamic_valve", valve)] {
         let id = format!("mekanism:{name}");
         r.block_container(
@@ -740,8 +741,8 @@ pub fn register(r: &mut dyn Registrar) {
         let is_valve = block == valve;
         // Valves answer on every face; a casing only without a side (a bucket click).
         let on = move |side: Option<mod_api::Direction>| is_valve || side.is_none();
-        r.block_entity_capability(&FLUIDS, &kind, crate::transfer::only_on(on, |at| Box::new(Fluids { at }) as Box<dyn ResourceHandler<FluidResource>>));
-        r.block_entity_capability(&CHEMICAL, &kind, crate::transfer::only_on(on, |at| Box::new(Chemicals { at }) as Box<dyn ChemicalHandler>));
+        r.block_entity_capability_offer(&FLUIDS, &kind, crate::transfer::only_on(on, |at| Box::new(Fluids { at }) as Box<dyn ResourceHandler<FluidResource>>));
+        r.block_entity_capability_offer(&CHEMICAL, &kind, crate::transfer::only_on(on, |at| Box::new(Chemicals { at }) as Box<dyn ChemicalHandler>));
     }
     r.block_part(glass, TankBlock);
 }

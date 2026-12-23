@@ -226,7 +226,7 @@ fn open_sides(nbt: &Compound, conductor: bool) -> Vec<Direction> {
 /// Gives block entity type `be` Mekanism's heat capability over its saved `heat` (another
 /// module's heat holder, e.g. the heat generator).
 pub fn provide(r: &mut dyn Registrar, be: &mod_api::BlockEntityTypeKey, spec: Spec) {
-    r.block_entity_capability(&HEAT, be, crate::transfer::always(move |at| Box::new(SavedHeat { at, spec }) as Box<dyn HeatHandler>));
+    r.block_entity_capability_offer(&HEAT, be, crate::transfer::always(move |at| Box::new(SavedHeat { at, spec }) as Box<dyn HeatHandler>));
 }
 
 /// One tick of a heat holder at `pos` with saved compound `nbt`: heat to the cooler neighbours
@@ -765,9 +765,9 @@ pub fn register(r: &mut dyn Registrar) {
         crate::machine_sound::attach(r, &be, &id);
         let spec = Arc::new(kind.spec());
         let spec = *spec;
-        r.block_entity_capability(&HEAT, &be, crate::transfer::always(move |at| Box::new(SavedHeat { at, spec }) as Box<dyn HeatHandler>));
+        r.block_entity_capability_offer(&HEAT, &be, crate::transfer::always(move |at| Box::new(SavedHeat { at, spec }) as Box<dyn HeatHandler>));
         if matches!(kind, Kind::Resistive) {
-            r.block_entity_capability(&mod_api::ENERGY, &be, crate::transfer::always(|at| Box::new(HeaterPower { at }) as Box<dyn mod_api::EnergyHandler>));
+            r.block_entity_capability_offer(&mod_api::ENERGY, &be, crate::transfer::always(|at| Box::new(HeaterPower { at }) as Box<dyn mod_api::EnergyHandler>));
         }
         r.block_entity_part(&be, Holder(kind)).expect("mekanism heat type");
         if !matches!(kind, Kind::Conductor(_)) {

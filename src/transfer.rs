@@ -215,7 +215,7 @@ pub fn provide_sided(r: &mut dyn Registrar, block: mod_api::BlockKey, kind: &mod
 
 fn provide_with(r: &mut dyn Registrar, kind: &mod_api::BlockEntityTypeKey, ports: ChemicalPorts, sides: Option<Arc<ChemSides>>, tube: bool) {
     let ports = Arc::new(ports);
-    r.block_entity_capability(
+    r.block_entity_capability_offer(
         &CHEMICAL,
         kind,
         always(move |at| Box::new(SavedChemicals { at, ports: ports.clone(), sides: sides.clone(), tube }) as Box<dyn ChemicalHandler>),

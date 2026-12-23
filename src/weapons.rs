@@ -251,7 +251,7 @@ impl mod_api::ItemPart for Flamethrower {
         event.duration = USE_FOREVER;
     }
 
-    fn use_animation(&self, _: &dyn Host, event: &mut mod_api::UseAnimationEvent<'_>) {
+    fn use_animation_v2(&self, _: &dyn Host, event: &mut mod_api::UseAnimationV2Event<'_>) {
         *event.animation = UseAnimation::Bow;
     }
 

@@ -596,7 +596,7 @@ pub fn register(r: &mut dyn Registrar) {
         let item = r.item_key(id);
         r.item_part(item, PersonalItem);
         // Automation goes through `Reach`, which asks the game while public and refuses otherwise.
-        r.block_entity_capability_before_game(&ITEMS, &kind, move |_, _, side, offer| {
+        r.block_entity_capability_offer_before_game(&ITEMS, &kind, move |_, _, side, offer| {
             if INNER.with(Cell::get) || side.is_none() {
                 return;
             }

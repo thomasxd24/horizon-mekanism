@@ -192,7 +192,7 @@ pub fn register(r: &mut dyn Registrar) {
     let _ = BARREL.set(r.block_key("mekanism:radioactive_waste_barrel"));
     let kind = r.block_entity_type(&crate::mek_id("radioactive_waste_barrel")).blocks(&["mekanism:radioactive_waste_barrel"]).build();
     r.block_entity_part(&kind, Barrel).expect("mekanism waste barrel type");
-    r.block_entity_capability(
+    r.block_entity_capability_offer(
         &CHEMICAL,
         &kind,
         crate::transfer::only_on(|side| matches!(side, None | Some(Direction::Up | Direction::Down)), |at| Box::new(Tank { at }) as Box<dyn ChemicalHandler>),

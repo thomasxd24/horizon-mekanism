@@ -675,7 +675,7 @@ pub fn provide_with_rule(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEnt
     let kept = layout.clone();
     CONFIGURABLE.lock().unwrap().push((block, layout.clone()));
     let items = layout.clone();
-    r.block_entity_capability_before_game(&ITEMS, kind, move |_, _, _, offer| {
+    r.block_entity_capability_offer_before_game(&ITEMS, kind, move |_, _, _, offer| {
         if INNER.with(Cell::get) {
             return;
         }
@@ -708,7 +708,7 @@ pub fn provide_with_rule(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEnt
 /// reaches nothing. Without a side, the game's handler answers.
 pub fn provide_fluids(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEntityTypeKey, sides: Arc<ChemSides>) {
     FLUID_CONFIGURABLE.lock().unwrap().push((block, sides.clone()));
-    r.block_entity_capability_before_game(&FLUIDS, kind, move |_, _, side, offer| {
+    r.block_entity_capability_offer_before_game(&FLUIDS, kind, move |_, _, side, offer| {
         if side.is_none() || INNER.with(Cell::get) {
             return;
         }
@@ -1078,7 +1078,7 @@ pub fn cube_out_sides(data: &Compound, facing: Direction) -> Vec<Direction> {
 /// output take nothing.
 pub fn provide_cube_energy(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEntityTypeKey) {
     CUBES.lock().unwrap().push(block);
-    r.block_entity_capability_before_game(&ENERGY, kind, move |_, _, side, offer| {
+    r.block_entity_capability_offer_before_game(&ENERGY, kind, move |_, _, side, offer| {
         if side.is_none() || INNER.with(Cell::get) {
             return;
         }
@@ -1090,7 +1090,7 @@ pub fn provide_cube_energy(r: &mut dyn Registrar, block: BlockKey, kind: &BlockE
 /// none takes nothing.
 pub fn provide_energy(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEntityTypeKey) {
     ENERGY_CONFIGURABLE.lock().unwrap().push(block);
-    r.block_entity_capability_before_game(&ENERGY, kind, move |_, _, side, offer| {
+    r.block_entity_capability_offer_before_game(&ENERGY, kind, move |_, _, side, offer| {
         // Without a side, or while a face's view asks the game for its own buffer, the game's
         // handler answers.
         if side.is_none() || INNER.with(Cell::get) {

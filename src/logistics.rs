@@ -279,7 +279,7 @@ impl mod_api::BlockEntityPart for Holder {
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
         if matches!(self.0, Kind::FluidTank { .. }) {
-            return Some(crate::gui::ARMOR_TANK.place(mod_api::Screen {
+            return Some(mod_api::Screen {
                 width: 176.0,
                 height: 166.0,
                 slots: crate::machine::screen_slots(FLUID_TANK_SLOTS.to_vec()),
@@ -288,10 +288,10 @@ impl mod_api::BlockEntityPart for Holder {
                 own_background: true,
                 own_labels: true,
                 ..Default::default()
-            }));
+            });
         }
         matches!(self.0, Kind::ChemicalTank { .. }).then(|| {
-            crate::gui::ARMOR_TANK.place(mod_api::Screen {
+            mod_api::Screen {
                 width: 176.0,
                 height: 166.0,
                 slots: crate::machine::screen_slots(TANK_SLOTS.to_vec()),
@@ -300,7 +300,7 @@ impl mod_api::BlockEntityPart for Holder {
                 own_background: true,
                 own_labels: true,
                 ..Default::default()
-            })
+            }
         })
     }
 
@@ -702,9 +702,11 @@ pub fn register(r: &mut dyn Registrar) {
                 crate::use_prediction::open_menu(r, block);
                 crate::security_tab::secured(&be);
                 r.menu_part(&id, TankSlots);
+                crate::gui::ARMOR_TANK.declare(r, &id);
             }
             Kind::Pipe { capacity, .. } | Kind::FluidTank { capacity, .. } => {
                 if matches!(kind, Kind::FluidTank { .. }) {
+                    crate::gui::ARMOR_TANK.declare(r, &id);
                     // The container slots and screen (`FluidInventorySlot.input`, `OutputInventorySlot`).
                     r.block_container(
                         &block,
