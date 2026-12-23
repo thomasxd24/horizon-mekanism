@@ -52,6 +52,7 @@ mod machine_screen;
 mod upgrade_install;
 mod tweaker;
 mod sps_render;
+mod gear_model;
 pub mod recipe;
 pub mod tanks;
 pub mod transfer;
@@ -523,12 +524,14 @@ impl Hooks for Mekanism {
         transmitter_model::standalone_models(event);
         visuals::standalone_models(event);
         looks::standalone_models(event);
+        gear_model::standalone_models(event);
     }
 
     fn model_baking_completed(&self, host: &mut dyn mod_api::ClientHost, _: &mut mod_api::ModelBakingCompletedEvent) {
         transmitter_model::resolve(&*host);
         visuals::resolve(&*host);
         looks::resolve(&*host);
+        gear_model::resolve(&*host);
     }
 
     fn register_special_model_renderer(&self, _: &RegistrationContext, event: &mut mod_api::RegisterSpecialModelRendererEvent<'_>) {
@@ -568,10 +571,12 @@ impl Hooks for Mekanism {
 
     fn register_entity_layers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterEntityLayersEvent<'_>) {
         mekasuit_model::register_layers(event);
+        gear_model::register_layers(event);
     }
 
     fn register_entity_render_state_modifiers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterEntityRenderStateModifiersEvent<'_>) {
         mekasuit_model::register_modifiers(event);
+        gear_model::register_modifiers(event);
         balloons::register_modifiers(event);
     }
 

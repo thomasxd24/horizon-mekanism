@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 281 | 127 | 5 | 10 |
+| Now | 281 | 128 | 4 | 10 |
 
 ## Next (by priority)
 
@@ -522,7 +522,7 @@ Paths: Mekanism = `refs/mekanism/src/main/java/mekanism/...`; port = `.worktrees
 | QIO drive array item | `mekanism:qio_drive_item` item model (`ClientRegistration.java:420`) shows inserted drives | base model | ⛔ | API: `hook:register_item_models` exists (surface.json:50640) |
 | Wind generator item blades | blades drawn by Java (spinning) | `mekanismgenerators:wind_generator_model` special renderer (frame context), blades at 16°/tick (`looks::WindItem`, task #79) | ✅ | — |
 | Cardboard box filled look | conditional look when holding a block | `has_component mekanism:block_data` becomes condition property `mekanism:block_data` (`looks::condition`, task #79) | ✅ | — |
-| Jetpack / scuba / free runner body models | `MekCustomArmorRenderProperties` Java models (`ClientRegistration.java:609-612`) | none (`mekasuit_model.rs` draws only the MekaSuit OBJ on players) | ⛔ | API allows: the same player layer as `mekasuit_model.rs` |
+| Jetpack / scuba / free runner body models | `MekCustomArmorRenderProperties` Java models (`ClientRegistration.java:609-612`) | `gear_model.rs`: a player layer draws the jetpack (plain, armoured) and scuba tank item models on the body and the left/right free runner models on the legs with `ChestArmor`/`FreeRunnerArmor`'s offsets, scale and flip, glint when enchanted | 🟡 | Adapted: players only, no baby scaling, the cape still shows under a jetpack or tank |
 | Tier-up crafting (`mek_data`, `MekanismShapedRecipe.java:37-83`, `RecipeUpgradeData.java:45-153`) | Keeps SECURITY (owner+mode), ENERGY (summed), FLUID, CHEMICAL (tank contents), ITEM (slot items, incl. personal storage; craft fails if they don't fit), LOCK (bin lock), SORTING (factory sorting), UPGRADE (installed upgrades + upgrade slot items), QIO_DRIVE (drive contents). No module data in this version. | `component_recipes.rs merge_data`: energy (summed, capped); the first `mekanism:saved_data` with every ingredient's slot items moved into slots of the same role (input, extra, energy, upgrade; outputs refused; tiers of one block slot for slot), a slot holding the item first, then empty ones, a stack at most; chemical items' chemicals; bin contents; QIO drive contents merged; the craft gives nothing when something doesn't fit | 🟡 | Security owner and bin lock not merged; tanks taken from the first ingredient only (no merge of fluids and chemicals across ingredients) |
 | Paxel / bin insert-extract / clear configuration | `PaxelRecipe`, `bin/*`, `ClearConfigurationRecipe` | `component_recipes.rs` | ✅ | — |
 
@@ -537,7 +537,7 @@ Paths: Mekanism = `refs/mekanism/src/main/java/mekanism/...`; port = `.worktrees
 8. Item looks: geiger level (`mekanism:client_radiation` select), config card / cardboard box filled (conditional property), crafting formula `invalid`, QIO drive array item model, wind generator blades — extend `visuals.rs` select/conditional props and `convert.py` `NATIVE_SELECT_PROPERTIES`. S–M. yes.
 9. Energy tablet/cube vertical bar decorator (GenericBarDecorator). S. probably (item_bar only gives one bar) — unverified.
 
-Counts: ✅ 12 · 🟡 16 · ⛔ 2 · 🚫 1
+Counts: ✅ 12 · 🟡 17 · ⛔ 1 · 🚫 1
 
 ## E2: Modules, MekaSuit, Meka-Tool, modification station, module tweaker, radial menus
 

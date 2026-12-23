@@ -262,7 +262,7 @@ pub(crate) fn colour_of(stack: &mod_api::ItemStack) -> u32 {
 }
 
 /// `ItemStack.hasFoil`: enchanted, or a glint override on.
-fn has_foil(stack: &mod_api::ItemStack) -> bool {
+pub(crate) fn has_foil(stack: &mod_api::ItemStack) -> bool {
     let Some(patch) = stack.components().map(|c| c.as_nbt()) else { return false };
     match patch.get(&"minecraft:enchantment_glint_override".into()) {
         Some(Tag::Byte(b)) => *b != 0,
