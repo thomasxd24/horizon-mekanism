@@ -496,6 +496,33 @@ impl ChemicalHandler for Chemicals {
 }
 
 /// Output ports give energy.
+/// A port's heat (`FusionReactorMultiblockData.heatCapacitor`): the casing, so a heat holder
+/// outside can push heat in or draw it out, as Mekanism's ports offer the reactor's capacitor.
+struct CaseHeat {
+    at: BlockSide,
+}
+
+impl crate::heat::HeatHandler for CaseHeat {
+    fn temperature(&self, host: &mut dyn ServerHost) -> f64 {
+        let level = self.at.level;
+        let Some((reactor, _, s)) = open(host, level, self.at.pos) else { return crate::heat::AMBIENT };
+        s.case.unwrap_or_else(|| ambient(&*host, level, &reactor))
+    }
+    fn heat_capacity(&self, _: &mut dyn ServerHost) -> f64 {
+        CASE_HEAT_CAPACITY
+    }
+    fn inverse_conduction(&self, _: &mut dyn ServerHost) -> f64 {
+        1.0 / CASING_CONDUCTIVITY
+    }
+    fn handle_heat(&self, host: &mut dyn ServerHost, _: &Transaction, amount: f64) -> bool {
+        let level = self.at.level;
+        let Some((reactor, be, mut s)) = open(host, level, self.at.pos) else { return false };
+        let t = s.case.unwrap_or_else(|| ambient(&*host, level, &reactor));
+        s.case = Some((t + amount / CASE_HEAT_CAPACITY).max(0.0));
+        save(host, be, &s)
+    }
+}
+
 struct Power {
     at: BlockSide,
 }
@@ -1280,6 +1307,7 @@ pub fn register(r: &mut dyn Registrar) {
             r.block_entity_capability(&FLUIDS, &kind, crate::transfer::always(|at| Box::new(Water { at }) as Box<dyn ResourceHandler<FluidResource>>));
             r.block_entity_capability(&CHEMICAL, &kind, crate::transfer::always(|at| Box::new(Chemicals { at }) as Box<dyn ChemicalHandler>));
             r.block_entity_capability(&ENERGY, &kind, crate::transfer::always(|at| Box::new(Power { at }) as Box<dyn EnergyHandler>));
+            r.block_entity_capability(&crate::heat::HEAT, &kind, crate::transfer::always(|at| Box::new(CaseHeat { at }) as Box<dyn crate::heat::HeatHandler>));
         }
     }
 }
