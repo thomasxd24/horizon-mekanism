@@ -835,9 +835,16 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         // The stats page (`GuiFusionReactorStats`) as the readout's tooltip.
         if crate::mb_screen::inside(event.at, SCREEN) {
             for (key, active) in [("reactor.mekanismgenerators.stats.passive", false), ("reactor.mekanismgenerators.stats.active", true)] {
+                let casing = max_casing(v.rate, v.last_burned, active);
                 event.lines.push(tr(key, &[]));
+                event.lines.push(tr("reactor.mekanismgenerators.stats.min_inject", &[&min_injection(active).to_string()]));
                 event.lines.push(tr("reactor.mekanismgenerators.stats.ignition", &[&kelvin(ignition_temperature(active))]));
                 event.lines.push(tr("reactor.mekanismgenerators.stats.max_plasma", &[&kelvin(max_plasma(v.rate, v.last_burned, active))]));
+                event.lines.push(tr("reactor.mekanismgenerators.stats.max_casing", &[&kelvin(casing)]));
+                event.lines.push(tr("reactor.mekanismgenerators.stats.passive_generation", &[&crate::mb_screen::joules(passive_of(casing, crate::heat::AMBIENT))]));
+                if active {
+                    event.lines.push(tr("reactor.mekanismgenerators.stats.steam_production", &[&crate::mb_screen::format(steam_per_tick(casing))]));
+                }
             }
         }
         crate::gui::screen_tooltip(host, event);
@@ -1032,6 +1039,30 @@ pub fn ignition_temperature(active: bool) -> f64 {
     let k = if active { WATER_HEATING_RATIO } else { 0.0 };
     let c = PLASMA_CASE_CONDUCTIVITY + k + CASING_CONDUCTIVITY;
     BURN_TEMP * ENERGY_PER_FUEL * c / (ENERGY_PER_FUEL * c - PLASMA_CASE_CONDUCTIVITY * (k + CASING_CONDUCTIVITY))
+}
+
+/// `getMinInjectionRate`: the least even rate that keeps the plasma burning.
+pub fn min_injection(active: bool) -> u32 {
+    let k = if active { WATER_HEATING_RATIO } else { 0.0 };
+    let c = k + CASING_CONDUCTIVITY;
+    let a_min = BURN_TEMP * PLASMA_CASE_CONDUCTIVITY * c / (ENERGY_PER_FUEL * (PLASMA_CASE_CONDUCTIVITY + c) - PLASMA_CASE_CONDUCTIVITY * c);
+    2 * (a_min / 2.0).ceil() as u32
+}
+
+/// `getMaxCasingTemperature`.
+pub fn max_casing(rate: u32, last_burned: u64, active: bool) -> f64 {
+    let k = if active { WATER_HEATING_RATIO } else { 0.0 };
+    ENERGY_PER_FUEL * u64::from(rate).max(last_burned) as f64 / (k + CASING_CONDUCTIVITY)
+}
+
+/// `calculatePassiveGen` of the casing at `casing` kelvin in air at `ambient`.
+pub fn passive_of(casing: f64, ambient: f64) -> u64 {
+    (CASING_CONDUCTIVITY * (casing - ambient) * THERMOCOUPLE_EFFICIENCY / AIR_COOL_MAX * MAX_PASSIVE_GEN).max(0.0) as u64
+}
+
+/// `getSteamPerTick(false)`: the steam a water-cooled casing at `casing` kelvin makes.
+pub fn steam_per_tick(casing: f64) -> u64 {
+    (STEAM_EFFICIENCY * WATER_HEATING_RATIO * casing / WATER_ENTHALPY).clamp(0.0, f64::from(i32::MAX)) as u64
 }
 
 /// `getMaxPlasmaTemperature`.
@@ -1296,6 +1327,15 @@ mod tests {
         assert!((plasma_parts(30.0)[1].1 - 1.8).abs() < 1e-5);
     }
     use std::collections::HashMap;
+
+    #[test]
+    fn the_stats_match_mekanisms_formulas() {
+        assert_eq!((min_injection(false), min_injection(true)), (2, 2));
+        assert!((max_casing(2, 0, false) - 2.0e8).abs() < 1e-3);
+        assert!((max_casing(2, 4, true) - 1.0e8).abs() < 1e-3);
+        assert_eq!(passive_of(2.0e8, 300.0), 20);
+        assert_eq!(steam_per_tick(max_casing(2, 0, true)), 300_000);
+    }
 
     #[test]
     fn logic_adapters_follow_mekanisms_modes() {
