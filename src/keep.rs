@@ -79,6 +79,7 @@ impl Kept {
             && !self.saved.contains_key(&"items".into())
             && !holds_something(&self.saved)
             && !crate::factory_sort::is_on(&self.saved)
+            && !settings_changed(&self.saved)
     }
 
     /// The data to merge into a placed block, and its items by slot.
@@ -118,6 +119,25 @@ fn holds_something(saved: &Compound) -> bool {
         }),
         _ => false,
     })
+}
+
+/// Whether the block's settings differ from a new one's, so its drop carries them as
+/// Mekanism's loot tables copy `redstone_control`, the laser amplifier's `min_threshold`,
+/// `max_threshold`, `delay` and `redstone_output`, the separator's and chemical tanks'
+/// `dump_mode`s, the stabilizer's chunks and the resistive heater's `energy_usage` (an item
+/// holds a component only while it isn't the default, so a plain drop still stacks).
+fn settings_changed(saved: &Compound) -> bool {
+    let text = |key: &str| match saved.get(&key.into()) {
+        Some(Tag::String(s)) => Some(s.to_string_lossy()),
+        _ => None,
+    };
+    let fresh = crate::laser::Amp::read(&Compound::new());
+    let amp = crate::laser::Amp::read(saved);
+    crate::redstone::mode(saved) != 0
+        || (amp.min, amp.max, amp.delay, amp.output) != (fresh.min, fresh.max, fresh.delay, fresh.output)
+        || ["dump_left", "dump_right", "dumping"].iter().any(|k| text(k).is_some_and(|m| m != "idle"))
+        || (saved.contains_key(&"chunks".into()) && crate::stabilizer::Chunks::read(saved) != crate::stabilizer::Chunks::default())
+        || saved.contains_key(&"usage".into()) && crate::heat::usage(saved) != crate::heat::RESISTIVE_USAGE
 }
 
 fn keeps(host: &dyn mod_api::Host, pos: [i32; 3]) -> bool {
@@ -281,6 +301,22 @@ mod tests {
         assert!(!data.contains_key(&"items".into()));
         assert_eq!(items.iter().map(|(s, _)| *s).collect::<Vec<_>>(), vec![0, 4]);
         assert_eq!(items[1].1, item("mekanism:speed_upgrade"));
+    }
+
+    #[test]
+    fn changed_settings_ride_on_an_empty_drop() {
+        let with = |key: &str, tag: Tag| {
+            let mut c = Compound::new();
+            c.insert(key.into(), tag);
+            Kept::of(&c, vec![])
+        };
+        assert!(!with("redstone_control", Tag::String("high".into())).is_empty());
+        assert!(with("redstone_control", Tag::String("disabled".into())).is_empty());
+        assert!(!with("delay", Tag::Int(20)).is_empty());
+        assert!(!with("dump_left", Tag::String("dumping".into())).is_empty());
+        assert!(with("dump_left", Tag::String("idle".into())).is_empty());
+        assert!(!with("usage", Tag::Int(500)).is_empty());
+        assert!(with("usage", Tag::Int(crate::heat::RESISTIVE_USAGE as i32)).is_empty());
     }
 
     #[test]
