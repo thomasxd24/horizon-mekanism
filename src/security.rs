@@ -23,21 +23,33 @@ use std::sync::{Mutex, OnceLock};
 pub const ID: &str = "mekanism:security_desk";
 const UNLOCK_SLOT: usize = 0;
 const LOCK_SLOT: usize = 1;
-/// The most players a frequency trusts (Mekanism has no limit; menu data has room for this many).
-pub const MAX_TRUSTED: usize = 12;
 /// Characters of a name in menu data (Minecraft names are at most 16).
 const NAME: usize = 8;
 /// Menu data: mode, override, owner known, x/y/z (two halves each), trusted count, owner name,
-/// then each trusted name.
+/// the trusted names the list shows (from the first shown), then the first shown. The list has
+/// no limit, as Mekanism's; the desk keeps how far it is scrolled (`trusted_scroll`).
 const D_MODE: usize = 0;
 const D_OVERRIDE: usize = 1;
 const D_POS: usize = 3;
 const D_COUNT: usize = 9;
 const D_OWNER: usize = 10;
 const D_TRUSTED: usize = D_OWNER + NAME;
-pub(crate) const DATA: usize = D_TRUSTED + NAME * MAX_TRUSTED;
+const D_TOP: usize = D_TRUSTED + NAME * ROWS;
+pub(crate) const DATA: usize = D_TOP + 1;
+const SCROLL: &str = "trusted_scroll";
+/// Buttons: scroll the list a row up or down; remove trusted player `REMOVE_BASE + i`.
+const SCROLL_UP: i32 = 200;
+const SCROLL_DOWN: i32 = 201;
+const REMOVE_BASE: i32 = 1000;
 
-const LIST: [f32; 4] = [13.0, 13.0, 122.0, 42.0];
+/// The first shown of `count` trusted players, scrolled to `scroll`.
+fn top(scroll: i32, count: usize) -> usize {
+    (scroll.max(0) as usize).min(count.saturating_sub(ROWS))
+}
+
+const LIST: [f32; 4] = [13.0, 13.0, 114.0, 42.0];
+/// `GuiSecurityDesk`'s scroll list bar, right of the names.
+const SCROLL_BAR: [f32; 4] = [127.0, 13.0, 8.0, 42.0];
 const ROWS: usize = 4;
 const FIELD: [f32; 4] = [35.0, 68.0, 99.0, 11.0];
 const REMOVE: [f32; 4] = [13.0, 81.0, 122.0, 20.0];
@@ -96,9 +108,9 @@ impl Frequency {
         self.trusted.iter().any(|(id, _)| *id == player)
     }
 
-    /// `addTrusted`: once each, up to `MAX_TRUSTED`.
+    /// `addTrusted`: once each.
     pub fn add_trusted(&mut self, id: u128, name: &str) -> bool {
-        if self.is_trusted(id) || self.trusted.len() >= MAX_TRUSTED {
+        if self.is_trusted(id) {
             return false;
         }
         self.trusted.push((id, name.to_owned()));
@@ -394,9 +406,11 @@ impl mod_api::BlockEntityPart for Desk {
             }
             data.push(freq.trusted.len() as i32);
             data.extend(pack_name(&owner_name));
-            for i in 0..MAX_TRUSTED {
+            let first = top(scroll_of(&fields.nbt), freq.trusted.len());
+            for i in first..first + ROWS {
                 data.extend(pack_name(freq.trusted.get(i).map_or("", |(_, n)| n.as_str())));
             }
+            data.push(first as i32);
             fields.data[..DATA].copy_from_slice(&data);
         }
         if fields == before {
@@ -406,18 +420,27 @@ impl mod_api::BlockEntityPart for Desk {
         }
     }
 
-    /// 0 to 2: the mode buttons; 3: override; 100 + i: remove trusted player i.
+    /// 0 to 2: the mode buttons; 3: override; 200 and 201 scroll the list; 1000 + i: remove
+    /// trusted player i.
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let Some(owner) = owner_of(&event.entity.nbt) else { return };
         if owner != event.context.player {
             return;
         }
         let mut freq = frequency(host, owner).unwrap_or_default();
+        if matches!(event.context.id, SCROLL_UP | SCROLL_DOWN) {
+            let now = top(scroll_of(&event.entity.nbt), freq.trusted.len());
+            let next = if event.context.id == SCROLL_UP { now.saturating_sub(1) } else { top(now as i32 + 1, freq.trusted.len()) };
+            let mut fields = (*event.entity).clone();
+            fields.nbt.insert(SCROLL.into(), Tag::Int(next as i32));
+            *event.entity = fields;
+            return;
+        }
         match event.context.id {
             i @ 0..=2 => freq.mode = i as usize,
             3 => freq.overridden = !freq.overridden,
-            i @ 100..=199 => {
-                freq.remove_trusted((i - 100) as usize);
+            i if i >= REMOVE_BASE => {
+                freq.remove_trusted((i - REMOVE_BASE) as usize);
             }
             _ => return,
         }
@@ -446,20 +469,23 @@ impl mod_api::BlockEntityPart for Desk {
         if focused {
             return None;
         }
+        let count = event.data.get(D_COUNT).copied().unwrap_or(0).max(0) as usize;
+        let first = event.data.get(D_TOP).copied().unwrap_or(0).max(0) as usize;
+        if crate::mb_screen::inside(event.at, SCROLL_BAR) {
+            // The bar's top half scrolls up, its bottom half down (Mekanism: a scroll bar).
+            return Some(if event.at[1] < SCROLL_BAR[1] + SCROLL_BAR[3] / 2.0 { SCROLL_UP } else { SCROLL_DOWN });
+        }
         if let Some(row) = row_at(event.at) {
-            let count = event.data.get(D_COUNT).copied().unwrap_or(0).max(0) as usize;
-            let i = ui.scroll + row;
+            let i = first + row;
             ui.selected = (i < count).then_some(i);
             return None;
         }
         if crate::mb_screen::inside(event.at, LIST) {
-            // The list's edge scrolls it: top half up, bottom half down.
-            let count = event.data.get(D_COUNT).copied().unwrap_or(0).max(0) as usize;
-            ui.scroll = if event.right { ui.scroll.saturating_sub(1) } else { (ui.scroll + 1).min(count.saturating_sub(ROWS)) };
-            return None;
+            // A right click in the list scrolls up, a left one down.
+            return Some(if event.right { SCROLL_UP } else { SCROLL_DOWN });
         }
         if crate::mb_screen::inside(event.at, REMOVE) {
-            return ui.selected.take().map(|i| 100 + i as i32);
+            return ui.selected.take().map(|i| REMOVE_BASE + i as i32);
         }
         if let Some(i) = (0..3).find(|i| crate::mb_screen::inside(event.at, MODE_BUTTONS[*i])) {
             return Some(i as i32);
@@ -496,27 +522,34 @@ impl mod_api::BlockEntityPart for Desk {
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         let mut ui = UI.lock().unwrap();
         crate::text_input::attach(ID, [join(&d[D_POS..]), join(&d[D_POS + 2..]), join(&d[D_POS + 4..])], 16, valid_name_char);
-        let count = (d[D_COUNT].max(0) as usize).min(MAX_TRUSTED);
+        let count = d[D_COUNT].max(0) as usize;
+        let first = d[D_TOP].max(0) as usize;
         if ui.selected.is_some_and(|s| s >= count) {
             ui.selected = None;
         }
-        ui.scroll = ui.scroll.min(count.saturating_sub(ROWS));
         // Trusted list.
         let list = at(LIST);
         draw.fill(list, 0xFF_00_00_00);
         draw.fill([list[0] + 1.0, list[1] + 1.0, list[2] - 2.0, list[3] - 2.0], 0xFF_8B_8B_8B);
         for row in 0..ROWS {
-            let i = ui.scroll + row;
+            let i = first + row;
             if i >= count {
                 break;
             }
-            let name = crate::mb_screen::unpack_text(&d[D_TRUSTED + i * NAME..D_TRUSTED + (i + 1) * NAME]);
+            let name = crate::mb_screen::unpack_text(&d[D_TRUSTED + row * NAME..D_TRUSTED + (row + 1) * NAME]);
             let r = at(row_rect(row));
             if ui.selected == Some(i) {
                 draw.fill(r, 0xFF_5A_5A_5A);
             }
             draw.text_scaled(&name, [r[0] + 2.0, r[1] + 1.0], 0xFF_FF_FF_FF, false, 0.8);
         }
+        // The scroll bar: its thumb's place follows the first shown.
+        let bar = at(SCROLL_BAR);
+        draw.fill(bar, 0xFF_00_00_00);
+        let span = count.saturating_sub(ROWS);
+        let thumb_h = 15.0f32;
+        let y = if span == 0 { 0.0 } else { (bar[3] - 2.0 - thumb_h) * first as f32 / span as f32 };
+        draw.fill([bar[0] + 1.0, bar[1] + 1.0 + y, bar[2] - 2.0, thumb_h], if span == 0 { 0xFF_6B_6B_6B } else { 0xFF_C6_C6_C6 });
         draw.text_scaled(&tr("security.mekanism.trusted_players", &[]), [ox + 13.0, oy + 57.0], 0xFF_40_40_40, false, 0.8);
         // Name field.
         draw.text_scaled(&tr("security.mekanism.add", &[]), [ox + 13.0, oy + 70.0], 0xFF_40_40_40, false, 0.8);
@@ -545,14 +578,21 @@ fn row_at(at: [f32; 2]) -> Option<usize> {
     (0..ROWS).find(|r| crate::mb_screen::inside(at, row_rect(*r)))
 }
 
-/// The desk screen's client side: the selected and first shown trusted player.
+/// The desk screen's client side: the selected trusted player.
 #[derive(Default)]
 struct Ui {
     selected: Option<usize>,
-    scroll: usize,
 }
 
-static UI: Mutex<Ui> = Mutex::new(Ui { selected: None, scroll: 0 });
+/// How far the desk's trusted list is scrolled.
+fn scroll_of(nbt: &Compound) -> i32 {
+    match nbt.get(&SCROLL.into()) {
+        Some(Tag::Int(v)) => *v,
+        _ => 0,
+    }
+}
+
+static UI: Mutex<Ui> = Mutex::new(Ui { selected: None });
 
 /// Draws the text field of `menu` in `r`.
 pub fn field(draw: &mut dyn mod_api::DrawContext, r: [f32; 4], menu: &'static str) {
@@ -643,12 +683,14 @@ mod tests {
     }
 
     #[test]
-    fn a_frequency_round_trips_and_caps_its_list() {
+    fn a_frequency_round_trips_and_has_no_cap() {
         let mut f = Frequency { mode: 2, overridden: true, trusted: vec![] };
         for i in 0..20 {
             f.add_trusted(100 + i, &format!("p{i}"));
         }
-        assert_eq!(f.trusted.len(), MAX_TRUSTED);
+        assert!(!f.add_trusted(100, "p0"), "once each");
+        assert_eq!(f.trusted.len(), 20);
+        assert_eq!((top(0, 20), top(99, 20), top(5, 3)), (0, 16, 0));
         assert_eq!(Frequency::read(&f.write()), f);
         let all = Frequencies(vec![(7, f.clone())]);
         assert_eq!(decode_all(&encode_all(&all)), all);
