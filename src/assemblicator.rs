@@ -543,6 +543,10 @@ impl mod_api::BlockEntityPart for Assemblicator {
         let Some(level) = host.level(host.dimension()) else { return };
         let mut fields = (*event.entity).clone();
         fields.items.resize(fields.items.len().max(SLOTS), None);
+        if crate::machine_screen::press(host, &mut fields.items, UPGRADES, event.context) {
+            *event.entity = fields;
+            return;
+        }
         let formula = fields.items[FORMULA].as_ref().and_then(formula_of);
         let take = formula.as_ref().map(|f| accepted(&*host, level, f));
         let auto = flag(&fields.nbt, "auto");
@@ -614,10 +618,10 @@ impl mod_api::BlockEntityPart for Assemblicator {
     }
 
     fn screen_click(&self, host: &dyn ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        if let Some(b) = crate::side_screen::screen_click(host, event, SIDE_DATA, 176.0) {
+        if let Some(b) = crate::machine_screen::click(&spec(), event.at, event.right) {
             return Some(b);
         }
-        if let Some(b) = crate::redstone::click(176.0, event.at, event.right) {
+        if let Some(b) = crate::side_screen::screen_click(host, event, SIDE_DATA, 176.0) {
             return Some(b);
         }
         BUTTONS.iter().find(|(_, r)| crate::mb_screen::inside(event.at, *r)).map(|(id, _)| *id)
@@ -626,6 +630,13 @@ impl mod_api::BlockEntityPart for Assemblicator {
     fn screen_tooltip(&self, host: &dyn ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         let d = event.data;
         if d.len() < DATA {
+            return;
+        }
+        let capacity = machine::join_data(d[D_CAPACITY], d[D_CAPACITY + 1]);
+        let stored = crate::mb_screen::join64(&d[4..8]) as i64;
+        let redstone = sides::shown_redstone(&d[SIDE_DATA..]);
+        event.lines.extend(crate::machine_screen::tooltip(host, &spec(), u32::from(d[2] > 0), stored, capacity, event.at, redstone));
+        if crate::machine_screen::window_covers(&spec(), event.at) || !event.lines.is_empty() {
             return;
         }
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
@@ -648,7 +659,6 @@ impl mod_api::BlockEntityPart for Assemblicator {
             event.lines.push(l);
         }
         crate::side_screen::screen_tooltip(host, event, SIDE_DATA, 176.0);
-        event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, sides::shown_redstone(&d[SIDE_DATA..])));
         crate::gui::screen_tooltip(host, event);
     }
 
@@ -664,29 +674,37 @@ impl mod_api::BlockEntityPart for Assemblicator {
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
         let capacity = machine::join_data(d[D_CAPACITY], d[D_CAPACITY + 1]).max(1);
         crate::gui::power_bar(draw, at(POWER_BAR), (crate::mb_screen::join64(&d[4..8]) as f64 / capacity as f64) as f32);
-        crate::gui::progress(draw, [ox + 86.0, oy + 43.0], d[2] as f32 / d[D_TICKS].max(1) as f32);
-        // The recipe check (`SlotOverlay.CHECK` / `X`).
+        // `GuiSlot(SlotType.OUTPUT)` behind the six outputs.
+        crate::gui::slot_area(draw, at([115.0, 16.0, 36.0, 54.0]), crate::gui::SlotKind::Output);
+        // `ProgressType.TALL_RIGHT` (20 × 15) at 86,43.
+        let progress = (d[2] as f32 / d[D_TICKS].max(1) as f32).clamp(0.0, 1.0);
+        let bar = at([86.0, 43.0, 20.0, 15.0]);
+        crate::gui::hover(bar, crate::gui::Tip::Progress(progress));
+        draw.sprite("mekanism:progress/tall_right/empty", [0.0, 0.0, 20.0, 15.0], bar, None);
+        let w = (20.0 * progress).round();
+        if w > 0.0 {
+            draw.sprite("mekanism:progress/tall_right/full", [0.0, 0.0, w, 15.0], [bar[0], bar[1], w, 15.0], None);
+        }
+        // The recipe check (`GuiSlot` at 88,22 with `SlotOverlay.CHECK` or `X`).
         let mark = at([88.0, 22.0, 18.0, 18.0]);
-        draw.fill(mark, 0xFF_37_37_37);
-        let (glyph, color) = if d[1] != 0 { ("✔", 0xFF_3C_D3_3C) } else { ("✘", 0xFF_D3_3C_3C) };
-        draw.text(glyph, [mark[0] + 5.0, mark[1] + 5.0], color, false);
+        crate::gui::slot_frame(draw, [mark[0] + 1.0, mark[1] + 1.0], crate::gui::SlotKind::Normal);
+        let overlay = if d[1] != 0 { "mekanism:slot/overlay/check" } else { "mekanism:slot/overlay/x" };
+        draw.sprite(overlay, [0.0, 0.0, 18.0, 18.0], mark, None);
         let auto = d[0] != 0;
         let has_formula = d[3] != 0;
         for (id, r) in BUTTONS {
-            let (label, enabled) = match id {
-                ENCODE => ("E", !auto && !has_formula),
-                CRAFT_ONE => ("1", !auto),
-                CRAFT_ALL => ("∞", !auto),
-                FILL_EMPTY => (if has_formula { "↓" } else { "↑" }, !auto),
-                STOCK => ("S", has_formula),
-                _ => (if auto { "A" } else { "M" }, has_formula),
+            let (icon, enabled) = match id {
+                ENCODE => ("mekanism:button/encode_formula", !auto && !has_formula),
+                CRAFT_ONE => ("mekanism:button/craft_single", !auto),
+                CRAFT_ALL => ("mekanism:button/craft_available", !auto),
+                // `ToggleButton(empty, fill)`: fill while it has a formula.
+                FILL_EMPTY => (if has_formula { "mekanism:button/fill" } else { "mekanism:button/empty" }, !auto),
+                STOCK => ("mekanism:button/stock_control", has_formula),
+                _ => ("mekanism:button/auto_toggle", has_formula),
             };
-            let lit = (id == AUTO && auto) || (id == STOCK && d[D_STOCK] != 0);
-            crate::mb_screen::button(draw, at(r), label, enabled, if lit { 0xFF_2F_7F_2F } else { 0xFF_40_40_40 });
+            crate::gui::image_button(draw, at(r), icon, enabled);
         }
-        let title = crate::mb_screen::tr(host, "container.mekanism.formulaic_assemblicator", &[]);
-        draw.text_scaled(&title, [ox + 8.0, oy + 5.0], 0xFF_40_40_40, false, 0.8);
-        crate::redstone::draw_tab(draw, event.origin, 176.0, sides::shown_redstone(&d[SIDE_DATA..]));
+        crate::machine_screen::draw(host, spec(), draw, event.origin, sides::shown_redstone(&d[SIDE_DATA..]));
         crate::side_screen::screen_draw(host, event, SIDE_DATA, 176.0);
     }
 }
@@ -715,9 +733,16 @@ fn slot_positions() -> Vec<Option<[f32; 2]>> {
         p[i] = Some([116.0 + 18.0 * (k % 2) as f32, 17.0 + 18.0 * (k / 2) as f32]);
     }
     p[ENERGY_SLOT] = Some([152.0, 76.0]);
-    p[UPGRADES[0]] = Some([134.0, 76.0]);
-    p[UPGRADES[1]] = Some([6.0, 78.0]);
+    // The upgrades live in the upgrade window, so their real slots sit off the screen.
+    p[UPGRADES[0]] = Some([-10_000.0, -10_000.0]);
+    p[UPGRADES[1]] = Some([-10_000.0, -10_000.0]);
     p
+}
+
+/// The machine frame: title, inventory label at 136, energy tab, upgrade window, redstone and
+/// security tabs.
+fn spec() -> crate::machine_screen::Spec {
+    crate::machine_screen::Spec { id: "formulaic_assemblicator", base_usage: USAGE as u32, upgrades: UPGRADES, width: 176.0, title_y: 6.0, inventory_label: [8.0, 136.0], energy_tab: true }
 }
 
 fn slot_kind(i: usize) -> crate::gui::SlotKind {
