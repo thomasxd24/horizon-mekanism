@@ -121,7 +121,7 @@ impl mod_api::BlockEntityPart for Holder {
             Kind::Tube { capacity } => {
                 let o = networks::tick(host, level, pos, Medium::Chemical, &nbt, capacity);
                 Medium::Chemical.write(&mut nbt, o.resource.as_deref(), o.amount, capacity);
-                crate::net_fill::save(&mut nbt, o.fill, o.id.as_deref());
+                crate::net_fill::save_smoothed(&mut nbt, o.fill, o.moved, o.id.as_deref());
             }
             Kind::ChemicalTank { capacity, rate, creative } => {
                 chemical_tank_tick(host, level, event, capacity, rate, creative);
@@ -130,7 +130,7 @@ impl mod_api::BlockEntityPart for Holder {
             Kind::Pipe { capacity } => {
                 let o = networks::tick(host, level, pos, Medium::Fluid, &nbt, u64::from(capacity));
                 Medium::Fluid.write(&mut nbt, o.resource.as_deref(), o.amount, u64::from(capacity));
-                crate::net_fill::save(&mut nbt, o.fill, o.id.as_deref());
+                crate::net_fill::save_smoothed(&mut nbt, o.fill, o.moved, o.id.as_deref());
             }
             Kind::FluidTank { capacity, rate, creative } => {
                 let mut tank = tanks::read_fluids(&nbt, &[capacity]).remove(0);
