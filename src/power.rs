@@ -276,8 +276,17 @@ impl mod_api::BlockEntityPart for Holder {
         }
     }
 
-    /// The energy cube's screen: its side configuration.
-    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+    /// The energy cube's screen: its side configuration. A solar or wind generator's: the
+    /// upgrade window's uninstall.
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        if matches!(self.kind, HolderKind::Solar { .. } | HolderKind::Wind) {
+            let mut fields = (*event.entity).clone();
+            fields.items.resize(fields.items.len().max(2), None);
+            if crate::machine_screen::press(host, &mut fields.items, [GEN_UPGRADE; 2], event.context) {
+                *event.entity = fields;
+                return;
+            }
+        }
         let Some(sides) = CUBE_SIDES.get() else { return };
         let mut fields = (*event.entity).clone();
         if crate::sides::press(&mut fields.nbt, sides, event.context.id) {
@@ -310,7 +319,7 @@ impl mod_api::BlockEntityPart for Holder {
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
         if matches!(self.kind, HolderKind::Solar { .. } | HolderKind::Wind) {
-            return crate::redstone::click(176.0, event.at, event.right);
+            return crate::machine_screen::click(&gen_spec(event.block), event.at, event.right);
         }
         crate::side_screen::screen_click(host, event, CUBE_SIDE_DATA, 176.0).or_else(|| crate::redstone::click(176.0, event.at, event.right))
     }
@@ -495,7 +504,20 @@ impl mod_api::MenuPart for CubeSlots {
 
 /// The solar and wind generators' one slot, charging an item (`EnergyInventorySlot.drain` at
 /// 143, 35).
-const GEN_SLOTS: [Option<[f32; 2]>; 1] = [Some([143.0, 35.0])];
+/// Then the upgrade slot (`MUFFLING_ONLY`), in the upgrade window: its real slot sits off the
+/// screen.
+const GEN_SLOTS: [Option<[f32; 2]>; 2] = [Some([143.0, 35.0]), Some([-10_000.0, -10_000.0])];
+const GEN_UPGRADE: usize = 1;
+
+/// The machine frame of a solar or wind generator's screen: title, inventory label, the upgrade
+/// window (muffling), redstone and security tabs (the energy tab is its own).
+fn gen_spec(block: &str) -> crate::machine_screen::Spec {
+    let id = ["mekanismgenerators:solar_generator", "mekanismgenerators:advanced_solar_generator", "mekanismgenerators:wind_generator"]
+        .into_iter()
+        .find(|b| *b == block)
+        .unwrap_or("mekanismgenerators:solar_generator");
+    crate::machine_screen::Spec::single(id, 0, GEN_UPGRADE, false)
+}
 /// Menu data: energy (4), capacity (4), production a tick (4), flags (1: sees the sun or the
 /// wind blows), the redstone control.
 pub(crate) const GEN_DATA: usize = 14;
@@ -539,7 +561,11 @@ fn generator_tooltip(host: &dyn mod_api::ClientHost, event: &mut mod_api::Screen
     if d.len() < GEN_DATA {
         return;
     }
-    event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(d[GEN_REDSTONE])));
+    let spec = gen_spec(event.block);
+    event.lines.extend(crate::machine_screen::tooltip(host, &spec, 0, 0, 0, event.at, crate::redstone::shown(d[GEN_REDSTONE])));
+    if crate::machine_screen::window_covers(&spec, event.at) || !event.lines.is_empty() {
+        return;
+    }
     if crate::mb_screen::inside(event.at, GEN_ENERGY_TAB) {
         let active = !wind || d[12] & 1 != 0;
         let made = if active { crate::mb_screen::join64(&d[8..12]) } else { 0 };
@@ -556,7 +582,7 @@ fn generator_draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDra
         return;
     }
     let [ox, oy] = event.origin;
-    crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &GEN_SLOTS, |_| crate::gui::SlotKind::Power, [8.0, 84.0]);
+    crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &GEN_SLOTS[..1], |_| crate::gui::SlotKind::Power, [8.0, 84.0]);
     let draw = &mut *event.draw;
     let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
     let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
@@ -586,21 +612,21 @@ fn generator_draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDra
     crate::gui::power_bar(draw, at(GEN_POWER_BAR), fill);
     crate::gui::retip(crate::gui::Tip::Energy(energy, cap));
     crate::gui::energy_tab(draw, at(GEN_ENERGY_TAB));
-    let title = tr(&format!("block.{}", event.block.replacen(':', ".", 1)), &[]);
-    draw.text_scaled(&title, [ox + (176.0 - draw.text_width(&title)) / 2.0, oy + 6.0], 0xFF_40_40_40, false, 1.0);
-    crate::redstone::draw_tab(draw, event.origin, 176.0, crate::redstone::shown(d[GEN_REDSTONE]));
-    // `GuiMekanismTile.addSecurityTab`: the security tab at y 34 on the right edge.
-    crate::security_tab::machine_screen();
+    crate::machine_screen::draw(host, gen_spec(event.block), draw, event.origin, crate::redstone::shown(d[GEN_REDSTONE]));
 }
 
-/// The solar and wind generators' slot takes only items that hold energy.
-struct GeneratorSlot;
+/// The solar and wind generators' slot takes only items that hold energy, their upgrade slot
+/// only a muffling upgrade.
+struct GeneratorSlot(String);
 
 #[mod_api::horizon_part]
 impl mod_api::MenuPart for GeneratorSlot {
     fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
         if event.container == mod_api::MenuContainer::Main && event.slot == 0 {
             event.may_place &= crate::energy_items::capacity(host, event.stack).is_some();
+        }
+        if event.container == mod_api::MenuContainer::Main && event.slot == GEN_UPGRADE {
+            event.may_place &= crate::machines::upgrade_fits(host, &self.0, event.stack);
         }
     }
 }
@@ -823,10 +849,10 @@ pub fn register(r: &mut dyn Registrar) {
         if matches!(kind, HolderKind::Solar { .. } | HolderKind::Wind) {
             r.block_container(
                 &block,
-                mod_api::ModContainer { slots: 1, faces: std::array::from_fn(|_| vec![0]), inputs: vec![0], outputs: vec![0], menu: Some(id.clone()), ..Default::default() },
+                mod_api::ModContainer { slots: 2, faces: std::array::from_fn(|_| vec![0]), inputs: vec![0], outputs: vec![0], menu: Some(id.clone()), ..Default::default() },
             );
             crate::use_prediction::open_menu(r, block);
-            r.menu_part(&id, GeneratorSlot);
+            r.menu_part(&id, GeneratorSlot(id.clone()));
         }
         r.block_entity_part(&be, Holder { kind, capacity }).expect("mekanism energy type");
         crate::machine_sound::attach(r, &be, &id);

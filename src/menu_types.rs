@@ -32,9 +32,9 @@ mod tests {
             (crate::assemblicator::ID.into(), crate::assemblicator::SLOTS, crate::assemblicator::DATA),
             (crate::entangloporter::ID.into(), 1, crate::entangloporter::DATA),
             ("mekanism:fuelwood_heater".into(), 1, crate::heat::DATA),
-            ("mekanismgenerators:heat_generator".into(), 2, crate::fuel_generators::DATA),
-            ("mekanismgenerators:gas_burning_generator".into(), 2, crate::fuel_generators::DATA),
-            ("mekanismgenerators:bio_generator".into(), 2, crate::fuel_generators::DATA),
+            ("mekanismgenerators:heat_generator".into(), 3, crate::fuel_generators::DATA),
+            ("mekanismgenerators:gas_burning_generator".into(), 3, crate::fuel_generators::DATA),
+            ("mekanismgenerators:bio_generator".into(), 3, crate::fuel_generators::DATA),
             (crate::miner::ID.into(), crate::miner::slot::COUNT, crate::miner::data::COUNT),
             (crate::oredictionificator::ID.into(), crate::oredictionificator::SLOTS, crate::oredictionificator::DATA),
             (crate::qio::DRIVE_ARRAY.into(), crate::qio::DRIVE_SLOTS + 1, crate::qio::ARRAY_DATA),
@@ -53,7 +53,7 @@ mod tests {
             out.push((format!("mekanism:{}_energy_cube", cube.name), crate::power::cube_slot::COUNT, crate::power::CUBE_DATA));
         }
         for g in ["solar_generator", "advanced_solar_generator", "wind_generator"] {
-            out.push((format!("mekanismgenerators:{g}"), 1, crate::power::GEN_DATA));
+            out.push((format!("mekanismgenerators:{g}"), 2, crate::power::GEN_DATA));
         }
         for (tier, _, _) in crate::logistics::CHEMICAL_TANKS {
             out.push((format!("mekanism:{tier}_chemical_tank"), crate::logistics::tank_slot::COUNT, crate::logistics::TANK_DATA));

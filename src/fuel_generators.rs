@@ -189,8 +189,8 @@ impl mod_api::BlockEntityPart for Generator {
         let before = (*event.entity).clone();
         let mut fields = before.clone();
         let kind = self.0;
-        if fields.items.len() < kind.slots() {
-            fields.items.resize(kind.slots(), None);
+        if fields.items.len() < UPGRADE + 1 {
+            fields.items.resize(UPGRADE + 1, None);
         }
         if fields.data.len() < DATA {
             fields.data.resize(DATA, 0);
@@ -392,21 +392,25 @@ impl mod_api::BlockEntityPart for Generator {
         Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slots), inventory_y: 84.0, inventory_x: 8.0, own_background: true, ..Default::default() })
     }
 
-    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
-        if crate::redstone::press(&mut fields.nbt, event.context.id) {
+        fields.items.resize(fields.items.len().max(UPGRADE + 1), None);
+        if crate::machine_screen::press(host, &mut fields.items, [UPGRADE; 2], event.context) || crate::redstone::press(&mut fields.nbt, event.context.id) {
             *event.entity = fields;
         }
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        crate::redstone::click(176.0, event.at, event.right)
+        crate::machine_screen::click(&spec(self.0), event.at, event.right)
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         let Some(v) = Shown::read(event.data) else { return };
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
-        event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, v.redstone));
+        event.lines.extend(crate::machine_screen::tooltip(host, &spec(self.0), 0, 0, 0, event.at, v.redstone));
+        if crate::machine_screen::window_covers(&spec(self.0), event.at) || !event.lines.is_empty() {
+            return;
+        }
         if crate::mb_screen::inside(event.at, crate::machine_screen::ENERGY_TAB) {
             // `GuiEnergyTab`: what it makes a tick.
             event.lines.push(tr("gui.mekanismgenerators.producing.amount", &[&crate::mb_screen::joules(v.production.max(0) as u64)]));
@@ -436,6 +440,7 @@ impl mod_api::BlockEntityPart for Generator {
         // The fuel slot on the left, the charge slot on the right.
         let kinds: Vec<crate::gui::SlotKind> =
             slots.iter().map(|s| if s.is_some_and(|p| p[0] > 100.0) { crate::gui::SlotKind::Power } else { crate::gui::SlotKind::Input }).collect();
+        let slots: Vec<Option<[f32; 2]>> = slots.into_iter().map(|s| s.filter(|p| p[0] >= 0.0)).collect();
         crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &slots, |i| kinds[i], [8.0, 84.0]);
         let draw = &mut *event.draw;
         let energy = machine::join_data(d[0], d[1]) as f32;
@@ -445,15 +450,6 @@ impl mod_api::BlockEntityPart for Generator {
         crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max as u64));
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
-        // The title centred, the inventory label at 8, 72 (`renderTitleText`, `renderInventoryText`).
-        let block = match self.0 {
-            Kind::Heat => "block.mekanismgenerators.heat_generator",
-            Kind::Gas => "block.mekanismgenerators.gas_burning_generator",
-            Kind::Bio => "block.mekanismgenerators.bio_generator",
-        };
-        let title = tr(block, &[]);
-        draw.text(&title, [ox + (176.0 - draw.text_width(&title)) / 2.0, oy + 6.0], crate::gui::TEXT, false);
-        draw.text(&tr("container.inventory", &[]), [ox + 8.0, oy + 72.0], crate::gui::TEXT, false);
         match self.0 {
             Kind::Bio => {
                 // `GuiFluidBar` 7,15 4×52 and the inner screen 48,23 80×40.
@@ -483,9 +479,28 @@ impl mod_api::BlockEntityPart for Generator {
         if self.0 == Kind::Heat {
             crate::gui::heat_tab(draw, [ox, oy]);
         }
-        crate::redstone::draw_tab(draw, event.origin, 176.0, v.redstone);
-        // `GuiMekanismTile.addSecurityTab`: the security tab at y 34 on the right edge.
-        crate::security_tab::machine_screen();
+        // The title centred, the inventory label at 8, 72, the upgrade window (muffling), the
+        // redstone and security tabs.
+        crate::machine_screen::draw(host, spec(self.0), draw, event.origin, v.redstone);
+    }
+}
+
+/// The upgrade slot (`AttributeUpgradeSupport.MUFFLING_ONLY`), shown in the upgrade window.
+const UPGRADE: usize = 2;
+
+fn spec(kind: Kind) -> crate::machine_screen::Spec {
+    crate::machine_screen::Spec::single(kind.id(), 0, UPGRADE, false)
+}
+
+/// Only a muffling upgrade goes in the upgrade slot.
+struct UpgradeSlot(&'static str);
+
+#[mod_api::horizon_part]
+impl mod_api::MenuPart for UpgradeSlot {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
+        if event.container == mod_api::MenuContainer::Main && event.slot == UPGRADE {
+            event.may_place &= crate::machines::upgrade_fits(host, self.0, event.stack);
+        }
     }
 }
 
@@ -496,6 +511,8 @@ fn slot_positions(kind: Kind) -> Vec<Option<[f32; 2]>> {
     if kind.slots() > 1 {
         slots.push(Some([143.0, 35.0]));
     }
+    // The upgrade lives in the upgrade window, so its real slot sits off the screen.
+    slots.push(Some([-10_000.0, -10_000.0]));
     slots
 }
 
@@ -568,10 +585,12 @@ pub fn register(r: &mut dyn Registrar) {
     for kind in [Kind::Heat, Kind::Gas, Kind::Bio] {
         let id = kind.id();
         let block = r.block_key(id);
+        // Automation reaches the fuel and charge slots, not the upgrade.
         let all: Vec<usize> = (0..kind.slots()).collect();
+        r.menu_part(id, UpgradeSlot(id));
         r.block_container(
             &block,
-            ModContainer { slots: kind.slots(), faces: std::array::from_fn(|_| all.clone()), inputs: all.clone(), outputs: vec![], menu: Some(id.to_owned()), ..Default::default() },
+            ModContainer { slots: UPGRADE + 1, faces: std::array::from_fn(|_| all.clone()), inputs: all.clone(), outputs: vec![], menu: Some(id.to_owned()), ..Default::default() },
         );
         let cap = crate::energy::clamp_i32(kind.capacity());
         // Generators take no energy in; they push it out themselves.

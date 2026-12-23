@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 258 | 144 | 11 | 10 |
+| Now | 259 | 144 | 10 | 10 |
 
 ## Next (by priority)
 
@@ -169,7 +169,7 @@ Java root: `refs/mekanism/src/generators/java/mekanism/generators/` (abbrev. `G/
 | Charge (energy) slot at 143,35 on all six | `EnergyInventorySlot.drain(…,143,35)` in every tile | heat/bio/gas: charge slot at **138**,35; solar/adv/wind: **no inventory at all** | ✅ | Fixed: all six at 143,35 |
 | Redstone control (DISABLED/HIGH/LOW/PULSE gating `canFunction`, incl. output) | `Attributes.REDSTONE` in `G/common/content/blocktype/Generator.java:15`; `canFunction` in all tiles | `redstone.rs`: `redstone_control` + last-tick `powered` in NBT, `check` gates the work, tab at (width, 137) cycles it (left next, right previous) with Mekanism's lang tooltip (heat, gas-burning, bio: production and output; solar, wind: `power.rs`) | ✅ | Fixed: solar and wind generators have their screens with the redstone tab (d178ca0) |
 | Security (owner, private/trusted) | `Attributes.SECURITY` (`Generator.java:15`) | fuel generators open via `use_prediction::open_menu`, no `security_tab::own/may_open` (machines.rs does); solar/wind no screen | ✅ | Fixed: every generator opens through `machines::OpenMenu` (owner on place, access check) and its screen shows the security tab at y 34, as `GuiMekanismTile` places it |
-| Upgrades: muffling only (upgrade tab) | `AttributeUpgradeSupport.MUFFLING_ONLY` on all six (`GeneratorsBlockTypes.java:66,80,93,105,131,142`) | no upgrade slot/tab | ⛔ | (moot until sounds exist) |
+| Upgrades: muffling only (upgrade tab) | `AttributeUpgradeSupport.MUFFLING_ONLY` on all six (`GeneratorsBlockTypes.java:66,80,93,105,131,142`) | no upgrade slot/tab | ✅ | Fixed: all six take a muffling upgrade in Mekanism's upgrade window (one slot, muffling only, out of automation's reach); one silences its sound |
 | Comparator | heat/gas/bio: fuel tank (`TileEntityGasGenerator.java:125`, `TileEntityBioGenerator.java:122`); `COMPARATOR` on all | heat/gas/bio tank via `comparator.rs:112-114` | ✅ | solar/wind not checked |
 | GUI — heat | energy tab (producing), WIDE fluid gauge 55,18, power bar 164,15, heat tab (temperature, transferred, dissipated), warning tab, side holder −26,6 (`GuiHeatGenerator.java:34-59`) | 176×166 panel, 12×56 gauge at 40,14 tinted orange, power bar at 160,14 with energy tooltip; no tabs (`fuel_generators.rs::screen_draw`) | 🟡 | Fixed: title and inventory label, wide lava gauge at 55,18 with its fluid's name and amount, energy tab (producing), heat tab (temperature, transferred, dissipated), redstone and security tabs. Left: no armour side holder at -26,6; no warning tab |
 | GUI — gas-burning | energy tab (producing), WIDE chemical gauge 55,18, power bar, "Burn rate: x mB/t" text (`GuiGasGenerator.java:29-45`) | same generic screen; gauge tinted orange not by chemical, no chemical name tooltip, no burn rate text | 🟡 | Fixed: wide chemical gauge at 55,18 tinted by its chemical with the name and amount, energy tab (producing), burn rate right of the inventory label. Left: no armour side holder |

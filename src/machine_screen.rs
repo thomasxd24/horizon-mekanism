@@ -206,7 +206,11 @@ pub fn draw(host: &dyn ClientHost, spec: Spec, draw: &mut dyn DrawContext, origi
     let [ox, oy] = origin;
     let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
     // `GuiMekanism.drawTitleText`: centred at y 6; the inventory label at (8, imageHeight - 94).
-    let title = tr(host, &format!("block.mekanism.{}", spec.id));
+    // `id` is a path in `mekanism`, or a full id (a generator's).
+    let title = tr(host, &match spec.id.split_once(':') {
+        Some((ns, path)) => format!("block.{ns}.{path}"),
+        None => format!("block.mekanism.{}", spec.id),
+    });
     let w = draw.text_width(&title);
     draw.text(&title, [ox + (spec.width - w) / 2.0, oy + spec.title_y], crate::gui::TEXT, false);
     let [lx, ly] = spec.inventory_label;
