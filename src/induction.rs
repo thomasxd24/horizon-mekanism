@@ -378,8 +378,13 @@ impl mod_api::BlockEntityPart for MatrixBlock {
         let Some(v) = Shown::read(event.data) else { return };
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         let j = crate::mb_screen::joules;
-        if crate::mb_screen::inside(event.at, GAUGE) {
+        let stats = STATS.with(|s| s.get());
+        if crate::mb_screen::inside(event.at, if stats { STATS_GAUGE } else { GAUGE }) {
             event.lines.push(format!("{} / {}", j(v.energy), j(v.capacity)));
+        } else if stats && crate::mb_screen::inside(event.at, IN_BAR) {
+            event.lines.push(tr("matrix.mekanism.receiving_rate", &[&j(v.input)]));
+        } else if stats && crate::mb_screen::inside(event.at, OUT_BAR) {
+            event.lines.push(tr("matrix.mekanism.outputting_rate", &[&j(v.output)]));
         } else if crate::mb_screen::inside(event.at, STAT_TAB) {
             event.lines.push(tr(if STATS.with(|s| s.get()) { "tab.mekanism.main" } else { "matrix.mekanism.stats" }, &[]));
         } else if crate::mb_screen::inside(event.at, ENERGY_TAB) {
@@ -400,24 +405,39 @@ impl mod_api::BlockEntityPart for MatrixBlock {
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         let j = crate::mb_screen::joules;
         let fill = if v.capacity == 0 { 0.0 } else { (v.energy as f64 / v.capacity as f64) as f32 };
-        crate::gui::gauge(draw, at(GAUGE), fill, 0xFF_3C_FE_9A);
+        let stats = STATS.with(|s| s.get());
+        crate::gui::gauge(draw, at(if stats { STATS_GAUGE } else { GAUGE }), fill, 0xFF_3C_FE_9A);
         // The page tab (`GuiTabElementType`, -26, 6) and `GuiEnergyTab` (-26, 137), both left.
         let icon = if STATS.with(|s| s.get()) { "mekanism:transmission/energy" } else { "mekanism:button/stats" };
         crate::gui::side_tab(draw, at(STAT_TAB), true, crate::gui::tab_color::PLAIN, icon);
         crate::gui::energy_tab(draw, at(ENERGY_TAB));
         let title = tr(if STATS.with(|s| s.get()) { "matrix.mekanism.stats" } else { "matrix.mekanism.induction_matrix" }, &[]);
-        if STATS.with(|s| s.get()) {
-            // `GuiMatrixStats`: the matrix's make-up and rates.
-            let lines = vec![
-                tr("matrix.mekanism.receiving_rate", &[&j(v.input)]),
-                tr("matrix.mekanism.outputting_rate", &[&j(v.output)]),
-                format!("{} {}", tr("matrix.mekanism.dimensions", &[]), format_args!("{}x{}x{}", v.size[0], v.size[1], v.size[2])),
-                tr("matrix.mekanism.constituents", &[]),
-                tr("matrix.mekanism.cells", &[&v.cells.to_string()]),
-                tr("matrix.mekanism.providers", &[&v.providers.to_string()]),
-                tr("capacity.mekanism.per_tick", &[&j(v.transfer)]),
+        if stats {
+            // `GuiMatrixStats`: the gauge at 6,13, input and output rate bars at 30,13 and 38,13
+            // (against the transfer cap), then the rates, the size and the make-up as text.
+            for (r, rate) in [(IN_BAR, v.input), (OUT_BAR, v.output)] {
+                let r = at(r);
+                draw.fill(r, 0xFF_37_37_37);
+                let level = if v.transfer == 0 { 0.0 } else { (rate as f64 / v.transfer as f64).min(1.0) };
+                let h = (level * f64::from(r[3] - 2.0)) as f32;
+                draw.fill([r[0] + 1.0, r[1] + r[3] - 1.0 - h, r[2] - 2.0, h], 0xFF_FF_6A_00);
+            }
+            let heading = 0xFF_20_20_80;
+            let size = tr("matrix.mekanism.dimensions.representation", &[&v.size[0].to_string(), &v.size[1].to_string(), &v.size[2].to_string()]);
+            // Adapted: this screen keeps the inventory at 84, so what Mekanism writes from 82 down
+            // is packed beside the bars, a little smaller.
+            let rows: [(f32, f32, String, u32); 7] = [
+                (51.0, 16.0, tr("boolean.mekanism.input", &[]), heading),
+                (55.0, 25.0, format!("{} / {}", j(v.input), j(v.transfer)), crate::gui::TEXT),
+                (51.0, 34.0, tr("boolean.mekanism.output", &[]), heading),
+                (55.0, 43.0, format!("{} / {}", j(v.output), j(v.transfer)), crate::gui::TEXT),
+                (51.0, 53.0, format!("{} {size}", tr("matrix.mekanism.dimensions", &[])), heading),
+                (51.0, 62.0, tr("matrix.mekanism.cells", &[&v.cells.to_string()]), crate::gui::TEXT),
+                (51.0, 71.0, tr("matrix.mekanism.providers", &[&v.providers.to_string()]), crate::gui::TEXT),
             ];
-            crate::mb_screen::inner_screen(draw, at([49.0, 14.0, 84.0, 60.0]), &lines, 0.6);
+            for (x, y, text, colour) in rows {
+                draw.text_scaled(&text, [ox + x, oy + y], colour, false, 0.8);
+            }
         } else {
             let lines = vec![
                 tr("gui.mekanism.energy", &[&j(v.energy)]),
@@ -443,6 +463,10 @@ const INPUT: usize = 0;
 const OUTPUT: usize = 1;
 /// The energy gauge (`GuiEnergyGauge`, medium).
 const GAUGE: [f32; 4] = [7.0, 16.0, 34.0, 56.0];
+/// The stats page's standard gauge and its two rate bars (`GuiVerticalRateBar`).
+const STATS_GAUGE: [f32; 4] = [6.0, 13.0, 18.0, 60.0];
+const IN_BAR: [f32; 4] = [30.0, 13.0, 8.0, 60.0];
+const OUT_BAR: [f32; 4] = [38.0, 13.0, 8.0, 60.0];
 /// The stats tab and the energy tab, right of and above the panel.
 const STAT_TAB: [f32; 4] = [-26.0, 6.0, 26.0, 26.0];
 const ENERGY_TAB: [f32; 4] = [-26.0, 137.0, 26.0, 26.0];
