@@ -350,7 +350,7 @@ pub(crate) fn upgrade_type(host: &dyn Host, stack: &ItemStack) -> Option<String>
 
 static RNG: AtomicU64 = AtomicU64::new(0x9E37_79B9_7F4A_7C15);
 /// A roll in [0, 1) for the sawmill's secondary output.
-fn roll() -> f64 {
+pub(crate) fn roll() -> f64 {
     let mut x = RNG.load(Ordering::Relaxed);
     x ^= x << 13;
     x ^= x >> 7;

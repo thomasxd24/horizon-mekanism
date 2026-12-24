@@ -167,6 +167,20 @@ pub fn sides_now(host: &dyn Host, level: LevelRef, pos: [i32; 3], nbt: &Compound
     sides
 }
 
+/// Where a diversion transporter keeps the sides its clients draw.
+const SHOWN: &str = "shown";
+
+/// What `SHOWN` has to become for `sides` (as they act now), if it isn't already. A transporter
+/// without side modes has none.
+fn shown_sides(nbt: &Compound, sides: &[Connection; 6]) -> Option<Tag> {
+    let had = nbt.get(&SHOWN.into());
+    if had.is_none() && diversion(nbt) == [0; 6] {
+        return None;
+    }
+    let want = connections_tag(sides);
+    (had != Some(&want)).then_some(want)
+}
+
 /// The pull back-off after `failures` failed pulls in a row: e^n ticks, at most 40.
 pub fn pull_delay(failures: u32) -> i32 {
     (f64::from(failures).exp() as i32).min(40)
@@ -736,6 +750,13 @@ impl mod_api::BlockEntityPart for Transporter {
         }
         let _clear = Clear;
 
+        // A diversion transporter's arms follow its redstone (`onNeighborBlockChange`): clients
+        // are told the sides as they act now.
+        if let Some(shown) = shown_sides(&nbt, &sides) {
+            nbt.insert(SHOWN.into(), shown);
+            changed = true;
+        }
+
         // Pulling from inventories on `pull` sides.
         if sides.contains(&Connection::Pull) {
             let int = |k: &str| match nbt.get(&k.into()) {
@@ -885,6 +906,9 @@ impl mod_api::BlockEntityPart for Transporter {
             })
             .collect();
         let mut tag = crate::transmitter_model::update_tag(nbt);
+        if let Some(shown) = nbt.get(&SHOWN.into()) {
+            tag.insert("connections".into(), shown.clone());
+        }
         tag.insert("view".into(), Tag::List(view));
         tag.insert("synced".into(), nbt.get(&"synced".into()).cloned().unwrap_or(Tag::Long(0)));
         if let Some(color) = color_of(nbt) {
@@ -1359,6 +1383,16 @@ mod tests {
 
     #[test]
     fn diversion_sides_follow_redstone() {
+        // Clients hear of the sides once per change, and only where a mode was ever set.
+        let mut set = Compound::new();
+        let mut sides = [Connection::Normal; 6];
+        assert_eq!(shown_sides(&set, &sides), None);
+        set.insert("diversion".into(), Tag::ByteArray(vec![1, 0, 0, 0, 0, 0]));
+        sides[0] = Connection::None;
+        let shown = shown_sides(&set, &sides).unwrap();
+        set.insert(SHOWN.into(), shown);
+        assert_eq!(shown_sides(&set, &sides), None);
+        assert!(shown_sides(&set, &[Connection::Normal; 6]).is_some());
         let mut nbt = Compound::new();
         assert_eq!(diversion(&nbt), [0; 6]);
         nbt.insert("diversion".into(), Tag::ByteArray(vec![0, 1, 2, 7]));

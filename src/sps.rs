@@ -550,7 +550,8 @@ impl mod_api::BlockEntityPart for SpsBlock {
             for spot in sound_spots(&sps) {
                 crate::machine_sound::set_flag(host, level, spot, s.last_processed > 0.0);
             }
-            if could_operate && s.last_received > 0 && level.game_time(&*host).unwrap_or(0) % 20 == 0 {
+            // One tick in twenty by chance (`nextInt() % TICKS_PER_SECOND == 0`).
+            if could_operate && s.last_received > 0 && crate::machines::roll() < 1.0 / 20.0 {
                 kill(host, level, &sps, s.last_received);
             }
         }
