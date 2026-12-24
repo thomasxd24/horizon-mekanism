@@ -43,9 +43,6 @@ pub fn energy_capacity() -> u64 {
 }
 /// `BasicHeatCapacitor.create(DEFAULT_HEAT_CAPACITY, DEFAULT_INVERSE_CONDUCTION, 1_000)`.
 pub const HEAT_SPEC: Spec = Spec { capacity: 1.0, inverse_conduction: 1.0, inverse_insulation: 1_000.0 };
-/// What the screen lists: frequencies, characters of a name.
-const LIST: usize = 5;
-const NAME: usize = 8;
 
 /// A frequency's name and owner (none for a public one), and whether the players its owner
 /// trusts may use it.
@@ -686,11 +683,9 @@ fn eject(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], data: &Compo
     }
 }
 
-/// Menu data: has a frequency, public; its name; the listed frequencies (public flag + name);
-/// the item's count and id; fluid and chemical gauges; energy; temperature; side configuration.
-const D_NAME: usize = 2;
-const D_LIST: usize = D_NAME + NAME;
-const D_ITEM: usize = D_LIST + LIST * (NAME + 1);
+/// Menu data: the frequency list's ([`crate::frequencies::menu_data`]); the item's count and id;
+/// fluid and chemical gauges; energy; temperature; side configuration.
+const D_ITEM: usize = crate::frequencies::DATA;
 const D_FLUID: usize = D_ITEM + 1 + mb_screen::TEXT;
 const D_CHEM: usize = D_FLUID + mb_screen::TANK;
 const D_ENERGY: usize = D_CHEM + mb_screen::TANK;
@@ -705,7 +700,7 @@ fn menu_data(host: &mut dyn ServerHost, pos: [i32; 3], nbt: &Compound, viewer: O
     let key = Key::read(nbt);
     let mut d = vec![0; DATA];
     let owner = viewer.or_else(|| Security::read(nbt).owner).unwrap_or(0);
-    d[..D_ITEM].copy_from_slice(&crate::frequencies::menu_data(KIND, nbt, owner));
+    d[..D_ITEM].copy_from_slice(&crate::frequencies::menu_data(KIND, nbt, owner, &|p| crate::frequencies::player_name(&*host, p)));
     let c = key.as_ref().map(|k| view(host, k)).unwrap_or_default();
     if let Some((item, n)) = &c.item {
         d[D_ITEM] = (*n).min(32_767) as i32;
@@ -869,13 +864,14 @@ impl mod_api::BlockEntityPart for Qe {
         let kelvin = (d[D_TEMP] as u32 & 0xFFFF) | ((d[D_TEMP + 1] as u32) << 16);
         let lines = [
             freq_line,
+            crate::frequencies::owner_line(host, d),
             item,
             tank_line(Tank::read(&d[D_FLUID..D_FLUID + mb_screen::TANK])),
             tank_line(Tank::read(&d[D_CHEM..D_CHEM + mb_screen::TANK])),
             format!("{} / {}", mb_screen::joules(mb_screen::join64(&d[D_ENERGY..D_ENERGY + 4])), mb_screen::joules(energy_capacity())),
             format!("{kelvin} K"),
         ];
-        mb_screen::inner_screen(draw, at([8.0, 84.0, 160.0, 50.0]), &lines, 0.7);
+        mb_screen::inner_screen(draw, at([8.0, 84.0, 160.0, 50.0]), &lines, 0.6);
         crate::redstone::draw_tab(draw, event.origin, 176.0, sides::shown_redstone(&d[SIDE_DATA..]));
         crate::machine_screen::draw_tab(spec(), draw, event.origin);
         crate::side_screen::screen_draw(host, event, SIDE_DATA, 176.0);
@@ -974,7 +970,7 @@ mod tests {
     #[test]
     fn the_screen_data_fits() {
         const { assert!(DATA < 250) };
-        assert_eq!(mb_screen::unpack_text(&mb_screen::pack_text("Base 1")[..NAME]), "Base 1");
+        assert_eq!(mb_screen::unpack_text(&mb_screen::pack_text("Base 1")[..crate::frequencies::NAME]), "Base 1");
         let all: BTreeMap<Key, Contents> = [(Key { owner: None, trusted: false, name: "a".into() }, Contents::default())].into_iter().collect();
         assert_eq!(decode_all(&encode_all(&all)), all);
     }

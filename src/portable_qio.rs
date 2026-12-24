@@ -104,7 +104,7 @@ fn named(freq: &str) -> Option<crate::entangloporter::Key> {
 }
 
 /// The frequency list's data for `viewer`: the picked one from `freq`, the scroll from `nbt`.
-fn freq_data(freq: &str, nbt: &Compound, viewer: u128) -> Vec<i32> {
+fn freq_data(host: &dyn ServerHost, freq: &str, nbt: &Compound, viewer: u128) -> Vec<i32> {
     let mut c = nbt.clone();
     match named(freq) {
         Some(k) => {
@@ -114,7 +114,7 @@ fn freq_data(freq: &str, nbt: &Compound, viewer: u128) -> Vec<i32> {
             c.remove(&"frequency".into());
         }
     }
-    crate::qio_select::window_data(&c, viewer, [0, 0, 0])
+    crate::qio_select::window_data(&c, viewer, [0, 0, 0], &|p| crate::frequencies::player_name(host, p))
 }
 
 thread_local! {
@@ -308,7 +308,7 @@ fn send(host: &mut dyn ServerHost, uuid: u128, force: bool) {
         sort: sort as i32,
         descending,
         window: active as i32,
-        freq: freq_data(&freq, &freq_nbt, uuid),
+        freq: freq_data(&*host, &freq, &freq_nbt, uuid),
     };
     let key = format!("{} {} {} {} {} {} {} {} {:?}", info.page, info.pages, info.items, info.types, info.search, info.sort, info.descending, info.window, info.freq);
     let sent = (items.clone(), key);

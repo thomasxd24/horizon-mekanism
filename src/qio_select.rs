@@ -8,7 +8,7 @@
 //! An "X" takes a block off its frequency (Mekanism can only delete it or pick another).
 
 use crate::entangloporter::Key;
-use crate::frequencies::{DATA, LIST, PRIVATE, PUBLIC, SCROLL_DOWN, SCROLL_UP, SHOW, TRUSTED, WINDOW_DATA, current, listed_row, mode_key, prefix, wrap};
+use crate::frequencies::{DATA, LIST, PRIVATE, PUBLIC, SCROLL_DOWN, SCROLL_UP, SHOW, TRUSTED, WINDOW_DATA, current, listed_row, mode_key, owner_line, prefix, row_text, wrap};
 use crate::mb_screen::{self, inside};
 use crate::teleporter::{COLORS, step_color};
 use mod_api::{Compound, DrawContext, Tag};
@@ -54,8 +54,8 @@ pub fn forget_color(key: &Key) {
 
 /// [`crate::frequencies::window_data`] with the frequency's colour over the "has one" flag (so
 /// the menu's data count stays what it was).
-pub fn window_data(nbt: &Compound, viewer: u128, pos: [i32; 3]) -> Vec<i32> {
-    let mut d = crate::frequencies::window_data(KIND, nbt, viewer, pos);
+pub fn window_data(nbt: &Compound, viewer: u128, pos: [i32; 3], name: &dyn Fn(u128) -> String) -> Vec<i32> {
+    let mut d = crate::frequencies::window_data(KIND, nbt, viewer, pos, name);
     if let Some(k) = crate::frequencies::of(nbt) {
         d[6] = 1 | (color_of(&k) as i32) << 1;
     }
@@ -307,12 +307,14 @@ impl Window {
         draw.fill([l[0] + 1.0, l[1] + 1.0, l[2] - 2.0, l[3] - 2.0], 0xFF_8B_8B_8B);
         let picked = selected(d);
         for i in 0..LIST {
-            let Some((name, ..)) = listed_row(d, i) else { continue };
+            let Some(text) = row_text(d, i) else { continue };
             let r = at(self.row(i));
             if picked.as_ref().is_some_and(|(p, ..)| *p == i) {
                 draw.fill(r, 0xFF_5A_5A_5A);
             }
-            draw.text_scaled(&name, [r[0] + 2.0, r[1] + 1.0], 0xFF_FF_FF_FF, false, 0.75);
+            // Long ones shrink to the row (Mekanism scrolls them).
+            let scale = (18.0 / text.chars().count().max(1) as f32).clamp(0.5, 0.75);
+            draw.text_scaled(&text, [r[0] + 2.0, r[1] + 1.0], 0xFF_FF_FF_FF, false, scale);
         }
         mb_screen::button(draw, at(self.up()), "^", true, 0xFF_40_40_40);
         mb_screen::button(draw, at(self.down()), "v", true, 0xFF_40_40_40);
@@ -323,6 +325,7 @@ impl Window {
         let mode = now.as_ref().map_or(none.clone(), |(_, m)| tr(mode_key(*m)));
         let [x, y, ..] = at(self.part(0.0, 0.0, 0.0, 0.0));
         draw.text_scaled(&mb_screen::tr(host, "frequency.mekanism.format", &[name]), [x, y + 68.0], 0xFF_40_40_40, false, 0.8);
+        draw.text_scaled(&owner_line(host, d), [x, y + 78.0], 0xFF_40_40_40, false, 0.8);
         draw.text_scaled(&mb_screen::tr(host, "tooltip.mekanism.security", &[&mode]), [x, y + 88.0], 0xFF_40_40_40, false, 0.8);
         mb_screen::button(draw, at(self.leave()), "X", now.is_some(), 0xFF_A0_00_00);
         draw.text_scaled(&tr("gui.mekanism.set"), [x, y + 101.0], 0xFF_40_40_40, false, 0.8);
@@ -393,6 +396,10 @@ mod tests {
         c
     }
 
+    fn data(nbt: &Compound, viewer: u128) -> Vec<i32> {
+        window_data(nbt, viewer, [0; 3], &|_| "Someone".into())
+    }
+
     #[test]
     fn the_owner_steps_the_colour_and_deletes() {
         let _world = crate::world_data::test_guard();
@@ -407,10 +414,10 @@ mod tests {
         assert_eq!(COLORS[next].0, "lime");
         update_block(&mut nbt);
         assert_eq!(tint(Some(&nbt)), 0xFF00_0000 | COLORS[next].1);
-        assert_eq!(window_data(&nbt, me, [0; 3])[6], 1 | (next as i32) << 1);
+        assert_eq!(data(&nbt, me)[6], 1 | (next as i32) << 1);
 
         // Other tests' public ones may be listed too: scroll until it is in sight.
-        let row = |nbt: &Compound| (0..LIST).find(|i| listed_row(&window_data(nbt, me, [0; 3])[6..], *i).is_some_and(|(n, ..)| n == k.name));
+        let row = |nbt: &Compound| (0..LIST).find(|i| listed_row(&data(nbt, me)[6..], *i).is_some_and(|(n, ..)| n == k.name));
         while row(&nbt).is_none() {
             assert!(press(&mut nbt, SCROLL_DOWN, me, me));
         }
@@ -439,7 +446,7 @@ mod tests {
         let mut nbt = Compound::new();
         for (mode, name) in [(PRIVATE, "select-mine"), (TRUSTED, "select-trusted")] {
             assert!(press(&mut nbt, SHOW + mode, me, me));
-            let d = window_data(&nbt, me, [0; 3]);
+            let d = data(&nbt, me);
             assert_eq!((d.len(), d[6], d[7] >> 2), (WINDOW_DATA, 0, mode));
             assert_eq!(listed_row(&d[6..], 0), Some((name.to_owned(), mode, true)));
             assert_eq!(listed_row(&d[6..], 1), None);
@@ -453,7 +460,7 @@ mod tests {
         add(KIND, &key(Some(me), "select-click"), me);
         let mut nbt = Compound::new();
         press(&mut nbt, SHOW + PRIVATE, me, me);
-        let d = window_data(&nbt, me, [0; 3]);
+        let d = data(&nbt, me);
         let w = Window { menu: "test", width: 176.0 };
         let mid = |r: [f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
         let nothing = Some(crate::sides::button::NOTHING);

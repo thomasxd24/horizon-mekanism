@@ -7,8 +7,9 @@
 //! works when no name is set (the port's first workaround).
 //!
 //! Adapted: the list and buttons share a smaller panel than Mekanism's 132 × 121 element, so
-//! rows are scrolled by buttons, the makers of public ones aren't named, and an extra button
-//! leaves the frequency. Which mode is shown is kept by the block, not by each viewer.
+//! rows are scrolled by buttons, and an extra button leaves the frequency. Which mode is shown
+//! is kept by the block, not by each viewer. Makers are named while they are online or in the
+//! server's user cache.
 
 use crate::entangloporter::Key;
 use crate::mb_screen;
@@ -21,10 +22,15 @@ pub const LIST: usize = 5;
 /// Data slots of a name (two characters each, 16 at most).
 pub const NAME: usize = 8;
 /// Menu data: has one; its mode, plus 4 × the shown mode; its name; the listed ones (0 none,
-/// else 1 + mode, plus 4 when the list's owner made it; then the name).
-pub const DATA: usize = 2 + NAME + LIST * (NAME + 1);
+/// else 1 + mode, plus 4 when the list's owner made it; then the name); its maker's name, then
+/// the listed ones' makers'.
+pub const DATA: usize = D_MAKERS + (1 + LIST) * MAKER;
 const D_NAME: usize = 2;
 const D_LIST: usize = D_NAME + NAME;
+const D_MAKERS: usize = D_LIST + LIST * (NAME + 1);
+/// Data slots of a maker's name: four ASCII characters each, 16 at most (a menu has 256 slots,
+/// which the QIO exporter's nearly fill).
+const MAKER: usize = 4;
 
 /// Modes, as the menu data has them ([`Key::mode`]).
 pub const PRIVATE: i32 = 0;
@@ -238,12 +244,64 @@ fn view(nbt: &Compound) -> i32 {
     }
 }
 
-/// The block's frequency part of its menu data, for `viewer` (or its owner).
-pub fn menu_data(kind: &str, nbt: &Compound, viewer: u128) -> Vec<i32> {
+/// A player's name as the server knows it (`MekanismUtils.getLastKnownUsername`).
+pub fn player_name(host: &dyn mod_api::ServerHost, player: u128) -> String {
+    host.profile_by_uuid(player).map(|p| p.name).filter(|n| !n.is_empty()).unwrap_or_else(|| "???".into())
+}
+
+fn pack_maker(name: &str) -> [i32; MAKER] {
+    let mut d = [0; MAKER];
+    for (i, c) in name.chars().take(4 * MAKER).enumerate() {
+        let c = if c.is_ascii_graphic() { c as i32 } else { '?' as i32 };
+        d[i / 4] |= c << (7 * (i % 4));
+    }
+    d
+}
+
+/// The maker's name at `i` of the menu data: 0 the block's own frequency's, 1 + row the listed
+/// ones'. None when nobody is known to have made it.
+pub fn maker_name(d: &[i32], i: usize) -> Option<String> {
+    let at = D_MAKERS + i * MAKER;
+    let name: String = d.get(at..at + MAKER)?.iter().flat_map(|v| (0..4).map(move |c| (v >> (7 * c)) as u8 & 0x7F)).take_while(|c| *c != 0).map(char::from).collect();
+    (!name.is_empty()).then_some(name)
+}
+
+/// Listed row `i`'s text (`GuiFrequencySelector.updateButtons`): all but private ones name their
+/// maker.
+pub fn row_text(d: &[i32], i: usize) -> Option<String> {
+    let (name, mode, _) = listed_row(d, i)?;
+    Some(match maker_name(d, 1 + i).filter(|_| mode != PRIVATE) {
+        Some(maker) => format!("{name} ({maker})"),
+        None => name,
+    })
+}
+
+/// `GuiFrequencySelector`'s owner line (`OwnerDisplay`), "None" without a frequency.
+pub fn owner_line(host: &dyn mod_api::ClientHost, d: &[i32]) -> String {
+    match maker_name(d, 0) {
+        Some(name) => mb_screen::tr(host, "owner.mekanism.format", &[&name]),
+        None if current(d).is_some() => mb_screen::tr(host, "owner.mekanism.none", &[]),
+        None => mb_screen::tr(host, "owner.mekanism.format", &[&mb_screen::tr(host, "gui.mekanism.none", &[])]),
+    }
+}
+
+/// The block's frequency part of its menu data, for `viewer` (or its owner); `name` gives
+/// players' names ([`player_name`]).
+pub fn menu_data(kind: &str, nbt: &Compound, viewer: u128, name: &dyn Fn(u128) -> String) -> Vec<i32> {
     let owners = crate::world_data::section(&section(kind)).map(|c| read_owners(&c)).unwrap_or_default();
     let mut list = listed(kind, viewer);
     list.retain(|k| k.mode() == view(nbt));
-    data_of(&list, nbt, |k| made_by(k, &owners, viewer))
+    let mut d = data_of(&list, nbt, |k| made_by(k, &owners, viewer));
+    let top = scroll(nbt).min(list.len().saturating_sub(LIST));
+    let own = of(nbt);
+    let rows = list.iter().skip(top).take(LIST).enumerate().map(|(i, k)| (1 + i, k));
+    for (i, k) in own.iter().map(|k| (0, k)).chain(rows) {
+        if let Some(maker) = k.owner.or_else(|| owners.get(&k.encode()).copied()) {
+            let at = D_MAKERS + i * MAKER;
+            d[at..at + MAKER].copy_from_slice(&pack_maker(&name(maker)));
+        }
+    }
+    d
 }
 
 fn data_of(list: &[Key], nbt: &Compound, mine: impl Fn(&Key) -> bool) -> Vec<i32> {
@@ -521,7 +579,7 @@ impl Panel {
                 draw.fill(r, 0xFF_5A_5A_5A);
             }
             let color = if current.as_ref() == Some(&(name.clone(), mode)) { 0xFF_80_FF_80 } else { 0xFF_FF_FF_FF };
-            draw.text_scaled(&name, [r[0] + 2.0, r[1] + 1.0], color, false, 0.7);
+            draw.text_scaled(&row_text(d, i).unwrap_or(name), [r[0] + 2.0, r[1] + 1.0], color, false, 0.7);
         }
         // The list scrolls a row at a time (Mekanism: a scroll bar).
         mb_screen::button(draw, at(self.up()), "^", true, 0xFF_40_40_40);
@@ -537,13 +595,13 @@ impl Panel {
 /// Menu data of a frequency window: the block's position (6), then [`menu_data`].
 pub const WINDOW_DATA: usize = 6 + DATA;
 
-pub fn window_data(kind: &str, nbt: &Compound, viewer: u128, pos: [i32; 3]) -> Vec<i32> {
+pub fn window_data(kind: &str, nbt: &Compound, viewer: u128, pos: [i32; 3], name: &dyn Fn(u128) -> String) -> Vec<i32> {
     let mut d = Vec::with_capacity(WINDOW_DATA);
     for v in pos {
         d.push(v >> 16);
         d.push(v & 0xFFFF);
     }
-    d.extend(menu_data(kind, nbt, viewer));
+    d.extend(menu_data(kind, nbt, viewer, name));
     d
 }
 
@@ -618,7 +676,26 @@ mod tests {
         assert!(press_in(&seven, &mut nbt, 200));
         assert_eq!(of(&nbt).map(|k| k.name), Some("f2".to_owned()));
         assert_ne!(link(&public), link(&mine));
-        const { assert!(DATA < 64) };
+    }
+
+    #[test]
+    fn makers_are_named_but_for_private_ones() {
+        let _world = crate::world_data::test_guard();
+        let kind = "test_makers";
+        let (public, private) = (parse("public:spawn", 7).unwrap(), parse("private:base", 7).unwrap());
+        add(kind, &public, 7);
+        add(kind, &private, 7);
+        add(kind, &parse("public:unowned", 0).unwrap(), 0);
+        let mut nbt = Compound::new();
+        nbt.insert("frequency".into(), Tag::String(public.encode().as_str().into()));
+        let name = |id: u128| if id == 7 { "Sixteen_Letters_".to_owned() } else { String::new() };
+        let d = menu_data(kind, &nbt, 7, &name);
+        assert_eq!(maker_name(&d, 0).as_deref(), Some("Sixteen_Letters_"));
+        assert_eq!(row_text(&d, 0).as_deref(), Some("spawn (Sixteen_Letters_)"));
+        assert_eq!(row_text(&d, 1).as_deref(), Some("unowned"));
+        assert!(row_text(&d, 2).is_none());
+        press(kind, &mut nbt, SHOW + PRIVATE, 7, 7);
+        assert_eq!(row_text(&menu_data(kind, &nbt, 7, &name), 0).as_deref(), Some("base"));
     }
 
     #[test]

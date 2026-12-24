@@ -514,7 +514,7 @@ fn window(host: &dyn ServerHost, fields: &mut mod_api::item::containers::ModBloc
     crate::frequencies::prune(KIND, &mut fields.nbt, viewed);
     crate::qio_select::update_block(&mut fields.nbt);
     if viewed {
-        let d = crate::qio_select::window_data(&fields.nbt, crate::frequencies::owner(&fields.nbt), pos);
+        let d = crate::qio_select::window_data(&fields.nbt, crate::frequencies::owner(&fields.nbt), pos, &|p| crate::frequencies::player_name(host, p));
         fields.data[at..at + crate::frequencies::WINDOW_DATA].copy_from_slice(&d);
     }
 }
