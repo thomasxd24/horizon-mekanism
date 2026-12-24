@@ -256,9 +256,22 @@ struct Look {
 pub(crate) fn colour_of(stack: &mod_api::ItemStack) -> u32 {
     let c = crate::modules::Container::of(stack);
     match c.get("mekanism:color_modulation_unit").and_then(|m| m.config.get("color")) {
-        Some(crate::modules::Value::Int(v)) => *v as u32 & 0xFF_FF_FF,
+        // A fully transparent colour draws the suit untinted.
+        Some(crate::modules::Value::Int(v)) if *v as u32 >> 24 != 0 => *v as u32 & 0xFF_FF_FF,
         _ => 0xFF_FF_FF,
     }
+}
+
+/// The colour being picked in the module tweaker, for one worn piece of the local player:
+/// bit 63 set, the piece in bits 32.., the colour below. 0 without one.
+static PREVIEW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `ArmorPreview.updatePreviewNoCopy`: shows piece `i` (0 the helmet) in `argb` until `None`.
+/// Adapted: Mekanism colours an armour stand's copy; here the local player's own suit, on their
+/// screen only, as the suit's model hangs on players.
+pub(crate) fn preview_colour(piece: Option<(usize, u32)>) {
+    let v = piece.map_or(0, |(i, argb)| 1 << 63 | (i as u64) << 32 | u64::from(if argb >> 24 == 0 { 0xFF_FF_FF } else { argb & 0xFF_FF_FF }));
+    PREVIEW.store(v, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// `ItemStack.hasFoil`: enchanted, or a glint override on.
@@ -283,6 +296,10 @@ fn look(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef) -> Option<Lo
         let Some(stack) = living.equipment(host, *slot).filter(|s| s.item().id(host) == ITEMS[i]) else { continue };
         l.worn |= 1 << i;
         l.colours[i] = colour_of(&stack);
+        let preview = PREVIEW.load(std::sync::atomic::Ordering::Relaxed);
+        if preview >> 63 == 1 && (preview >> 32 & 0xFF) as usize == i && host.local_player().is_some_and(|p| p.entity() == entity) {
+            l.colours[i] = preview as u32;
+        }
         if has_foil(&stack) {
             l.foil |= 1 << i;
         }

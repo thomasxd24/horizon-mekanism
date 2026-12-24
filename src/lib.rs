@@ -141,6 +141,7 @@ mod flame;
 mod readers;
 mod redstone;
 mod weapons;
+mod widgets;
 mod assemblicator;
 mod seismic;
 mod entangloporter;
@@ -634,6 +635,7 @@ impl Hooks for Mekanism {
     }
 
     fn screen_render_post(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenRenderPostEvent<'_>) {
+        tweaker::frame(event.screen);
         seismic::render(host, event);
         radial::render(host, event);
         security_tab::render(host, event);
@@ -643,6 +645,7 @@ impl Hooks for Mekanism {
 
     fn screen_mouse_button_pressed_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
         if machine_screen::clicked(host, event) == Flow::Cancel
+            || tweaker::clicked(host, event) == Flow::Cancel
             || radial::clicked(host, event) == Flow::Cancel
             || security_tab::clicked(host, event) == Flow::Cancel
             || dropper::clicked(host, event) == Flow::Cancel
@@ -652,7 +655,17 @@ impl Hooks for Mekanism {
         seismic::clicked(host, event)
     }
 
+    fn screen_mouse_dragged_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseDraggedPreEvent<'_>) -> Flow {
+        tweaker::dragged(host, event)
+    }
+
+    fn screen_mouse_button_released_pre(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButtonReleasedPreEvent<'_>) -> Flow {
+        tweaker::released(event.screen);
+        Flow::Continue
+    }
+
     fn screen_closing(&self, _: &dyn mod_api::ClientHost, _: &mut mod_api::ScreenClosingEvent<'_>) {
+        tweaker::closed();
         security_tab::closed();
         machine_screen::closed();
     }
@@ -662,7 +675,7 @@ impl Hooks for Mekanism {
     }
 
     fn screen_mouse_scrolled_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> Flow {
-        if fission::scrolled(event) == Flow::Cancel || miner_config::scrolled(event) == Flow::Cancel {
+        if fission::scrolled(event) == Flow::Cancel || miner_config::scrolled(event) == Flow::Cancel || tweaker::scrolled(host, event) == Flow::Cancel {
             return Flow::Cancel;
         }
         seismic::scrolled(host, event)
@@ -676,6 +689,9 @@ impl Hooks for Mekanism {
     }
 
     fn screen_char_typed_pre(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenCharTypedPreEvent<'_>) -> Flow {
+        if tweaker::char_typed(event) == Flow::Cancel {
+            return Flow::Cancel;
+        }
         text_input::char_typed(event)
     }
 

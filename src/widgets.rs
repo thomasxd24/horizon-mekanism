@@ -1,0 +1,703 @@
+//! Mekanism's shared screen widgets: the slider (`GuiSlider`), the colour picker
+//! (`GuiColorWindow`, `GuiColorPickerSlot`) and the module settings screen (`GuiModuleScreen`
+//! with its `BooleanToggle`, `EnumToggle` and `ColorSelection`).
+//!
+//! Each widget is drawn at an absolute position and hit-tested with the same rectangle; the
+//! screen that shows it keeps its state and passes on presses, drags and typed characters.
+
+use crate::modules::{self, Cfg, Container};
+use mod_api::{ClientHost, DrawContext, GuiVertex};
+
+/// `SpecialColors.TEXT_SCREEN`.
+pub const SCREEN_TEXT: u32 = 0xFF_3C_FE_9A;
+
+pub fn inside(at: [f32; 2], r: [f32; 4]) -> bool {
+    at[0] >= r[0] && at[0] < r[0] + r[2] && at[1] >= r[1] && at[1] < r[1] + r[3]
+}
+
+pub fn tr(host: &dyn ClientHost, key: &str) -> String {
+    host.translate(key).unwrap_or_else(|| key.to_owned())
+}
+
+fn outline(draw: &mut dyn DrawContext, r: [f32; 4], argb: u32) {
+    let [x, y, w, h] = r;
+    draw.fill([x, y, w, 1.0], argb);
+    draw.fill([x, y + h - 1.0, w, 1.0], argb);
+    draw.fill([x, y + 1.0, 1.0, h - 2.0], argb);
+    draw.fill([x + w - 1.0, y + 1.0, 1.0, h - 2.0], argb);
+}
+
+/// `text` at `scale`, squeezed to `width` when longer.
+/// Adapted: Mekanism scrolls a text that doesn't fit; here it is drawn smaller.
+fn fit_text(draw: &mut dyn DrawContext, text: &str, at: [f32; 2], width: f32, scale: f32, argb: u32) {
+    let w = draw.text_width(text) * scale;
+    let s = if w > width && w > 0.0 { scale * width / w } else { scale };
+    draw.text_scaled(text, [at[0], at[1] + (scale - s) * 4.0], argb, false, s);
+}
+
+/// `GuiSlider`: 12 high; the grey track and the handle at `value` (0 to 1).
+pub fn slider(draw: &mut dyn DrawContext, at: [f32; 2], width: f32, value: f64) {
+    draw.fill([at[0] + 2.0, at[1] + 3.0, width - 4.0, 6.0], 0xFF_55_55_55);
+    let x = at[0] + (value * f64::from(width - 6.0)).floor() as f32;
+    if !draw.sprite("mekanism:slider/smooth", [0.0, 0.0, 7.0, 12.0], [x, at[1], 7.0, 12.0], None) {
+        draw.fill([x, at[1], 7.0, 12.0], 0xFF_A0_A0_A0);
+    }
+}
+
+/// `GuiSlider.set`: the value a press `x` pixels into a slider `width` wide gives.
+pub fn slider_value(x: f32, width: f32) -> f64 {
+    f64::from((x - 2.0) / (width - 6.0)).clamp(0.0, 1.0)
+}
+
+/// `Color.hsv` (hue 0 to 360) as opaque ARGB.
+pub fn hsv(h: f32, s: f32, v: f32) -> u32 {
+    let index = f64::from(h % 360.0) / 60.0;
+    let (s, v) = (f64::from(s), f64::from(v));
+    let i = index as i32;
+    let diff = index - f64::from(i);
+    let p = v * (1.0 - s);
+    let q = v * (1.0 - s * diff);
+    let t = v * (1.0 - s * (1.0 - diff));
+    let (r, g, b) = match i {
+        0 => (v, t, p),
+        1 => (q, v, p),
+        2 => (p, v, t),
+        3 => (p, q, v),
+        4 => (t, p, v),
+        _ => (v, p, q),
+    };
+    let byte = |c: f64| (c * 255.0).round() as u32;
+    0xFF00_0000 | byte(r) << 16 | byte(g) << 8 | byte(b)
+}
+
+/// `Color.hsvArray`.
+pub fn to_hsv(argb: u32) -> [f32; 3] {
+    let c = |shift: u32| f64::from(argb >> shift & 0xFF) / 255.0;
+    let (r, g, b) = (c(16), c(8), c(0));
+    let (min, max) = (r.min(g).min(b), r.max(g).max(b));
+    let delta = max - min;
+    let mut h = if delta == 0.0 {
+        0.0
+    } else if max == r {
+        ((g - b) / delta) % 6.0
+    } else if max == g {
+        (b - r) / delta + 2.0
+    } else {
+        (r - g) / delta + 4.0
+    } * 60.0;
+    if h < 0.0 {
+        h += 360.0;
+    }
+    [h as f32, if max == 0.0 { 0.0 } else { (delta / max) as f32 }, max as f32]
+}
+
+/// `TRANSPARENCY_GRID`: the 2 × 2 checkerboard tiled over `r`.
+fn grid(draw: &mut dyn DrawContext, r: [f32; 4]) {
+    if !draw.tiled_sprite("mekanism:transparency_grid", r, 2.0, 0xFF_FF_FF_FF) {
+        draw.fill(r, 0xFF_C0_C0_C0);
+    }
+}
+
+/// `GuiColorPickerSlot`: 18 × 18, the colour in a holder.
+pub fn color_slot(draw: &mut dyn DrawContext, at: [f32; 2], argb: u32) {
+    crate::gui::holder(draw, [at[0], at[1], 18.0, 18.0]);
+    draw.fill([at[0] + 1.0, at[1] + 1.0, 16.0, 16.0], argb);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Picker {
+    Shade,
+    Hue,
+    Alpha,
+}
+
+/// What a press in the colour window asks of its screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorPress {
+    Stay,
+    /// The close button, or nothing chosen.
+    Close,
+    /// Confirm: take [`ColorWindow::argb`] and close.
+    Confirm,
+}
+
+/// `GuiColorWindow`: a preview of the colour, the saturation and value square, the hue bar, the
+/// alpha bar when `alpha` is handled, the numbers as text and Confirm.
+#[derive(Clone, Debug)]
+pub struct ColorWindow {
+    hue: f32,
+    saturation: f32,
+    value: f32,
+    alpha: f32,
+    handles_alpha: bool,
+    /// Whether the armour preview is shown (83 wider).
+    pub preview: bool,
+    text: String,
+    focused: bool,
+    dragging: Option<Picker>,
+    /// Where the window is, relative to the screen.
+    pub at: [f32; 2],
+}
+
+impl ColorWindow {
+    /// The window over a screen `gui` in size, centred as `ColorSelection` and
+    /// `GuiColorPickerSlot` do.
+    pub fn new(gui: [f32; 2], argb: u32, handles_alpha: bool, preview: bool) -> Self {
+        let at = [((gui[0] - 160.0) / 2.0).floor(), ((gui[1] - 120.0) / 2.0).floor()];
+        let mut w = Self { hue: 0.0, saturation: 0.5, value: 0.5, alpha: 1.0, handles_alpha, preview, text: String::new(), focused: false, dragging: None, at };
+        w.set_from(argb);
+        w.text = w.numbers();
+        w
+    }
+
+    pub fn size(&self) -> [f32; 2] {
+        let (w, h) = if self.handles_alpha { (184.0, 152.0) } else { (158.0, 140.0) };
+        [w + if self.preview { 83.0 } else { 0.0 }, h]
+    }
+
+    /// The chosen colour; opaque when the window doesn't handle alpha.
+    pub fn argb(&self) -> u32 {
+        let alpha = if self.handles_alpha { (self.alpha * 255.0).round() as u32 } else { 0xFF };
+        hsv(self.hue, self.saturation, self.value) & 0xFF_FF_FF | alpha << 24
+    }
+
+    fn set_from(&mut self, argb: u32) {
+        [self.hue, self.saturation, self.value] = to_hsv(argb);
+        self.alpha = if self.handles_alpha { (argb >> 24) as f32 / 255.0 } else { 1.0 };
+    }
+
+    fn numbers(&self) -> String {
+        let c = self.argb();
+        let mut s = format!("{},{},{}", c >> 16 & 0xFF, c >> 8 & 0xFF, c & 0xFF);
+        if self.handles_alpha {
+            s += &format!(",{}", c >> 24);
+        }
+        s
+    }
+
+    /// `updateColorFromText`: the typed numbers, when they are all there and all bytes.
+    fn read_text(&mut self) {
+        let Ok(v) = self.text.split(',').map(str::parse::<u8>).collect::<Result<Vec<_>, _>>() else { return };
+        if v.len() == if self.handles_alpha { 4 } else { 3 } {
+            self.set_from(u32::from_be_bytes([v.get(3).copied().unwrap_or(0xFF), v[0], v[1], v[2]]));
+        }
+    }
+
+    fn extra(&self) -> f32 {
+        if self.handles_alpha { 26.0 } else { 0.0 }
+    }
+
+    /// The rectangle of a picker, relative to the window.
+    fn picker(&self, p: Picker) -> [f32; 4] {
+        match p {
+            Picker::Shade if self.handles_alpha => [57.0, 18.0, 120.0, 80.0],
+            Picker::Shade => [51.0, 18.0, 100.0, 80.0],
+            Picker::Hue => [7.0, 104.0, 144.0 + self.extra(), 8.0],
+            Picker::Alpha => [7.0, 116.0, 144.0 + self.extra(), 8.0],
+        }
+    }
+
+    fn field(&self) -> [f32; 4] {
+        let shift = if self.handles_alpha { 6.0 } else { 0.0 };
+        [30.0 + shift, self.size()[1] - 20.0, 63.0 + self.extra() - shift, 12.0]
+    }
+
+    fn confirm(&self) -> [f32; 4] {
+        [98.0 + self.extra(), self.size()[1] - 21.0, 54.0, 14.0]
+    }
+
+    /// Where the armour preview goes, relative to the screen.
+    pub fn preview_rect(&self) -> [f32; 4] {
+        [self.at[0] + 155.0 + self.extra(), self.at[1] + 17.0, 80.0, self.size()[1] - 24.0]
+    }
+
+    fn pick(&mut self, p: Picker, at: [f32; 2]) {
+        let r = self.picker(p);
+        let x = ((at[0] - r[0]) / r[2]).clamp(0.0, 1.0);
+        match p {
+            Picker::Shade => {
+                self.saturation = x;
+                self.value = 1.0 - ((at[1] - r[1]) / r[3]).clamp(0.0, 1.0);
+            }
+            Picker::Hue => self.hue = x * 360.0,
+            Picker::Alpha => self.alpha = x,
+        }
+        self.text = self.numbers();
+    }
+
+    fn local(&self, at: [f32; 2]) -> [f32; 2] {
+        [at[0] - self.at[0], at[1] - self.at[1]]
+    }
+
+    /// A left press at `at` (relative to the screen).
+    pub fn press(&mut self, at: [f32; 2]) -> ColorPress {
+        let at = self.local(at);
+        self.focused = inside(at, self.field());
+        if inside(at, CLOSE) {
+            return ColorPress::Close;
+        }
+        if inside(at, self.confirm()) {
+            return ColorPress::Confirm;
+        }
+        let pickers = [Some(Picker::Shade), Some(Picker::Hue), self.handles_alpha.then_some(Picker::Alpha)];
+        if let Some(p) = pickers.into_iter().flatten().find(|p| inside(at, self.picker(*p))) {
+            self.dragging = Some(p);
+            self.pick(p, at);
+        }
+        ColorPress::Stay
+    }
+
+    pub fn drag(&mut self, at: [f32; 2]) {
+        if let Some(p) = self.dragging {
+            self.pick(p, self.local(at));
+        }
+    }
+
+    pub fn release(&mut self) {
+        self.dragging = None;
+    }
+
+    /// Backspace in the text field; whether the window took the key.
+    pub fn backspace(&mut self) -> bool {
+        if self.focused {
+            self.text.pop();
+            self.read_text();
+        }
+        self.focused
+    }
+
+    /// A typed character: digits and commas, up to 11 (15 with alpha).
+    pub fn char_typed(&mut self, c: char) {
+        let max = if self.handles_alpha { 15 } else { 11 };
+        if self.focused && (c.is_ascii_digit() || c == ',') && self.text.len() < max {
+            self.text.push(c);
+            self.read_text();
+        }
+    }
+
+    pub fn draw(&self, host: &dyn ClientHost, draw: &mut dyn DrawContext, origin: [f32; 2]) {
+        let [ox, oy] = [origin[0] + self.at[0], origin[1] + self.at[1]];
+        let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+        let [w, h] = self.size();
+        crate::gui::window(draw, [ox, oy, w, h]);
+        if !draw.sprite("mekanism:button/close", [0.0, 0.0, 12.0, 12.0], at(CLOSE), None) {
+            draw.text("x", [ox + 7.0, oy + 6.0], crate::gui::TEXT, false);
+        }
+        let title = tr(host, "gui.mekanism.color_picker");
+        let tw = draw.text_width(&title);
+        draw.text(&title, [ox + (w - tw) / 2.0, oy + 6.0], crate::gui::TEXT, false);
+        // `GuiColorView`.
+        let view = at([7.0, 18.0, if self.handles_alpha { 45.0 } else { 39.0 }, 80.0]);
+        if self.handles_alpha {
+            grid(draw, view);
+        }
+        draw.fill(view, self.argb());
+        let frame = |draw: &mut dyn DrawContext, r: [f32; 4]| crate::gui::holder(draw, [r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0]);
+        // `GuiShadePicker`: 10 × 10 tiles, each shaded between its corners' colours.
+        let shade = at(self.picker(Picker::Shade));
+        frame(draw, shade);
+        draw.triangles(&shade_mesh(self.hue, shade));
+        let mark = [shade[0] + (self.saturation * shade[2]).round() - 2.0, shade[1] + ((1.0 - self.value) * shade[3]).round() - 2.0, 5.0, 5.0];
+        outline(draw, mark, 0xFF_FF_FF_FF);
+        draw.fill([mark[0] + 1.0, mark[1] + 1.0, 3.0, 3.0], self.argb() | 0xFF00_0000);
+        // `GuiHuePicker`.
+        let handle = |draw: &mut dyn DrawContext, r: [f32; 4], share: f32| {
+            let x = r[0] + (share * (r[2] - 3.0)).round();
+            let _ = draw.sprite("mekanism:slider/color_picker", [0.0, 0.0, 7.0, 12.0], [x - 2.0, r[1] - 2.0, 7.0, 12.0], None);
+            [x, r[1], 3.0, 8.0]
+        };
+        let hue = at(self.picker(Picker::Hue));
+        frame(draw, hue);
+        for i in 0..hue[2] as u32 {
+            draw.fill([hue[0] + i as f32, hue[1], 1.0, hue[3]], hsv(360.0 * i as f32 / hue[2], 1.0, 1.0));
+        }
+        let knob = handle(draw, hue, self.hue / 360.0);
+        draw.fill(knob, hsv(self.hue, 1.0, 1.0));
+        // `GuiAlphaPicker`.
+        if self.handles_alpha {
+            let bar = at(self.picker(Picker::Alpha));
+            frame(draw, bar);
+            grid(draw, bar);
+            for i in 0..bar[2] as u32 {
+                let a = (i as f32 / bar[2] * 255.0) as u32;
+                draw.fill([bar[0] + i as f32, bar[1], 1.0, bar[3]], self.argb() & 0xFF_FF_FF | a << 24);
+            }
+            let knob = handle(draw, bar, self.alpha);
+            grid(draw, knob);
+            draw.fill(knob, self.argb());
+        }
+        let field = at(self.field());
+        crate::gui::holder(draw, field);
+        let label = tr(host, if self.handles_alpha { "gui.mekanism.rgba" } else { "gui.mekanism.rgb" });
+        let lw = draw.text_width(&label);
+        draw.text(&label, [field[0] - 2.0 - lw, oy + h - 18.0], crate::gui::TEXT, false);
+        let shown = if self.focused { format!("{}_", self.text) } else { self.text.clone() };
+        fit_text(draw, &shown, [field[0] + 2.0, field[1] + 2.0], field[2] - 4.0, 1.0, 0xFF_FF_FF_FF);
+        crate::mb_screen::button(draw, at(self.confirm()), &tr(host, "button.mekanism.confirm"), true, 0xFF_40_40_40);
+    }
+}
+
+/// A window's close button.
+const CLOSE: [f32; 4] = [6.0, 6.0, 8.0, 8.0];
+
+/// `drawTiledGradient`: saturation to the right, value upwards.
+fn shade_mesh(hue: f32, r: [f32; 4]) -> Vec<[GuiVertex; 3]> {
+    let (tw, th) = (r[2] / 10.0, r[3] / 10.0);
+    let vertex = |i: u32, j: u32| GuiVertex { pos: [r[0] + j as f32 * tw, r[1] + (10 - i) as f32 * th], argb: hsv(hue, j as f32 / 10.0, i as f32 / 10.0) };
+    let mut out = Vec::with_capacity(200);
+    for i in 0..10 {
+        for j in 0..10 {
+            let (tl, tr, bl, br) = (vertex(i + 1, j), vertex(i + 1, j + 1), vertex(i, j), vertex(i, j + 1));
+            out.push([bl, br, tr]);
+            out.push([bl, tr, tl]);
+        }
+    }
+    out
+}
+
+/// Which setting of a module an element of the module screen edits.
+pub const ENABLED: u8 = 0;
+pub const MODE_KEY: u8 = 1;
+/// The first of the module's own settings.
+pub const SETTING: u8 = 2;
+
+/// What an element of the module screen shows.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kind {
+    /// `BooleanToggle`.
+    Toggle(bool),
+    /// `EnumToggle`: the options' names (or icons), and the chosen one.
+    Enum { options: Vec<String>, icons: Option<&'static [&'static str]>, now: usize },
+    /// `ColorSelection`.
+    Color(u32),
+}
+
+/// One `MiniElement` of the module screen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Element {
+    pub control: u8,
+    pub label: String,
+    /// The top, in the unscrolled screen.
+    pub y: f32,
+    pub kind: Kind,
+}
+
+impl Kind {
+    /// `getNeededHeight`.
+    fn height(&self) -> f32 {
+        match self {
+            Kind::Toggle(_) | Kind::Color(_) => 20.0,
+            Kind::Enum { icons: Some(_), .. } => 31.0,
+            Kind::Enum { .. } => 28.0,
+        }
+    }
+}
+
+/// `ELEMENT_SPACER`.
+const SPACER: f32 = 4.0;
+/// `EnumToggle.BAR_START`.
+const BAR_START: f32 = 10.0;
+
+/// `IHasModeIcon`: the options of the settings drawn as icons.
+fn icons(setting: &str) -> Option<&'static [&'static str]> {
+    (setting == "jetpack_mode").then_some(&["mekanism:mode/jetpack_normal", "mekanism:mode/jetpack_hover", "mekanism:mode/jetpack_vector", "mekanism:mode/jetpack_off"])
+}
+
+/// The settings module `def` has with `amount` installed, in Mekanism's order.
+pub fn settings(def: &modules::Def, amount: u8) -> Vec<&'static Cfg> {
+    def.configs.iter().filter(|c| c.present(amount)).collect()
+}
+
+/// `GuiModuleScreen.getStartY`: under the notes on exclusiveness and count.
+fn start_y(def: &modules::Def) -> f32 {
+    SPACER + 1.0 + if def.exclusive != 0 { 13.0 } else { 0.0 } + if def.max > 1 { 13.0 } else { 0.0 }
+}
+
+/// `GuiModuleScreen.setModule`: the elements of module `row` of `c`, and their full height.
+pub fn module_elements(translate: &dyn Fn(&str) -> String, c: &Container, row: usize) -> (Vec<Element>, f32) {
+    let Some((m, def)) = c.modules.get(row).and_then(|m| Some((m, m.def()?))) else { return (Vec::new(), 0.0) };
+    let mut out: Vec<Element> = Vec::new();
+    let mut y = start_y(def);
+    let mut push = |control: u8, name: &str, kind: Kind| {
+        let height = kind.height();
+        out.push(Element { control, label: translate(&format!("module.mekanism.{name}")), y, kind });
+        y += height + SPACER;
+    };
+    if def.can_disable {
+        push(ENABLED, "enabled", Kind::Toggle(m.enabled));
+    }
+    if def.mode_key {
+        push(MODE_KEY, "handle_mode_change", Kind::Toggle(m.mode_key));
+    }
+    for (i, cfg) in settings(def, m.amount).into_iter().enumerate() {
+        let now = c.setting(&m.id, cfg.name()).unwrap_or(0);
+        let kind = match cfg {
+            Cfg::Bool { .. } => Kind::Toggle(now != 0),
+            Cfg::Color { default, .. } => Kind::Color(c.color(&m.id, cfg.name()).unwrap_or(*default)),
+            Cfg::Enum { .. } => Kind::Enum {
+                options: (0..cfg.open(m.amount))
+                    .map(|i| {
+                        let value = modules::value_label(cfg.name(), i);
+                        value.strip_prefix('#').map(translate).unwrap_or(value)
+                    })
+                    .collect(),
+                icons: icons(cfg.name()),
+                now,
+            },
+        };
+        push(SETTING + i as u8, cfg.name(), kind);
+    }
+    let end = if out.is_empty() { y } else { y - SPACER };
+    (out, end)
+}
+
+/// The scroll bar's track in a module screen at `r`.
+fn track(r: [f32; 4]) -> [f32; 4] {
+    [r[0] + r[2] - 6.0, r[1] + 2.0, 4.0, r[3] - 4.0]
+}
+
+/// `getCurrentSelection`: how many pixels a screen `height` high is scrolled down.
+pub fn scrolled(full: f32, height: f32, scroll: f32) -> f32 {
+    let over = full - (height - 2.0);
+    if over > 0.0 { ((over + 0.5) * scroll).floor() } else { 0.0 }
+}
+
+/// `adjustScroll`: `scroll` after one wheel step, ten pixels.
+pub fn scroll_step(full: f32, height: f32, scroll: f32, delta: f64) -> f32 {
+    let steps = ((full - (height - 2.0)) / 10.0).ceil();
+    if steps <= 0.0 || delta == 0.0 {
+        return scroll;
+    }
+    (scroll - delta.signum() as f32 / steps).clamp(0.0, 1.0)
+}
+
+/// `EnumToggle.optionDistance`, whole pixels.
+fn option_distance(bar: f32, options: usize) -> f32 {
+    (bar / (options.max(2) - 1) as f32).floor()
+}
+
+/// `EnumToggle.setDataFromPosition`: the option `x` pixels into the element.
+pub fn enum_at(x: f32, width: f32, options: usize) -> usize {
+    let last = options.saturating_sub(1);
+    let bar = width - 6.0 - 24.0;
+    ((x - BAR_START) / bar * last as f32).round().clamp(0.0, last as f32) as usize
+}
+
+/// What a press in the module screen does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModulePress {
+    /// Sets a switch.
+    Toggle(u8, bool),
+    /// Takes hold of an option bar's arrow; it has `usize` options.
+    Hold(u8, usize),
+    /// Sets an option.
+    Choose(u8, usize),
+    /// Opens the colour window on this colour.
+    Color(u8, u32),
+    /// Takes hold of the scroll bar this far down it.
+    Scroll(i32),
+}
+
+/// `GuiModuleScreen.onClick`: a press at `at` in the screen at `r` (both relative alike).
+pub fn module_press(elements: &[Element], full: f32, r: [f32; 4], scroll: f32, at: [f32; 2]) -> Option<ModulePress> {
+    let t = track(r);
+    let bar = t[1] + ((t[3] - 4.0) * scroll).floor();
+    if inside(at, [t[0], bar, 5.0, 5.0]) && full > r[3] - 2.0 {
+        return Some(ModulePress::Scroll((at[1] - bar) as i32));
+    }
+    if !inside(at, r) {
+        return None;
+    }
+    let width = r[2] - 6.0;
+    let x = at[0] - r[0] - 2.0;
+    let y = at[1] - r[1] + scrolled(full, r[3], scroll);
+    elements.iter().find_map(|e| {
+        let p = [x, y - e.y];
+        match &e.kind {
+            Kind::Toggle(true) if inside(p, [50.0, 11.0, 8.0, 8.0]) => Some(ModulePress::Toggle(e.control, false)),
+            Kind::Toggle(false) if inside(p, [4.0, 11.0, 8.0, 8.0]) => Some(ModulePress::Toggle(e.control, true)),
+            Kind::Enum { options, now, .. } => {
+                let bar = width - 24.0;
+                let center = option_distance(bar, options.len()) * *now as f32;
+                if inside(p, [BAR_START + center - 2.0, 11.0, 5.0, 6.0]) {
+                    Some(ModulePress::Hold(e.control, options.len()))
+                } else if inside(p, [BAR_START, 10.0, bar, 12.0]) {
+                    let to = enum_at(x, r[2], options.len());
+                    (to != *now).then_some(ModulePress::Choose(e.control, to))
+                } else {
+                    None
+                }
+            }
+            Kind::Color(argb) if inside(p, [width - 26.0, 1.0, 18.0, 18.0]) => Some(ModulePress::Color(e.control, *argb)),
+            _ => None,
+        }
+    })
+}
+
+/// `GuiScrollableElement.onDrag`: the scroll with the mouse at `y`, holding the bar `offset` down.
+pub fn scroll_drag(r: [f32; 4], y: f32, offset: i32) -> f32 {
+    let t = track(r);
+    ((y - t[1] - offset as f32) / (t[3] - 4.0)).clamp(0.0, 1.0)
+}
+
+/// `GuiModuleScreen`: the screen at `r` with module `row` of `c`; `mouse` lights a radio button.
+pub fn module_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, r: [f32; 4], c: &Container, row: Option<usize>, scroll: f32, mouse: [f32; 2]) {
+    crate::mb_screen::inner_screen(draw, r, &[], 1.0);
+    let found = row.and_then(|i| Some((i, c.modules.get(i)?))).and_then(|(i, m)| Some((i, m, m.def()?)));
+    let (elements, full) = found.map_or((Vec::new(), 0.0), |(i, ..)| module_elements(&|k| tr(host, k), c, i));
+    let over = full > r[3] - 2.0;
+    crate::gui::scroll_bar(draw, track(r), if over { scroll } else { 0.0 });
+    let Some((_, m, def)) = found else { return };
+    let clipped = draw.push_clip([r[0], r[1] + 1.0, r[2], r[3] - 2.0]).is_ok();
+    let shift = scrolled(full, r[3], scroll);
+    let width = r[2] - 6.0;
+    let x = r[0] + 2.0;
+    let mut y = r[1] - shift + SPACER + 1.0;
+    if def.exclusive != 0 {
+        fit_text(draw, &tr(host, "module.mekanism.exclusive"), [x + 2.0, y], width - 10.0, 0.8, 0xFF_63_5B_D4);
+        y += 13.0;
+    }
+    if def.max > 1 {
+        let text = tr(host, "module.mekanism.installed").replace("%1$s", &m.amount.to_string());
+        fit_text(draw, &text, [x + 2.0, y], width - 10.0, 0.8, SCREEN_TEXT);
+    }
+    for e in &elements {
+        let y = r[1] + e.y - shift;
+        if y + e.kind.height() <= r[1] || y >= r[1] + r[3] {
+            continue;
+        }
+        match &e.kind {
+            Kind::Toggle(on) => {
+                fit_text(draw, &e.label, [x + 2.0, y], width - 10.0, 0.8, SCREEN_TEXT);
+                for (dx, chosen, sprite, key) in [(4.0, *on, "selected", "gui.mekanism.true"), (50.0, !*on, "no_selected", "gui.mekanism.false")] {
+                    let radio = [x + dx, y + 11.0, 8.0, 8.0];
+                    let sprite = if chosen {
+                        sprite
+                    } else if inside(mouse, radio) {
+                        "hovered"
+                    } else {
+                        "base"
+                    };
+                    if !draw.sprite(&format!("mekanism:button/radio/{sprite}"), [0.0, 0.0, 8.0, 8.0], radio, None) {
+                        outline(draw, radio, SCREEN_TEXT);
+                    }
+                    fit_text(draw, &tr(host, key), [radio[0] + 11.0, y + 12.0], 32.0, 0.8, SCREEN_TEXT);
+                }
+            }
+            Kind::Enum { options, icons, now } => {
+                let bar = width - 24.0;
+                let step = option_distance(bar, options.len());
+                let arrow = [x + BAR_START + step * *now as f32 - 2.0, y + 11.0, 5.0, 6.0];
+                let _ = draw.sprite("mekanism:slider/arrow", [0.0, 0.0, 5.0, 5.0], arrow, None);
+                if !draw.sprite("mekanism:slider/bar", [0.0, 0.0, 2.0, 2.0], [x + BAR_START, y + 17.0, bar, 2.0], None) {
+                    draw.fill([x + BAR_START, y + 17.0, bar, 2.0], SCREEN_TEXT);
+                }
+                let label = if icons.is_some() { format!("{}: {}", e.label, options.get(*now).map_or("", String::as_str)) } else { e.label.clone() };
+                fit_text(draw, &label, [x + 2.0, y], width - 10.0, 0.8, SCREEN_TEXT);
+                for (i, option) in options.iter().enumerate() {
+                    let cx = x + BAR_START + step * i as f32;
+                    draw.fill([cx, y + 17.0, 1.0, 3.0], SCREEN_TEXT);
+                    if let Some(icon) = icons.and_then(|all| all.get(i)) {
+                        let _ = draw.sprite(icon, [0.0, 0.0, 16.0, 16.0], [cx - 8.0, y + 19.0, 16.0, 16.0], None);
+                    } else {
+                        let tw = (draw.text_width(option) * 0.7).min(step - 2.0);
+                        let tx = (cx - tw / 2.0).clamp(x, r[0] + width - 1.0 - tw);
+                        fit_text(draw, option, [tx, y + 21.0], step - 2.0, 0.7, SCREEN_TEXT);
+                    }
+                }
+            }
+            Kind::Color(argb) => {
+                let swatch = [x + width - 26.0, y + 1.0, 18.0, 18.0];
+                outline(draw, swatch, SCREEN_TEXT);
+                let fill = [swatch[0] + 1.0, swatch[1] + 1.0, 16.0, 16.0];
+                grid(draw, fill);
+                draw.fill(fill, *argb);
+                fit_text(draw, &e.label, [x + 3.0, y], width - 32.0, 0.8, SCREEN_TEXT);
+                fit_text(draw, &format!("#{argb:08X}"), [x + 3.0, y + 11.0], width - 32.0, 1.0, SCREEN_TEXT);
+            }
+        }
+    }
+    if clipped {
+        let _ = draw.pop_clip();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colours_go_to_hsv_and_back() {
+        for c in [0xFF_FF_FF_FF, 0xFF_00_00_00, 0xFF_40_F5_F0, 0xFF_FF_DD_4F, 0xFF_FF_38_3C, 0xFF_12_34_56, 0xFF_80_00_7F] {
+            let [h, s, v] = to_hsv(c);
+            assert_eq!(hsv(h, s, v), c, "{c:08X}");
+        }
+        assert_eq!(hsv(360.0, 1.0, 1.0), 0xFF_FF_00_00);
+    }
+
+    #[test]
+    fn slider_ends_reach_zero_and_one() {
+        assert_eq!(slider_value(0.0, 120.0), 0.0);
+        assert_eq!(slider_value(2.0 + 57.0, 120.0), 0.5);
+        assert_eq!(slider_value(120.0, 120.0), 1.0);
+    }
+
+    #[test]
+    fn colour_window_picks_types_and_confirms() {
+        let mut w = ColorWindow::new([266.0, 186.0], 0x80_FF_00_00, true, false);
+        assert_eq!((w.argb(), w.text.as_str()), (0x80_FF_00_00, "255,0,0,128"));
+        assert_eq!((w.at, w.size()), ([53.0, 33.0], [184.0, 152.0]));
+        let at = |w: &ColorWindow, x: f32, y: f32| [w.at[0] + x, w.at[1] + y];
+        // A third along the hue bar is green; dragging past the end stops at red again.
+        assert_eq!(w.press(at(&w, 7.0 + 170.0 / 3.0, 106.0)), ColorPress::Stay);
+        assert_eq!(w.argb(), 0x80_00_FF_00);
+        w.drag(at(&w, 500.0, 0.0));
+        assert_eq!(w.argb(), 0x80_FF_00_00);
+        w.release();
+        w.drag(at(&w, 7.0, 106.0));
+        assert_eq!(w.argb(), 0x80_FF_00_00);
+        // Full alpha at the end of its bar.
+        w.press(at(&w, 7.0, 118.0));
+        w.drag(at(&w, 400.0, 118.0));
+        w.release();
+        assert_eq!(w.argb(), 0xFF_FF_00_00);
+        // Typing needs the field; a colour counts once all four numbers are there.
+        w.char_typed('1');
+        assert_eq!(w.text, "255,0,0,255");
+        w.press(at(&w, 40.0, 134.0));
+        for _ in 0..11 {
+            assert!(w.backspace());
+        }
+        "1,2,3x,300".chars().for_each(|c| w.char_typed(c));
+        assert_eq!((w.text.as_str(), w.argb()), ("1,2,3,300", 0x1E_01_02_03));
+        assert_eq!(w.press(at(&w, 130.0, 135.0)), ColorPress::Confirm);
+        assert_eq!(w.press(at(&w, 8.0, 8.0)), ColorPress::Close);
+    }
+
+    #[test]
+    fn module_screen_elements_and_presses() {
+        let mut c = Container::default();
+        c.install(modules::Kind::Chest, "mekanism:jetpack_unit", 1);
+        c.install(modules::Kind::Chest, "mekanism:color_modulation_unit", 1);
+        let same = |k: &str| k.to_owned();
+        let r = [0.0, 0.0, 108.0, 134.0];
+        let (e, full) = module_elements(&same, &c, 1);
+        assert_eq!((e.len(), full), (1, 25.0));
+        let press = |e: &[Element], full: f32, s: f32, at: [f32; 2]| module_press(e, full, r, s, at);
+        assert_eq!(press(&e, full, 0.0, [80.0, 10.0]), Some(ModulePress::Color(SETTING, 0xFFFF_FFFF)));
+        assert_eq!(press(&e, full, 0.0, [20.0, 10.0]), None);
+        let (e, full) = module_elements(&same, &c, 0);
+        assert!(matches!(e[0].kind, Kind::Toggle(true)));
+        assert_eq!(press(&e, full, 0.0, [2.0 + 52.0, e[0].y + 13.0]), Some(ModulePress::Toggle(ENABLED, false)));
+        assert_eq!(press(&e, full, 0.0, [2.0 + 6.0, e[0].y + 13.0]), None);
+        let mode = e.iter().find(|e| matches!(e.kind, Kind::Enum { icons: Some(_), .. })).unwrap();
+        let Kind::Enum { options, now, .. } = &mode.kind else { unreachable!() };
+        assert_eq!(*now, 0);
+        assert_eq!(press(&e, full, 0.0, [12.0, mode.y + 13.0]), Some(ModulePress::Hold(mode.control, options.len())));
+        assert_eq!(press(&e, full, 0.0, [2.0 + 10.0 + 77.0, mode.y + 18.0]), Some(ModulePress::Choose(mode.control, options.len() - 1)));
+        // The wheel scrolls ten pixels a step, only when there is more than fits.
+        assert_eq!(scroll_step(100.0, 134.0, 0.0, -1.0), 0.0);
+        assert_eq!(scroll_step(152.0, 134.0, 0.0, -1.0), 0.5);
+        assert_eq!((scrolled(152.0, 134.0, 1.0), scrolled(100.0, 134.0, 1.0)), (20.0, 0.0));
+    }
+}
