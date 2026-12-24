@@ -157,7 +157,7 @@ impl mod_api::BlockPart for Installable {
     }
 }
 
-fn install(host: &mut dyn ServerHost, pos: [i32; 3], from: &str, to: &str) -> Option<()> {
+pub(crate) fn install(host: &mut dyn ServerHost, pos: [i32; 3], from: &str, to: &str) -> Option<()> {
     let tiered = TIERED.iter().any(|f| from.ends_with(&format!("_{f}")));
     let (old, map) = if tiered {
         // The same block a tier up: every slot and value stays where it is.
