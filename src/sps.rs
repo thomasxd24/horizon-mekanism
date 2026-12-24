@@ -398,6 +398,18 @@ fn save(host: &mut dyn ServerHost, keeper: mod_api::BlockEntityRef, state: &Stat
     keeper.merge_data(host, state.write()).is_ok()
 }
 
+/// The gauge dropper on tank `index` of the SPS at `pos`: polonium in, antimatter out.
+pub fn gauge(host: &mut dyn ServerHost, at: (LevelRef, [i32; 3]), index: u8, offer: Option<(&str, bool)>, edit: crate::dropper::Edit<'_>) -> Option<bool> {
+    let (_, keeper, mut s) = open(host, at.0, at.1)?;
+    let (id, amount, capacity) = match index {
+        0 => (POLONIUM, &mut s.input, input_capacity()),
+        1 => (ANTIMATTER, &mut s.output, output_capacity()),
+        _ => return None,
+    };
+    let changed = crate::dropper::on_fixed(id, amount, capacity, false, index == 0 && offer == Some((POLONIUM, false)), edit);
+    Some(changed && save(host, keeper, &s))
+}
+
 /// Whether the port at `pos` gives out (its `active` state).
 fn is_output(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> bool {
     level.block_property(host, pos, "active").as_deref() == Some("true")
@@ -622,7 +634,9 @@ impl mod_api::BlockEntityPart for SpsBlock {
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         v.input.gauge(draw, at(IN_GAUGE), v.input.tint);
+        crate::gui::tank(0);
         v.output.gauge(draw, at(OUT_GAUGE), v.output.tint);
+        crate::gui::tank(1);
         let active = v.processed > 0.0;
         let state = tr(if active { "boolean.mekanism.active" } else { "chemical_mode.mekanism.idle" }, &[]);
         let mut lines = vec![tr("status.mekanism.format", &[&state])];

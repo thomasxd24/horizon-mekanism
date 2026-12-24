@@ -346,6 +346,21 @@ fn save(host: &mut dyn ServerHost, corner: mod_api::BlockEntityRef, state: &Stat
     corner.merge_data(host, state.write()).is_ok()
 }
 
+/// The gauge dropper on tank `index` of the tower at `pos`: input, output.
+pub fn gauge(host: &mut dyn ServerHost, at: (LevelRef, [i32; 3]), index: u8, offer: Option<(&str, bool)>, edit: crate::dropper::Edit<'_>) -> Option<bool> {
+    let (tower, corner, mut s) = open(host, at.0, at.1)?;
+    let takes = index == 0 && offer.is_some_and(|(id, fluid)| fluid && recipe_for(&*host, id).is_some());
+    let (id, amount, capacity) = match index {
+        0 => (&mut s.input, &mut s.input_amount, tower.input_capacity()),
+        1 => (&mut s.output, &mut s.output_amount, output_capacity()),
+        _ => return None,
+    };
+    let mut own = crate::dropper::Own { id: id.clone(), amount: *amount, capacity, fluid: true, takes, creative: false };
+    let changed = edit(&mut own);
+    (*id, *amount) = (own.id, own.amount);
+    Some(changed && save(host, corner, &s))
+}
+
 /// The air's temperature around the tower: the average over its corners
 /// (`calculateAverageAmbientTemperature`).
 fn ambient(host: &dyn Host, level: LevelRef, tower: &Tower) -> f64 {
@@ -650,7 +665,9 @@ impl mod_api::BlockEntityPart for TowerBlock {
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         v.input.gauge(draw, at(IN_GAUGE), v.input.tint);
+        crate::gui::tank(0);
         v.output.gauge(draw, at(OUT_GAUGE), v.output.tint);
+        crate::gui::tank(1);
         let lines = vec![
             tr("multiblock.mekanism.formed", &[]),
             tr("evaporation.mekanism.height", &[&v.height.to_string()]),
