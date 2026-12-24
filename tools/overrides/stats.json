@@ -783,7 +783,12 @@
     },
     "mekanism:electric_bow": {
       "template": "minecraft:bow",
-      "max_stack_size": 1
+      "max_stack_size": 1,
+      "rarity": "rare",
+      "components": {
+        "minecraft:unbreakable": {},
+        "minecraft:tooltip_display": {"hidden_components": ["minecraft:unbreakable"]}
+      }
     }
   },
   "plain_item_prefixes": [

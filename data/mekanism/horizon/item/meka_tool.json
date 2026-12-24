@@ -48,6 +48,10 @@
         {
           "blocks": "#minecraft:sword_efficient",
           "correct_for_drops": true
+        },
+        {
+          "blocks": "minecraft:cobweb",
+          "correct_for_drops": true
         }
       ]
     },
