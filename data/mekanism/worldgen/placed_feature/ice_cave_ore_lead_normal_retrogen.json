@@ -2,23 +2,19 @@
   "feature": "mekanism:ice_cave_ore_lead_normal",
   "placement": [
     {
-      "count": 8,
-      "type": "minecraft:count"
+      "type": "mekanism:disableable",
+      "vein": "ore_lead_normal"
+    },
+    {
+      "type": "mekanism:configurable_count",
+      "vein": "ore_lead_normal"
     },
     {
       "type": "minecraft:in_square"
     },
     {
-      "height": {
-        "max_inclusive": {
-          "absolute": 64
-        },
-        "min_inclusive": {
-          "above_bottom": -24
-        },
-        "type": "minecraft:trapezoid"
-      },
-      "type": "minecraft:height_range"
+      "type": "mekanism:configurable_height",
+      "vein": "ore_lead_normal"
     }
   ]
 }

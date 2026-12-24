@@ -16,13 +16,16 @@ use mod_api::{
 use std::sync::OnceLock;
 
 /// Block id and capacity in items; `None` is the creative bin.
-pub const BINS: [(&str, Option<u64>); 5] = [
-    ("mekanism:basic_bin", Some(4_096)),
-    ("mekanism:advanced_bin", Some(8_192)),
-    ("mekanism:elite_bin", Some(32_768)),
-    ("mekanism:ultimate_bin", Some(262_144)),
-    ("mekanism:creative_bin", None),
-];
+pub fn bins() -> [(&'static str, Option<u64>); 5] {
+    let of = |i: usize| Some(crate::config::tiers::BIN_CAPACITY[i].get() as u64);
+    [
+        ("mekanism:basic_bin", of(0)),
+        ("mekanism:advanced_bin", of(1)),
+        ("mekanism:elite_bin", of(2)),
+        ("mekanism:ultimate_bin", of(3)),
+        ("mekanism:creative_bin", None),
+    ]
+}
 
 const INPUT: usize = 0;
 const OUTPUT: usize = 1;
@@ -557,7 +560,7 @@ pub fn level_drops(level: &dyn mod_api::LevelHost, event: &mut mod_api::BlockDro
 /// A bin item's capacity (`None` inside: the creative bin), or `None` for an item that is no bin.
 pub fn item_capacity(item: mod_api::ItemKey) -> Option<Option<u64>> {
     let i = BIN_ITEMS.get()?.iter().position(|k| *k == item)?;
-    Some(BINS[i].1)
+    Some(bins()[i].1)
 }
 
 /// Placing a bin item that carries contents puts them back in the new bin.
@@ -588,7 +591,7 @@ impl mod_api::ItemPart for BinItem {
 
 pub fn register(r: &mut dyn Registrar) {
     let mut keys = Vec::new();
-    for (id, capacity) in BINS {
+    for (id, capacity) in bins() {
         let block = r.block_key(id);
         keys.push((block, capacity));
         crate::use_prediction::bin(block);
@@ -608,9 +611,10 @@ pub fn register(r: &mut dyn Registrar) {
         let name = id.split(':').nth(1).unwrap_or(id);
         let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id]).build();
         r.block_entity_part(&kind, Bin(capacity)).expect("mekanism bin type");
+        crate::config::ber_range(r, &kind);
     }
     let _ = KEYS.set(keys);
-    let items: Vec<mod_api::ItemKey> = BINS.iter().map(|(id, _)| r.item_key(id)).collect();
+    let items: Vec<mod_api::ItemKey> = bins().iter().map(|(id, _)| r.item_key(id)).collect();
     for item in &items {
         r.item_part(*item, BinItem);
     }
@@ -668,7 +672,7 @@ mod tests {
 
     #[test]
     fn capacities_follow_the_wiki() {
-        let caps: Vec<Option<u64>> = BINS.iter().map(|b| b.1).collect();
+        let caps: Vec<Option<u64>> = bins().iter().map(|b| b.1).collect();
         assert_eq!(caps, [Some(4_096), Some(8_192), Some(32_768), Some(262_144), None]);
     }
 

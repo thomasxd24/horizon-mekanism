@@ -36,10 +36,11 @@ pub const FORMULA_ITEM: &str = "mekanism:crafting_formula";
 /// The formula's ingredients, by position (`FormulaComponent`).
 pub const COMPONENT: &str = "mekanism:formula";
 /// `usage.formulaicAssemblicator`.
-pub const USAGE: i64 = 5;
+pub fn usage() -> u32 {
+    crate::config::usage::FORMULAIC_ASSEMBLICATOR.get() as u32
+}
 /// `BASE_TICKS_REQUIRED`.
 pub const TICKS: i32 = 40;
-const CAPACITY: i64 = USAGE * TICKS as i64;
 
 pub const FORMULA: usize = 0;
 pub const INPUTS: std::ops::Range<usize> = 1..19;
@@ -294,9 +295,9 @@ impl mod_api::MenuPart for AsmSlots {
 fn max_capacity() -> i64 {
     (0..=crate::energy::MAX_UPGRADES)
         .flat_map(|speed| (0..=crate::energy::MAX_UPGRADES).map(move |energy| crate::energy::Upgrades { speed, energy, ..Default::default() }))
-        .map(|u| crate::energy::max_energy(USAGE as u32, TICKS as u32, 1, &u))
+        .map(|u| crate::energy::max_energy(usage(), TICKS as u32, 1, &u))
         .max()
-        .unwrap_or(CAPACITY)
+        .unwrap_or(0)
 }
 
 /// What the grid crafts now: the output and what stays behind.
@@ -465,8 +466,8 @@ impl mod_api::BlockEntityPart for Assemblicator {
         let upgrades = crate::upgrade_install::tick(&*host, "formulaic_assemblicator", &mut fields.items, UPGRADES, &mut fields.nbt).upgrades();
         crate::upgrade_install::send(host, pos, &mut fields.nbt);
         let ticks_required = crate::energy::ticks_required(TICKS as u32, &upgrades) as i32;
-        let usage = crate::energy::energy_per_tick(USAGE as u32, &upgrades);
-        let capacity = crate::energy::max_energy(USAGE as u32, TICKS as u32, 1, &upgrades);
+        let capacity = crate::energy::max_energy(usage(), TICKS as u32, 1, &upgrades);
+        let usage = crate::energy::energy_per_tick(usage(), &upgrades);
         let mut stored = crate::power::energy_of(&fields.nbt).clamp(0, capacity);
         crate::machines::charge_from_slot(&*host, &mut fields.items, ENERGY_SLOT, &mut stored, capacity);
         let formula = fields.items[FORMULA].as_ref().and_then(formula_of);
@@ -741,7 +742,7 @@ fn slot_positions() -> Vec<Option<[f32; 2]>> {
 /// The machine frame: title, inventory label at 136, energy tab, upgrade window, redstone and
 /// security tabs.
 fn spec() -> crate::machine_screen::Spec {
-    crate::machine_screen::Spec { id: "formulaic_assemblicator", base_usage: USAGE as u32, upgrades: UPGRADES, width: 176.0, title_y: 6.0, inventory_label: [8.0, 136.0], energy_tab: true, redstone: true, title_span: None }
+    crate::machine_screen::Spec { id: "formulaic_assemblicator", base_usage: usage(), upgrades: UPGRADES, width: 176.0, title_y: 6.0, inventory_label: [8.0, 136.0], energy_tab: true, redstone: true, title_span: None }
 }
 
 fn slot_kind(i: usize) -> crate::gui::SlotKind {
@@ -879,9 +880,9 @@ mod tests {
     fn upgrades_speed_it_up_and_grow_the_buffer() {
         let none = crate::energy::Upgrades::default();
         assert_eq!(crate::energy::ticks_required(TICKS as u32, &none), 40);
-        assert_eq!(crate::energy::max_energy(USAGE as u32, TICKS as u32, 1, &none), CAPACITY);
+        assert_eq!(crate::energy::max_energy(usage(), TICKS as u32, 1, &none), 200);
         let fast = crate::energy::Upgrades { speed: 8, ..Default::default() };
         assert_eq!(crate::energy::ticks_required(TICKS as u32, &fast), 4);
-        assert!(max_capacity() >= crate::energy::max_energy(USAGE as u32, TICKS as u32, 1, &fast));
+        assert!(max_capacity() >= crate::energy::max_energy(usage(), TICKS as u32, 1, &fast));
     }
 }

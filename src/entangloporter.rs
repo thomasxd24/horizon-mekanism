@@ -30,11 +30,17 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 pub const ID: &str = "mekanism:quantum_entangloporter";
 /// `entangloporterFluidBuffer`: an ultimate fluid tank.
-pub const FLUID_CAPACITY: u32 = 256_000;
+pub fn fluid_capacity() -> u32 {
+    crate::config::general::ENTANGLOPORTER_FLUID_BUFFER.fluid_amount()
+}
 /// `entangloporterChemicalBuffer`: an ultimate chemical tank.
-pub const CHEMICAL_CAPACITY: u64 = 8_192_000;
+pub fn chemical_capacity() -> u64 {
+    crate::config::general::ENTANGLOPORTER_CHEMICAL_BUFFER.get() as u64
+}
 /// `entangloporterEnergyBuffer`: an ultimate energy cube.
-pub const ENERGY_CAPACITY: u64 = 75_000;
+pub fn energy_capacity() -> u64 {
+    crate::config::general::ENTANGLOPORTER_ENERGY_BUFFER.get() as u64
+}
 /// `BasicHeatCapacitor.create(DEFAULT_HEAT_CAPACITY, DEFAULT_INVERSE_CONDUCTION, 1_000)`.
 pub const HEAT_SPEC: Spec = Spec { capacity: 1.0, inverse_conduction: 1.0, inverse_insulation: 1_000.0 };
 /// What the screen lists: frequencies, characters of a name.
@@ -88,7 +94,7 @@ pub struct Contents {
 
 impl Default for Contents {
     fn default() -> Self {
-        Contents { item: None, fluid: FluidTank::new(FLUID_CAPACITY), chemical: ChemicalTank::new(CHEMICAL_CAPACITY), energy: 0, heat: HEAT_SPEC.capacity * heat::AMBIENT }
+        Contents { item: None, fluid: FluidTank::new(fluid_capacity()), chemical: ChemicalTank::new(chemical_capacity()), energy: 0, heat: HEAT_SPEC.capacity * heat::AMBIENT }
     }
 }
 
@@ -113,14 +119,14 @@ impl Contents {
         {
             out.item = Some((item.clone(), *n as u32));
         }
-        if let Some(f) = crate::tanks::read_fluids(c, &[FLUID_CAPACITY]).pop() {
+        if let Some(f) = crate::tanks::read_fluids(c, &[fluid_capacity()]).pop() {
             out.fluid = f;
         }
-        if let Some(t) = crate::tanks::read_chemicals(c, &[CHEMICAL_CAPACITY]).pop() {
+        if let Some(t) = crate::tanks::read_chemicals(c, &[chemical_capacity()]).pop() {
             out.chemical = t;
         }
         if let Some(Tag::Long(e)) = c.get(&"energy".into()) {
-            out.energy = (*e).clamp(0, ENERGY_CAPACITY as i64) as u64;
+            out.energy = (*e).clamp(0, energy_capacity() as i64) as u64;
         }
         if let Some(h) = heat::double(c, "heat") {
             out.heat = h.max(0.0);
@@ -155,7 +161,7 @@ impl Contents {
                     self.chemical.extract((-n) as u64, false);
                 }
             }
-            Change::Energy(n) => self.energy = (self.energy as i64 + n).clamp(0, ENERGY_CAPACITY as i64) as u64,
+            Change::Energy(n) => self.energy = (self.energy as i64).saturating_add(*n).clamp(0, energy_capacity() as i64) as u64,
             Change::Heat(n) => self.heat = (self.heat + n).max(0.0),
         }
     }
@@ -422,7 +428,7 @@ impl ResourceHandler<FluidResource> for Fluids {
         open(host, self.0, Transmission::Fluid).map_or(0, |(k, _)| view(host, &k).fluid.amount)
     }
     fn capacity(&self, _: &mut dyn ServerHost, _: usize, _: &FluidResource) -> u32 {
-        FLUID_CAPACITY
+        fluid_capacity()
     }
     fn is_valid(&self, host: &mut dyn ServerHost, _: usize, _: &FluidResource) -> bool {
         open(host, self.0, Transmission::Fluid).is_some_and(|(_, t)| can_in(t))
@@ -503,14 +509,14 @@ impl EnergyHandler for Energy {
         open(host, self.0, Transmission::Energy).map_or(0, |(k, _)| view(host, &k).energy.min(u64::from(u32::MAX)) as u32)
     }
     fn capacity(&self, _: &mut dyn ServerHost) -> u32 {
-        ENERGY_CAPACITY as u32
+        energy_capacity().min(u64::from(u32::MAX)) as u32
     }
     fn insert(&self, host: &mut dyn ServerHost, _: &Transaction, amount: u32) -> u32 {
         let Some((key, t)) = open(host, self.0, Transmission::Energy) else { return 0 };
         if !can_in(t) {
             return 0;
         }
-        let went = u64::from(amount).min(ENERGY_CAPACITY - view(host, &key).energy) as u32;
+        let went = u64::from(amount).min(energy_capacity().saturating_sub(view(host, &key).energy)) as u32;
         if went == 0 || !record(host, self.0, &key, Change::Energy(i64::from(went))) {
             return 0;
         }
@@ -692,10 +698,10 @@ fn menu_data(host: &mut dyn ServerHost, pos: [i32; 3], nbt: &Compound, viewer: O
         };
         d[D_ITEM + 1..D_ITEM + 1 + mb_screen::TEXT].copy_from_slice(&mb_screen::pack_text(&id));
     }
-    let fluid = Tank { kind: i32::from(c.fluid.amount > 0), amount: u64::from(c.fluid.amount), capacity: u64::from(FLUID_CAPACITY), tint: 0xFF_3F_76_E4, id: c.fluid.fluid.clone().unwrap_or_default() };
+    let fluid = Tank { kind: i32::from(c.fluid.amount > 0), amount: u64::from(c.fluid.amount), capacity: u64::from(fluid_capacity()), tint: 0xFF_3F_76_E4, id: c.fluid.fluid.clone().unwrap_or_default() };
     d[D_FLUID..D_FLUID + mb_screen::TANK].copy_from_slice(&fluid.write());
     let chem_id = c.chemical.chemical.clone().filter(|_| c.chemical.amount > 0).unwrap_or_default();
-    let chem = Tank { kind: if chem_id.is_empty() { 0 } else { 2 }, amount: c.chemical.amount, capacity: CHEMICAL_CAPACITY, tint: crate::chemical::tint(&chem_id), id: chem_id };
+    let chem = Tank { kind: if chem_id.is_empty() { 0 } else { 2 }, amount: c.chemical.amount, capacity: chemical_capacity(), tint: crate::chemical::tint(&chem_id), id: chem_id };
     d[D_CHEM..D_CHEM + mb_screen::TANK].copy_from_slice(&chem.write());
     d[D_ENERGY..D_ENERGY + 4].copy_from_slice(&mb_screen::split64(c.energy));
     let kelvin = (c.heat / HEAT_SPEC.capacity).round().clamp(0.0, f64::from(u32::MAX)) as u32;
@@ -913,7 +919,7 @@ impl mod_api::BlockEntityPart for Qe {
             item,
             tank_line(Tank::read(&d[D_FLUID..D_FLUID + mb_screen::TANK])),
             tank_line(Tank::read(&d[D_CHEM..D_CHEM + mb_screen::TANK])),
-            format!("{} / {}", mb_screen::joules(mb_screen::join64(&d[D_ENERGY..D_ENERGY + 4])), mb_screen::joules(ENERGY_CAPACITY)),
+            format!("{} / {}", mb_screen::joules(mb_screen::join64(&d[D_ENERGY..D_ENERGY + 4])), mb_screen::joules(energy_capacity())),
             format!("{kelvin} K"),
         ];
         mb_screen::inner_screen(draw, at([8.0, 84.0, 160.0, 50.0]), &lines, 0.7);
@@ -1024,11 +1030,11 @@ mod tests {
         c.apply(&Change::Item(cobble, -25));
         assert_eq!(c.item, None);
         c.apply(&Change::Fluid("minecraft:water".into(), 300_000));
-        assert_eq!(c.fluid.amount, FLUID_CAPACITY);
+        assert_eq!(c.fluid.amount, fluid_capacity());
         c.apply(&Change::Fluid("minecraft:lava".into(), -10));
-        assert_eq!(c.fluid.amount, FLUID_CAPACITY);
+        assert_eq!(c.fluid.amount, fluid_capacity());
         c.apply(&Change::Energy(100_000));
-        assert_eq!(c.energy, ENERGY_CAPACITY);
+        assert_eq!(c.energy, energy_capacity());
         c.apply(&Change::Energy(-5_000));
         assert_eq!(c.energy, 70_000);
         c.apply(&Change::Chemical("mekanism:hydrogen".into(), 1_000));

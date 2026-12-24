@@ -8,7 +8,9 @@
 //! reaches 32-bit blocks at most `u32::MAX` a call.
 
 /// Mekanism's `general.maxUpgradeMultiplier` default.
-pub const MAX_UPGRADE_MULTIPLIER: f64 = 10.0;
+pub fn max_upgrade_multiplier() -> f64 {
+    crate::config::general::MAX_UPGRADE_MULTIPLIER.get() as f64
+}
 /// `AttributeEnergy.STORAGE_MULTIPLIER`: a machine stores at least this many ticks of usage.
 pub const STORAGE_MULTIPLIER: i64 = 4;
 /// How many of one upgrade a machine takes (every upgrade's `max` in Mekanism's data).
@@ -40,7 +42,7 @@ impl Upgrades {
 
 /// `UpgradeUtils.getTicks`: the ticks one operation takes with speed upgrades.
 pub fn ticks_required(base_ticks: u32, upgrades: &Upgrades) -> u32 {
-    let ticks = f64::from(base_ticks) * MAX_UPGRADE_MULTIPLIER.powf(-upgrades.speed_fraction());
+    let ticks = f64::from(base_ticks) * max_upgrade_multiplier().powf(-upgrades.speed_fraction());
     // Java's `MathUtils.clampToInt` truncates.
     (ticks as i64).clamp(1, i64::from(i32::MAX)) as u32
 }
@@ -49,7 +51,7 @@ pub fn ticks_required(base_ticks: u32, upgrades: &Upgrades) -> u32 {
 /// Speed upgrades cost energy twice as fast as they speed it up; energy upgrades cut usage.
 pub fn energy_per_tick(base_usage: u32, upgrades: &Upgrades) -> i64 {
     let exponent = 2.0 * upgrades.speed_fraction() - upgrades.energy_fraction();
-    (f64::from(base_usage) * MAX_UPGRADE_MULTIPLIER.powf(exponent)).ceil() as i64
+    (f64::from(base_usage) * max_upgrade_multiplier().powf(exponent)).ceil() as i64
 }
 
 /// `AttributeEnergy.getMultiplier`: how many ticks of usage the buffer holds.
@@ -89,7 +91,7 @@ pub fn base_chemical_usage(base: u32, upgrades: &Upgrades, takes_chemical_upgrad
         return base;
     }
     let exponent = upgrades.speed_fraction() - upgrades.chemical_fraction();
-    (f64::from(base) * MAX_UPGRADE_MULTIPLIER.powf(exponent)).round() as u32
+    (f64::from(base) * max_upgrade_multiplier().powf(exponent)).round() as u32
 }
 
 /// Energy cube tiers (`EnergyCubeTier`): capacity and transfer per tick, in joules
@@ -101,21 +103,15 @@ pub struct CubeTier {
     pub output: i64,
 }
 
-pub const ENERGY_CUBES: [CubeTier; 5] = [
-    CubeTier { name: "basic", capacity: 5_000, output: 500 },
-    CubeTier { name: "advanced", capacity: 10_000, output: 1_000 },
-    CubeTier { name: "elite", capacity: 25_000, output: 2_500 },
-    CubeTier { name: "ultimate", capacity: 75_000, output: i32::MAX as i64 },
-    CubeTier { name: "creative", capacity: i64::MAX, output: i32::MAX as i64 },
-];
+pub fn energy_cubes() -> [CubeTier; 5] {
+    use crate::config::{TIERS, tiers};
+    std::array::from_fn(|i| CubeTier { name: TIERS[i], capacity: tiers::ENERGY_CUBE_CAPACITY[i].get(), output: tiers::ENERGY_CUBE_OUTPUT[i].get() })
+}
 
 /// Universal cable tiers (`CableTier`): joules a cable carries each tick.
-pub const CABLE_CAPACITY: [(&str, i64); 4] = [
-    ("basic", 8_000),
-    ("advanced", 128_000),
-    ("elite", 1_024_000),
-    ("ultimate", 8_192_000),
-];
+pub fn cable_capacity() -> [(&'static str, i64); 4] {
+    std::array::from_fn(|i| (crate::config::TIERS[i], crate::config::tiers::CABLE_CAPACITY[i].get()))
+}
 
 /// Splits `amount` over `targets` receivers as evenly as possible (Mekanism's
 /// `EnergyAcceptorTarget` splitting): the first `amount % targets` get one more.

@@ -27,14 +27,13 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 /// What each induction cell tier stores (`InductionCellTier`), in joules.
-pub const CELLS: [(&str, u64); 4] = [
-    ("basic", 8_000_000_000),
-    ("advanced", 64_000_000_000),
-    ("elite", 512_000_000_000),
-    ("ultimate", 4_000_000_000_000),
-];
+pub fn cells() -> [(&'static str, u64); 4] {
+    std::array::from_fn(|i| (crate::config::TIERS[i], crate::config::tiers::INDUCTION_CELL_CAPACITY[i].get() as u64))
+}
 /// What each induction provider tier moves a tick (`InductionProviderTier`), in joules.
-pub const PROVIDERS: [(&str, u64); 4] = [("basic", 256_000), ("advanced", 2_048_000), ("elite", 16_384_000), ("ultimate", 131_072_000)];
+pub fn providers() -> [(&'static str, u64); 4] {
+    std::array::from_fn(|i| (crate::config::TIERS[i], crate::config::tiers::INDUCTION_PROVIDER_OUTPUT[i].get() as u64))
+}
 /// Where the corner keeps the energy.
 const KEY: &str = "matrix_energy";
 
@@ -540,8 +539,8 @@ pub fn register(r: &mut dyn Registrar) {
     let port = r.block_key("mekanism:induction_port");
     let glass = r.block_key("mekanism:structural_glass");
     let air = [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")];
-    let cells = CELLS.iter().map(|(t, c)| (r.block_key(&format!("mekanism:{t}_induction_cell")), *c)).collect();
-    let providers = PROVIDERS.iter().map(|(t, c)| (r.block_key(&format!("mekanism:{t}_induction_provider")), *c)).collect();
+    let cells = cells().iter().map(|(t, c)| (r.block_key(&format!("mekanism:{t}_induction_cell")), *c)).collect();
+    let providers = providers().iter().map(|(t, c)| (r.block_key(&format!("mekanism:{t}_induction_provider")), *c)).collect();
     crate::mb_cache::add_family("induction", vec![casing], &[KEY]);
     crate::mb_slots::register(r, "mekanism:induction_matrix");
     crate::matrix_stats::register(r);
@@ -584,8 +583,8 @@ mod tests {
     #[test]
     fn a_matrix_needs_a_cell_and_a_provider_and_adds_them_up() {
         let (cell, provider, other) = (1u32, 2u32, 3u32);
-        let cells = [(cell, CELLS[0].1)];
-        let providers = [(provider, PROVIDERS[0].1)];
+        let cells = [(cell, cells()[0].1)];
+        let providers = [(provider, providers()[0].1)];
         let inside = [Some(cell), Some(cell), Some(provider), None, Some(other)];
         assert_eq!(rate(inside.into_iter(), &cells, &providers), Some((16_000_000_000, 256_000)));
         assert_eq!(rate([Some(cell)].into_iter(), &cells, &providers), None);

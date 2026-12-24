@@ -2,23 +2,19 @@
   "feature": "mekanism:ice_cave_ore_fluorite_buried",
   "placement": [
     {
-      "count": 3,
-      "type": "minecraft:count"
+      "type": "mekanism:disableable",
+      "vein": "ore_fluorite_buried"
+    },
+    {
+      "type": "mekanism:configurable_count",
+      "vein": "ore_fluorite_buried"
     },
     {
       "type": "minecraft:in_square"
     },
     {
-      "height": {
-        "max_inclusive": {
-          "absolute": 4
-        },
-        "min_inclusive": {
-          "above_bottom": 0
-        },
-        "type": "minecraft:trapezoid"
-      },
-      "type": "minecraft:height_range"
+      "type": "mekanism:configurable_height",
+      "vein": "ore_fluorite_buried"
     }
   ]
 }

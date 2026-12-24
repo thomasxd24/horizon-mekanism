@@ -34,9 +34,13 @@ pub const WIDTH: i32 = 4;
 pub const MIN_HEIGHT: i32 = 3;
 pub const MAX_HEIGHT: i32 = 18;
 /// `evaporationFluidPerTank`: input millibuckets per inner block.
-pub const FLUID_PER_TANK: u64 = 64_000;
+pub fn fluid_per_tank() -> u64 {
+    crate::config::general::EVAPORATION_FLUID_PER_TANK.get() as u64
+}
 /// `evaporationOutputTankCapacity`.
-pub const OUTPUT_CAPACITY: u64 = 10_000;
+pub fn output_capacity() -> u64 {
+    crate::config::general::EVAPORATION_OUTPUT_TANK_CAPACITY.get() as u64
+}
 /// `evaporationHeatCapacity` per layer, `evaporationHeatDissipation`, `evaporationSolarMultiplier`
 /// and `evaporationTempMultiplier`: settings (`server_config.rs`).
 fn config() -> crate::server_config::Values {
@@ -75,7 +79,7 @@ impl Tower {
     }
     /// The volume over four, times 64,000 mB (`EvaporationMultiblockData.setVolume`).
     pub fn input_capacity(&self) -> u64 {
-        (WIDTH * WIDTH * self.height() / 4) as u64 * FLUID_PER_TANK
+        (WIDTH * WIDTH * self.height() / 4) as u64 * fluid_per_tank()
     }
     pub fn heat_capacity(&self) -> f64 {
         config().evaporation_heat_capacity * f64::from(self.height())
@@ -242,7 +246,7 @@ impl State {
     pub fn process(&mut self, recipe: &Recipe, multiplier: f64) -> u32 {
         let (ticks, most) = pace(multiplier);
         let by_input = self.input_amount / u64::from(recipe.input.amount);
-        let room = if self.output.as_deref().is_none_or(|o| o == recipe.output.id) { OUTPUT_CAPACITY - self.output_amount.min(OUTPUT_CAPACITY) } else { 0 };
+        let room = if self.output.as_deref().is_none_or(|o| o == recipe.output.id) { output_capacity().saturating_sub(self.output_amount) } else { 0 };
         let by_output = room / u64::from(recipe.output.amount.max(1));
         let operations = u64::from(most).min(by_input).min(by_output) as u32;
         if operations == 0 {
@@ -366,7 +370,7 @@ impl ResourceHandler<FluidResource> for Fluids {
         open(host, self.at.level, self.at.pos).map_or(0, |(_, _, s)| (if index == 0 { s.input_amount } else { s.output_amount }).min(u64::from(u32::MAX)) as u32)
     }
     fn capacity(&self, host: &mut dyn ServerHost, index: usize, _: &FluidResource) -> u32 {
-        tower_at(&*host, self.at.level, self.at.pos).map_or(0, |t| (if index == 0 { t.input_capacity() } else { OUTPUT_CAPACITY }).min(u64::from(u32::MAX)) as u32)
+        tower_at(&*host, self.at.level, self.at.pos).map_or(0, |t| (if index == 0 { t.input_capacity() } else { output_capacity() }).min(u64::from(u32::MAX)) as u32)
     }
     fn insert(&self, host: &mut dyn ServerHost, _: &Transaction, index: usize, resource: &FluidResource, amount: u32) -> u32 {
         if index != 0 {
@@ -548,7 +552,7 @@ impl mod_api::BlockEntityPart for TowerBlock {
         let mut active = false;
         let mut warnings = 0;
         if let Some(recipe) = s.input.as_deref().and_then(|f| recipe_for(&*host, f)) {
-            let room = OUTPUT_CAPACITY.saturating_sub(s.output_amount);
+            let room = output_capacity().saturating_sub(s.output_amount);
             let same = s.output.as_deref().is_none_or(|o| o == recipe.output.id);
             let enough = s.input_amount >= u64::from(recipe.input.amount);
             let fits = same && room >= u64::from(recipe.output.amount);
@@ -573,7 +577,7 @@ impl mod_api::BlockEntityPart for TowerBlock {
         };
         let mut values = vec![temp[0], temp[1], tower.height(), production[0], production[1]];
         values.extend(tank(true, &s.input, s.input_amount, tower.input_capacity()).write());
-        values.extend(tank(true, &s.output, s.output_amount, OUTPUT_CAPACITY).write());
+        values.extend(tank(true, &s.output, s.output_amount, output_capacity()).write());
         values.extend(crate::machine::split_data((loss * 10_000.0).round().clamp(0.0, i64::MAX as f64) as i64));
         values.push(warnings);
         fields.data[..DATA].copy_from_slice(&values);
@@ -746,6 +750,7 @@ pub fn register(r: &mut dyn Registrar) {
         let id = format!("mekanism:{name}");
         let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, TowerBlock).expect("mekanism evaporation type");
+        crate::config::ber_range(r, &kind);
         r.block_entity_capability_offer(&HEAT, &kind, crate::transfer::always(|at| Box::new(TowerHeat { at }) as Box<dyn HeatHandler>));
         if name == "thermal_evaporation_valve" {
             r.block_entity_capability_offer(&FLUIDS, &kind, crate::transfer::always(|at| Box::new(Fluids { at }) as Box<dyn ResourceHandler<FluidResource>>));
@@ -884,7 +889,7 @@ pub(crate) mod tests {
         assert_eq!((s.input_amount, s.output_amount, s.progress), (990, 1, 0));
         assert_eq!(s.process(&recipe, 30.0), 30);
         assert_eq!((s.input_amount, s.output_amount), (690, 31));
-        s.output_amount = OUTPUT_CAPACITY - 2;
+        s.output_amount = output_capacity() - 2;
         assert_eq!(s.process(&recipe, 30.0), 2);
         assert_eq!(s.process(&recipe, 30.0), 0);
         let read = State::read(&s.write());

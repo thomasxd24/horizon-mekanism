@@ -407,7 +407,7 @@ pub fn text(host: &mut dyn ServerHost, uuid: u128, pos: [i32; 3], text: &str) {
             let Ok(v) = value.trim().parse::<i32>() else { return };
             change(host, uuid, pos, |s, _| {
                 match kind {
-                    "radius" => s.radius = v.clamp(0, crate::miner::MAX_RADIUS),
+                    "radius" => s.radius = v.clamp(0, crate::miner::max_radius()),
                     "min" => s.min_y = v.clamp(bottom, s.max_y),
                     _ => s.max_y = v.clamp(s.min_y, top),
                 }

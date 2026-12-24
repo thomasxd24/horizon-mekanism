@@ -39,15 +39,25 @@ const GRID: [[u8; 7]; 7] = [
     [0, 0, 1, 1, 1, 0, 0],
 ];
 /// `spsInputPerAntimatter`: mB of polonium per mB of antimatter.
-pub const INPUT_PER_ANTIMATTER: u64 = 1_000;
+pub fn input_per_antimatter() -> u64 {
+    crate::config::general::SPS_INPUT_PER_ANTIMATTER.get() as u64
+}
 /// `spsEnergyPerInput`: joules per mB of polonium.
-pub const ENERGY_PER_INPUT: u64 = 1_000_000;
+pub fn energy_per_input() -> u64 {
+    crate::config::general::SPS_ENERGY_PER_INPUT.get() as u64
+}
 /// `getMaxInputGas`: twice the input per antimatter.
-pub const INPUT_CAPACITY: u64 = INPUT_PER_ANTIMATTER * 2;
+pub fn input_capacity() -> u64 {
+    input_per_antimatter() * 2
+}
 /// `spsOutputTankCapacity`.
-pub const OUTPUT_CAPACITY: u64 = 1_000;
+pub fn output_capacity() -> u64 {
+    crate::config::general::SPS_OUTPUT_TANK_CAPACITY.get() as u64
+}
 /// `MekanismConfig.storage.spsPort`.
-pub const PORT_BUFFER: i32 = 1_000_000_000;
+pub fn port_buffer() -> i32 {
+    crate::energy::clamp_i32(crate::config::storage::SPS_PORT.get())
+}
 const POLONIUM: &str = "mekanism:polonium";
 const ANTIMATTER: &str = "mekanism:antimatter";
 
@@ -228,7 +238,7 @@ impl State {
 
     /// `canOperate`: polonium in, room for antimatter.
     pub fn can_operate(&self) -> bool {
-        self.input > 0 && self.output < OUTPUT_CAPACITY
+        self.input > 0 && self.output < output_capacity()
     }
 
     /// `process`: takes up to `operations` mB of polonium and makes the antimatter it completes;
@@ -239,13 +249,13 @@ impl State {
         }
         let taken = operations.min(self.input);
         let mut total = self.input_processed + taken;
-        if total >= INPUT_PER_ANTIMATTER {
-            let made = total / INPUT_PER_ANTIMATTER;
-            if self.output + made > OUTPUT_CAPACITY {
+        if total >= input_per_antimatter() {
+            let made = total / input_per_antimatter();
+            if self.output + made > output_capacity() {
                 return 0;
             }
             self.output += made;
-            total %= INPUT_PER_ANTIMATTER;
+            total %= input_per_antimatter();
         }
         self.input -= taken;
         self.input_processed = total;
@@ -260,8 +270,9 @@ impl State {
         if !self.can_operate() || received == 0 {
             return;
         }
-        let needed = (INPUT_PER_ANTIMATTER - self.input_processed) + INPUT_PER_ANTIMATTER * (OUTPUT_CAPACITY - self.output - 1);
-        let processable = received as f64 / ENERGY_PER_INPUT as f64;
+        // Saturating: a smaller option may have left more behind than it now allows.
+        let needed = input_per_antimatter().saturating_sub(self.input_processed).saturating_add(input_per_antimatter().saturating_mul(output_capacity() - self.output - 1));
+        let processable = received as f64 / energy_per_input() as f64;
         if processable + self.progress >= needed as f64 {
             self.last_processed = self.process(needed) as f64;
             self.progress = 0.0;
@@ -415,7 +426,7 @@ impl ChemicalHandler for Port {
             return 0;
         }
         let Some((_, keeper, mut s)) = open(host, level, self.at.pos) else { return 0 };
-        let went = amount.min(INPUT_CAPACITY.saturating_sub(s.input));
+        let went = amount.min(input_capacity().saturating_sub(s.input));
         if went == 0 {
             return 0;
         }
@@ -514,7 +525,7 @@ impl mod_api::BlockEntityPart for SpsBlock {
         }
         let opened = open(host, level, pos);
         // `SPSMultiblockData.getMultiblockRedstoneLevel`: the polonium tank's fill.
-        let signal = opened.as_ref().map_or(0, |(_, _, s)| crate::comparator::from_contents(u128::from(s.input), u128::from(INPUT_CAPACITY)));
+        let signal = opened.as_ref().map_or(0, |(_, _, s)| crate::comparator::from_contents(u128::from(s.input), u128::from(input_capacity())));
         crate::comparator::report(host, level, pos, signal);
         let Some((sps, keeper, mut s)) = opened else { return };
         let before = s.clone();
@@ -546,9 +557,9 @@ impl mod_api::BlockEntityPart for SpsBlock {
         if s.output > 0 && is_output(&*host, level, pos)
             && let Some((_, side)) = sps.ports.iter().find(|(p, _)| *p == pos)
         {
-            let mut tank = crate::chemical::ChemicalTank::new(OUTPUT_CAPACITY);
+            let mut tank = crate::chemical::ChemicalTank::new(output_capacity());
             tank.insert(ANTIMATTER, s.output, false);
-            crate::transfer::emit_chemical(host, level, pos, &[*side], &mut tank, OUTPUT_CAPACITY);
+            crate::transfer::emit_chemical(host, level, pos, &[*side], &mut tank, output_capacity());
             s.output = tank.amount;
         }
         if s != before {
@@ -616,7 +627,7 @@ impl mod_api::BlockEntityPart for SpsBlock {
         let mut lines = vec![tr("status.mekanism.format", &[&state])];
         if active {
             lines.push(tr("sps.mekanism.energy_input", &[&crate::mb_screen::joules(v.energy)]));
-            lines.push(tr("gui.mekanism.process_rate_mb", &[&format!("{}", (v.processed / INPUT_PER_ANTIMATTER as f64 * 1000.0).round() / 1000.0)]));
+            lines.push(tr("gui.mekanism.process_rate_mb", &[&format!("{}", (v.processed / input_per_antimatter() as f64 * 1000.0).round() / 1000.0)]));
         }
         crate::mb_screen::inner_screen(draw, at([27.0, 17.0, 122.0, 60.0]), &lines, 0.75);
         // `GuiDynamicHorizontalRateBar`, purple.
@@ -666,7 +677,7 @@ impl Shown {
 pub fn values(s: &State) -> Vec<i32> {
     let mut v = crate::mb_screen::split64(s.last_received).to_vec();
     v.extend(crate::machine::split_data((s.last_processed * 1000.0).round() as i64));
-    let scaled = (s.input_processed as f64 + s.progress) / INPUT_PER_ANTIMATTER as f64;
+    let scaled = (s.input_processed as f64 + s.progress) / input_per_antimatter() as f64;
     v.extend(crate::machine::split_data((scaled * 1000.0).round() as i64));
     let tank = |id: &str, amount: u64, capacity: u64| crate::mb_screen::Tank {
         kind: if amount > 0 { 2 } else { 0 },
@@ -675,8 +686,8 @@ pub fn values(s: &State) -> Vec<i32> {
         tint: crate::chemical::tint(id),
         id: id.to_owned(),
     };
-    v.extend(tank(POLONIUM, s.input, INPUT_CAPACITY).write());
-    v.extend(tank(ANTIMATTER, s.output, OUTPUT_CAPACITY).write());
+    v.extend(tank(POLONIUM, s.input, input_capacity()).write());
+    v.extend(tank(ANTIMATTER, s.output, output_capacity()).write());
     v
 }
 
@@ -764,7 +775,7 @@ pub fn register(r: &mut dyn Registrar) {
     let _ = KEYS.set(Keys { casing, port, glass, coil, air });
     r.block_energy(
         &port,
-        ModEnergyBuffer { capacity: PORT_BUFFER, max_insert: PORT_BUFFER, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() },
+        ModEnergyBuffer { capacity: port_buffer(), max_insert: port_buffer(), max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() },
     );
     for (name, block) in [("sps_casing", casing), ("sps_port", port)] {
         let id = format!("mekanism:{name}");
@@ -772,6 +783,7 @@ pub fn register(r: &mut dyn Registrar) {
         r.block_container(&block, mod_api::ModContainer { slots: 1, menu: Some("mekanism:sps".to_owned()), ..Default::default() });
         let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, SpsBlock).expect("mekanism sps type");
+        crate::config::ber_range(r, &kind);
         crate::machine_sound::attach(r, &kind, &id);
         if name == "sps_port" {
             r.block_entity_capability_offer(&CHEMICAL, &kind, crate::transfer::always(|at| Box::new(Port { at }) as Box<dyn ChemicalHandler>));
@@ -799,7 +811,7 @@ mod tests {
         assert_eq!(v.energy, 2_500_000);
         assert!((v.processed - 2.5).abs() < 1e-9);
         assert!((v.progress - 0.0025).abs() < 1e-3);
-        assert_eq!((v.input.amount, v.input.capacity, v.output.kind), (1_998, INPUT_CAPACITY, 0));
+        assert_eq!((v.input.amount, v.input.capacity, v.output.kind), (1_998, input_capacity(), 0));
         // Nothing received: idle.
         s.run();
         assert_eq!(s.last_processed, 0.0);
@@ -872,7 +884,7 @@ mod tests {
         assert!((s.progress - 0.5).abs() < 1e-9);
         assert_eq!(s.last_received, 1_500_000_000);
         // No energy is taken while it can't run.
-        let mut full = State { input: 10, output: OUTPUT_CAPACITY, ..State::default() };
+        let mut full = State { input: 10, output: output_capacity(), ..State::default() };
         assert!(!full.can_operate());
         full.received = 5_000_000;
         full.run();

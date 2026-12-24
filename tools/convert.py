@@ -1051,7 +1051,13 @@ class Converter:
         for d in ("assets", "data"):
             shutil.rmtree(self.out / d, ignore_errors=True)
         gen = self.out / "src" / "generated"
+        # `tools/gen_config.py` writes this one.
+        config = gen / "config.rs"
+        kept = config.read_bytes() if config.exists() else None
         shutil.rmtree(gen, ignore_errors=True)
+        if kept is not None:
+            gen.mkdir(parents=True)
+            config.write_bytes(kept)
         self.write_assets()
         self.write_data()
         # The game test structures (src/game_tests.rs) live in data/ too, which this rewrites.
@@ -1722,25 +1728,22 @@ class Converter:
         if kind == "placed":
             placement = []
             ore = None
+            # `src/vein_placement.rs`: the modifiers that read `WorldConfig`, by the vein's name.
+            vein = name.removeprefix("ice_cave_")
             for p in d["placement"]:
                 t = p.get("type")
                 if t == "mekanism:disableable":
                     ore = p.get("ore_type")
+                    placement.append({"type": "mekanism:disableable", "vein": vein})
                     continue
                 if t == "minecraft:count" and isinstance(p.get("count"), dict) and p["count"].get("type") == "mekanism:configurable_constant" and "ore_type" in p["count"]:
-                    cfg = self.ore_config(p["count"]["ore_type"])
-                    placement.append({"type": "minecraft:count", "count": cfg["per_chunk"]})
+                    placement.append({"type": "mekanism:configurable_count", "vein": vein})
                     continue
                 if t == "minecraft:count" and isinstance(p.get("count"), dict) and p["count"].get("type", "").startswith("mekanism:"):
-                    salt = self.stats["salt"]
-                    placement.append({"type": "minecraft:count", "count": salt["per_chunk"]})
+                    placement.append({"type": "mekanism:configurable_count", "vein": vein})
                     continue
                 if t == "minecraft:height_range" and p["height"].get("type") == "mekanism:configurable":
-                    cfg = self.ore_config(p["height"]["ore_type"])
-                    h = {"type": f"minecraft:{cfg['shape']}", "min_inclusive": self.anchor(cfg["min"]), "max_inclusive": self.anchor(cfg["max"])}
-                    if cfg["shape"] == "trapezoid" and cfg.get("plateau"):
-                        h["plateau"] = cfg["plateau"]
-                    placement.append({"type": "minecraft:height_range", "height": h})
+                    placement.append({"type": "mekanism:configurable_height", "vein": vein})
                     continue
                 if str(t).startswith("mekanism:"):
                     self.report.note("worldgen placements with Mekanism types (dropped)", f"{rel} ({t})")

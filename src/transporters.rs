@@ -19,7 +19,6 @@
 //! does (`TransporterPathfinder.IdlePath`). Clients get each stack's item, progress and direction
 //! when the list changes and move it along between updates.
 
-use crate::heat;
 use crate::machine::Stack;
 use crate::transfer;
 use crate::transporter_paths::{self as paths, add_flight, drop_flight, record_flights, Seen, Tree};
@@ -109,20 +108,25 @@ pub struct Tier {
     pub cost: u64,
 }
 
-const fn tier(pull: u32, speed: i32) -> Tier {
-    Tier { pull, speed, cost: 100 / speed as u64 }
+/// One of `TierConfig`'s four transporter tiers.
+fn tier(i: usize) -> Tier {
+    use crate::config::tiers::{TRANSPORTER_PULL, TRANSPORTER_SPEED};
+    let speed = TRANSPORTER_SPEED[i].get();
+    Tier { pull: TRANSPORTER_PULL[i].get() as u32, speed: speed as i32, cost: (2 * TRANSPORTER_SPEED[3].get() / speed).max(1) as u64 }
 }
 
-pub const TRANSPORTERS: [(&str, Tier); 6] = [
-    ("mekanism:basic_logistical_transporter", tier(1, 5)),
-    ("mekanism:advanced_logistical_transporter", tier(16, 10)),
-    ("mekanism:elite_logistical_transporter", tier(32, 20)),
-    ("mekanism:ultimate_logistical_transporter", tier(64, 50)),
-    // Basic, at a cost of 1,000 (`RestrictiveTransporter`).
-    ("mekanism:restrictive_transporter", Tier { pull: 1, speed: 5, cost: 2_000 }),
-    // Basic, each side gated by redstone (`DiversionTransporter`, see `diversion`).
-    ("mekanism:diversion_transporter", tier(1, 5)),
-];
+pub fn transporters() -> [(&'static str, Tier); 6] {
+    [
+        ("mekanism:basic_logistical_transporter", tier(0)),
+        ("mekanism:advanced_logistical_transporter", tier(1)),
+        ("mekanism:elite_logistical_transporter", tier(2)),
+        ("mekanism:ultimate_logistical_transporter", tier(3)),
+        // Basic, at a cost of 1,000 (`RestrictiveTransporter`).
+        ("mekanism:restrictive_transporter", Tier { cost: 2_000, ..tier(0) }),
+        // Basic, each side gated by redstone (`DiversionTransporter`, see `diversion`).
+        ("mekanism:diversion_transporter", tier(0)),
+    ]
+}
 
 const DIVERSION: &str = "mekanism:diversion_transporter";
 
@@ -1156,17 +1160,18 @@ pub fn break_block(host: &mut dyn ServerHost, pos: [i32; 3]) {
 
 pub fn register(r: &mut dyn Registrar) {
     let mut keys = Vec::new();
-    for (id, tier) in TRANSPORTERS {
+    for (id, tier) in transporters() {
         let block = r.block_key(id);
         keys.push((block, tier));
         let name = id.split(':').nth(1).unwrap_or(id);
         let be = r.block_entity_type(&crate::mek_id(name)).blocks(&[id]).build();
         r.block_entity_capability_offer(&ITEMS, &be, crate::transfer::always(move |at| Box::new(Input { at, tier }) as Box<dyn ResourceHandler<ItemResource>>));
         r.block_entity_part(&be, Transporter(tier)).expect("mekanism transporter type");
+        crate::config::ber_range(r, &be);
     }
     let _ = KEYS.set(keys);
     // Conductors take the configurator's modes too (`none` cuts them off).
-    let _ = CONDUCTOR_KEYS.set(heat::CONDUCTORS.iter().map(|(t, _)| r.block_key(&format!("mekanism:{t}_thermodynamic_conductor"))).collect());
+    let _ = CONDUCTOR_KEYS.set(crate::config::TIERS[..4].iter().map(|t| r.block_key(&format!("mekanism:{t}_thermodynamic_conductor"))).collect());
 }
 
 #[cfg(test)]
@@ -1190,15 +1195,15 @@ mod tests {
 
     #[test]
     fn tiers_follow_mekanism() {
-        let pulls: Vec<u32> = TRANSPORTERS.iter().map(|t| t.1.pull).collect();
-        let speeds: Vec<i32> = TRANSPORTERS.iter().map(|t| t.1.speed).collect();
+        let pulls: Vec<u32> = transporters().iter().map(|t| t.1.pull).collect();
+        let speeds: Vec<i32> = transporters().iter().map(|t| t.1.speed).collect();
         assert_eq!(pulls, [1, 16, 32, 64, 1, 1]);
         assert_eq!(speeds, [5, 10, 20, 50, 5, 5]);
         // Cost 50 ÷ speed, doubled: basic 10, ultimate 1; restrictive 1,000.
-        let costs: Vec<u64> = TRANSPORTERS.iter().map(|t| t.1.cost).collect();
+        let costs: Vec<u64> = transporters().iter().map(|t| t.1.cost).collect();
         assert_eq!(costs, [20, 10, 5, 2, 2_000, 20]);
         // A basic stack takes 20 ticks a block, an ultimate one 2.
-        assert_eq!((100 / TRANSPORTERS[0].1.speed, 100 / TRANSPORTERS[3].1.speed), (20, 2));
+        assert_eq!((100 / transporters()[0].1.speed, 100 / transporters()[3].1.speed), (20, 2));
     }
 
     #[test]
@@ -1210,13 +1215,13 @@ mod tests {
     fn the_cheapest_inventory_wins_and_restrictive_lines_are_a_last_resort() {
         // Two lines leave (0,0,0): east through three basic transporters, west through one
         // restrictive one. Every block beyond them could be an inventory.
-        let basic = TRANSPORTERS[0].1;
+        let basic = transporters()[0].1;
         let mut map = HashMap::new();
         map.insert([0, 0, 0], node(basic));
         for x in 1..=3 {
             map.insert([x, 0, 0], node(basic));
         }
-        map.insert([-1, 0, 0], node(TRANSPORTERS[4].1));
+        map.insert([-1, 0, 0], node(transporters()[4].1));
         let found = routes([0, 0, 0], 100, None, line(&map));
         // Next to the start itself: cost of one block only.
         assert_eq!(found[0].path, vec![[0, 0, 0]]);
@@ -1229,7 +1234,7 @@ mod tests {
 
     #[test]
     fn a_side_set_to_none_cuts_the_line() {
-        let basic = TRANSPORTERS[0].1;
+        let basic = transporters()[0].1;
         let mut map = HashMap::new();
         let mut cut = node(basic);
         cut.sides[side_index(Direction::East)] = Connection::None;
@@ -1242,7 +1247,7 @@ mod tests {
     #[test]
     fn painted_transporters_carry_only_their_colour() {
         // (0,0,0) unpainted; east a red line, west a blue one.
-        let basic = TRANSPORTERS[0].1;
+        let basic = transporters()[0].1;
         let mut map = HashMap::new();
         map.insert([0, 0, 0], node(basic));
         let mut red = node(basic);

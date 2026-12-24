@@ -21,7 +21,9 @@ use std::sync::{Mutex, OnceLock};
 pub const VIBRATOR: &str = "mekanism:seismic_vibrator";
 pub const READER: &str = "mekanism:seismic_reader";
 /// `usage.seismicVibrator`.
-pub const USAGE: i64 = 5;
+pub fn usage() -> i64 {
+    crate::config::usage::SEISMIC_VIBRATOR.get()
+}
 const ENERGY_SLOT: usize = 0;
 /// Menu data: active, energy (4), the redstone control ([`crate::redstone::data`]), the chunk's
 /// x and z (2 each).
@@ -68,14 +70,14 @@ impl mod_api::BlockEntityPart for Vibrator {
         let mut fields = before.clone();
         fields.items.resize(fields.items.len().max(1), None);
         fields.data.resize(fields.data.len().max(DATA), 0);
-        let cap = USAGE * energy::STORAGE_MULTIPLIER;
+        let cap = usage() * energy::STORAGE_MULTIPLIER;
         let mut stored = crate::power::energy_of(&fields.nbt).clamp(0, cap);
         crate::machines::charge_from_slot(&*host, &mut fields.items, ENERGY_SLOT, &mut stored, cap);
         // `if (canFunction())`: held by redstone, it uses nothing and doesn't vibrate.
         let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
-        let active = can_function && stored >= USAGE;
+        let active = can_function && stored >= usage();
         if active {
-            stored -= USAGE;
+            stored -= usage();
             let now = level.game_time(&*host).unwrap_or(0);
             mark(host.dimension(), pos, now);
         }
@@ -127,14 +129,14 @@ impl mod_api::BlockEntityPart for Vibrator {
         if let Some(v) = d.get(REDSTONE) {
             event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(*v)));
         }
-        let cap = (USAGE * energy::STORAGE_MULTIPLIER) as u64;
+        let cap = (usage() * energy::STORAGE_MULTIPLIER) as u64;
         if d.len() >= DATA && crate::mb_screen::inside(event.at, POWER_BAR) {
             event.lines.push(format!("{} / {}", crate::mb_screen::joules(crate::mb_screen::join64(&d[1..5])), crate::mb_screen::joules(cap)));
         }
         if d.len() >= DATA && crate::mb_screen::inside(event.at, crate::machine_screen::ENERGY_TAB) {
             // `GuiEnergyTab(energyContainer, getActive)`: using while it vibrates, and needed.
             let stored = crate::mb_screen::join64(&d[1..5]);
-            let using = if d[0] != 0 { USAGE as u64 } else { 0 };
+            let using = if d[0] != 0 { usage() as u64 } else { 0 };
             event.lines.push(crate::mb_screen::tr(host, "gui.mekanism.using", &[&crate::mb_screen::joules(using)]));
             event.lines.push(crate::mb_screen::tr(host, "gui.mekanism.needed", &[&crate::mb_screen::joules(cap.saturating_sub(stored))]));
         }
@@ -152,7 +154,7 @@ impl mod_api::BlockEntityPart for Vibrator {
         let [ox, oy] = event.origin;
         crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &[Some([143.0, 35.0])], |_| crate::gui::SlotKind::Power, [8.0, 84.0]);
         let draw = &mut *event.draw;
-        let cap = (USAGE * energy::STORAGE_MULTIPLIER) as f64;
+        let cap = (usage() * energy::STORAGE_MULTIPLIER) as f64;
         crate::gui::power_bar(draw, [ox + POWER_BAR[0], oy + POWER_BAR[1], POWER_BAR[2], POWER_BAR[3]], (crate::mb_screen::join64(&d[1..5]) as f64 / cap) as f32);
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         let status = if d[0] != 0 { tr("seismic_vibrator.mekanism.vibrating", &[]) } else { tr("chemical_mode.mekanism.idle", &[]) };
@@ -174,7 +176,7 @@ fn chunk_of(d: &[i32], at: usize) -> i32 {
 
 /// `NOT_ENOUGH_ENERGY` on its power bar: less stored than a tick takes.
 fn warnings(d: &[i32]) -> Vec<&'static str> {
-    if (crate::mb_screen::join64(&d[1..5]) as i64) < USAGE { vec!["no_energy"] } else { Vec::new() }
+    if (crate::mb_screen::join64(&d[1..5]) as i64) < usage() { vec!["no_energy"] } else { Vec::new() }
 }
 
 /// A column as the reader shows it: the lowest height and each block's id, bottom first, as a
@@ -353,7 +355,7 @@ pub fn register(r: &mut dyn Registrar) {
         &block,
         ModContainer { slots: 1, faces: std::array::from_fn(|_| vec![ENERGY_SLOT]), inputs: vec![ENERGY_SLOT], menu: Some(VIBRATOR.to_owned()), ..Default::default() },
     );
-    let cap = energy::clamp_i32(USAGE * energy::STORAGE_MULTIPLIER);
+    let cap = energy::clamp_i32(usage() * energy::STORAGE_MULTIPLIER);
     r.block_energy(&block, ModEnergyBuffer { capacity: cap, max_insert: cap, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });
     let be = r.block_entity_type(&crate::mek_id("seismic_vibrator")).blocks(&[VIBRATOR]).build();
     r.block_entity_part(&be, Vibrator).expect("mekanism seismic vibrator type");

@@ -18,7 +18,9 @@ use mod_api::{
 use std::sync::OnceLock;
 
 /// `wasteBarrelCapacity`: 512 buckets.
-pub const CAPACITY: u64 = 512_000;
+pub fn capacity() -> u64 {
+    crate::config::general::RADIOACTIVE_WASTE_BARREL_MAX_CHEMICAL.get() as u64
+}
 
 static BARREL: OnceLock<BlockKey> = OnceLock::new();
 
@@ -27,7 +29,7 @@ fn is_barrel(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> bool {
 }
 
 fn tank_of(data: &Compound) -> ChemicalTank {
-    crate::tanks::read_chemicals(data, &[CAPACITY]).remove(0)
+    crate::tanks::read_chemicals(data, &[capacity()]).remove(0)
 }
 
 fn tank_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<ChemicalTank> {
@@ -105,7 +107,7 @@ impl mod_api::BlockPart for Barrel {}
 impl mod_api::BlockEntityPart for Barrel {
     fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
         let mut nbt = Compound::new();
-        crate::tanks::write_chemicals(&mut nbt, &[ChemicalTank::new(CAPACITY)]);
+        crate::tanks::write_chemicals(&mut nbt, &[ChemicalTank::new(capacity())]);
         Some(nbt)
     }
 
@@ -131,7 +133,7 @@ impl mod_api::BlockEntityPart for Barrel {
             let max = to_emit(tank.amount, room);
             crate::transfer::emit_chemical(host, level, pos, &[Direction::Down], &mut tank, max);
         }
-        crate::comparator::report(host, level, pos, crate::comparator::from_contents(u128::from(tank.amount), u128::from(CAPACITY)));
+        crate::comparator::report(host, level, pos, crate::comparator::from_contents(u128::from(tank.amount), u128::from(capacity())));
         if (tank.clone(), progress) != before {
             crate::tanks::write_chemicals(nbt, std::slice::from_ref(&tank));
             nbt.insert("progress".into(), Tag::Int(progress));
@@ -205,7 +207,7 @@ mod tests {
 
     #[test]
     fn waste_decays_a_millibucket_a_second() {
-        let mut tank = ChemicalTank::new(CAPACITY);
+        let mut tank = ChemicalTank::new(capacity());
         tank.insert("mekanism:nuclear_waste", 100, false);
         let mut progress = 0;
         for _ in 0..19 {
@@ -215,7 +217,7 @@ mod tests {
         progress = decay(&mut tank, progress);
         assert_eq!((tank.amount, progress), (99, 0));
         // An empty barrel keeps its count.
-        let mut empty = ChemicalTank::new(CAPACITY);
+        let mut empty = ChemicalTank::new(capacity());
         assert_eq!(decay(&mut empty, 7), 7);
     }
 
@@ -225,6 +227,6 @@ mod tests {
         assert!(!takes("mekanism:hydrogen"));
         assert_eq!(to_emit(1_000, None), 1_000);
         assert_eq!(to_emit(1_000, Some(250)), 250);
-        assert_eq!(CAPACITY, 512_000);
+        assert_eq!(capacity(), 512_000);
     }
 }

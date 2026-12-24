@@ -39,12 +39,14 @@ use crate::cuboid::{Cell, Cuboid};
 use std::sync::OnceLock;
 
 /// Millibuckets per block of the cuboid (`dynamicTankFluidPerTank`: 16,000 buckets).
-pub const PER_BLOCK: u64 = 16_000_000;
+pub fn per_block() -> u64 {
+    crate::config::general::DYNAMIC_TANK_FLUID_PER_TANK.get() as u64
+}
 /// Where the corner keeps the contents.
 const KEY: &str = "dynamic_tank";
 
 fn capacity(tank: &Cuboid) -> u64 {
-    tank.volume() * PER_BLOCK
+    tank.volume() * per_block()
 }
 
 /// What the corner sends its clients to draw: the cuboid's size, the fill in thousandths, and
@@ -744,6 +746,7 @@ pub fn register(r: &mut dyn Registrar) {
         );
         let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, TankBlock).expect("mekanism dynamic tank type");
+        crate::config::ber_range(r, &kind);
         let is_valve = block == valve;
         // Valves answer on every face; a casing only without a side (a bucket click).
         let on = move |side: Option<mod_api::Direction>| is_valve || side.is_none();

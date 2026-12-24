@@ -2,24 +2,19 @@
   "feature": "mekanism:ore_uranium_buried",
   "placement": [
     {
-      "count": 7,
-      "type": "minecraft:count"
+      "type": "mekanism:disableable",
+      "vein": "ore_uranium_buried"
+    },
+    {
+      "type": "mekanism:configurable_count",
+      "vein": "ore_uranium_buried"
     },
     {
       "type": "minecraft:in_square"
     },
     {
-      "height": {
-        "max_inclusive": {
-          "above_bottom": 56
-        },
-        "min_inclusive": {
-          "above_bottom": -24
-        },
-        "plateau": 16,
-        "type": "minecraft:trapezoid"
-      },
-      "type": "minecraft:height_range"
+      "type": "mekanism:configurable_height",
+      "vein": "ore_uranium_buried"
     },
     {
       "type": "minecraft:biome"

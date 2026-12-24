@@ -28,19 +28,21 @@ use mod_api::{BlockFace, Hand, HostSide, InteractionResult, ItemStack, PlayerBre
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub const BASE_EFFICIENCY: f32 = 4.0;
+pub fn base_efficiency() -> f32 {
+    config::MEKATOOL_BASE_EFFICIENCY.get() as f32
+}
 /// `mekaToolEnergyUsage`, `...Fast`, `...SuperFast`, `...Extreme`, `...Silk`,
 /// `mekaToolSlowEnergyChance`, `...Teleport`, `...Hoe`/`Shovel`/`Axe`, `mekaToolMaxTeleportReach`,
 /// `disassemblerMiningCount`.
 pub const USAGE: [i64; 6] = [0, 1, 1, 5, 10, 15];
-pub const SILK_USAGE: i64 = 10;
-pub const SLOW_CHANCE: f64 = 0.5;
-pub const TELEPORT_USAGE: f64 = 1.0;
+use crate::config::gear as config;
+pub fn silk_usage() -> i64 {
+    config::MEKATOOL_ENERGY_USAGE_SILK.get()
+}
 pub const FARM_USAGE: i64 = 1;
 /// `mekaToolEnergyUsageShearEntity`, `mekaToolEnergyUsageShearTrim`.
 pub const SHEAR_ENTITY_USAGE: i64 = 1;
 pub const SHEAR_TRIM_USAGE: i64 = 1;
-pub const TELEPORT_REACH: f64 = 100.0;
 pub const VEIN_COUNT: usize = 128;
 const ORE_TAG: &str = "mekanism:atomic_disassembler_ore";
 
@@ -63,16 +65,16 @@ pub fn destroy_speed(c: &Container, energy: i64, hardness: f32) -> f32 {
     let silk = c.enabled("mekanism:silk_touch_unit").is_some();
     let mut energy = energy;
     if silk {
-        if energy < SILK_USAGE {
+        if energy < silk_usage() {
             return 0.0;
         }
-        energy -= SILK_USAGE;
+        energy -= silk_usage();
     }
     let required = destroy_energy(USAGE[mode], hardness);
     if energy < required {
-        return BASE_EFFICIENCY * energy.max(0) as f32 / required.max(1) as f32;
+        return base_efficiency() * energy.max(0) as f32 / required.max(1) as f32;
     }
-    if c.enabled("mekanism:excavation_escalation_unit").is_some() { EFFICIENCY[mode] } else { BASE_EFFICIENCY }
+    if c.enabled("mekanism:excavation_escalation_unit").is_some() { EFFICIENCY[mode] } else { base_efficiency() }
 }
 
 /// The joules breaking a vein block `distance` blocks from where mining started costs
@@ -255,7 +257,7 @@ pub fn destroyed(host: &mut dyn ServerHost, pos: [i32; 3], hardness: f32, roll: 
         return;
     }
     let creative = player.is_creative(&*host).unwrap_or(false);
-    let silk = if c.enabled("mekanism:silk_touch_unit").is_some() { SILK_USAGE } else { 0 };
+    let silk = if c.enabled("mekanism:silk_touch_unit").is_some() { silk_usage() } else { 0 };
     let mut held = energy(&stack);
     if !creative {
         if held < silk {
@@ -263,7 +265,7 @@ pub fn destroyed(host: &mut dyn ServerHost, pos: [i32; 3], hardness: f32, roll: 
         }
         held -= silk;
         let required = destroy_energy(USAGE[mode], hardness);
-        if mode != 1 || roll < SLOW_CHANCE {
+        if mode != 1 || roll < config::MEKATOOL_SLOW_ENERGY_CHANCE.get() {
             held -= required.min(held);
         }
     }
@@ -423,7 +425,7 @@ fn area(host: &mut dyn ServerHost, player: PlayerRef, pos: [i32; 3], c: &Contain
         }
         let ore = host.block_in_tag(state.block(), ORE_TAG).unwrap_or(false);
         let cost = if dist == 0 { destroy_energy(base, hardness) } else { vein_energy(base, hardness, dist, ore) };
-        let pays = excavation(c) != 1 || mod_roll(roll, i) < SLOW_CHANCE;
+        let pays = excavation(c) != 1 || mod_roll(roll, i) < config::MEKATOOL_SLOW_ENERGY_CHANCE.get();
         let total = silk + if pays { cost } else { 0 };
         if held < total {
             continue;
@@ -566,7 +568,7 @@ fn teleport(host: &mut dyn ServerHost, event: &mod_api::UseItemEvent<'_>, c: &Co
     let player = host.player(event.player)?;
     let level = player.level(&*host)?;
     let entity = player.entity();
-    let hit = entity.pick_with_fluids(&*host, TELEPORT_REACH, false)?;
+    let hit = entity.pick_with_fluids(&*host, config::MEKATOOL_MAX_TELEPORT_REACH.get() as f64, false)?;
     if hit.miss && m.flag("teleportation_requires_block") {
         return None;
     }
@@ -587,7 +589,7 @@ fn teleport(host: &mut dyn ServerHost, event: &mod_api::UseItemEvent<'_>, c: &Co
     }
     let creative = player.is_creative(&*host).unwrap_or(false);
     let held = energy(event.stack);
-    let needed = (TELEPORT_USAGE * d2.sqrt()).ceil() as i64;
+    let needed = (config::MEKATOOL_ENERGY_USAGE_TELEPORT.get() as f64 * d2.sqrt()).ceil() as i64;
     if !creative && held < needed {
         return None;
     }
@@ -612,7 +614,7 @@ pub const SHEAR_ACTIONS: [&str; 6] = ["shears_dig", "shears_harvest", "shears_re
 pub fn can_perform(c: &Container, energy: i64, ability: &str) -> Option<bool> {
     if c.enabled("mekanism:shearing_unit").is_some() && SHEAR_ACTIONS.contains(&ability) {
         let mode = excavation(c);
-        let silk = if c.enabled("mekanism:silk_touch_unit").is_some() { SILK_USAGE } else { 0 };
+        let silk = if c.enabled("mekanism:silk_touch_unit").is_some() { silk_usage() } else { 0 };
         return Some(match ability {
             "shears_disarm" | "shears_dig" => mode != 0 && energy >= destroy_energy(USAGE[mode], 0.0) + silk,
             "shears_trim" => energy >= 1,

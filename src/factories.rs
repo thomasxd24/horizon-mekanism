@@ -78,7 +78,7 @@ impl FactoryDef {
     }
     pub fn max_energy(&self, upgrades: &Upgrades) -> i64 {
         let m = self.machine;
-        energy::max_energy(m.base_usage, m.base_ticks, self.layout.processes as u32, upgrades)
+        energy::max_energy(m.usage(), m.base_ticks, self.layout.processes as u32, upgrades)
     }
     fn buffer_capacity(&self) -> i32 {
         energy::clamp_i32(self.max_energy(&Upgrades { speed: energy::MAX_UPGRADES, ..Default::default() }))
@@ -447,7 +447,7 @@ fn spec(def: &'static FactoryDef) -> crate::machine_screen::Spec {
     let label_dy = if matches!(def.machine.layout, Layout::ItemChemical | Layout::Sawing) { 2.0 } else { 3.0 };
     crate::machine_screen::Spec {
         id: &def.id,
-        base_usage: def.machine.base_usage,
+        base_usage: def.machine.usage(),
         upgrades: def.layout.upgrades,
         width: width(def),
         title_y: 4.0,

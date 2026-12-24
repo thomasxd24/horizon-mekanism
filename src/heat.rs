@@ -46,22 +46,24 @@ pub struct Spec {
 
 /// Thermodynamic conductor tiers: inverse conduction, heat capacity, inverse insulation
 /// (`ConductorTier`).
-pub const CONDUCTORS: [(&str, Spec); 4] = [
-    ("basic", Spec { capacity: 1.0, inverse_conduction: 5.0, inverse_insulation: 10.0 }),
-    ("advanced", Spec { capacity: 1.0, inverse_conduction: 5.0, inverse_insulation: 400.0 }),
-    ("elite", Spec { capacity: 1.0, inverse_conduction: 5.0, inverse_insulation: 8_000.0 }),
-    ("ultimate", Spec { capacity: 1.0, inverse_conduction: 5.0, inverse_insulation: 100_000.0 }),
-];
+pub fn conductors() -> [(&'static str, Spec); 4] {
+    use crate::config::{TIERS, tiers};
+    std::array::from_fn(|i| {
+        let spec = Spec {
+            capacity: tiers::CONDUCTOR_HEAT_CAPACITY[i].get(),
+            inverse_conduction: tiers::CONDUCTOR_INVERSE_CONDUCTION[i].get(),
+            inverse_insulation: tiers::CONDUCTOR_INSULATION[i].get(),
+        };
+        (TIERS[i], spec)
+    })
+}
 
 /// Both heaters (`TileEntityResistiveHeater`, `TileEntityFuelwoodHeater`).
 pub const HEATER: Spec = Spec { capacity: 100.0, inverse_conduction: 5.0, inverse_insulation: 10.0 };
-/// Resistive heater: FE a tick (`BASE_USAGE`), heat per FE (`resistiveEfficiency`), and its
-/// buffer, usage × 4 (`AttributeEnergy`, no process ticks).
+/// Resistive heater: FE a tick (`BASE_USAGE`) and its buffer, usage × 4 (`AttributeEnergy`, no
+/// process ticks). Heat per FE is `resistiveEfficiency`.
 pub const RESISTIVE_USAGE: i64 = 100;
-pub const RESISTIVE_EFFICIENCY: f64 = 0.24;
 pub const RESISTIVE_BUFFER: i64 = RESISTIVE_USAGE * 4;
-/// Fuelwood heater: heat a burning tick (`heatPerFuelTick`); fuel burns half its furnace time.
-pub const FUELWOOD_HEAT: f64 = 400.0;
 
 /// A heat holder's state: its stored heat and constants.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -601,7 +603,7 @@ impl mod_api::BlockEntityPart for Holder {
                 let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
                 let used = if can_function { energy.min(usage) } else { 0 };
                 if used > 0 {
-                    c.handle(used as f64 * RESISTIVE_EFFICIENCY);
+                    c.handle(used as f64 * crate::config::general::RESISTIVE_HEATER_EFFICIENCY.get());
                 }
                 energy -= used;
                 fields.nbt.insert("energy".into(), Tag::Int(energy as i32));
@@ -647,7 +649,7 @@ impl mod_api::BlockEntityPart for Holder {
                 }
                 if burn > 0 {
                     burn -= 1;
-                    c.handle(FUELWOOD_HEAT);
+                    c.handle(crate::config::general::HEAT_PER_FUEL_TICK.get());
                 }
                 active = Some(burn > 0);
                 fields.nbt.insert("burn_time".into(), Tag::Int(burn as i32));
@@ -875,7 +877,7 @@ pub fn is_conductor(block: BlockKey) -> bool {
 
 pub fn register(r: &mut dyn Registrar) {
     let _ = BUCKETS.set((r.item_key("minecraft:bucket"), r.item_key("minecraft:lava_bucket")));
-    let mut holders: Vec<(String, Kind)> = CONDUCTORS.iter().map(|(t, s)| (format!("mekanism:{t}_thermodynamic_conductor"), Kind::Conductor(*s))).collect();
+    let mut holders: Vec<(String, Kind)> = conductors().iter().map(|(t, s)| (format!("mekanism:{t}_thermodynamic_conductor"), Kind::Conductor(*s))).collect();
     let _ = CONDUCTOR_BLOCKS.set(holders.iter().map(|(id, _)| r.block_key(id)).collect());
     holders.push(("mekanism:resistive_heater".into(), Kind::Resistive));
     holders.push(("mekanism:fuelwood_heater".into(), Kind::Fuelwood));
@@ -932,7 +934,7 @@ pub fn register(r: &mut dyn Registrar) {
 mod tests {
     use super::*;
 
-    const BASIC: Spec = CONDUCTORS[0].1;
+    const BASIC: Spec = Spec { capacity: 1.0, inverse_conduction: 5.0, inverse_insulation: 10.0 };
 
     #[test]
     fn plains_air_is_300_kelvin_and_deserts_are_warmer() {
@@ -970,7 +972,8 @@ mod tests {
     #[test]
     fn insulation_keeps_heat_in() {
         let mut basic = Capacitor::at(BASIC, 1_000.0);
-        let mut ultimate = Capacitor::at(CONDUCTORS[3].1, 1_000.0);
+        assert_eq!(conductors()[0].1, BASIC);
+        let mut ultimate = Capacitor::at(conductors()[3].1, 1_000.0);
         simulate(&mut basic, &[], AMBIENT);
         simulate(&mut ultimate, &[], AMBIENT);
         // Basic: 6 × 700 / 10,015 lost; ultimate: 6 × 700 / 110,005.
@@ -1050,7 +1053,7 @@ mod tests {
         let mut heater = Capacitor::at(HEATER, 1_000.0);
         let mut line = [Capacitor::at(BASIC, AMBIENT); 5];
         for _ in 0..200 {
-            heater.handle(100.0 * RESISTIVE_EFFICIENCY);
+            heater.handle(100.0 * crate::config::general::RESISTIVE_HEATER_EFFICIENCY.get());
             let sink = Sink { temperature: line[0].temperature(), capacity: 1.0, inverse_conduction: 5.0 };
             let given = simulate(&mut heater, &[sink], AMBIENT);
             line[0].handle(given[0]);

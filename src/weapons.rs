@@ -16,14 +16,17 @@ use mod_api::{
 pub const BOW: &str = "mekanism:electric_bow";
 pub const FLAMETHROWER: &str = "mekanism:flamethrower";
 /// `gear.electricBow.maxEnergy`.
-pub const BOW_CAPACITY: i64 = 128;
 /// `gear.electricBow.energyUsage`, `energyUsageFlame`.
-pub const BOW_USAGE: i64 = 1;
-pub const BOW_USAGE_FIRE: i64 = 5;
+pub fn bow_usage(fire: bool) -> i64 {
+    use crate::config::gear::{ELECTRIC_BOW_ENERGY_USAGE, ELECTRIC_BOW_ENERGY_USAGE_FIRE};
+    if fire { ELECTRIC_BOW_ENERGY_USAGE_FIRE.get() } else { ELECTRIC_BOW_ENERGY_USAGE.get() }
+}
 pub const BOW_MODE: &str = "mekanism:electric_bow_mode";
 pub const FLAMETHROWER_MODE: &str = "mekanism:flamethrower_mode";
 /// `gear.flamethrower.capacity`.
-pub const FLAMETHROWER_CAPACITY: u64 = 24_000;
+pub fn flamethrower_capacity() -> u64 {
+    crate::config::gear::FLAMETHROWER_CAPACITY.get() as u64
+}
 const USE_FOREVER: i32 = 72_000;
 
 struct Flag(&'static str);
@@ -133,7 +136,7 @@ impl mod_api::ItemPart for Bow {
     fn use_item(&self, host: HostSide<'_>, event: &mut mod_api::UseItemEvent<'_>) -> Option<InteractionResult> {
         let HostSide::Server(host) = host else { return None };
         let player = host.player(event.player)?;
-        let need = if fire_mode(event.stack) { BOW_USAGE_FIRE } else { BOW_USAGE };
+        let need = bow_usage(fire_mode(event.stack));
         if creative(&*host, player) || energy_items::stored(event.stack).unwrap_or(0) >= need {
             return None;
         }
@@ -151,7 +154,7 @@ impl mod_api::ItemPart for Bow {
         if creative(&*host, player) {
             return;
         }
-        let need = if fire_mode(event.stack) { BOW_USAGE_FIRE } else { BOW_USAGE };
+        let need = bow_usage(fire_mode(event.stack));
         let hand = if hand_item(host, player, Hand::Main).is_some_and(|s| s.item() == event.stack.item()) { Hand::Main } else { Hand::Off };
         if let Some(held) = hand_item(host, player, hand) {
             let stored = energy_items::stored(&held).unwrap_or(0);
@@ -274,8 +277,8 @@ pub fn register(r: &mut dyn Registrar) {
     r.item_part(bow, Bow);
     let flamethrower = r.item_key(FLAMETHROWER);
     r.item_part(flamethrower, Flamethrower);
-    r.item_part(flamethrower, crate::gear::hydrogen_tank(FLAMETHROWER_CAPACITY));
-    crate::chem_items::add(flamethrower, Some("mekanism:hydrogen"), FLAMETHROWER_CAPACITY);
+    r.item_part(flamethrower, crate::gear::hydrogen_tank(flamethrower_capacity()));
+    crate::chem_items::add(flamethrower, Some("mekanism:hydrogen"), flamethrower_capacity());
 }
 
 #[cfg(test)]
@@ -284,7 +287,7 @@ mod tests {
 
     #[test]
     fn fire_mode_costs_five_times_a_shot() {
-        assert_eq!(BOW_USAGE_FIRE, 5 * BOW_USAGE);
+        assert_eq!((bow_usage(true), bow_usage(false)), (5, 1));
         assert_eq!(ENCHANTMENTS, "minecraft:enchantments");
     }
 

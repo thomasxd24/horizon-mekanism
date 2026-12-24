@@ -31,10 +31,13 @@ use std::sync::Mutex;
 pub const ID: &str = "mekanism:teleporter";
 pub const FRAME: &str = "mekanism:teleporter_frame";
 /// `UsageConfig.teleporterBase`, `teleporterDistance`, `teleporterDimensionPenalty`; `StorageConfig.teleporter`.
-pub const BASE_COST: i64 = 100;
-pub const DISTANCE_COST: f64 = 2.0;
-pub const DIMENSION_PENALTY: i64 = 1_000;
-pub const CAPACITY: i64 = 1_000;
+pub fn costs() -> Costs {
+    use crate::config::usage::{TELEPORTER_BASE, TELEPORTER_DIMENSION_PENALTY, TELEPORTER_DISTANCE};
+    (TELEPORTER_BASE.get(), TELEPORTER_DISTANCE.get() as f64, TELEPORTER_DIMENSION_PENALTY.get())
+}
+pub fn capacity() -> i64 {
+    crate::config::storage::TELEPORTER.get()
+}
 /// Ticks a destination waits after receiving (`teleDelay`).
 const DELAY: i32 = 5;
 
@@ -204,17 +207,16 @@ pub fn arrival_yaw(frame: Option<[i32; 3]>) -> Option<f32> {
 /// `calculateEnergyCost` for an entity at `from` going to `to`; `scales` are the coordinate
 /// scales of the two dimensions when they differ.
 pub fn energy_cost(from: [f64; 3], to: [i32; 3], scales: Option<(f64, f64)>, passengers: usize) -> i64 {
-    cost_with(TELEPORTER_COSTS, from, to, scales, passengers)
+    cost_with(costs(), from, to, scales, passengers)
 }
 
 /// Base, per-block and other-dimension costs.
 pub type Costs = (i64, f64, i64);
-pub const TELEPORTER_COSTS: Costs = (BASE_COST, DISTANCE_COST, DIMENSION_PENALTY);
 /// `GearConfig.portableTeleporterBase`, `portableTeleporterDistance`, `portableTeleporterDimensionPenalty`.
-pub const PORTABLE_COSTS: Costs = (100, 1.0, 1_000);
-/// `GearConfig.portableTeleporterMaxEnergy`.
-pub const PORTABLE_CAPACITY: i64 = 1_000;
-
+pub fn portable_costs() -> Costs {
+    use crate::config::gear::{PORTABLE_TELEPORTER_BASE, PORTABLE_TELEPORTER_DIMENSION_PENALTY, PORTABLE_TELEPORTER_DISTANCE};
+    (PORTABLE_TELEPORTER_BASE.get(), PORTABLE_TELEPORTER_DISTANCE.get() as f64, PORTABLE_TELEPORTER_DIMENSION_PENALTY.get())
+}
 pub fn cost_with((base, per_block, penalty): Costs, from: [f64; 3], to: [i32; 3], scales: Option<(f64, f64)>, passengers: usize) -> i64 {
     let to = to.map(f64::from);
     let distance_cost = match scales {
@@ -445,8 +447,8 @@ impl mod_api::BlockEntityPart for Teleporter {
             Some(Tag::Int(v)) => i64::from(*v),
             _ => 0,
         }
-        .clamp(0, CAPACITY);
-        crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut energy, CAPACITY);
+        .clamp(0, capacity());
+        crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut energy, capacity());
         let freq = linked(&*host, &fields.nbt, fields.items[slot::FREQUENCY].as_ref());
         let can_function = crate::redstone::check(&*host, level, event.pos, &mut fields.nbt);
         let status = tick(host, level, event.pos, &mut energy, freq, can_function);
@@ -624,7 +626,7 @@ impl mod_api::BlockEntityPart for Teleporter {
         let draw = &mut *event.draw;
         PANEL.draw(host, draw, event.origin, ID, &PUBLIC, &d[D_FREQ..]);
         let energy = crate::machine::join_data(d[0], d[1]) as f32;
-        crate::gui::power_bar(draw, [ox + 160.0, oy + 86.0, 8.0, 48.0], energy / CAPACITY as f32);
+        crate::gui::power_bar(draw, [ox + 160.0, oy + 86.0, 8.0, 48.0], energy / capacity() as f32);
         let key = match d[2] {
             1 => "teleporter.mekanism.ready",
             2 => "teleporter.mekanism.no_frame",
@@ -728,7 +730,7 @@ impl mod_api::ItemPart for Portable {
             (scale(level), scale(dest_level))
         });
         let playing = !matches!(player.game_mode(&*host), Some(mod_api::GameMode::Creative | mod_api::GameMode::Spectator));
-        let cost = if playing { cost_with(PORTABLE_COSTS, at, dest.1, scales, 0) } else { 0 };
+        let cost = if playing { cost_with(portable_costs(), at, dest.1, scales, 0) } else { 0 };
         let held = crate::energy_items::stored(event.stack).unwrap_or(0);
         if held < cost {
             return Some(mod_api::InteractionResult::Fail);
@@ -795,10 +797,11 @@ pub fn register(r: &mut dyn Registrar) {
             ..Default::default()
         },
     );
-    let cap = CAPACITY as i32;
+    let cap = crate::energy::clamp_i32(capacity());
     r.block_energy(&block, ModEnergyBuffer { capacity: cap, max_insert: cap, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });
     let be = r.block_entity_type(&crate::mek_id(ID)).blocks(&[ID]).build();
     r.block_entity_part(&be, Teleporter).expect("mekanism teleporter type");
+    crate::config::ber_range(r, &be);
     crate::own_block_part(r, block, Teleporter);
     crate::use_prediction::open_menu(r, block);
     crate::security_tab::secured(&be);
@@ -857,8 +860,8 @@ mod tests {
 
     #[test]
     fn the_portable_teleporter_pays_its_own_rates() {
-        assert_eq!(cost_with(PORTABLE_COSTS, [0.0, 64.0, 0.0], [0, 64, 100], None, 0), 200);
-        assert_eq!(cost_with(PORTABLE_COSTS, [800.0, 64.0, 0.0], [100, 64, 0], Some((1.0, 8.0)), 0), 1_100);
+        assert_eq!(cost_with(portable_costs(), [0.0, 64.0, 0.0], [0, 64, 100], None, 0), 200);
+        assert_eq!(cost_with(portable_costs(), [800.0, 64.0, 0.0], [100, 64, 0], Some((1.0, 8.0)), 0), 1_100);
     }
 
     #[test]

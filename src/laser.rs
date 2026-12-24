@@ -23,12 +23,20 @@ use crate::machine::Stack as _;
 use std::sync::OnceLock;
 
 /// `usage.laser`, and the storage machines get: four ticks of it (`AttributeEnergy`).
-pub const LASER_USAGE: i64 = 20;
-pub const LASER_STORAGE: i64 = LASER_USAGE * 4;
+pub fn laser_usage() -> i64 {
+    crate::config::usage::LASER.get()
+}
+pub fn laser_storage() -> i64 {
+    laser_usage() * 4
+}
 /// `storage.laserAmplifier`.
-pub const AMPLIFIER_STORAGE: i64 = 5_000_000;
+pub fn amplifier_storage() -> i64 {
+    crate::config::storage::LASER_AMPLIFIER.get()
+}
 /// `storage.laserTractorBeam`.
-pub const TRACTOR_STORAGE: i64 = 5_000_000;
+pub fn tractor_storage() -> i64 {
+    crate::config::storage::LASER_TRACTOR_BEAM.get()
+}
 /// The tractor beam's slots: three rows of nine from 8,16.
 pub(crate) const TRACTOR_SLOTS: usize = 27;
 /// The tractor beam's upgrade input and output (`AttributeUpgradeSupport.XP_CONTAINMENT_ONLY`).
@@ -49,10 +57,16 @@ fn tractor_spec() -> crate::machine_screen::Spec {
     crate::machine_screen::Spec { redstone: false, ..crate::machine_screen::Spec::with("laser_tractor_beam", 0, UPGRADES, false) }
 }
 /// `general.laserRange`.
-pub const RANGE: i32 = 64;
+pub fn range() -> i32 {
+    crate::config::general::LASER_RANGE.get() as i32
+}
 /// `general.laserEnergyPerHardness`, `general.laserEnergyPerDamage`.
-pub const ENERGY_PER_HARDNESS: f64 = 100_000.0;
-pub const ENERGY_PER_DAMAGE: f64 = 2_500.0;
+pub fn energy_per_hardness() -> f64 {
+    crate::config::general::LASER_ENERGY_PER_HARDNESS.get() as f64
+}
+pub fn energy_per_damage() -> f64 {
+    crate::config::general::LASER_ENERGY_PER_DAMAGE.get() as f64
+}
 /// `RedstoneControl`, in Mekanism's order.
 const CONTROLS: [&str; 4] = ["disabled", "high", "low", "pulse"];
 
@@ -90,7 +104,7 @@ fn text(data: &Compound, key: &str) -> Option<String> {
 
 /// `getEnergyScale`: the beam's width, 0.1 to 0.6.
 pub fn beam_width(energy: i64) -> f64 {
-    (energy as f64 / LASER_USAGE as f64 / 10.0).min(0.6)
+    (energy as f64 / laser_usage() as f64 / 10.0).min(0.6)
 }
 
 /// Whether a shield held up by something at `at` looking along `yaw` faces a beam from `from`
@@ -211,7 +225,7 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
     };
     let from = along(0.501);
     let mut hit = None;
-    for i in 1..=RANGE {
+    for i in 1..=range() {
         let at = [pos[0] + n[0] * i, pos[1] + n[1] * i, pos[2] + n[2] * i];
         let Some(block) = level.block(&*host, at) else { break };
         if !keys.air.contains(&block) {
@@ -219,7 +233,7 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
             break;
         }
     }
-    let to = hit.map_or_else(|| along(0.501 + f64::from(RANGE) - 0.002), |(_, _, i)| along(f64::from(i) - 0.5));
+    let to = hit.map_or_else(|| along(0.501 + f64::from(range()) - 0.002), |(_, _, i)| along(f64::from(i) - 0.5));
     // Entities in the beam, nearest first.
     let mut remaining = energy;
     let (min, max) = beam_box(facing, from, to, beam_width(energy));
@@ -259,7 +273,7 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
             && let (Some(at), Some(rot)) = (e.position(&*host), e.rotation(&*host))
             && shield_faces(rot[0], at, from)
         {
-            let blocked = remaining as f64 / ENERGY_PER_DAMAGE;
+            let blocked = remaining as f64 / energy_per_damage();
             if let Some(hand) = l.used_item_hand(&*host)
                 && let Some(shield) = l.hand_item(&*host, hand)
             {
@@ -286,8 +300,8 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
                 break;
             }
         }
-        let value = remaining as f64 / ENERGY_PER_DAMAGE;
-        let mut damage = (remaining as f64 * (1.0 - refraction.min(1.0)) / ENERGY_PER_DAMAGE) as f32;
+        let value = remaining as f64 / energy_per_damage();
+        let mut damage = (remaining as f64 * (1.0 - refraction.min(1.0)) / energy_per_damage()) as f32;
         if damage <= 0.0 {
             if refraction > 0.0 {
                 continue;
@@ -309,7 +323,7 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
                     crate::advancements::fire_damage(host, uuid, "mekanism:laser", killed);
                 }
             }
-            remaining = (remaining - (ENERGY_PER_DAMAGE * f64::from(damage)) as i64).max(0);
+            remaining = (remaining - (energy_per_damage() * f64::from(damage)) as i64).max(0);
             if remaining == 0 {
                 beam_end = here;
                 break;
@@ -331,7 +345,7 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
         _ => 0,
     };
     if block == keys.amplifier || block == keys.tractor {
-        let cap = if block == keys.amplifier { AMPLIFIER_STORAGE } else { TRACTOR_STORAGE };
+        let cap = if block == keys.amplifier { amplifier_storage() } else { tractor_storage() };
         let Some(be) = host.block_entity(level, at) else { return found };
         let data = be.data(&*host).unwrap_or_default();
         let now = crate::power::energy_of(&data);
@@ -349,7 +363,7 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
         let hardness = level.block_state(&*host, at).and_then(|state| mod_api::HostBlockStates::block_states(&*host).destroy_speed(state)).unwrap_or(-1.0);
         if hardness >= 0.0 {
             progress += remaining;
-            if progress as f64 >= f64::from(hardness) * ENERGY_PER_HARDNESS {
+            if progress as f64 >= f64::from(hardness) * energy_per_hardness() {
                 let tool = mod_api::ItemStack::of(keys.disassembler);
                 match catch.as_mut() {
                     // `handleBreakBlock`: the drops go into the slots, the rest out in front.
@@ -411,9 +425,9 @@ impl Amp {
             _ => d,
         };
         let output = text(nbt, "output_mode").and_then(|m| OUTPUTS.iter().position(|o| *o == m)).unwrap_or(0);
-        let mut a = Amp { min: 0, max: AMPLIFIER_STORAGE, delay: int("delay", 0).max(0), ticks: int("ticks", 0), output };
+        let mut a = Amp { min: 0, max: amplifier_storage(), delay: int("delay", 0).max(0), ticks: int("ticks", 0), output };
         a.set_min(int("min", 0));
-        a.set_max(int("max", AMPLIFIER_STORAGE));
+        a.set_max(int("max", amplifier_storage()));
         a
     }
 
@@ -427,13 +441,13 @@ impl Amp {
 
     /// `updateMinThreshold`: at most the capacity, pushing the maximum up with it.
     pub fn set_min(&mut self, v: i64) {
-        self.min = v.clamp(0, AMPLIFIER_STORAGE);
+        self.min = v.clamp(0, amplifier_storage());
         self.max = self.max.max(self.min);
     }
 
     /// `updateMaxThreshold`: at most the capacity, pulling the minimum down with it.
     pub fn set_max(&mut self, v: i64) {
-        self.max = v.clamp(0, AMPLIFIER_STORAGE);
+        self.max = v.clamp(0, amplifier_storage());
         self.min = self.min.min(self.max);
     }
 
@@ -448,14 +462,14 @@ impl Amp {
         if self.ticks < self.delay || !may {
             return 0;
         }
-        let firing = stored.clamp(0, AMPLIFIER_STORAGE).clamp(self.min, self.max);
+        let firing = stored.clamp(0, amplifier_storage()).clamp(self.min, self.max);
         if firing > stored { 0 } else { firing }
     }
 
     /// `getRedstoneLevel`: the energy's fill, or 15 while an entity is in the beam.
     pub fn signal(&self, stored: i64, saw_entity: bool) -> u8 {
         match OUTPUTS[self.output.min(2)] {
-            "energy_contents" => crate::comparator::from_contents(stored.max(0) as u128, AMPLIFIER_STORAGE as u128),
+            "energy_contents" => crate::comparator::from_contents(stored.max(0) as u128, amplifier_storage() as u128),
             "entity_detection" if saw_entity => 15,
             _ => 0,
         }
@@ -549,7 +563,7 @@ impl mod_api::BlockEntityPart for Laser {
             }
         }
         let firing = if tractor {
-            stored.clamp(0, TRACTOR_STORAGE)
+            stored.clamp(0, tractor_storage())
         } else if amplifier {
             let control = text(&event.entity.nbt, "redstone_control").unwrap_or_else(|| CONTROLS[0].into());
             let powered = level.has_neighbor_signal(&*host, pos);
@@ -566,8 +580,8 @@ impl mod_api::BlockEntityPart for Laser {
                 *event.reply = mod_api::BlockEntityTickReply::Changed;
             }
             firing
-        } else if stored >= LASER_USAGE {
-            LASER_USAGE
+        } else if stored >= laser_usage() {
+            laser_usage()
         } else {
             0
         };
@@ -858,8 +872,8 @@ fn draw_amplifier(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDra
     let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
     let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
     let e = crate::mb_screen::join64(&d[..4]);
-    crate::gui::gauge_of(draw, at(AMP_GAUGE), (e as f64 / AMPLIFIER_STORAGE as f64) as f32, 0xFF_3C_FE_9A, crate::gui::Fill::Energy);
-    crate::gui::retip(crate::gui::Tip::Energy(e, AMPLIFIER_STORAGE as u64));
+    crate::gui::gauge_of(draw, at(AMP_GAUGE), (e as f64 / amplifier_storage() as f64) as f32, 0xFF_3C_FE_9A, crate::gui::Fill::Energy);
+    crate::gui::retip(crate::gui::Tip::Energy(e, amplifier_storage() as u64));
     // `renderTitleTextWithOffset(start)`: centred right of the gauge.
     let start = AMP_GAUGE[0] + AMP_GAUGE[2];
     let title = tr("block.mekanism.laser_amplifier", &[]);
@@ -1002,14 +1016,14 @@ pub fn register(r: &mut dyn Registrar) {
     // and give to cables on every side.
     r.block_energy(
         &keys.laser,
-        ModEnergyBuffer { capacity: LASER_STORAGE as i32, max_insert: LASER_STORAGE as i32, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() },
+        ModEnergyBuffer { capacity: crate::energy::clamp_i32(laser_storage()), max_insert: crate::energy::clamp_i32(laser_storage()), max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() },
     );
     r.block_energy(
         &keys.amplifier,
         ModEnergyBuffer {
-            capacity: AMPLIFIER_STORAGE as i32,
+            capacity: crate::energy::clamp_i32(amplifier_storage()),
             max_insert: 0,
-            max_extract: AMPLIFIER_STORAGE as i32,
+            max_extract: crate::energy::clamp_i32(amplifier_storage()),
             insert_faces: [false; 6],
             extract_faces: [true; 6],
             ..Default::default()
@@ -1017,7 +1031,7 @@ pub fn register(r: &mut dyn Registrar) {
     );
     r.block_energy(
         &keys.tractor,
-        ModEnergyBuffer { capacity: TRACTOR_STORAGE as i32, max_insert: 0, max_extract: 0, insert_faces: [false; 6], extract_faces: [false; 6], ..Default::default() },
+        ModEnergyBuffer { capacity: crate::energy::clamp_i32(tractor_storage()), max_insert: 0, max_extract: 0, insert_faces: [false; 6], extract_faces: [false; 6], ..Default::default() },
     );
     let all: Vec<usize> = (0..TRACTOR_SLOTS).collect();
     r.block_container(
@@ -1105,7 +1119,7 @@ mod tests {
     fn amplifier_thresholds_delay_and_output_follow_mekanism() {
         let mut nbt = Compound::new();
         let mut a = Amp::read(&nbt);
-        assert_eq!((a.min, a.max, a.delay, a.output), (0, AMPLIFIER_STORAGE, 0, 0));
+        assert_eq!((a.min, a.max, a.delay, a.output), (0, amplifier_storage(), 0, 0));
         // Defaults: everything it holds, every tick.
         assert_eq!(a.step(1_234, true), 1_234);
         assert_eq!(a.step(1_234, false), 0);
@@ -1120,11 +1134,11 @@ mod tests {
         let fired: Vec<bool> = (0..6).map(|_| a.step(5_000, true) > 0).collect();
         assert_eq!(fired, [false, true, false, false, true, false]);
         // Output modes.
-        assert_eq!(a.signal(AMPLIFIER_STORAGE, true), 0);
+        assert_eq!(a.signal(amplifier_storage(), true), 0);
         a.output = 1;
         assert_eq!((a.signal(0, true), a.signal(0, false)), (15, 0));
         a.output = 2;
-        assert_eq!((a.signal(AMPLIFIER_STORAGE, false), a.signal(0, true)), (15, 0));
+        assert_eq!((a.signal(amplifier_storage(), false), a.signal(0, true)), (15, 0));
         // Buttons: thresholds by 100 kJ, the mode cycles; saved and read back.
         assert!(amp_press(&mut nbt, 1));
         assert!(amp_press(&mut nbt, AMP_OUTPUT_NEXT));
@@ -1139,7 +1153,7 @@ mod tests {
         assert!(can_fire("high", true, true) && !can_fire("high", false, false));
         assert!(can_fire("low", false, true) && !can_fire("low", true, false));
         assert!(can_fire("pulse", true, false) && !can_fire("pulse", true, true));
-        assert_eq!(LASER_STORAGE, 80);
+        assert_eq!(laser_storage(), 80);
     }
 
     #[test]

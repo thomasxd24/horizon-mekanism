@@ -18,15 +18,21 @@ pub const ID: &str = "mekanism:electric_pump";
 /// Ticks one block takes (`BASE_TICKS_REQUIRED`).
 pub const BASE_TICKS: u32 = 19;
 /// FE a tick (`UsageConfig.electricPump`).
-pub const BASE_USAGE: u32 = 2;
+pub fn base_usage() -> u32 {
+    crate::config::usage::ELECTRIC_PUMP.get() as u32
+}
 /// The tank, mB (`MAX_FLUID`).
 pub const TANK: u32 = 10_000;
 /// mB a tick pushed up, times one more than the speed upgrades (`BASE_OUTPUT_RATE`).
 pub const BASE_OUTPUT: u32 = 256;
 /// How far from the pump it takes sources (`GeneralConfig.maxPumpRange`).
-pub const RANGE: f64 = 80.0;
+pub fn range() -> f64 {
+    crate::config::general::MAX_PUMP_RANGE.get() as f64
+}
 /// Heavy water a water source gives with a filter upgrade (`GeneralConfig.pumpHeavyWaterAmount`).
-pub const HEAVY_WATER: u32 = 10;
+pub fn heavy_water() -> u32 {
+    crate::config::general::PUMP_HEAVY_WATER_AMOUNT.get() as u32
+}
 pub const BUCKET: u32 = 1_000;
 
 static EMPTY_BUCKET: std::sync::OnceLock<mod_api::ItemKey> = std::sync::OnceLock::new();
@@ -46,7 +52,7 @@ pub(crate) const DATA: usize = crate::pump_screen::DATA;
 /// What one source gives: `(fluid, mB)`. A filter turns water into heavy water.
 pub fn output_of(fluid: &str, filter: bool) -> (&str, u32) {
     if filter && fluid == "minecraft:water" {
-        ("mekanism:heavy_water", HEAVY_WATER)
+        ("mekanism:heavy_water", heavy_water())
     } else {
         (fluid, BUCKET)
     }
@@ -55,7 +61,7 @@ pub fn output_of(fluid: &str, filter: bool) -> (&str, u32) {
 /// What the pump takes next must fit whole: a bucket, or a heavy water share when the tank holds
 /// heavy water (`estimateIncrementAmount`).
 pub fn next_amount(tank: &FluidTank) -> u32 {
-    if tank.fluid.as_deref() == Some("mekanism:heavy_water") { HEAVY_WATER } else { BUCKET }
+    if tank.fluid.as_deref() == Some("mekanism:heavy_water") { heavy_water() } else { BUCKET }
 }
 
 /// Straight-line distance between two blocks (`WorldUtils.distanceBetween`).
@@ -163,7 +169,7 @@ pub fn suck(world: &mut dyn World, state: &mut State, tank: &mut FluidTank, pump
         }
         for d in Direction::ALL {
             let at = transfer::offset(node, d);
-            if distance(pump, at) <= RANGE && suck_at(world, state, tank, at, filter, true) {
+            if distance(pump, at) <= range() && suck_at(world, state, tank, at, filter, true) {
                 return true;
             }
         }
@@ -185,6 +191,10 @@ impl World for Level<'_> {
     }
 
     fn infinite(&mut self, fluid: &str) -> bool {
+        // `pumpInfiniteFluidSources`: such sources are taken like any other.
+        if crate::config::general::PUMP_INFINITE_FLUID_SOURCES.get() {
+            return false;
+        }
         let rule = match fluid {
             "minecraft:water" => "minecraft:water_source_conversion",
             "minecraft:lava" => "minecraft:lava_source_conversion",
@@ -266,9 +276,9 @@ impl mod_api::BlockEntityPart for Pump {
         crate::upgrade_install::send(host, pos, &mut fields.nbt);
         let upgrades = installed.upgrades();
         let filter = installed.has("mekanism:filter");
-        let per_tick = energy::energy_per_tick(BASE_USAGE, &upgrades);
+        let per_tick = energy::energy_per_tick(base_usage(), &upgrades);
         let ticks = energy::ticks_required(BASE_TICKS, &upgrades);
-        let cap = energy::max_energy(BASE_USAGE, BASE_TICKS, 1, &upgrades);
+        let cap = energy::max_energy(base_usage(), BASE_TICKS, 1, &upgrades);
         state.energy = state.energy.clamp(0, cap);
         crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut state.energy, cap);
         fill_container(&*host, &mut fields.items, &mut tank);
@@ -338,15 +348,15 @@ impl mod_api::BlockEntityPart for Pump {
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        crate::pump_screen::click(&crate::pump_screen::spec(ID, BASE_USAGE), event)
+        crate::pump_screen::click(&crate::pump_screen::spec(ID, base_usage()), event)
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
-        crate::pump_screen::tooltip(host, &crate::pump_screen::spec(ID, BASE_USAGE), event);
+        crate::pump_screen::tooltip(host, &crate::pump_screen::spec(ID, base_usage()), event);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
-        crate::pump_screen::draw(host, crate::pump_screen::spec(ID, BASE_USAGE), false, event);
+        crate::pump_screen::draw(host, crate::pump_screen::spec(ID, base_usage()), false, event);
     }
 }
 
@@ -365,7 +375,7 @@ pub fn register(r: &mut dyn Registrar) {
             ..Default::default()
         },
     );
-    let most = energy::clamp_i32(energy::max_energy(BASE_USAGE, BASE_TICKS, 1, &Upgrades { speed: energy::MAX_UPGRADES, ..Default::default() }));
+    let most = energy::clamp_i32(energy::max_energy(base_usage(), BASE_TICKS, 1, &Upgrades { speed: energy::MAX_UPGRADES, ..Default::default() }));
     // Mekanism takes energy from the back only. Declared faces are fixed per block, not turned
     // with it; a per-side `block_entity_capability_before_game` provider could do it (B14).
     r.block_energy(&block, ModEnergyBuffer { capacity: most, max_insert: most, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });
@@ -435,8 +445,8 @@ mod tests {
         let mut tank = FluidTank::new(TANK);
         assert!(suck(&mut world, &mut state, &mut tank, [0, 0, 0], true));
         assert_eq!(world.sources.len(), 25);
-        assert_eq!((tank.fluid.as_deref(), tank.amount), (Some("mekanism:heavy_water"), HEAVY_WATER));
-        assert_eq!(next_amount(&tank), HEAVY_WATER);
+        assert_eq!((tank.fluid.as_deref(), tank.amount), (Some("mekanism:heavy_water"), heavy_water()));
+        assert_eq!(next_amount(&tank), heavy_water());
     }
 
     #[test]
@@ -467,7 +477,7 @@ mod tests {
 
     #[test]
     fn the_pump_uses_the_sources_values() {
-        assert_eq!(energy::energy_per_tick(BASE_USAGE, &Upgrades::default()), 2);
+        assert_eq!(energy::energy_per_tick(base_usage(), &Upgrades::default()), 2);
         assert_eq!(energy::ticks_required(BASE_TICKS, &Upgrades::default()), 19);
         assert_eq!(BASE_OUTPUT * (Upgrades { speed: 8, ..Default::default() }.speed + 1), 2_304);
     }

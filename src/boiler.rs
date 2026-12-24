@@ -42,20 +42,22 @@ fn water_conductivity() -> f64 {
     crate::server_config::get().boiler_water_conductivity
 }
 /// `superheatingHeatTransfer`, per element.
-const SUPERHEATING: f64 = 16_000_000.0;
+fn superheating() -> f64 {
+    general::SUPERHEATING_HEAT_TRANSFER.get()
+}
 /// `maxEnergyPerSteam`, the water's thermal enthalpy.
-const WATER_ENTHALPY: f64 = 10.0;
+/// At least 1: Mekanism allows 0, which would divide by zero.
+pub fn water_enthalpy() -> f64 {
+    crate::config::general::MAX_ENERGY_PER_STEAM.get().max(1) as f64
+}
 /// `HeatUtils.getSteamEnergyEfficiency`.
 const STEAM_EFFICIENCY: f64 = 0.2;
 /// `boilerWaterPerTank`, `boilerSteamPerTank`.
-pub const WATER_PER_BLOCK: u64 = 16_000;
-pub const STEAM_PER_BLOCK: u64 = 160_000;
+use crate::config::general;
 const STEAM: &str = "mekanism:steam";
 const HOT_SODIUM: &str = "mekanism:superheated_sodium";
 const SODIUM: &str = "mekanism:sodium";
 /// `boilerHeatedCoolantPerTank`, `boilerCooledCoolantPerTank`.
-pub const HOT_COOLANT_PER_BLOCK: u64 = 256_000;
-pub const COOLED_COOLANT_PER_BLOCK: u64 = 256_000;
 /// Superheated sodium's `HeatedCoolant` data: enthalpy, conductivity (the default 0.4) and
 /// temperature (the default 100,000 K).
 const SODIUM_ENTHALPY: f64 = 5.0;
@@ -76,17 +78,17 @@ pub struct Boiler {
 
 impl Boiler {
     pub fn water_capacity(&self) -> u64 {
-        self.water_volume * WATER_PER_BLOCK
+        self.water_volume * general::BOILER_WATER_PER_TANK.get() as u64
     }
     pub fn steam_capacity(&self) -> u64 {
-        self.steam_volume * STEAM_PER_BLOCK
+        self.steam_volume * general::BOILER_STEAM_PER_TANK.get() as u64
     }
     /// The superheated coolant tank goes with the water cavity, the cooled one with the steam.
     pub fn hot_capacity(&self) -> u64 {
-        self.water_volume * HOT_COOLANT_PER_BLOCK
+        self.water_volume * general::BOILER_HEATED_COOLANT_PER_TANK.get() as u64
     }
     pub fn cooled_capacity(&self) -> u64 {
-        self.steam_volume * COOLED_COOLANT_PER_BLOCK
+        self.steam_volume * general::BOILER_COOLED_COOLANT_PER_TANK.get() as u64
     }
     /// 50 per wall block (`onCreated`: `CASING_HEAT_CAPACITY * locations.size()`).
     pub fn heat_capacity(&self) -> f64 {
@@ -97,7 +99,7 @@ impl Boiler {
     }
     /// `getBoilCapacity`.
     pub fn boil_capacity(&self) -> u64 {
-        (SUPERHEATING * f64::from(self.elements) / WATER_ENTHALPY * STEAM_EFFICIENCY) as u64
+        (superheating() * f64::from(self.elements) / water_enthalpy() * STEAM_EFFICIENCY) as u64
     }
 }
 
@@ -239,14 +241,14 @@ impl State {
         self.boil_rate = 0;
         self.max_boil = 0;
         if t >= BOIL_TEMP && self.water > 0 {
-            let available = ((t - BOIL_TEMP) * capacity * water_conductivity()).min(SUPERHEATING * f64::from(boiler.elements));
-            let most = (STEAM_EFFICIENCY * available / WATER_ENTHALPY).floor() as u64;
+            let available = ((t - BOIL_TEMP) * capacity * water_conductivity()).min(superheating() * f64::from(boiler.elements));
+            let most = (STEAM_EFFICIENCY * available / water_enthalpy()).floor() as u64;
             self.max_boil = most;
             let boiled = most.min(boiler.steam_capacity().saturating_sub(self.steam)).min(self.water);
             if boiled > 0 {
                 self.water -= boiled;
                 self.steam += boiled;
-                t -= boiled as f64 * WATER_ENTHALPY / STEAM_EFFICIENCY / capacity;
+                t -= boiled as f64 * water_enthalpy() / STEAM_EFFICIENCY / capacity;
             }
             self.boil_rate = boiled;
         }
@@ -703,7 +705,7 @@ impl mod_api::BlockEntityPart for BoilerBlock {
             });
             graph(draw, at(BOIL_GRAPH), &boil, None);
             // Fixed at what the superheaters could heat, before the steam efficiency.
-            graph(draw, at(MAX_GRAPH), &max, Some((SUPERHEATING * v.elements as f64 / WATER_ENTHALPY) as u64));
+            graph(draw, at(MAX_GRAPH), &max, Some((superheating() * v.elements as f64 / water_enthalpy()) as u64));
             return;
         }
         for (r, t) in GAUGES.iter().zip(&v.tanks) {
@@ -899,6 +901,7 @@ pub fn register(r: &mut dyn Registrar) {
         r.block_container(&block, mod_api::ModContainer { slots: 1, menu: Some("mekanism:thermoelectric_boiler".to_owned()), ..Default::default() });
         let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, BoilerBlock).expect("mekanism boiler type");
+        crate::config::ber_range(r, &kind);
         r.block_entity_capability_offer(&HEAT, &kind, crate::transfer::always(|at| Box::new(BoilerHeat { at }) as Box<dyn HeatHandler>));
         if name == "boiler_valve" {
             r.block_entity_capability_offer(&FLUIDS, &kind, crate::transfer::always(|at| Box::new(Water { at }) as Box<dyn ResourceHandler<FluidResource>>));

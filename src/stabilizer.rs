@@ -20,7 +20,9 @@ use std::sync::{Mutex, OnceLock};
 
 pub const ID: &str = "mekanism:dimensional_stabilizer";
 /// `UsageConfig.dimensionalStabilizer`: J a tick per chunk.
-pub const USAGE: i64 = 15;
+pub fn usage() -> i64 {
+    crate::config::usage::DIMENSIONAL_STABILIZER.get()
+}
 pub const RADIUS: i32 = 2;
 pub const DIAMETER: usize = 5;
 pub const CENTRE: usize = 12;
@@ -44,7 +46,7 @@ const VISUALS_TAB: [f32; 4] = [-26.0, 6.0, 26.0, 26.0];
 /// and security tabs; the energy tab is drawn here (it uses per chunk, not per process).
 fn spec() -> crate::machine_screen::Spec {
     // `GuiDimensionalStabilizer`: the inventory label 2 lower than vanilla's.
-    crate::machine_screen::Spec { inventory_label: [8.0, 74.0], ..crate::machine_screen::Spec::with("dimensional_stabilizer", USAGE as u32, UPGRADES, false) }
+    crate::machine_screen::Spec { inventory_label: [8.0, 74.0], ..crate::machine_screen::Spec::with("dimensional_stabilizer", usage() as u32, UPGRADES, false) }
 }
 
 static CONTROLLER: OnceLock<TicketController> = OnceLock::new();
@@ -129,11 +131,11 @@ impl Chunks {
 /// of upgrades reaches that.
 pub fn capacity(chunks: &Chunks, energy_upgrades: u32) -> i64 {
     if energy_upgrades == 0 {
-        return USAGE * chunks.count() * energy::STORAGE_MULTIPLIER;
+        return usage() * chunks.count() * energy::STORAGE_MULTIPLIER;
     }
     let fraction = f64::from(energy_upgrades.min(energy::MAX_UPGRADES)) / f64::from(energy::MAX_UPGRADES);
-    let most = (energy::STORAGE_MULTIPLIER * USAGE * (DIAMETER * DIAMETER) as i64) as f64;
-    (most * energy::MAX_UPGRADE_MULTIPLIER.powf(fraction - 1.0)) as i64
+    let most = (energy::STORAGE_MULTIPLIER * usage() * (DIAMETER * DIAMETER) as i64) as f64;
+    (most * energy::max_upgrade_multiplier().powf(fraction - 1.0)) as i64
 }
 
 thread_local! {
@@ -352,7 +354,7 @@ impl mod_api::BlockEntityPart for Stabilizer {
         let cap = capacity(&chunks, upgrades.energy);
         let mut stored = crate::power::energy_of(&fields.nbt).clamp(0, cap);
         crate::machines::charge_from_slot(&*host, &mut fields.items, ENERGY_SLOT, &mut stored, cap);
-        let per_tick = USAGE * chunks.count();
+        let per_tick = usage() * chunks.count();
         // `if (allowChunkloading && canFunction())`: held by redstone, it uses nothing, is
         // inactive and so lets its chunks go.
         let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);

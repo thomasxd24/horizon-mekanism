@@ -72,7 +72,7 @@ const KEY: &str = "fission";
 /// heat it can use (`waterConductivity`; sodium's `CooledCoolant` data).
 fn coolant(id: &str) -> Option<(&'static str, f64, f64)> {
     match id {
-        WATER => Some((STEAM, 10.0 / 0.2, 0.5)),
+        WATER => Some((STEAM, crate::boiler::water_enthalpy() / 0.2, 0.5)),
         SODIUM => Some((HOT_SODIUM, 5.0, 1.0)),
         _ => None,
     }
@@ -1534,6 +1534,7 @@ pub fn register(r: &mut dyn Registrar) {
         r.block_container(&block, mod_api::ModContainer { slots: 1, menu: Some(menu.to_owned()), ..Default::default() });
         let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, ReactorBlock).expect("mekanism fission type");
+        crate::config::ber_range(r, &kind);
         crate::machine_sound::attach(r, &kind, &id);
         if name == "fission_reactor_port" {
             r.block_entity_capability_offer(&FLUIDS, &kind, crate::transfer::always(|at| Box::new(Water { at }) as Box<dyn ResourceHandler<FluidResource>>));

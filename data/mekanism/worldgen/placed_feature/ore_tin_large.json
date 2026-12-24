@@ -2,23 +2,19 @@
   "feature": "mekanism:ore_tin_large",
   "placement": [
     {
-      "count": 12,
-      "type": "minecraft:count"
+      "type": "mekanism:disableable",
+      "vein": "ore_tin_large"
+    },
+    {
+      "type": "mekanism:configurable_count",
+      "vein": "ore_tin_large"
     },
     {
       "type": "minecraft:in_square"
     },
     {
-      "height": {
-        "max_inclusive": {
-          "absolute": 72
-        },
-        "min_inclusive": {
-          "absolute": -32
-        },
-        "type": "minecraft:trapezoid"
-      },
-      "type": "minecraft:height_range"
+      "type": "mekanism:configurable_height",
+      "vein": "ore_tin_large"
     },
     {
       "type": "minecraft:biome"

@@ -5,14 +5,15 @@
 //! here is one long; Mekanism's own encoding isn't in its data, so a stack carried over from a
 //! Java world reads as empty (PORT.md, `assumed`).
 
+use crate::config::{self, gear};
 use mod_api::{Host, ItemKey, ItemStack, Registrar, Tag};
 use std::sync::OnceLock;
 
-static KEYS: OnceLock<Vec<(ItemKey, i64)>> = OnceLock::new();
+static KEYS: OnceLock<Vec<(ItemKey, Holds)>> = OnceLock::new();
 
 /// Resolves the energy items' keys once, at registration.
 pub fn register(r: &mut dyn Registrar) {
-    let keys: Vec<(ItemKey, i64)> = ENERGY_ITEMS.iter().map(|(id, cap)| (r.item_key(id), *cap)).collect();
+    let keys: Vec<(ItemKey, Holds)> = ENERGY_ITEMS.iter().map(|(id, holds)| (r.item_key(id), *holds)).collect();
     for (key, _) in &keys {
         r.item_part(*key, Bar);
     }
@@ -21,23 +22,48 @@ pub fn register(r: &mut dyn Registrar) {
 
 pub const COMPONENT: &str = "mekanism:energy";
 
-/// Item id and joules it holds when full.
-pub const ENERGY_ITEMS: [(&str, i64); 11] = [
-    // `GearConfig.electricBowMaxEnergy` (`weapons.rs`).
-    ("mekanism:electric_bow", crate::weapons::BOW_CAPACITY),
-    // `GearConfig.portableTeleporterMaxEnergy` (`teleporter.rs`).
-    ("mekanism:portable_teleporter", crate::teleporter::PORTABLE_CAPACITY),
-    // `GearConfig.disassemblerMaxEnergy` (`disassembler.rs`).
-    ("mekanism:atomic_disassembler", crate::disassembler::CAPACITY),
-    ("mekanism:energy_tablet", 1_000_000),
-    // `GearConfig.freeRunnerMaxEnergy` (`gear.rs`).
-    ("mekanism:free_runners", crate::gear::FREE_RUNNER_CAPACITY),
-    ("mekanism:free_runners_armored", crate::gear::FREE_RUNNER_CAPACITY),
-    ("mekanism:basic_energy_cube", 5_000),
-    ("mekanism:advanced_energy_cube", 10_000),
-    ("mekanism:elite_energy_cube", 25_000),
-    ("mekanism:ultimate_energy_cube", 75_000),
-    ("mekanism:creative_energy_cube", i64::MAX),
+/// What an energy item holds when full, and how fast it charges.
+#[derive(Clone, Copy)]
+pub enum Holds {
+    /// `GearConfig`'s `maxEnergy` and `chargeRate` (percent of the maximum a tick).
+    Gear(&'static config::Int, &'static config::Float),
+    /// `EnergyCubeTier`: its capacity and output.
+    Cube(usize),
+}
+
+impl Holds {
+    pub fn capacity(self) -> i64 {
+        match self {
+            Self::Gear(max, _) => max.get(),
+            Self::Cube(tier) => config::tiers::ENERGY_CUBE_CAPACITY[tier].get(),
+        }
+    }
+    fn rate(self) -> i64 {
+        match self {
+            Self::Gear(max, percent) => rate_of(max.get(), percent.get()),
+            Self::Cube(tier) => config::tiers::ENERGY_CUBE_OUTPUT[tier].get(),
+        }
+    }
+}
+
+/// `EnergyUtils.calculateRate`: `percent` of the capacity a tick, at least 1.
+pub fn rate_of(capacity: i64, percent: f64) -> i64 {
+    ((capacity as f64 * percent / 100.0) as i64).clamp(1, i64::from(i32::MAX))
+}
+
+/// Item id and what it holds.
+pub const ENERGY_ITEMS: [(&str, Holds); 11] = [
+    ("mekanism:electric_bow", Holds::Gear(&gear::ELECTRIC_BOW_MAX_ENERGY, &gear::ELECTRIC_BOW_CHARGE_RATE)),
+    ("mekanism:portable_teleporter", Holds::Gear(&gear::PORTABLE_TELEPORTER_MAX_ENERGY, &gear::PORTABLE_TELEPORTER_CHARGE_RATE)),
+    ("mekanism:atomic_disassembler", Holds::Gear(&gear::DISASSEMBLER_MAX_ENERGY, &gear::DISASSEMBLER_CHARGE_RATE)),
+    ("mekanism:energy_tablet", Holds::Gear(&gear::TABLET_MAX_ENERGY, &gear::TABLET_CHARGE_RATE)),
+    ("mekanism:free_runners", Holds::Gear(&gear::FREE_RUNNER_MAX_ENERGY, &gear::FREE_RUNNER_CHARGE_RATE)),
+    ("mekanism:free_runners_armored", Holds::Gear(&gear::FREE_RUNNER_MAX_ENERGY, &gear::FREE_RUNNER_CHARGE_RATE)),
+    ("mekanism:basic_energy_cube", Holds::Cube(0)),
+    ("mekanism:advanced_energy_cube", Holds::Cube(1)),
+    ("mekanism:elite_energy_cube", Holds::Cube(2)),
+    ("mekanism:ultimate_energy_cube", Holds::Cube(3)),
+    ("mekanism:creative_energy_cube", Holds::Cube(4)),
 ];
 
 struct Energy;
@@ -73,7 +99,19 @@ pub fn capacity_of(stack: &ItemStack) -> Option<i64> {
     if let Some(cap) = crate::modules::capacity_of(stack) {
         return Some(cap);
     }
-    KEYS.get()?.iter().find(|(key, _)| *key == stack.item()).map(|(_, c)| *c)
+    holds(stack).map(Holds::capacity)
+}
+
+fn holds(stack: &ItemStack) -> Option<Holds> {
+    KEYS.get()?.iter().find(|(key, _)| *key == stack.item()).map(|(_, h)| *h)
+}
+
+/// The most joules an item takes a tick.
+fn charge_rate(stack: &ItemStack, capacity: i64) -> i64 {
+    match crate::modules::kind_of(stack) {
+        Some(kind) => rate_of(capacity, kind.charge_rate()),
+        None => holds(stack).map_or(i64::MAX, Holds::rate),
+    }
 }
 
 /// Takes up to `max` joules out of a stack holding `stored`: what came, and the stack after.
@@ -110,15 +148,21 @@ impl mod_api::ItemPart for Bar {
         if cap == i64::MAX {
             return;
         }
-        *event.bar = Some(bar(stored(event.stack).unwrap_or(0), cap));
+        let (width, color) = bar(stored(event.stack).unwrap_or(0), cap);
+        // `ClientConfig.energyColor`.
+        *event.bar = Some((width, crate::settings::client_color(host, &gear_color_key(), color)));
     }
+}
+
+fn gear_color_key() -> String {
+    config::client::ENERGY_COLOR.0.key()
 }
 
 /// Puts up to `max` joules into a stack: what went, and the stack after.
 pub fn charge(host: &dyn Host, stack: &ItemStack, max: i64) -> (i64, ItemStack) {
     let Some(cap) = capacity(host, stack) else { return (0, stack.clone()) };
     let now = stored(stack).unwrap_or(0);
-    let went = plan_charge(now, cap, max);
+    let went = plan_charge(now, cap, max.min(charge_rate(stack, cap)));
     let mut out = stack.clone();
     if went > 0 {
         let _ = out.set(&Energy, now + went);
@@ -146,10 +190,18 @@ mod tests {
     #[test]
     fn energy_items_name_mekanism_items() {
         let items = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/mekanism/horizon");
-        for (id, cap) in ENERGY_ITEMS {
+        for (id, holds) in ENERGY_ITEMS {
             let name = id.split(':').nth(1).unwrap();
             assert!(items.join(format!("item/{name}.json")).exists() || items.join(format!("block/{name}.json")).exists(), "{id}");
-            assert!(cap > 0);
+            assert!(holds.capacity() > 0);
         }
+    }
+
+    #[test]
+    fn gear_charges_a_percent_a_tick() {
+        assert_eq!(ENERGY_ITEMS.map(|(_, h)| h.capacity())[..6], [128, 1_000, 1_500, 1_250, 430, 430]);
+        assert_eq!(ENERGY_ITEMS.map(|(_, h)| h.rate())[..6], [1, 10, 15, 12, 4, 4]);
+        assert_eq!(rate_of(10, 1.0), 1, "never nothing");
+        assert_eq!(rate_of(i64::MAX, 100.0), i64::from(i32::MAX));
     }
 }

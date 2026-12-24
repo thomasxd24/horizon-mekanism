@@ -9,7 +9,7 @@
 //! inside in the tier's colour, as opaque as the cube is full. Fluid tanks draw their fluid as
 //! a box rising with the fill. Their items draw the same through special model renderers.
 
-use crate::energy::ENERGY_CUBES;
+use crate::energy::energy_cubes;
 use crate::sides::{self, DataType, Transmission};
 use crate::tanks;
 use mod_api::{
@@ -342,7 +342,7 @@ impl SpecialModelRenderer for CubeItem {
         for (i, state) in cube_sides(types).into_iter().enumerate() {
             parts.extend(side_models(i, state).into_iter().map(SpecialModelPart::new));
         }
-        let capacity = ENERGY_CUBES.iter().find(|c| c.name == tier).map_or(0, |c| c.capacity);
+        let capacity = energy_cubes().iter().find(|c| c.name == tier).map_or(0, |c| c.capacity);
         let stored = if creative { capacity } else { crate::energy_items::stored(stack).unwrap_or(0) };
         if let Some(tint) = core_tint(tier, stored, capacity) {
             let r = std::f32::consts::FRAC_1_SQRT_2;
@@ -359,7 +359,7 @@ impl SpecialModelRenderer for TankItem {
     fn extract(&self, host: &dyn ClientHost, stack: &ItemStack, _: &Tag) -> Result<Vec<SpecialModelPart>, String> {
         let id = stack.item().id(host).to_string();
         let tier = tier_of(&id, "fluid_tank").unwrap_or("basic");
-        let capacity = crate::logistics::FLUID_TANKS.iter().find(|t| t.0 == tier).map_or(1, |t| t.1);
+        let capacity = crate::logistics::fluid_tanks().iter().find(|t| t.0 == tier).map_or(1, |t| t.1);
         let mut parts = vec![SpecialModelPart::new("mekanism:block/fluid_tank").with_tints(vec![0xFF00_0000 | tier_color(tier)])];
         let tank = tanks::read_fluids(&saved(stack), &[capacity]).remove(0);
         if let (Some(fluid), Some(level)) = (tank.fluid.as_deref(), fill_level(tank.amount, capacity)) {

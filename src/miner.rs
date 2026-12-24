@@ -41,10 +41,15 @@ use mod_api::{
 
 pub const ID: &str = "mekanism:digital_miner";
 /// `UsageConfig.digitalMiner`, `GeneralConfig.minerTicksPerMine`, `minerMaxRadius`, `minerSilkMultiplier`.
-pub const BASE_USAGE: u32 = 40;
-pub const BASE_TICKS: u32 = 80;
-pub const MAX_RADIUS: i32 = 32;
-pub const SILK_MULTIPLIER: i64 = 12;
+pub fn base_usage() -> u32 {
+    crate::config::usage::DIGITAL_MINER.get() as u32
+}
+pub fn base_ticks() -> u32 {
+    crate::config::general::MINER_TICKS_PER_MINE.get() as u32
+}
+pub fn max_radius() -> i32 {
+    crate::config::general::MINER_MAX_RADIUS.get() as i32
+}
 /// `TileEntityDigitalMiner` defaults.
 pub const DEFAULT_RADIUS: i32 = 10;
 pub const DEFAULT_HEIGHT: i32 = 60;
@@ -320,9 +325,9 @@ impl State {
 pub fn energy_per_tick(base: i64, s: &State, world_height: i32) -> i64 {
     let mut per_tick = base as f64;
     if s.silk {
-        per_tick *= SILK_MULTIPLIER as f64;
+        per_tick *= crate::config::general::MINER_SILK_MULTIPLIER.get() as f64;
     }
-    let radius_range = f64::from(MAX_RADIUS - DEFAULT_RADIUS);
+    let radius_range = f64::from(max_radius() - DEFAULT_RADIUS);
     let height_range = f64::from(world_height - 1 - DEFAULT_HEIGHT);
     let radius_cost = if radius_range == 0.0 { 0.0 } else { (f64::from(s.radius - DEFAULT_RADIUS) / radius_range).max(0.0) };
     let height_cost = if height_range <= 0.0 { 0.0 } else { (f64::from(s.max_y - s.min_y - DEFAULT_HEIGHT) / height_range).max(0.0) };
@@ -750,7 +755,7 @@ const BUTTONS: [(i32, [f32; 4], &str); 4] = [
 fn spec() -> crate::machine_screen::Spec {
     crate::machine_screen::Spec {
         id: "digital_miner",
-        base_usage: BASE_USAGE,
+        base_usage: base_usage(),
         upgrades: slot::UPGRADES,
         width: SCREEN_W,
         title_y: 6.0,
@@ -824,8 +829,8 @@ impl mod_api::BlockEntityPart for Miner {
         crate::upgrade_install::send(host, pos, &mut fields.nbt);
         let upgrades = installed.upgrades();
         let (bottom, top) = world_range(&*host, level);
-        let per_tick = energy_per_tick(energy::energy_per_tick(BASE_USAGE, &upgrades), &s, top - bottom + 1);
-        let ticks = energy::ticks_required(BASE_TICKS, &upgrades);
+        let per_tick = energy_per_tick(energy::energy_per_tick(base_usage(), &upgrades), &s, top - bottom + 1);
+        let ticks = energy::ticks_required(base_ticks(), &upgrades);
         let cap = per_tick * energy::storage_multiplier(ticks, 1);
         s.energy = s.energy.clamp(0, cap);
         crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut s.energy, cap);
@@ -1130,7 +1135,7 @@ pub fn register(r: &mut dyn Registrar) {
             ..Default::default()
         },
     );
-    let most = energy::clamp_i32(energy_per_tick(energy::energy_per_tick(BASE_USAGE, &Upgrades { speed: energy::MAX_UPGRADES, ..Default::default() }), &State { silk: true, radius: MAX_RADIUS, min_y: -64, max_y: 319, ..State::default() }, 384) * energy::STORAGE_MULTIPLIER);
+    let most = energy::clamp_i32(energy_per_tick(energy::energy_per_tick(base_usage(), &Upgrades { speed: energy::MAX_UPGRADES, ..Default::default() }), &State { silk: true, radius: max_radius(), min_y: -64, max_y: 319, ..State::default() }, 384) * energy::STORAGE_MULTIPLIER);
     // Its own energy port is its bottom (`notEnergyPort`); the others are bounding blocks'.
     let insert_faces = mod_api::Direction::ALL.map(|d| d == mod_api::Direction::Down);
     r.block_energy(&block, ModEnergyBuffer { capacity: most, max_insert: most, max_extract: 0, insert_faces, extract_faces: [false; 6], ..Default::default() });

@@ -68,7 +68,7 @@ const JOULES_PER_ENERGY: f64 = 20.0;
 pub const DEFAULT_RATE: u32 = 2;
 const MAX_RATE: u32 = 98;
 /// `HeatUtils`: water's enthalpy and the steam efficiency.
-const WATER_ENTHALPY: f64 = 10.0;
+use crate::boiler::water_enthalpy;
 const STEAM_EFFICIENCY: f64 = 0.2;
 /// `hohlraumMaxGas`.
 pub const HOHLRAUM_CAPACITY: u64 = 10;
@@ -316,12 +316,12 @@ impl State {
         if self.water > 0 {
             let to_water = WATER_HEATING_RATIO * (case - ambient);
             if to_water > EPSILON {
-                let boil = (STEAM_EFFICIENCY * to_water / WATER_ENTHALPY) as u64;
+                let boil = (STEAM_EFFICIENCY * to_water / water_enthalpy()) as u64;
                 let boiled = boil.min(self.steam_capacity().saturating_sub(self.steam)).min(self.water);
                 if boiled > 0 {
                     self.water -= boiled;
                     self.steam += boiled;
-                    case -= boiled as f64 * WATER_ENTHALPY / STEAM_EFFICIENCY / CASE_HEAT_CAPACITY;
+                    case -= boiled as f64 * water_enthalpy() / STEAM_EFFICIENCY / CASE_HEAT_CAPACITY;
                 }
             }
         }
@@ -703,7 +703,7 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         // `lastTransferLoss`, `lastEnvironmentLoss` for the heat tab.
         // `simulateAdjacent` plus what boiled the water (`lostToWater`).
         let boiled = s.steam.saturating_sub(steam_before) as f64;
-        let transfer = (given.iter().sum::<f64>() + boiled * WATER_ENTHALPY / STEAM_EFFICIENCY) / CASE_HEAT_CAPACITY;
+        let transfer = (given.iter().sum::<f64>() + boiled * water_enthalpy() / STEAM_EFFICIENCY) / CASE_HEAT_CAPACITY;
         let dissipated = CASING_CONDUCTIVITY * (before_air - air) / CASE_HEAT_CAPACITY;
         for (k, v) in [("transfer", transfer), ("dissipated", dissipated)] {
             if crate::heat::double(&event.entity.nbt, k).is_none_or(|old| (old - v).abs() > 1e-4) {
@@ -1074,7 +1074,7 @@ pub fn passive_of(casing: f64, ambient: f64) -> u64 {
 
 /// `getSteamPerTick(false)`: the steam a water-cooled casing at `casing` kelvin makes.
 pub fn steam_per_tick(casing: f64) -> u64 {
-    (STEAM_EFFICIENCY * WATER_HEATING_RATIO * casing / WATER_ENTHALPY).clamp(0.0, f64::from(i32::MAX)) as u64
+    (STEAM_EFFICIENCY * WATER_HEATING_RATIO * casing / water_enthalpy()).clamp(0.0, f64::from(i32::MAX)) as u64
 }
 
 /// `getMaxPlasmaTemperature`.
@@ -1302,6 +1302,7 @@ pub fn register(r: &mut dyn Registrar) {
         let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         crate::machine_sound::attach(r, &kind, &id);
         r.block_entity_part(&kind, ReactorBlock).expect("mekanism fusion type");
+        crate::config::ber_range(r, &kind);
         if name == "fusion_reactor_port" {
             r.block_entity_capability_offer(&FLUIDS, &kind, crate::transfer::always(|at| Box::new(Water { at }) as Box<dyn ResourceHandler<FluidResource>>));
             r.block_entity_capability_offer(&CHEMICAL, &kind, crate::transfer::always(|at| Box::new(Chemicals { at }) as Box<dyn ChemicalHandler>));

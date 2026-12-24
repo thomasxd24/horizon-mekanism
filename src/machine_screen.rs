@@ -84,7 +84,7 @@ pub struct Spec {
 impl Spec {
     /// A basic machine (`GuiElectricMachine`, 176 × 166).
     pub fn machine(def: &'static MachineDef) -> Self {
-        Spec { id: def.id, base_usage: def.base_usage, upgrades: def.layout.slots().upgrades, width: 176.0, title_y: 6.0, inventory_label: [8.0, 72.0], energy_tab: true, redstone: true, title_span: None }
+        Spec { id: def.id, base_usage: def.usage(), upgrades: def.layout.slots().upgrades, width: 176.0, title_y: 6.0, inventory_label: [8.0, 72.0], energy_tab: true, redstone: true, title_span: None }
     }
     /// A chemical machine (`GuiMekanismTile` of its own size).
     pub fn chemical(def: &'static crate::chem_engine::ChemDef, width: f32, height: f32) -> Self {

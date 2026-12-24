@@ -79,10 +79,14 @@ impl MachineDef {
         energy::ticks_required(self.base_ticks, upgrades)
     }
     pub fn energy_per_tick(&self, upgrades: &Upgrades) -> i64 {
-        energy::energy_per_tick(self.base_usage, upgrades)
+        energy::energy_per_tick(self.usage(), upgrades)
     }
     pub fn max_energy(&self, upgrades: &Upgrades) -> i64 {
-        energy::max_energy(self.base_usage, self.base_ticks, 1, upgrades)
+        energy::max_energy(self.usage(), self.base_ticks, 1, upgrades)
+    }
+    /// The machine's `UsageConfig` option (`base_usage` is its default).
+    pub fn usage(&self) -> u32 {
+        crate::config::machine_usage(self.id, self.base_usage)
     }
     /// The buffer Horizon is told about, which can't change per block entity: the most any
     /// upgrade combination needs (eight speed upgrades, no energy upgrades).

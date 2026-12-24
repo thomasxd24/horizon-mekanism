@@ -2,8 +2,12 @@
   "feature": "mekanism:salt",
   "placement": [
     {
-      "count": 2,
-      "type": "minecraft:count"
+      "type": "mekanism:disableable",
+      "vein": "salt"
+    },
+    {
+      "type": "mekanism:configurable_count",
+      "vein": "salt"
     },
     {
       "type": "minecraft:in_square"
