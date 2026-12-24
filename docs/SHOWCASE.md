@@ -81,7 +81,7 @@ a "Tour: next" sign by the door it leaves by. Coordinates are each hall's centre
    and a sign for the Module Tweaker (`\` key).
 8. **Additions and decoration.** Every plastic block form in all 18 colours, glow panels,
    balloons in item frames (and ten tied to plastic fences, see Known gaps), baby mob spawn
-   eggs, obsidian TNT behind glass (unlit), a plastic rainbow.
+   eggs, the seven baby mobs in glass pens, obsidian TNT behind glass (unlit), a plastic rainbow.
 
 ## Regenerate
 
@@ -127,6 +127,10 @@ multiblock state. Things learned on the way:
 - What a template can't hold goes through `Hall.command`: the balloons are summoned after the
   halls are placed, since their tie is a world position. Horizon refuses a summoned mod entity
   without a `UUID`, so each balloon gets a fixed one.
+- Peaceful refuses and removes monsters, `PersistenceRequired` or not. The server starts peaceful
+  and the commands switch the world to easy just before the baby mobs are summoned; the
+  `spawn_mobs` and `spawn_monsters` rules stay off. Switching the world to peaceful deletes the
+  baby mobs. Their pens have an opaque roof, since the undead burn under the hall's glass one.
 - A teleporter portal's colour is its frequency's, kept in the mod's world data (no command sets
   it): `patch_world.py` writes it into `dimensions/minecraft/overworld/data/horizon/attachments.dat`.
 - A line that ends in a chest or a plain tank stops within the hour. Lines end in a creative bin
@@ -139,10 +143,14 @@ multiblock state. Things learned on the way:
   tank) on armour stands: its armour stand renderer runs no mod layers yet, and the mod's layers
   only target players. They show as worn items on the stands, and in full when you wear them.
 - The ten balloons tied to the fence posts in Hall 8 are in the world (the server keeps them,
-  colour and tie included) but Horizon's client doesn't draw them yet; the balloons in the item
-  frames show.
+  colour and tie included) but `showcase-world-v2`'s mod build didn't draw them. The mod has drawn
+  balloons itself since (`draw` in `src/balloons.rs`); not yet looked at in this world.
+- The baby mobs in Hall 8 are new since `showcase-world-v2` and not yet seen in game.
 - The digital miner mines every ore in its pit in about 20 minutes. Command blocks under the pit
   then put the ores back, empty its chest and start it again (`tools/showcase/halls/logistics.py`);
-  not yet watched in game.
+  read against Horizon's command block and `/data` code, not yet watched in game. They need the
+  world's `generated/showcase/structures/miner_pit.nbt` and the `command_blocks_work` rule on. A
+  miner you stop or reset stays stopped; one started with filters that match nothing in the pit
+  makes them refill it after every search.
 - The nutritional paste pit fills after about five hours of play.
 - `/mek build` needs a player, so the build pad is left empty with the commands on signs.

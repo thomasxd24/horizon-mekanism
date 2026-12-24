@@ -1,7 +1,7 @@
 """Hall 8, Additions and decoration: Mekanism Additions' plastic in all 18 colours and every
 form (a colour gallery), glow panels of every colour, balloons, baby-mob spawn eggs and the
 walkie-talkie in frames, obsidian TNT behind glass, a rainbow, balloons tied to plastic fences,
-and an arch at the entrance from Hall 1.
+the seven baby mobs in glass pens, and an arch at the entrance from Hall 1.
 
 Map (x east, z south):
 
@@ -11,7 +11,8 @@ Map (x east, z south):
     ...     x 6..20 one block per form| x 42..48 z 6..10: obsidian TNT in a glass case
     z 36,37 last pair; z 38-39 aisle  | x 52..53 z 24..31: entrance arch (plaza side),
     z 46    rainbow arc (x 18..36)    |   plastic road z 27..28 from the arch to x 22
-    z 51    balloons tied to fences (x 8..44)
+    z 51    balloons tied to fences   | x 47..50 z 33..47: baby mob pens, seen from the west
+            (x 8..44)                 |
 """
 from showcase import standard_floor
 
@@ -160,9 +161,45 @@ def balloons(h):
     h.plaque((6, 1, 49), ["Balloons tied", "to plastic", "fences (sneak-", "use to tie one)"], facing="north")
 
 
+# (id after `baby_`, what it holds): a summon with data gives no equipment, so it is named here.
+BABIES = [("creeper", None), ("skeleton", "bow"), ("stray", "bow"), ("wither_skeleton", "stone_sword"),
+          ("bogged", "bow"), ("parched", "bow"), ("enderman", None)]
+
+
+def baby_mobs(h):
+    """The seven baby mobs (src/baby_mobs.rs) side by side in glass pens on a plinth, facing west.
+    The pens' roof is opaque: the hall's is glass, and most of them burn under the open sky.
+    Summoned after the halls, as the balloons are, once the world is off peaceful
+    (`commands` in showcase.py), which removes monsters whatever their data says."""
+    front, back, z0 = 47, 50, 33
+    z1 = z0 + 2 * len(BABIES)
+    h.fill((front, 1, z0), (back, 1, z1), A + "black_plastic")
+    h.fill((front, 2, z0), (front, 4, z1), "minecraft:glass")
+    h.fill((back, 2, z0), (back, 4, z1), A + "white_plastic")
+    h.fill((front, 5, z0), (back, 5, z1), A + "black_plastic")
+    for i, (name, held) in enumerate(BABIES):
+        z = z0 + 1 + 2 * i
+        h.fill((front + 1, 2, z - 1), (back - 1, 4, z - 1), "minecraft:glass")
+        h.set((front + 1, 1, z), A + "white_plastic_glow")
+        h.set((back - 1, 1, z), A + "white_plastic_glow")
+        words = name.split("_")
+        h.sign((front - 1, 1, z), ["Baby"] + words, facing="west")
+
+        def make(at, name=name, held=held, i=i):
+            holds = f',equipment:{{mainhand:{{id:"minecraft:{held}",count:1}}}}' if held else ""
+            # `.0`: a whole x would be moved to the middle of its block.
+            return (f"summon {A}baby_{name} {at[0]}.0 {at[1]} {at[2] + 0.5:g} "
+                    f"{{UUID:[I;1835297377,1819243375,1650549369,{i + 1}],NoAI:1b,PersistenceRequired:1b,"
+                    f"Invulnerable:1b,Silent:1b,Rotation:[90f,0f]{holds}}}")
+        # Between the two blocks of depth.
+        h.command(make, (back - 1, 2, z))
+    h.fill((front + 1, 2, z1), (back - 1, 4, z1), "minecraft:glass")
+
+
 def build(h):
     standard_floor(h)
     balloons(h)
+    baby_mobs(h)
     gallery(h)
     panels_and_frames(h)
     tnt_case(h)
@@ -171,4 +208,5 @@ def build(h):
     h.stop("8.1", (24, 1, 24), ["Plastic in 18", "colours and", "every form"], "south")
     h.stop("8.2", (31, 1, 24), ["Glow panels,", "frames, the", "obsidian TNT"], "south")
     h.stop("8.3", (24, 1, 31), ["Balloons and", "a plastic", "rainbow"], "north")
+    h.stop("8.4", (43, 1, 31), ["The seven", "baby mobs", "in glass pens"], "north")
     h.plaque((31, 1, 31), ["End of the tour", "Hall 1 is east,", "plaza south-", "east. Thanks!"], facing="north")

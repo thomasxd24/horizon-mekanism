@@ -48,6 +48,7 @@ SHOTS = [
     ("80_deco_rainbow", "decoration", (27, 5, 30), (27, 5, 46)),
     ("81_deco_plastics", "decoration", (13, 8, 2), (13, 0, 16)),
     ("82_deco_balloons", "decoration", (18, 3.5, 48), (26, 3, 51)),
+    ("83_deco_baby_mobs", "decoration", (40, 3, 40), (48, 2.5, 40)),
 ]
 
 

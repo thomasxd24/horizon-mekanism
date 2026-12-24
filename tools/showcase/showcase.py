@@ -605,7 +605,10 @@ def commands(built):
         cmds.append(f"place template {tid} {x} {y} {z}")
         cmds.append("WAIT 3")
     cmds += [f"setworldspawn {SPAWN[0]} {SPAWN[1]} {SPAWN[2]}", "gamerule respawn_radius 0"]
-    # What the halls can't hold in a template (balloons tied to world positions).
+    # The baby mobs of halls/decoration.py are monsters, which peaceful refuses and removes. The
+    # rules above keep others from spawning.
+    cmds.append("difficulty easy")
+    # What the halls can't hold in a template (balloons tied to world positions, the baby mobs).
     for name, h in built.items():
         ox, oy, oz = cell_origin(name)
         for make, positions in h.commands:
