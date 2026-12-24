@@ -1179,6 +1179,12 @@ class Converter:
                 # Horizon resource paths are lowercase (`ry_UA.json` is vanilla's `ry_ua`).
                 rel = rel.lower()
             dst = self.out / "assets" / rel
+            if parts[-1] == "refined_glowstone.png" and "/textures/entity/equipment/humanoid" in rel:
+                # `GlowArmor` draws the worn piece at full light: an emissive overlay (`_e`, which
+                # Horizon draws full bright over the layer) of the whole texture does the same.
+                glow = dst.with_name("refined_glowstone_e.png")
+                glow.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, glow)
             if parts[1] == "items" and rel.endswith(".json"):
                 d = load(src)
                 # Components the original model reads stay registered for the native code, even
