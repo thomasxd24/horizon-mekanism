@@ -923,6 +923,44 @@ class Converter:
             {"type": "minecraft:attack_speed", "id": "minecraft:base_attack_speed", "amount": round(speed, 4), "operation": "add_value", "slot": "mainhand"},
         ]
 
+    # Attack duration, damage multiplier, delay, then time and speed threshold of the dismount, the
+    # knockback and the damage, in seconds and blocks a second (`*MaterialDefaults.spear*`; 5.1 and
+    # 4.6 are BaseMekanismMaterial's defaults).
+    SPEARS = {
+        "bronze": (0.9, 0.88, 0.65, 3.25, 11.5, 7.5, 5.1, 11.75, 4.6),
+        "lapis_lazuli": (0.8, 0.82, 0.65, 4.0, 13.0, 8.75, 5.1, 13.25, 4.6),
+        "osmium": (1.15, 1.2, 0.7, 2.5, 8.25, 5.5, 5.1, 8.5, 4.6),
+        "refined_glowstone": (0.95, 0.95, 0.6, 3.0, 12.0, 7.5, 5.1, 12.5, 4.6),
+        "refined_obsidian": (1.55, 1.7, 0.2, 1.5, 5.0, 2.75, 5.1, 3.75, 4.6),
+        "steel": (1.05, 1.075, 0.55, 2.75, 10.5, 6.5, 5.1, 10.5, 4.6),
+    }
+
+    @classmethod
+    def spear(cls, material: str, mat: dict) -> dict:
+        """Vanilla's `Item.Properties.spear` with the material's numbers; the components that don't
+        depend on the material (piercing, reach, charge, damage type) stay the template's."""
+        duration, multiplier, delay, off_t, off_v, kb_t, kb_v, hurt_t, hurt_v = cls.SPEARS[material]
+        ticks = lambda s: round(s * 20)  # noqa: E731
+        return {
+            "minecraft:max_damage": mat["durability"],
+            "minecraft:kinetic_weapon": {
+                "contact_cooldown_ticks": 10,
+                "delay_ticks": ticks(delay),
+                "dismount_conditions": {"max_duration_ticks": ticks(off_t), "min_speed": off_v},
+                "knockback_conditions": {"max_duration_ticks": ticks(kb_t), "min_speed": kb_v},
+                "damage_conditions": {"max_duration_ticks": ticks(hurt_t), "min_relative_speed": hurt_v},
+                "forward_movement": 0.38,
+                "damage_multiplier": multiplier,
+                "sound": "minecraft:item.spear.use",
+                "hit_sound": "minecraft:item.spear.hit",
+            },
+            "minecraft:swing_animation": {"type": "stab", "duration": ticks(duration)},
+            "minecraft:attribute_modifiers": [
+                {"type": "minecraft:attack_damage", "id": "minecraft:base_attack_damage", "amount": mat["attack_bonus"], "operation": "add_value", "slot": "mainhand"},
+                {"type": "minecraft:attack_speed", "id": "minecraft:base_attack_speed", "amount": round(1.0 / duration - 4.0, 4), "operation": "add_value", "slot": "mainhand"},
+            ],
+        }
+
     @staticmethod
     def material_common(mat: dict, components: dict, armor: bool = False) -> dict:
         """`ToolsItems.setCommonProperties` and the material's `toToolMaterial`/`toArmorMaterial`:
@@ -991,7 +1029,7 @@ class Converter:
                     }, armor=True),
                 }
             if kind == "spear":
-                return {"template": f"minecraft:{mat['vanilla']}_spear", "components": common({"minecraft:max_damage": mat["durability"]})}
+                return {"template": f"minecraft:{mat['vanilla']}_spear", "components": common(self.spear(material, mat))}
             if kind in ("horse_armor", "nautilus_armor"):
                 vanilla = "diamond" if mat["armor_vanilla"] in ("diamond", "netherite") else "iron"
                 self.report.note("horse and nautilus armor drawn with the vanilla armor texture (an equippable asset needs the whole component)", name)

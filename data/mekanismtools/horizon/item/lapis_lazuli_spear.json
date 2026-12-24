@@ -1,11 +1,51 @@
 {
   "components": {
+    "minecraft:attribute_modifiers": [
+      {
+        "amount": 1.0,
+        "id": "minecraft:base_attack_damage",
+        "operation": "add_value",
+        "slot": "mainhand",
+        "type": "minecraft:attack_damage"
+      },
+      {
+        "amount": -2.75,
+        "id": "minecraft:base_attack_speed",
+        "operation": "add_value",
+        "slot": "mainhand",
+        "type": "minecraft:attack_speed"
+      }
+    ],
     "minecraft:enchantable": {
       "value": 32
+    },
+    "minecraft:kinetic_weapon": {
+      "contact_cooldown_ticks": 10,
+      "damage_conditions": {
+        "max_duration_ticks": 265,
+        "min_relative_speed": 4.6
+      },
+      "damage_multiplier": 0.82,
+      "delay_ticks": 13,
+      "dismount_conditions": {
+        "max_duration_ticks": 80,
+        "min_speed": 13.0
+      },
+      "forward_movement": 0.38,
+      "hit_sound": "minecraft:item.spear.hit",
+      "knockback_conditions": {
+        "max_duration_ticks": 175,
+        "min_speed": 5.1
+      },
+      "sound": "minecraft:item.spear.use"
     },
     "minecraft:max_damage": 128,
     "minecraft:repairable": {
       "items": "#c:gems/lapis"
+    },
+    "minecraft:swing_animation": {
+      "duration": 16,
+      "type": "stab"
     }
   },
   "template": "minecraft:stone_spear"

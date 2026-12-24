@@ -1,11 +1,51 @@
 {
   "components": {
+    "minecraft:attribute_modifiers": [
+      {
+        "amount": 4.0,
+        "id": "minecraft:base_attack_damage",
+        "operation": "add_value",
+        "slot": "mainhand",
+        "type": "minecraft:attack_damage"
+      },
+      {
+        "amount": -3.1304,
+        "id": "minecraft:base_attack_speed",
+        "operation": "add_value",
+        "slot": "mainhand",
+        "type": "minecraft:attack_speed"
+      }
+    ],
     "minecraft:enchantable": {
       "value": 14
+    },
+    "minecraft:kinetic_weapon": {
+      "contact_cooldown_ticks": 10,
+      "damage_conditions": {
+        "max_duration_ticks": 170,
+        "min_relative_speed": 4.6
+      },
+      "damage_multiplier": 1.2,
+      "delay_ticks": 14,
+      "dismount_conditions": {
+        "max_duration_ticks": 50,
+        "min_speed": 8.25
+      },
+      "forward_movement": 0.38,
+      "hit_sound": "minecraft:item.spear.hit",
+      "knockback_conditions": {
+        "max_duration_ticks": 110,
+        "min_speed": 5.1
+      },
+      "sound": "minecraft:item.spear.use"
     },
     "minecraft:max_damage": 1024,
     "minecraft:repairable": {
       "items": "#c:ingots/osmium"
+    },
+    "minecraft:swing_animation": {
+      "duration": 23,
+      "type": "stab"
     }
   },
   "template": "minecraft:diamond_spear"
