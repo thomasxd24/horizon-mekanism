@@ -162,6 +162,8 @@ pub const CHEM_MACHINES: [ChemDef; 14] = [
 /// Recipes by type, as of the last reload, and each fluid's tags.
 struct Loaded {
     recipes: HashMap<&'static str, Vec<Recipe>>,
+    /// The ids of `recipes`, in the same order.
+    ids: HashMap<&'static str, Vec<String>>,
     /// The crystallizing recipes with the items their `typeDisplay` shows.
     crystals: Vec<(Recipe, Option<mod_api::Ingredient>)>,
 }
@@ -173,9 +175,18 @@ static FLUID_TAGS: RwLock<Option<HashMap<String, Vec<String>>>> = RwLock::new(No
 pub fn load_recipes(host: &dyn Host) {
     let codec = machines::GameItems(host);
     let mut recipes: HashMap<&'static str, Vec<Recipe>> = HashMap::new();
+    let mut ids: HashMap<&'static str, Vec<String>> = HashMap::new();
     for def in &CHEM_MACHINES {
         for &kind in def.recipe_types {
-            let list = host.recipes_of_type(kind).iter().filter_map(|r| chem_recipe::parse(&codec, kind, &r.json)).collect();
+            let (names, list): (Vec<String>, Vec<Recipe>) = host
+                .recipes_of_type(kind)
+                .iter()
+                .filter_map(|r| {
+                    crate::xp_containment::learn(&r.id, &r.json);
+                    Some((r.id.clone(), chem_recipe::parse(&codec, kind, &r.json)?))
+                })
+                .unzip();
+            ids.insert(kind, names);
             recipes.insert(kind, list);
         }
     }
@@ -188,9 +199,24 @@ pub fn load_recipes(host: &dyn Host) {
             Some((chem_recipe::parse(&codec, "mekanism:crystallizing", &r.json)?, shows))
         })
         .collect();
-    *LOADED.write().unwrap() = Some(Loaded { recipes, crystals });
+    *LOADED.write().unwrap() = Some(Loaded { recipes, ids, crystals });
     *CRYSTAL_SHOWN.write().unwrap() = None;
     *FLUID_TAGS.write().unwrap() = Some(HashMap::new());
+}
+
+/// [`engine::apply`], counting the recipe for its experience (`RecipeCacheLookupMonitor`).
+fn apply_counted(def: &'static ChemDef, loaded: &Loaded, recipe: &Recipe, inv: &mut Inv<ItemStack>, rotary: Rotary, ops: u64, nbt: &mut Compound) {
+    let out = def.layout.item_out;
+    let before = crate::xp_containment::held(&inv.items, out);
+    engine::apply(def, recipe, inv, rotary, ops);
+    let outputs = out.map(|i| (before, crate::xp_containment::held(&inv.items, [i])));
+    let id = def.recipe_types.iter().find_map(|t| {
+        let i = loaded.recipes.get(t)?.iter().position(|r| std::ptr::eq(r, recipe))?;
+        loaded.ids.get(t)?.get(i)
+    });
+    if let Some(id) = id {
+        crate::xp_containment::made(nbt, id, i32::try_from(ops).unwrap_or(i32::MAX), 0, outputs);
+    }
 }
 
 struct GameWorld<'a>(&'a dyn Host);
@@ -665,6 +691,11 @@ impl mod_api::BlockPart for ChemMachine {}
 
 #[mod_api::horizon_part]
 impl mod_api::BlockEntityPart for ChemMachine {
+    /// `TileEntityRecipeMachine.preRemoveSideEffects`: the contained experience drops.
+    fn pre_remove_side_effects(&self, _: &mut dyn mod_api::LevelRandomHost, event: &mut mod_api::PreRemoveSideEffectsEvent<'_>) {
+        crate::xp_containment::pre_remove(&event.entity.nbt, [event.pos.x, event.pos.y, event.pos.z]);
+    }
+
     fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
         let l = &self.0.layout;
         let mut nbt = Compound::new();
@@ -836,6 +867,7 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
     let pos = event.pos;
     let level = server.level(server.dimension());
     let installed = crate::upgrade_install::tick(&*server, def.id, &mut inv.items, l.upgrades, &mut fields.nbt);
+    crate::xp_containment::tick(server, pos, &mut fields.nbt, installed.has(crate::xp_containment::UPGRADE));
     crate::upgrade_install::send(server, pos, &mut fields.nbt);
     let rotary = rotary_mode(&fields.nbt);
     fluid_slot_tick(server, def, &mut inv, rotary);
@@ -947,7 +979,7 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
                                 }
                                 active |= matches!(step, machine::Step::Running | machine::Step::Finished);
                                 if step == machine::Step::Finished {
-                                    engine::apply(def, recipe, &mut inv, rotary, 1);
+                                    apply_counted(def, loaded, recipe, &mut inv, rotary, 1, &mut fields.nbt);
                                     state.used_so_far = 0;
                                 }
                             }
@@ -966,7 +998,7 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
                             if ops > 0 {
                                 state.energy -= cost;
                                 used = cost;
-                                engine::apply(def, recipe, &mut inv, rotary, ops);
+                                apply_counted(def, loaded, recipe, &mut inv, rotary, ops, &mut fields.nbt);
                                 active = true;
                             }
                         }

@@ -218,7 +218,8 @@ pub fn carried_data(nbt: &Compound) -> Compound {
     let mut data = Compound::new();
     for (key, tag) in nbt.iter() {
         let name = key.to_string_lossy();
-        if ["id", "x", "y", "z", "Items"].contains(&name.as_str()) {
+        // The contained experience dropped as the old block went.
+        if ["id", "x", "y", "z", "Items", crate::xp_containment::KEY].contains(&name.as_str()) {
             continue;
         }
         let tag = match (name.as_str(), tag) {

@@ -24,6 +24,8 @@ type Recipe = MachineRecipe<mod_api::Ingredient, ItemStack>;
 
 /// Every recipe of the types the machines read, by type, as of the last reload.
 pub(crate) static RECIPES: RwLock<Option<HashMap<&'static str, Vec<Recipe>>>> = RwLock::new(None);
+/// The ids of [`RECIPES`], in the same order.
+static RECIPE_IDS: RwLock<Option<HashMap<&'static str, Vec<String>>>> = RwLock::new(None);
 
 pub(crate) struct GameItems<'a>(pub(crate) &'a dyn Host);
 impl ItemCodec for GameItems<'_> {
@@ -44,19 +46,25 @@ impl ItemCodec for GameItems<'_> {
 pub fn load_recipes(host: &dyn Host) {
     let codec = GameItems(host);
     let mut by_type: HashMap<&'static str, Vec<Recipe>> = HashMap::new();
+    let mut all_ids: HashMap<&'static str, Vec<String>> = HashMap::new();
     let kinds = MACHINES.iter().flat_map(|m| m.recipe_types.iter().chain(m.fill_types));
     for &kind in kinds {
         if by_type.contains_key(kind) {
             continue;
         }
-        let list = host
+        let (ids, list): (Vec<String>, Vec<Recipe>) = host
             .recipes_of_type(kind)
             .iter()
-            .filter_map(|r| recipe::parse(&codec, kind, &r.json))
-            .collect();
+            .filter_map(|r| {
+                crate::xp_containment::learn(&r.id, &r.json);
+                Some((r.id.clone(), recipe::parse(&codec, kind, &r.json)?))
+            })
+            .unzip();
+        all_ids.insert(kind, ids);
         by_type.insert(kind, list);
     }
     *RECIPES.write().unwrap() = Some(by_type);
+    *RECIPE_IDS.write().unwrap() = Some(all_ids);
     let conversions = host
         .recipes_of_type("mekanism:energy_conversion")
         .iter()
@@ -376,6 +384,11 @@ impl mod_api::BlockEntityPart for Machine {
         event.ticks = true;
     }
 
+    /// `TileEntityRecipeMachine.preRemoveSideEffects`: the contained experience drops.
+    fn pre_remove_side_effects(&self, _: &mut dyn mod_api::LevelRandomHost, event: &mut mod_api::PreRemoveSideEffectsEvent<'_>) {
+        crate::xp_containment::pre_remove(&event.entity.nbt, [event.pos.x, event.pos.y, event.pos.z]);
+    }
+
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
         let def = self.0;
         let server = host;
@@ -389,7 +402,9 @@ impl mod_api::BlockEntityPart for Machine {
             fields.data.resize(DATA_SLOTS, 0);
         }
         let mut state = State::read(&fields.nbt, def.chemical_capacity);
-        let upgrades = crate::upgrade_install::tick(&*server, def.id, &mut fields.items, slots.upgrades, &mut fields.nbt).upgrades();
+        let installed = crate::upgrade_install::tick(&*server, def.id, &mut fields.items, slots.upgrades, &mut fields.nbt);
+        let upgrades = installed.upgrades();
+        crate::xp_containment::tick(server, event.pos, &mut fields.nbt, installed.has(crate::xp_containment::UPGRADE));
         crate::upgrade_install::send(server, event.pos, &mut fields.nbt);
         let host: &dyn Host = &*server;
         let ticks_required = def.ticks_required(&upgrades);
@@ -432,7 +447,7 @@ impl mod_api::BlockEntityPart for Machine {
             active = matches!(step, Step::Running | Step::Finished);
             match (step, found) {
                 (Step::Finished, Some(recipe)) => {
-                    finish(recipe, &mut fields.items, &mut state.tank, proc);
+                    finish(recipe, &mut fields.items, &mut state.tank, proc, recipes, &mut fields.nbt, 0);
                     state.used_so_far = 0;
                 }
                 (Step::Idle, _) => state.used_so_far = 0,
@@ -689,8 +704,25 @@ pub(crate) fn slot_warning(draw: &mut dyn mod_api::DrawContext, origin: [f32; 2]
     }
 }
 
-/// Applies a finished operation: takes the inputs, gives the outputs.
-pub(crate) fn finish(recipe: &Recipe, items: &mut [Option<ItemStack>], tank: &mut ChemicalTank, proc: Proc) {
+/// Applies a finished operation (takes the inputs, gives the outputs) and counts its recipe for
+/// the experience of process `p` (`RecipeCacheLookupMonitor`).
+pub(crate) fn finish(
+    recipe: &Recipe, items: &mut [Option<ItemStack>], tank: &mut ChemicalTank, proc: Proc, recipes: &HashMap<&'static str, Vec<Recipe>>, nbt: &mut Compound, p: usize,
+) {
+    let before = crate::xp_containment::held(items, proc.outputs.into_iter().flatten());
+    apply(recipe, items, tank, proc);
+    let after = crate::xp_containment::held(items, proc.outputs.into_iter().flatten());
+    let ids = RECIPE_IDS.read().unwrap();
+    let id = recipes.iter().find_map(|(kind, list)| {
+        let i = list.iter().position(|r| std::ptr::eq(r, recipe))?;
+        ids.as_ref()?.get(kind)?.get(i)
+    });
+    if let Some(id) = id {
+        crate::xp_containment::made(nbt, id, 1, p, Some((before, after)));
+    }
+}
+
+fn apply(recipe: &Recipe, items: &mut [Option<ItemStack>], tank: &mut ChemicalTank, proc: Proc) {
     machine::take(&mut items[proc.input], recipe.input().count);
     let put = |items: &mut [Option<ItemStack>], slot: Option<usize>, out: &ItemStack| {
         if let Some(i) = slot {

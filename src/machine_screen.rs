@@ -99,6 +99,10 @@ impl Spec {
     fn upgrade_tab(&self) -> [f32; 4] {
         [self.width, 6.0, 26.0, 26.0]
     }
+    /// `GuiXpContainmentTab`: right, 90, up 28 to the recipe book tab's place (there is none).
+    fn xp_tab(&self) -> [f32; 4] {
+        [self.width, 62.0, 26.0, 18.0]
+    }
     fn window(&self) -> [f32; 4] {
         [((self.width - WINDOW_SIZE[0]) / 2.0).floor(), 15.0, WINDOW_SIZE[0], WINDOW_SIZE[1]]
     }
@@ -119,6 +123,8 @@ thread_local! {
     static THIS_FRAME: Cell<Option<Frame>> = const { Cell::new(None) };
     /// The machine screen the last frame showed (what clicks find).
     static SHOWN: Cell<Option<Frame>> = const { Cell::new(None) };
+    /// Whether the last frame showed the experience tab.
+    static XP_SHOWN: Cell<bool> = const { Cell::new(false) };
     static PENDING: RefCell<Vec<Pending>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -146,6 +152,9 @@ pub fn press(
     host: &mut dyn mod_api::ServerHost, items: &mut Vec<Option<ItemStack>>, nbt: &mut mod_api::Compound, upgrades: [usize; 2],
     context: &mod_api::item::menu::MenuButtonContext,
 ) -> bool {
+    if context.id == crate::xp_containment::COLLECT {
+        return crate::xp_containment::collect(host, nbt, context.player);
+    }
     let Some((k, all)) = uninstalls(context.id) else { return false };
     items.resize(items.len().max(upgrades[1] + 1), None);
     crate::upgrade_install::uninstall(&*host, items, upgrades[1], nbt, KINDS[k].0, all)
@@ -242,6 +251,12 @@ pub fn draw(host: &dyn ClientHost, spec: Spec, draw: &mut dyn DrawContext, origi
     if spec.redstone {
         crate::redstone::draw_tab(draw, origin, spec.width, redstone);
     }
+    // `GuiXpContainmentTab`, only while the upgrade is in (`update`).
+    let xp = crate::xp_containment::counts(spec.id) && component(host).has(crate::xp_containment::UPGRADE);
+    XP_SHOWN.with(|x| x.set(xp));
+    if xp {
+        crate::gui::side_tab(draw, at(spec.xp_tab()), false, crate::laser::XP_TAB_COLOR, "mekanism:tab/xp_containment");
+    }
     crate::security_tab::machine_screen();
     THIS_FRAME.with(|f| f.set(Some(spec)));
 }
@@ -258,6 +273,9 @@ pub fn click(spec: &Spec, at: [f32; 2], right: bool) -> Option<i32> {
     if inside(at, spec.upgrade_tab()) {
         OPEN.with(|o| o.set(!o.get()));
         return Some(crate::sides::button::NOTHING);
+    }
+    if XP_SHOWN.with(Cell::get) && crate::xp_containment::counts(spec.id) && inside(at, spec.xp_tab()) {
+        return Some(crate::xp_containment::COLLECT);
     }
     if !spec.redstone {
         return None;
@@ -282,6 +300,9 @@ pub fn tooltip(host: &dyn ClientHost, spec: &Spec, running: u32, energy: i64, ma
     }
     if inside(at, spec.upgrade_tab()) {
         return vec![tr(host, "gui.mekanism.upgrades")];
+    }
+    if XP_SHOWN.with(Cell::get) && crate::xp_containment::counts(spec.id) && inside(at, spec.xp_tab()) {
+        return vec![tr(host, "tab.mekanism.xp_containment")];
     }
     if !spec.redstone {
         return Vec::new();

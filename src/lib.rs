@@ -154,6 +154,7 @@ mod flame;
 mod readers;
 mod redstone;
 mod weapons;
+mod xp_containment;
 mod widgets;
 mod assemblicator;
 mod seismic;

@@ -160,6 +160,8 @@ STRUCTURES = {
     "redstone_low_powered": powered("enrichment_chamber", [item(0, "minecraft:iron_ore")], redstone_control="low")
     + [((1, 1, 0), "minecraft:redstone_block", {}, None)],
     # Eight speed upgrades: 20 ticks an operation instead of 200.
+    # An experience containment upgrade: the smelter counts the recipe it finishes.
+    "xp_containment": powered("energized_smelter", [item(0, "minecraft:cobblestone"), item(3, "mekanism:upgrade", 1, {"mekanism:upgrade_type": "mekanism:xp_containment"})]),
     "speed_upgrade": powered("enrichment_chamber", [item(0, "minecraft:iron_ore", 8), item(3, "mekanism:upgrade", 8, SPEED)]),
     # Eight speed upgrades just put in (src/upgrade_install.rs: none installed yet): they count
     # after 20 ticks (`TileComponentUpgrade`).
