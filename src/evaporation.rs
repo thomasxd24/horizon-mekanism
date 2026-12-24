@@ -645,8 +645,8 @@ impl mod_api::BlockEntityPart for TowerBlock {
         let draw = &mut *event.draw;
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
-        crate::gui::gauge(draw, at(IN_GAUGE), v.input.fill(), v.input.tint);
-        crate::gui::gauge(draw, at(OUT_GAUGE), v.output.fill(), v.output.tint);
+        v.input.gauge(draw, at(IN_GAUGE), v.input.tint);
+        v.output.gauge(draw, at(OUT_GAUGE), v.output.tint);
         let lines = vec![
             tr("multiblock.mekanism.formed", &[]),
             tr("evaporation.mekanism.height", &[&v.height.to_string()]),

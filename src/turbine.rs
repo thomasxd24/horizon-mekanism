@@ -643,7 +643,7 @@ impl mod_api::BlockEntityPart for TurbineBlock {
             }
             return;
         }
-        crate::gui::gauge(draw, at(GAUGE), v.steam.fill(), v.steam.tint);
+        v.steam.gauge(draw, at(GAUGE), v.steam.tint);
         let fill = if v.energy_capacity == 0 { 0.0 } else { (v.energy as f64 / v.energy_capacity as f64) as f32 };
         crate::gui::power_bar(draw, at(POWER_BAR), fill);
         let r = at(RATE_BAR);

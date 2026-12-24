@@ -408,7 +408,7 @@ impl mod_api::BlockEntityPart for MatrixBlock {
         let j = crate::mb_screen::joules;
         let fill = if v.capacity == 0 { 0.0 } else { (v.energy as f64 / v.capacity as f64) as f32 };
         let stats = STATS.with(|s| s.get());
-        crate::gui::gauge(draw, at(if stats { STATS_GAUGE } else { GAUGE }), fill, 0xFF_3C_FE_9A);
+        crate::gui::gauge_of(draw, at(if stats { STATS_GAUGE } else { GAUGE }), fill, 0xFF_3C_FE_9A, crate::gui::Fill::Energy);
         // The page tab (`GuiTabElementType`, -26, 6) and `GuiEnergyTab` (-26, 137), both left.
         let icon = if STATS.with(|s| s.get()) { "mekanism:transmission/energy" } else { "mekanism:button/stats" };
         crate::gui::side_tab(draw, at(STAT_TAB), true, crate::gui::tab_color::PLAIN, icon);

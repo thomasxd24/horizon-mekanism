@@ -160,6 +160,7 @@ mod visuals;
 mod looks;
 mod retrogen;
 mod tooltips;
+mod creative;
 mod game_tests;
 
 use mod_api::{BreakBlockEvent, ServerTickEvent, ServerTickPhase, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
@@ -214,6 +215,7 @@ impl Hooks for Mekanism {
         disassembler::register(r);
         qio::register(r);
         modules::register(r);
+        creative::register(r);
         mekatool::register(r);
         paxel::register(r);
         mekasuit::register(r);
@@ -574,6 +576,10 @@ impl Hooks for Mekanism {
 
     fn item_tint_source(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ItemTintSourceEvent<'_>) {
         looks::tint(event);
+    }
+
+    fn build_creative_mode_tab_contents(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::BuildCreativeModeTabContentsEvent<'_>) {
+        creative::build(&*host, event);
     }
 
     fn item_model_select_property(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ItemModelSelectPropertyEvent<'_>) {

@@ -1228,7 +1228,7 @@ fn draw(host: &dyn mod_api::ClientHost, def: &ChemDef, event: &mut ScreenDrawEve
         }
         let fill = d[at_k].clamp(0, 1000) as f32 / 1000.0;
         let tint = machine::join_data(d[at_k + 1], d[at_k + 2]) as u32;
-        crate::gui::gauge(draw, at([x, y, 18.0, h]), fill, tint);
+        crate::gui::gauge_of(draw, at([x, y, 18.0, h]), fill, tint, crate::gui::Fill::of_resource(d[at_k + 3], k < l.chems.len()));
         // `GuiChemicalGauge`/`GuiFluidGauge`: what it holds and how much.
         let amount = machine::join_data(d[at_k + 4], d[at_k + 5]).max(0) as u64;
         let name = crate::chemical::resource_name(host, d[at_k + 3], k < l.chems.len());
@@ -1253,7 +1253,7 @@ fn draw(host: &dyn mod_api::ClientHost, def: &ChemDef, event: &mut ScreenDrawEve
         crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max as u64));
     }
     if def.id == "mekanism:antiprotonic_nucleosynthesizer" {
-        crate::gui::gauge(draw, at(NUCLEO_ENERGY), energy / max, 0xFF_C0_20_20);
+        crate::gui::gauge_of(draw, at(NUCLEO_ENERGY), energy / max, 0xFF_C0_20_20, crate::gui::Fill::Energy);
         crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max as u64));
         crate::mb_screen::inner_screen(draw, at(NUCLEO_SCREEN), &[], 0.8);
         // The rate bar: the operation's progress, purple.

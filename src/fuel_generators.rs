@@ -457,7 +457,7 @@ impl mod_api::BlockEntityPart for Generator {
                 let r = at(BIO_BAR);
                 draw.fill(r, 0xFF_37_37_37);
                 let h = ((r[3] - 2.0) * v.tank.fill()).round();
-                draw.fill([r[0] + 1.0, r[1] + r[3] - 1.0 - h, r[2] - 2.0, h], v.tank.tint | 0xFF_00_00_00);
+                crate::gui::fill_with(draw, [r[0] + 1.0, r[1] + r[3] - 1.0 - h, r[2] - 2.0, h], v.tank.look(), v.tank.tint);
                 let producing = crate::mb_screen::joules(v.production.max(0) as u64);
                 let lines = [
                     crate::mb_screen::joules(energy.max(0.0) as u64),
@@ -468,7 +468,7 @@ impl mod_api::BlockEntityPart for Generator {
             }
             _ => {
                 // `GuiFluidGauge` / `GuiChemicalGauge`, `GaugeType.WIDE` at 55,18.
-                crate::gui::gauge(draw, at(WIDE_GAUGE), v.tank.fill(), v.tank.tint | 0xFF_00_00_00);
+                v.tank.gauge(draw, at(WIDE_GAUGE), v.tank.tint | 0xFF_00_00_00);
             }
         }
         if self.0 == Kind::Gas {

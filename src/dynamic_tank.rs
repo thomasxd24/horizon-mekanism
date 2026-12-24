@@ -688,7 +688,7 @@ impl mod_api::BlockEntityPart for TankBlock {
         crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &slots, |i| if i == 0 { crate::gui::SlotKind::Input } else { crate::gui::SlotKind::Output }, [8.0, 84.0]);
         let draw = &mut *event.draw;
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
-        crate::gui::gauge(draw, at(GAUGE), t.fill(), t.tint);
+        t.gauge(draw, at(GAUGE), t.tint);
         let mut lines = Vec::new();
         if t.kind == 0 {
             lines.push(crate::mb_screen::tr(host, "gui.mekanism.empty", &[]));

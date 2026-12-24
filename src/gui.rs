@@ -439,9 +439,100 @@ pub fn gauge_at(at: [f32; 2]) -> bool {
     GAUGES.with(|g| g.borrow().1.iter().any(|r| at[0] >= r[0] && at[0] < r[0] + r[2] && at[1] >= r[1] && at[1] < r[1] + r[3]))
 }
 
+/// What a gauge holds, which picks the texture its fill is drawn with (`GuiGauge.getIcon`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fill<'a> {
+    /// A flat colour (what no texture stands for: heat, plasma).
+    Plain,
+    /// A fluid by id: its still sprite tinted with its colour (`GuiFluidGauge`).
+    Fluid(&'a str),
+    /// A chemical by id: its texture (`Chemical.icon`) tinted with its colour (`GuiChemicalGauge`).
+    Chemical(&'a str),
+    /// Energy: `mek_liquid/energy`, untinted (`GuiEnergyGauge`).
+    Energy,
+}
+
+impl Fill<'static> {
+    /// What a screen's resource index ([`crate::chemical::resource_index`]) stands for.
+    pub fn of_resource(index: i32, chemical: bool) -> Self {
+        match crate::chemical::resource_at(index) {
+            Some(id) if chemical => Fill::Chemical(id),
+            Some(id) => Fill::Fluid(id),
+            None => Fill::Plain,
+        }
+    }
+}
+
+/// The GUI sprite a gauge tiles for energy (`MekanismRenderer.ENERGY_ICON_LOCATION`).
+pub const ENERGY_SPRITE: &str = "mekanism:chemical/mek_liquid/energy";
+
+/// `GuiUtils.drawTiledSprite` with `TilingDirection.UP_RIGHT`: 16-pixel tiles of `sprite` from the
+/// bottom left of `rect`, the top row and right column cut. False when there is no such sprite.
+fn tiled(draw: &mut dyn DrawContext, sprite: &str, rect: [f32; 4], tint: Option<u32>) -> bool {
+    let [x, y, w, h] = rect;
+    let mut row = 0.0;
+    while row < h {
+        let th = (h - row).min(16.0);
+        let ty = y + h - row - th;
+        let mut col = 0.0;
+        while col < w {
+            let tw = (w - col).min(16.0);
+            // The cut top row shows the tile's lower part, as the tiling's shift does.
+            if !draw.sprite(sprite, [0.0, 16.0 - th, tw, th], [x + col, ty, tw, th], tint) {
+                return false;
+            }
+            col += 16.0;
+        }
+        row += 16.0;
+    }
+    true
+}
+
+/// [`Fill`]'s texture over `rect`; false when it has none (a plain fill, or a missing sprite).
+fn textured(draw: &mut dyn DrawContext, fill: Fill<'_>, rect: [f32; 4], argb: u32) -> bool {
+    match fill {
+        Fill::Plain => false,
+        Fill::Energy => tiled(draw, ENERGY_SPRITE, rect, None),
+        Fill::Chemical(id) => tiled(draw, &crate::chemical::gui_sprite(crate::chemical::icon(id)), rect, Some(argb)),
+        Fill::Fluid(id) => {
+            // The game draws a fluid's own sprite in its colour; cut to the filled part.
+            if draw.push_clip(rect).is_err() {
+                return false;
+            }
+            let [x, y, w, h] = rect;
+            let mut row = 0.0;
+            while row < h {
+                let mut col = 0.0;
+                while col < w {
+                    draw.fluid(id, [x + col, y + h - row - 16.0], 16.0);
+                    col += 16.0;
+                }
+                row += 16.0;
+            }
+            let _ = draw.pop_clip();
+            true
+        }
+    }
+}
+
+/// `rect` filled with what `fill` holds, its texture tinted with `argb` (a bar's or gauge's
+/// filled part), else flat `argb`.
+pub fn fill_with(draw: &mut dyn DrawContext, rect: [f32; 4], fill: Fill<'_>, argb: u32) {
+    let argb = 0xFF00_0000 | (argb & 0x00FF_FFFF);
+    if !textured(draw, fill, rect, argb) {
+        draw.fill(rect, argb);
+    }
+}
+
 /// A Mekanism gauge (`GuiGauge`) filling from the bottom with `argb`, its scale lines over it.
 /// Its tooltip is the fill until the screen gives the amount with [`retip`].
 pub fn gauge(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32, argb: u32) {
+    gauge_of(draw, rect, fraction, argb, Fill::Plain);
+}
+
+/// [`gauge`] drawing what it holds with its texture (`fill`), as Mekanism's gauges do: the
+/// fluid's or chemical's sprite tinted with `argb`, energy's own; a flat `argb` without one.
+pub fn gauge_of(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32, argb: u32, fill: Fill<'_>) {
     GAUGES.with(|g| g.borrow_mut().0.push(rect));
     hover(rect, Tip::Fill(fraction));
     let [x, y, w, h] = rect;
@@ -451,7 +542,7 @@ pub fn gauge(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32, argb: u3
     let inner = h - 2.0;
     let filled = (inner * fraction.clamp(0.0, 1.0)).round();
     if filled > 0.0 {
-        draw.fill([x + 1.0, y + 1.0 + inner - filled, w - 2.0, filled], 0xFF00_0000 | (argb & 0x00FF_FFFF));
+        fill_with(draw, [x + 1.0, y + 1.0 + inner - filled, w - 2.0, filled], fill, argb);
     }
     // `GaugeType`'s overlay by size: WIDE, MEDIUM, SMALL_MED, SMALL, else STANDARD.
     let overlay = match (w as i32, h as i32) {
@@ -548,6 +639,40 @@ mod tests {
         // The pieces tile the destination exactly.
         let area: f32 = parts.iter().map(|(_, d)| d[2] * d[3]).sum();
         assert_eq!(area, 176.0 * 166.0);
+    }
+
+    /// Records sprite draws.
+    #[derive(Default)]
+    struct Sprites(Vec<SpriteDraw>);
+
+    /// A sprite draw: name, source, destination, tint.
+    type SpriteDraw = (String, [f32; 4], [f32; 4], Option<u32>);
+
+    impl DrawContext for Sprites {
+        fn sprite(&mut self, name: &str, src: [f32; 4], dst: [f32; 4], tint: Option<u32>) -> bool {
+            self.0.push((name.to_owned(), src, dst, tint));
+            true
+        }
+        fn fill(&mut self, _: [f32; 4], _: u32) {}
+    }
+
+    /// A chemical gauge tiles the chemical's texture from the bottom, tinted, the top row cut to
+    /// its lower part (`TilingDirection.UP_RIGHT`); energy draws its own sprite untinted.
+    #[test]
+    fn gauges_tile_their_contents_texture_from_the_bottom() {
+        let mut d = Sprites::default();
+        // A standard 18 × 60 gauge, half full: 29 of its 58 inner rows.
+        gauge_of(&mut d, [0.0, 0.0, 18.0, 60.0], 0.5, 0xFF11_2233, Fill::Chemical("mekanism:hydrogen"));
+        let tiles: Vec<_> = d.0.iter().filter(|(n, ..)| n.starts_with("mekanism:chemical/")).collect();
+        assert_eq!(tiles.len(), 2, "{:?}", d.0);
+        assert_eq!(tiles[0].0, "mekanism:chemical/mek_liquid/liquid");
+        assert_eq!(tiles[0].2, [1.0, 43.0, 16.0, 16.0]);
+        assert_eq!(tiles[1].1, [0.0, 3.0, 16.0, 13.0]);
+        assert_eq!(tiles[1].2, [1.0, 30.0, 16.0, 13.0]);
+        assert_eq!(tiles[0].3, Some(0xFF11_2233));
+        let mut d = Sprites::default();
+        gauge_of(&mut d, [0.0, 0.0, 18.0, 60.0], 1.0, 0xFF3C_FE9A, Fill::Energy);
+        assert!(d.0.iter().any(|(n, _, _, t)| n == ENERGY_SPRITE && t.is_none()));
     }
 
     /// Records text draws; every character is 6 pixels wide.

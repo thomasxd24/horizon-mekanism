@@ -43,7 +43,9 @@ import json
 import os
 import re
 import shutil
+import struct
 import sys
+import zlib
 from pathlib import Path
 
 MODULES = [
@@ -204,6 +206,8 @@ VANILLA_SPECIAL_TYPES = {
     "minecraft:shield", "minecraft:shulker_box", "minecraft:standing_sign", "minecraft:hanging_sign",
     "minecraft:trident",
 }
+NEOFORGE_BUCKET_MASK = "neoforge:item/mask/bucket_fluid"
+BUCKET_MASK = "mekanism:item/mask/bucket_fluid"
 SUPPORTED_LOADERS = {"neoforge:composite", "neoforge:obj"}
 # Mekanism's special item model types this port draws natively (`src/visuals.rs` and
 # `src/looks.rs` register a special model renderer for each), kept as they are.
@@ -1035,6 +1039,16 @@ class Converter:
                 dst = self.out / "assets/mekanism/textures/block/transmitter_energy" f"{ext}"
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, dst)
+        # Gauges and bars draw a chemical's texture (`Chemical.icon`) and energy's
+        # (`mek_liquid/energy`) tiled and tinted (`GuiGauge`, `GuiBar`); screens draw only GUI
+        # sprites, so the still textures get copies under `gui/sprites/chemical/` (`src/gui.rs`).
+        for rel, src in sorted(self.assets.items()):
+            m = re.match(r"mekanism/textures/(mek_liquid|mek_chemical)/(.+?)(\.png(?:\.mcmeta)?)$", rel)
+            if m and not m.group(2).endswith("_flow"):
+                dst = self.out / "assets/mekanism/textures/gui/sprites/chemical" / m.group(1) / f"{m.group(2)}{m.group(3)}"
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, dst)
+                self.report.count("assets.gui_chemical_sprites")
         # The SPS's effects (`RenderSPS`: `render/energy_effect.png`, `render/sps_orbit_effect.png`)
         # are drawn by its keeper's block entity from the block atlas: copies under `block/sps/`.
         for name, out in (("energy_effect", "energy_effect"), ("sps_orbit_effect", "orbit_effect")):
@@ -1043,6 +1057,7 @@ class Converter:
                 dst = self.out / "assets/mekanism/textures/block/sps" / f"{out}.png"
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, dst)
+        self.bucket_fluid_mask()
         self.fluid_tank_fill_models()
         self.teleporter_portal_model()
         for rel, model in sorted(self.extra_models.items()):
@@ -1076,6 +1091,12 @@ class Converter:
             return {"type": "minecraft:special", "base": node["model"], "model": {"type": kind}}
         if kind == "neoforge:trimmed_armor":
             return self.trimmed_armor(node, rel)
+        if kind == "neoforge:fluid_container":
+            # NeoForge's bucket mask isn't in Horizon's assets, and a missing mask draws the
+            # fluid over the whole square: the mod ships its own (`bucket_fluid_mask`).
+            node["textures"] = {k: (BUCKET_MASK if v == NEOFORGE_BUCKET_MASK else v) for k, v in node.get("textures", {}).items()}
+            self.report.count("item_models.fluid_container_own_mask")
+            return node
         if kind == "mekanism:component_item":
             return self.component_item(node, rel)
         prop = node.get("property")
@@ -1359,6 +1380,24 @@ class Converter:
             }],
         }
         self.report.count("teleporter_portal_model")
+
+    def bucket_fluid_mask(self) -> None:
+        """NeoForge's `item/mask/bucket_fluid`: the pixels of vanilla's bucket that hold the
+        fluid (rows 3 to 5 of `water_bucket`), opaque white on transparent, as a 16 × 16 RGBA
+        PNG under the mod's own namespace (`BUCKET_MASK`)."""
+        rows = {3: range(4, 12), 4: range(3, 13), 5: range(5, 11)}
+        raw = b""
+        for y in range(16):
+            raw += b"\x00" + b"".join(b"\xff\xff\xff\xff" if x in rows.get(y, ()) else b"\x00\x00\x00\x00" for x in range(16))
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+        png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 16, 16, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+        ns, path = BUCKET_MASK.split(":")
+        dst = self.out / "assets" / ns / "textures" / f"{path}.png"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(png)
 
     def fluid_tank_fill_models(self) -> None:
         """The fluid tank item's contents (`RenderFluidTankItem`, `RenderFluidTank`'s box from
@@ -1791,7 +1830,9 @@ class Converter:
         icons = {"mekanism": "mekanism:atomic_disassembler", "mekanismgenerators": "mekanismgenerators:heat_generator", "mekanismadditions": "mekanismadditions:black_plastic", "mekanismtools": "mekanismtools:refined_obsidian_pickaxe"}
         for ns, _ in MODULES:
             entries = [b for b, d in sorted(self.blocks.items()) if b.startswith(ns + ":") and d.get("item", True)]
-            entries += [i for i in sorted(self.items) if i.startswith(ns + ":")]
+            # The upgrade and the module are listed once per type by the native code
+            # (`src/creative.rs`), as Mekanism lists no plain one.
+            entries += [i for i in sorted(self.items) if i.startswith(ns + ":") and i not in ("mekanism:upgrade", "mekanism:module")]
             entries += [f"{f}_bucket" for f in sorted(self.fluids) if f.startswith(ns + ":")]
             dump(self.out / "data" / ns / "horizon" / "creative_tab" / f"{ns}.json", {"title": titles[ns], "icon": icons[ns], "items": entries})
 

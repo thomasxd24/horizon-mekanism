@@ -359,7 +359,7 @@ impl mod_api::BlockEntityPart for Holder {
         draw.fill(bar, 0xFF_37_37_37);
         let w = ((bar[2] - 2.0) * tank.fill()).round();
         if w > 0.0 {
-            draw.fill([bar[0] + 1.0, bar[1] + 1.0, w, bar[3] - 2.0], 0xFF00_0000 | (tank.tint & 0x00FF_FFFF));
+            crate::gui::fill_with(draw, [bar[0] + 1.0, bar[1] + 1.0, w, bar[3] - 2.0], tank.look(), tank.tint);
         }
         let none = tr("gui.mekanism.none", &[]);
         let name = if tank.kind == 0 { none } else { tank.name(host) };
@@ -421,7 +421,7 @@ fn fluid_tank_draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDr
     let Some(t) = crate::mb_screen::Tank::read(d).filter(|_| d.len() >= FLUID_TANK_DATA) else { return };
     let draw = &mut *event.draw;
     let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
-    crate::gui::gauge(draw, at(FLUID_TANK_GAUGE), t.fill(), t.tint);
+    t.gauge(draw, at(FLUID_TANK_GAUGE), t.tint);
     draw.sprite("mekanism:arrow/down", [0.0, 0.0, 8.0, 10.0], at([150.0, 38.0, 8.0, 10.0]), None);
     let tab = at(crate::dynamic_tank::MODE_TAB);
     crate::mb_screen::panel(draw, tab);

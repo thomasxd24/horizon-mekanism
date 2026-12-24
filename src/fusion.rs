@@ -1505,7 +1505,7 @@ fn page_draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEven
             draw.sprite(&format!("mekanism:progress/{kind}/full"), [0.0, 0.0, 28.0, 8.0], [ox + x, oy + y, 28.0, 8.0], None);
         }
     };
-    let gauge = |draw: &mut dyn mod_api::DrawContext, r: [f32; 4], t: &crate::mb_screen::Tank| crate::gui::gauge(draw, at(r), t.fill(), t.tint | 0xFF_00_00_00);
+    let gauge = |draw: &mut dyn mod_api::DrawContext, r: [f32; 4], t: &crate::mb_screen::Tank| t.gauge(draw, at(r), t.tint | 0xFF_00_00_00);
     match page {
         1 => {
             // `GuiFusionReactorHeat`: lava-filled gauges against the air-cooled max plasma.
@@ -1519,7 +1519,7 @@ fn page_draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEven
             arrow(draw, 88.0, 91.0, v.case > 0.0 && v.tanks[3].amount > 0 && steam.amount < steam.capacity, false);
             gauge(draw, WATER_GAUGE, &v.tanks[3]);
             gauge(draw, STEAM_GAUGE, steam);
-            crate::gui::gauge(draw, at(ENERGY_GAUGE), (v.energy as f64 / ENERGY_CAPACITY as f64) as f32, 0xFF_3C_FE_9A);
+            crate::gui::gauge_of(draw, at(ENERGY_GAUGE), (v.energy as f64 / ENERGY_CAPACITY as f64) as f32, 0xFF_3C_FE_9A, crate::gui::Fill::Energy);
         }
         2 => {
             // `GuiFusionReactorFuel`.

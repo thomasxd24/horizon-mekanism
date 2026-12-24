@@ -850,7 +850,7 @@ fn draw_amplifier(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDra
     let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
     let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
     let e = crate::mb_screen::join64(&d[..4]);
-    crate::gui::gauge(draw, at(AMP_GAUGE), (e as f64 / AMPLIFIER_STORAGE as f64) as f32, 0xFF_3C_FE_9A);
+    crate::gui::gauge_of(draw, at(AMP_GAUGE), (e as f64 / AMPLIFIER_STORAGE as f64) as f32, 0xFF_3C_FE_9A, crate::gui::Fill::Energy);
     crate::gui::retip(crate::gui::Tip::Energy(e, AMPLIFIER_STORAGE as u64));
     // `renderTitleTextWithOffset(start)`: centred right of the gauge.
     let start = AMP_GAUGE[0] + AMP_GAUGE[2];

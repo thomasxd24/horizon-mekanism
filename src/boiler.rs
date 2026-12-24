@@ -707,7 +707,7 @@ impl mod_api::BlockEntityPart for BoilerBlock {
             return;
         }
         for (r, t) in GAUGES.iter().zip(&v.tanks) {
-            crate::gui::gauge(draw, at(*r), t.fill(), t.tint);
+            t.gauge(draw, at(*r), t.tint);
         }
         let bar = |draw: &mut dyn mod_api::DrawContext, r: [f32; 4], level: f64| {
             let r = at(r);

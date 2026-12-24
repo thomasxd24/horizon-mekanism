@@ -373,7 +373,7 @@ impl mod_api::BlockEntityPart for Holder {
         let (energy, cap) = (crate::mb_screen::join64(&d[0..4]), crate::mb_screen::join64(&d[4..8]));
         let fill = if cap == 0 { 0.0 } else { (energy as f64 / cap as f64) as f32 };
         let g = CUBE_GAUGE;
-        crate::gui::gauge(draw, [ox + g[0], oy + g[1], g[2], g[3]], fill, 0xFF_3C_FE_9A);
+        crate::gui::gauge_of(draw, [ox + g[0], oy + g[1], g[2], g[3]], fill, 0xFF_3C_FE_9A, crate::gui::Fill::Energy);
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         // `GuiEnergyCube.drawForegroundText`: the title and the inventory label.
         let title = tr(&format!("block.{}", event.block.replacen(':', ".", 1)), &[]);

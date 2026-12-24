@@ -341,7 +341,7 @@ impl mod_api::BlockEntityPart for Liquifier {
         let flags = d[7];
         crate::gui::horizontal_bar(draw, at(POWER_BAR), energy / max, 0xFF_3C_FE_9A);
         crate::gui::hover(at(POWER_BAR), crate::gui::Tip::Energy(energy.max(0.0) as u64, max as u64));
-        crate::gui::gauge(draw, at(GAUGE), d[4].clamp(0, 1000) as f32 / 1000.0, crate::chem_machines::fluid_tint(PASTE) | 0xFF_00_00_00);
+        crate::gui::gauge_of(draw, at(GAUGE), d[4].clamp(0, 1000) as f32 / 1000.0, crate::chem_machines::fluid_tint(PASTE) | 0xFF_00_00_00, crate::gui::Fill::Fluid(PASTE));
         let p = (d[5].max(0) as f32 / d[6].max(1) as f32).min(1.0);
         // `ProgressType.LARGE_RIGHT` (48 × 8), its warning look while the food makes nothing.
         let r = at(PROGRESS);

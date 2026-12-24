@@ -45,7 +45,7 @@ pub fn tags() -> &'static BTreeMap<String, BTreeSet<String>> {
 
 /// Fluids a gauge can name besides the chemicals (vanilla's and Mekanism's own fluids that
 /// aren't chemical ids too).
-const FLUIDS: [&str; 26] = [
+pub const FLUIDS: [&str; 26] = [
     "minecraft:water",
     "minecraft:lava",
     "minecraft:milk",
@@ -103,24 +103,91 @@ pub fn resource_name(host: &dyn mod_api::ClientHost, index: i32, chemical: bool)
     Some(tank.name(host))
 }
 
-/// The tint of a chemical as Mekanism's data gives it (`0xAARRGGBB`), for GUI bars.
-pub fn tint(chemical: &str) -> u32 {
-    static TINTS: OnceLock<BTreeMap<String, u32>> = OnceLock::new();
-    let tints = TINTS.get_or_init(|| {
+/// Every chemical id Mekanism's data defines, sorted.
+pub fn ids() -> Vec<String> {
+    let json: serde_json::Value = serde_json::from_str(crate::generated::CHEMICALS_JSON).expect("chemicals.json");
+    json["chemicals"].as_object().map(|c| c.keys().cloned().collect()).unwrap_or_default()
+}
+
+/// `EnumColor`'s colours by the name a pigment's `color` gives (`EnumColorPigment.tint`).
+const PIGMENT_COLORS: [(&str, u32); 18] = [
+    ("black", 0x404040),
+    ("blue", 0x366BD0),
+    ("green", 0x59C15F),
+    ("cyan", 0x00F3D0),
+    ("dark_red", 0xC9071F),
+    ("purple", 0xA460D9),
+    ("orange", 0xFFA160),
+    ("light_gray", 0xCFCFCF),
+    ("gray", 0x7A7A7A),
+    ("light_blue", 0x559EFF),
+    ("lime", 0x75FF89),
+    ("aqua", 0x30FFF9),
+    ("red", 0xFF383C),
+    ("magenta", 0xD55ECB),
+    ("yellow", 0xFFDD4F),
+    ("white", 0xFFFFFF),
+    ("brown", 0xA17649),
+    ("pink", 0xFFBCC4),
+];
+
+/// A chemical's look: its tint and its texture (`Chemical.icon`, under `textures/`).
+struct Look {
+    tint: u32,
+    icon: String,
+}
+
+fn looks() -> &'static BTreeMap<String, Look> {
+    static LOOKS: OnceLock<BTreeMap<String, Look>> = OnceLock::new();
+    LOOKS.get_or_init(|| {
         let json: serde_json::Value =
             serde_json::from_str(crate::generated::CHEMICALS_JSON).expect("chemicals.json");
         let mut out = BTreeMap::new();
         if let Some(chemicals) = json["chemicals"].as_object() {
             for (id, def) in chemicals {
+                let pigment = def["color"].as_str().and_then(|c| PIGMENT_COLORS.iter().find(|(n, _)| *n == c)).map(|(_, rgb)| 0xFF00_0000 | rgb);
                 let text = def["tint"].as_str().or_else(|| def["color_representation"].as_str());
-                if let Some(argb) = text.and_then(parse_hex_argb) {
-                    out.insert(id.clone(), argb);
-                }
+                let tint = text.and_then(parse_hex_argb).or(pigment).unwrap_or(0xFF_A0_A0_A0);
+                // `BasicChemical`'s default icon, `EnumColorPigment`'s for pigments.
+                let default = if pigment.is_some() { "mekanism:mek_chemical/pigment/base" } else { "mekanism:mek_liquid/liquid" };
+                let icon = def["icon"].as_str().unwrap_or(default).to_owned();
+                out.insert(id.clone(), Look { tint, icon });
             }
         }
         out
-    });
-    tints.get(chemical).copied().unwrap_or(0xFF_A0_A0_A0)
+    })
+}
+
+/// The tint of a chemical as Mekanism's data gives it (`0xAARRGGBB`), for GUI bars.
+pub fn tint(chemical: &str) -> u32 {
+    looks().get(chemical).map_or(0xFF_A0_A0_A0, |l| l.tint)
+}
+
+/// A chemical's texture (`Chemical.icon`: `mekanism:mek_liquid/liquid`), what its gauges, tanks
+/// and recipe views draw tinted with [`tint`].
+pub fn icon(chemical: &str) -> &'static str {
+    looks().get(chemical).map_or("mekanism:mek_liquid/liquid", |l| l.icon.as_str())
+}
+
+/// Every chemical texture Mekanism's chemicals name, for the GUI copies `tools/convert.py` makes
+/// (`textures/gui/sprites/chemical/`).
+pub const ICONS: [&str; 8] = [
+    "mekanism:mek_liquid/liquid",
+    "mekanism:mek_liquid/steam",
+    "mekanism:mek_chemical/infuse_type/base",
+    "mekanism:mek_chemical/infuse_type/bio",
+    "mekanism:mek_chemical/infuse_type/fungi",
+    "mekanism:mek_chemical/pigment/base",
+    "mekanism:mek_chemical/slurry/clean",
+    "mekanism:mek_chemical/slurry/dirty",
+];
+
+/// The GUI sprite of a texture `icon` (`mekanism:mek_liquid/liquid` →
+/// `mekanism:chemical/mek_liquid/liquid`): the first frame of its animation, which
+/// `tools/convert.py` copies under `textures/gui/sprites/chemical/` so screens can draw it.
+pub fn gui_sprite(icon: &str) -> String {
+    let (ns, path) = icon.split_once(':').unwrap_or(("mekanism", icon));
+    format!("{ns}:chemical/{path}")
 }
 
 fn parse_hex_argb(text: &str) -> Option<u32> {
@@ -266,6 +333,25 @@ impl ChemicalTank {
 mod tests {
     use super::*;
     use mod_api::serde_json::json;
+
+    /// Every chemical's texture has the GUI copy its gauges draw (`tools/convert.py`), and
+    /// pigments take their `EnumColor` instead of the grey fallback.
+    #[test]
+    fn every_chemical_has_a_gauge_texture_and_a_colour() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mekanism/textures/gui/sprites");
+        for id in ids() {
+            let sprite = gui_sprite(icon(&id));
+            let path = sprite.strip_prefix("mekanism:").unwrap();
+            assert!(root.join(format!("{path}.png")).exists(), "{id}: no {sprite}");
+            assert!(ICONS.contains(&icon(&id)), "{id}: {}", icon(&id));
+            assert_ne!(tint(&id), 0xFF_A0_A0_A0, "{id} has no colour");
+        }
+        assert!(root.join("chemical/mek_liquid/energy.png").exists());
+        assert_eq!(icon("mekanism:red"), "mekanism:mek_chemical/pigment/base");
+        assert_eq!(tint("mekanism:red"), 0xFFFF_383C);
+        assert_eq!(icon("mekanism:clean_iron"), "mekanism:mek_chemical/slurry/clean");
+        assert_eq!(icon("mekanism:hydrogen"), "mekanism:mek_liquid/liquid");
+    }
 
     #[test]
     fn gauges_name_what_they_hold_by_one_index() {

@@ -96,6 +96,20 @@ impl Tank {
         if self.capacity == 0 { 0.0 } else { (self.amount as f64 / self.capacity as f64).min(1.0) as f32 }
     }
 
+    /// What its gauge draws the fill with: the fluid's or chemical's texture.
+    pub fn look(&self) -> crate::gui::Fill<'_> {
+        match self.kind {
+            1 if !self.id.is_empty() => crate::gui::Fill::Fluid(&self.id),
+            2 if !self.id.is_empty() => crate::gui::Fill::Chemical(&self.id),
+            _ => crate::gui::Fill::Plain,
+        }
+    }
+
+    /// A gauge of this tank at `rect`, its contents drawn with their texture.
+    pub fn gauge(&self, draw: &mut dyn mod_api::DrawContext, rect: [f32; 4], argb: u32) {
+        crate::gui::gauge_of(draw, rect, self.fill(), argb, self.look());
+    }
+
     /// Its contents' name: the fluid's block or the chemical's translation.
     pub fn name(&self, host: &dyn ClientHost) -> String {
         let key = match self.kind {

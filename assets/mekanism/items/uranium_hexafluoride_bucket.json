@@ -5,7 +5,7 @@
     "fluid": "mekanism:uranium_hexafluoride",
     "textures": {
       "base": "minecraft:item/bucket",
-      "fluid": "neoforge:item/mask/bucket_fluid"
+      "fluid": "mekanism:item/mask/bucket_fluid"
     },
     "type": "neoforge:fluid_container"
   }

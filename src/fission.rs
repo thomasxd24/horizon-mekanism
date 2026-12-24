@@ -942,7 +942,7 @@ impl mod_api::BlockEntityPart for ReactorBlock {
             return;
         }
         for (r, t) in GAUGES.iter().zip(&v.tanks) {
-            crate::gui::gauge(draw, at(*r), t.fill(), t.tint);
+            t.gauge(draw, at(*r), t.tint);
         }
         let status = tr(if v.active { "boolean.mekanism.active" } else { "boolean.mekanism.disabled" }, &[]);
         let lines = vec![

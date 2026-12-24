@@ -744,7 +744,7 @@ fn draw(host: &dyn mod_api::ClientHost, def: &MachineDef, event: &mut ScreenDraw
         let max = d[data::CHEMICAL_MAX].max(1) as f32;
         let id = crate::chemical::resource_at(d[data::CHEMICAL_ID]);
         let tint = id.map_or(0, crate::chemical::tint);
-        crate::gui::gauge(draw, [ox + 30.0, oy + 8.0, 16.0, 42.0], amount / max, tint);
+        crate::gui::gauge_of(draw, [ox + 30.0, oy + 8.0, 16.0, 42.0], amount / max, tint, crate::gui::Fill::of_resource(d[data::CHEMICAL_ID], true));
         // `GuiChemicalGauge`: the chemical's name and amount.
         let name = crate::chemical::resource_name(host, d[data::CHEMICAL_ID], true);
         crate::gui::retip(crate::gui::Tip::Amount { key: name, amount: amount as u64 });

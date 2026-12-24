@@ -112,7 +112,7 @@ pub fn draw(host: &dyn ClientHost, spec: Spec, plenisher: bool, event: &mut Scre
     let draw = &mut *event.draw;
     let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
     let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
-    crate::gui::gauge(draw, at(GAUGE), v.tank.fill(), v.tank.tint | 0xFF_00_00_00);
+    v.tank.gauge(draw, at(GAUGE), v.tank.tint | 0xFF_00_00_00);
     if v.flags & flag::NO_SPACE != 0 {
         warn(draw, at(GAUGE));
     }

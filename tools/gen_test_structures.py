@@ -143,6 +143,10 @@ STRUCTURES = {
     # after 20 ticks (`TileComponentUpgrade`).
     "upgrade_install": powered("enrichment_chamber", [item(3, "mekanism:upgrade", 8, SPEED)],
                                upgrade_install={"kind0": "mekanism:speed", "count0": Int(0), "kind1": "", "count1": Int(0), "ticks": Int(0)}),
+    # Eight energy upgrades (1 J a tick instead of 5) and 200 J, no power: one whole operation.
+    "energy_upgrade": [((1, 0, 0), "mekanism:enrichment_chamber", {"facing": "north"}, be("mekanism:enrichment_chamber", [
+        item(0, "minecraft:iron_ore"), item(3, "mekanism:upgrade", 8, {"mekanism:upgrade_type": "mekanism:energy"}),
+    ], energy=Int(200)))],
     # Generators: open sky (the test sets the time to noon), lava beside the heat generator.
     "solar_generator": [((0, 0, 0), "mekanismgenerators:solar_generator", {"facing": "north"}, be("mekanismgenerators:solar_generator"))],
     "advanced_solar_generator": [((0, 0, 0), "mekanismgenerators:advanced_solar_generator", {"facing": "north"}, be("mekanismgenerators:advanced_solar_generator"))],
@@ -179,6 +183,11 @@ STRUCTURES = {
             ]},
             "mekanism:energy": Long(2_500 * 256),
         }),
+    ], energy=Long(0), progress=Int(0)),
+    # An energy unit (as its recipe makes it) into a bare MekaSuit bodyarmor.
+    "station_install_energy_unit": powered("modification_station", [
+        item(0, "mekanism:module", 1, {"mekanism:module_type": "mekanism:energy_unit", "minecraft:rarity": "uncommon"}),
+        item(1, "mekanism:mekasuit_bodyarmor"),
     ], energy=Long(0), progress=Int(0)),
 }
 
@@ -299,6 +308,17 @@ STRUCTURES.update({
         ing("mekanism:basic_energy_cube", {"mekanism:energy": Long(4_000)}),
         ing("mekanism:ingot_osmium"),
         ing("mekanism:alloy_infused"), ing("mekanism:energy_tablet"), ing("mekanism:alloy_infused"),
+    ]),
+    # Typed results (`mekanism:shaped_with_components`): a speed upgrade and an energy unit.
+    "craft_speed_upgrade": grid_chest([
+        None, ing("minecraft:glass"), None,
+        ing("mekanism:alloy_infused"), ing("mekanism:dust_osmium"), ing("mekanism:alloy_infused"),
+        None, ing("minecraft:glass"), None,
+    ]),
+    "craft_energy_unit": grid_chest([
+        ing("mekanism:alloy_infused"), ing("mekanism:basic_induction_cell"), ing("mekanism:alloy_infused"),
+        ing("mekanism:alloy_infused"), ing("mekanism:module_base"), ing("mekanism:alloy_infused"),
+        ing("mekanism:hdpe_sheet"), ing("mekanism:hdpe_sheet"), ing("mekanism:hdpe_sheet"),
     ]),
 })
 

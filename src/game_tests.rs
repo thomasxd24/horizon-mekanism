@@ -49,6 +49,11 @@ pub enum Check {
     /// recipes (`minecraft:crafting`), and the result kept at least `min` of `item` in its saved
     /// slots (`mekanism:saved_data`; `item` "" for none) and `energy` joules.
     Craft { pos: [i32; 3], result: &'static str, item: &'static str, min: u32, energy: i64 },
+    /// The chest's grid crafts `result` with its `component` set to `value` (a typed upgrade or
+    /// module, `mekanism:shaped_with_components`), the same stack the structures give machines
+    /// and stations; an upgrade must also fit `fits`' upgrade slots, a module be one the
+    /// modification station takes.
+    CraftTyped { pos: [i32; 3], result: &'static str, component: &'static str, value: &'static str, fits: &'static str },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -114,6 +119,26 @@ pub const TESTS: &[Test] = &[
     // Upgrades put in count only after 20 ticks (`TileComponentUpgrade.UPGRADE_TICKS_REQUIRED`).
     Test { id: "upgrade/install_waits", structure: "upgrade_install", setup_ticks: 10, checks: &[Check::Installed { pos: M, count: 0 }], known_failure: None },
     Test { id: "upgrade/install_done", structure: "upgrade_install", setup_ticks: 30, checks: &[Check::Installed { pos: M, count: 8 }], known_failure: None },
+    // 8 energy upgrades: 1 J a tick instead of 5, so the 200 J the chamber starts with (and no
+    // power) last one whole operation (an unupgraded chamber stops after 40 ticks).
+    Test { id: "upgrade/energy", structure: "energy_upgrade", setup_ticks: OPERATION, checks: &[out(1, "mekanism:dust_iron", 2)], known_failure: None },
+    // Crafting gives the typed upgrade and module (task #105: the creative tab had only plain
+    // ones): the speed upgrade the `upgrade/speed` structure installs, fitting the chamber, and
+    // the energy unit the station installs.
+    Test {
+        id: "craft/speed_upgrade",
+        structure: "craft_speed_upgrade",
+        setup_ticks: 1,
+        checks: &[Check::CraftTyped { pos: [0, 0, 0], result: "mekanism:upgrade", component: "mekanism:upgrade_type", value: "mekanism:speed", fits: "mekanism:enrichment_chamber" }],
+        known_failure: None,
+    },
+    Test {
+        id: "craft/energy_unit",
+        structure: "craft_energy_unit",
+        setup_ticks: 1,
+        checks: &[Check::CraftTyped { pos: [0, 0, 0], result: "mekanism:module", component: "mekanism:module_type", value: "mekanism:energy_unit", fits: "" }],
+        known_failure: None,
+    },
     // A panel making energy shows it (`setActive(lastProductionAmount > 0)`), which is how its
     // clients hear it.
     Test {
@@ -182,6 +207,14 @@ pub const TESTS: &[Test] = &[
         checks: &[Check::Module { pos: M, slot: 1, module: "mekanism:silk_touch_unit", min: 1 }, Check::Empty { pos: M, slot: 0 }],
         known_failure: None,
     },
+    // An energy unit, as crafted, into a MekaSuit bodyarmor.
+    Test {
+        id: "station/install_energy_unit",
+        structure: "station_install_energy_unit",
+        setup_ticks: 40,
+        checks: &[Check::Module { pos: M, slot: 1, module: "mekanism:energy_unit", min: 1 }, Check::Empty { pos: M, slot: 0 }],
+        known_failure: None,
+    },
     // Tier-up crafting (`mek_data`, `RecipeUpgradeData`): an energized smelter holding five raw
     // iron becomes a basic smelting factory holding them in an input; a charged basic energy
     // cube becomes an advanced one keeping its energy.
@@ -201,8 +234,8 @@ pub const TESTS: &[Test] = &[
     },
 ];
 
-/// [`Check::Craft`]: crafts the chest's grid and reads what the result kept.
-fn craft(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], result: &str, item: &str, min: u32, energy: i64) -> Result<(), String> {
+/// The chest's grid at `rel` crafted through the game's recipes, which must make `result`.
+fn craft_grid(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], result: &str) -> Result<mod_api::ItemStack, String> {
     let pos = context.absolute_pos(rel);
     let cap = context.level.capability(host, &mod_api::ITEMS, pos, None).ok_or_else(|| format!("no items at {rel:?}"))?;
     let slots: Vec<Option<mod_api::ItemStack>> = (0..9)
@@ -225,6 +258,32 @@ fn craft(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], re
     if out_id != result {
         return Err(format!("crafted {out_id}, expected {result}"));
     }
+    Ok(out)
+}
+
+/// [`Check::CraftTyped`].
+fn craft_typed(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], result: &str, component: &str, value: &str, fits: &str) -> Result<(), String> {
+    let out = craft_grid(host, context, rel, result)?;
+    let comps = out.components().map(|c| c.as_nbt().clone()).unwrap_or_default();
+    match comps.get(&component.into()) {
+        Some(Tag::String(v)) if v.to_string_lossy() == value => {}
+        other => return Err(format!("crafted {result} has {component} {other:?}, expected {value} (components {comps:?})")),
+    }
+    if result == crate::modules::MODULE_ITEM {
+        if crate::modules::module_type(&out).as_deref() != Some(value) {
+            return Err(format!("crafted module reads as {:?}, expected {value}", crate::modules::module_type(&out)));
+        }
+    } else if crate::machines::upgrade_type(&*host, &out).as_deref() != Some(value) {
+        return Err(format!("crafted upgrade reads as {:?}, expected {value}", crate::machines::upgrade_type(&*host, &out)));
+    } else if !fits.is_empty() && !crate::machines::upgrade_fits(&*host, fits, &out) {
+        return Err(format!("crafted {value} upgrade doesn't fit {fits}"));
+    }
+    Ok(())
+}
+
+/// [`Check::Craft`]: crafts the chest's grid and reads what the result kept.
+fn craft(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], result: &str, item: &str, min: u32, energy: i64) -> Result<(), String> {
+    let out = craft_grid(host, context, rel, result)?;
     let comps = out.components().map(|c| c.as_nbt().clone()).unwrap_or_default();
     if !item.is_empty() {
         let saved = match comps.get(&crate::keep::COMPONENT.into()) {
@@ -269,6 +328,9 @@ impl GameTestFunction for Run {
             .filter_map(|c| {
                 if let Check::Craft { pos, result, item, min, energy } = c {
                     return craft(host, context, *pos, result, item, *min, *energy).err();
+                }
+                if let Check::CraftTyped { pos, result, component, value, fits } = c {
+                    return craft_typed(host, context, *pos, result, component, value, fits).err();
                 }
                 let via_items = match c {
                     Check::AnyItem { pos, item, .. } | Check::NoItem { pos, item } => held(host, context, *pos, item),
@@ -328,7 +390,8 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::Module { pos, .. }
         | Check::Empty { pos, .. }
         | Check::Installed { pos, .. }
-        | Check::Craft { pos, .. } => *pos,
+        | Check::Craft { pos, .. }
+        | Check::CraftTyped { pos, .. } => *pos,
     };
     let pos = context.absolute_pos(rel);
     if let Check::State { property, value, .. } = check {
@@ -355,7 +418,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
             .unwrap_or_default()
     };
     match check {
-        Check::Formed { .. } | Check::State { .. } | Check::Craft { .. } => unreachable!(),
+        Check::Formed { .. } | Check::State { .. } | Check::Craft { .. } | Check::CraftTyped { .. } => unreachable!(),
         Check::AnyItem { item, min, .. } => {
             let slots: u32 = (0..27).map(slot_of).filter(|(id, _)| id == item).map(|(_, c)| c).sum();
             let count = slots.max(via_items.unwrap_or(0));
