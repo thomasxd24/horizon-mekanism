@@ -96,6 +96,13 @@ Launcher "instance list" $list | Out-Null
 $m = Select-String -Path $list -Pattern "\($Instance\).*(native-[0-9a-f]+-[0-9a-f]+)" | Select-Object -First 1
 if (-not $m) { Fail "build" "instance $Instance has no native build"; Save-Result; "x" | Set-Content "$Out\DONE"; exit 1 }
 $game = Join-Path $versions $m.Matches[0].Groups[1].Value
+# Since Nightly 2026-12-23 a game started from inside the launcher's data folder refuses to run
+# unless the launcher registered the run ("... isn't registered in ...\run-leases", exit 78). A
+# copy outside that folder has no run-leases ancestor, so it starts as a standalone install.
+$copy = "C:\hz-e2e\game"
+robocopy $game $copy /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+if ($LASTEXITCODE -ge 8) { Fail "build" "robocopy of $game to $copy failed ($LASTEXITCODE)"; Save-Result; "x" | Set-Content "$Out\DONE"; exit 1 }
+$game = $copy
 # The Nightly keeps the game's resources under .local\horizon-client\<game version> (26.3, 26.4.1...).
 $resources = Get-ChildItem $versions -Directory -Filter "nightly-*-$HorizonCommit" | Sort-Object Name | Select-Object -Last 1 | ForEach-Object {
     Get-ChildItem "$($_.FullName)\.local\horizon-client" -Directory | Where-Object { $_.Name -match '^\d+(\.\d+)+$' } | Sort-Object Name | Select-Object -Last 1 -ExpandProperty FullName

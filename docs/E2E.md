@@ -107,6 +107,7 @@ Item checks now also count through the items capability, which reads the game's 
 
 - The dedicated server pauses after 60 s without players: the script sets
   `pause-when-empty-seconds=-1`, or game tests would never tick.
+- Since Nightly 2026-12-23 a `horizon-client.exe` started from inside `%APPDATA%\horizon-launcher` refuses to run unless the launcher registered the run ("isn't registered in ...\run-leases", exit 78). The script copies the native build to `C:\hz-e2e\game` first; a copy with no `run-leases` folder above it starts as a standalone install.
 - Console commands go through stdin; the script writes them only after `Done (`.
 - `test runall` doesn't exist in Horizon's grammar; `test run mekanism:*` runs every mod test.
 - A structure template leaves positions it doesn't list as they were: the generator fills its

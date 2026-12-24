@@ -193,7 +193,7 @@ Only builds that were checked.
 
 | Build | `check` and `fits` | Tests | Played |
 |---|---|---|---|
-| 4d72ee15124290ff73153c4e6ae696e730b69484 (Minecraft 26.4.1) | `cargo horizon-mod check`: OK, portable | 436 unit tests and 4 fake-host tests pass; clippy clean | e2e on VM Windows, see docs/E2E.md |
+| 4d72ee15124290ff73153c4e6ae696e730b69484 (Minecraft 26.4.1) | `cargo horizon-mod check`: OK, portable; launcher `native-build` OK | 436 unit tests and 4 fake-host tests pass; clippy clean | 2026-12-24, e2e on VM Windows: load test and 46/46 game tests pass |
 | c666da0ce8ba97d5542e9d321d40f9df10455e29 | `cargo horizon-mod check`: OK, portable | 223 unit tests and 4 fake-host tests pass; clippy clean | not yet |
 | 7ec3f5b46c2cd06bff377e8080bffef3e7edff19 | `cargo horizon-mod check`: OK, portable; launcher `native-build` OK | 56 unit tests pass; clippy clean | 2026-12-18, creative world, offscreen with horizon-ctl |
 
