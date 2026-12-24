@@ -277,6 +277,9 @@ fn merge_data(result: &mut ItemStack, inputs: &[&ItemStack], info: Option<&ItemI
                 let Some(placed) = place_items(&id_of(result), &held, max_stack) else { return false };
                 out.insert("items".into(), items_tag(&placed));
             }
+            let tanks: Vec<&Compound> = saved.iter().map(|(_, c)| c).collect();
+            let Some(merged) = merge_tanks(out, &tanks, result, &id_of(result)) else { return false };
+            out = merged;
             if !out.is_empty() {
                 patch.insert(crate::keep::COMPONENT.into(), Tag::Compound(out));
             }
@@ -318,7 +321,49 @@ fn merge_data(result: &mut ItemStack, inputs: &[&ItemStack], info: Option<&ItemI
     true
 }
 
-/// A kept block's slot items (`items`: `{slot, item}`).
+/// The contents of every ingredient's tank in one tank of `capacity` (`ResourceRecipeData`):
+/// `None` when they differ or are too much, which fails the craft.
+fn one_tank(held: &[(String, u64)], capacity: u64) -> Option<Option<(String, u64)>> {
+    let Some((id, _)) = held.first() else { return Some(None) };
+    let total = held.iter().fold(0u64, |sum, (_, n)| sum.saturating_add(*n));
+    (held.iter().all(|(other, _)| other == id) && total <= capacity).then(|| Some((id.clone(), total)))
+}
+
+/// `out` with the ingredients' tanks (`saved`) in the tank of `result`: a chemical or fluid
+/// tank's, or a factory's. Another block takes the one ingredient's tanks that holds something
+/// as they are; two such ingredients don't craft. `None` when the craft fails.
+fn merge_tanks(mut out: Compound, saved: &[&Compound], result: &ItemStack, id: &str) -> Option<Compound> {
+    let chemical = match crate::chem_items::holds(result) {
+        Some(h) if h.store == crate::chem_items::Store::SavedTank => Some(h.capacity),
+        _ if id.ends_with("_factory") => crate::factories::all().iter().find(|f| f.id == id).map(|f| f.tank_capacity()).filter(|c| *c > 0),
+        _ => None,
+    };
+    if let Some(capacity) = chemical {
+        let held: Vec<(String, u64)> = saved.iter().filter_map(|c| crate::chem_items::saved_tank(c)).collect();
+        let (id, amount) = one_tank(&held, capacity)?.unwrap_or_default();
+        return Some(crate::chem_items::with_saved_tank(out, &id, amount));
+    }
+    if let Some((capacity, false)) = crate::fluid_tank_item::tank_info(result.item()) {
+        let held: Vec<(String, u64)> = saved.iter().filter_map(|c| crate::fluid_tank_item::saved_fluid(c)).map(|(f, n)| (f, u64::from(n))).collect();
+        let (id, amount) = one_tank(&held, u64::from(capacity))?.unwrap_or_default();
+        return Some(crate::fluid_tank_item::with_fluid(out, &id, amount as u32, capacity));
+    }
+    let mut full = saved.iter().filter(|c| crate::keep::holds_something(c));
+    if let Some(one) = full.next() {
+        if full.next().is_some() {
+            return None;
+        }
+        for key in ["chemicals", "fluids"] {
+            match one.get(&key.into()) {
+                Some(tag) => out.insert(key.into(), tag.clone()),
+                None => out.remove(&key.into()),
+            };
+        }
+    }
+    Some(out)
+}
+
+/// A kept block's slot items (`items`: `{slot, item}`), by slot.
 fn saved_items(saved: &Compound) -> Vec<(u32, Compound)> {
     let Some(Tag::List(list)) = saved.get(&"items".into()) else { return Vec::new() };
     list.iter()
@@ -838,6 +883,15 @@ mod tests {
         c.insert("id".into(), Tag::String(id.into()));
         c.insert("count".into(), Tag::Int(count));
         c
+    }
+
+    #[test]
+    fn ingredients_tanks_add_up_in_the_result() {
+        let o = |n| ("mekanism:oxygen".to_owned(), n);
+        assert_eq!(one_tank(&[], 100), Some(None));
+        assert_eq!(one_tank(&[o(40), o(60)], 100), Some(Some(o(100))));
+        assert_eq!(one_tank(&[o(40), o(61)], 100), None, "too much for the result");
+        assert_eq!(one_tank(&[o(4), ("mekanism:hydrogen".into(), 6)], 100), None, "one tank holds one kind");
     }
 
     #[test]

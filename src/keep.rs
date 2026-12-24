@@ -123,7 +123,7 @@ impl Kept {
 }
 
 /// Whether saved tanks hold anything: a `chemicals` or `fluids` list with a non-empty entry.
-fn holds_something(saved: &Compound) -> bool {
+pub fn holds_something(saved: &Compound) -> bool {
     ["chemicals", "fluids"].iter().any(|key| match saved.get(&(*key).into()) {
         Some(Tag::List(list)) => list.iter().any(|t| match t {
             Tag::Compound(c) => c.iter().any(|(k, v)| {
