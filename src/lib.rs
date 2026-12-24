@@ -176,6 +176,7 @@ mod transmitter_model;
 mod transporter_paths;
 mod visuals;
 mod looks;
+mod effect_tags;
 mod retrogen;
 mod tooltips;
 mod creative;
@@ -190,6 +191,10 @@ struct Mekanism;
 
 #[mod_api::horizon_mod]
 impl Hooks for Mekanism {
+    fn add_server_reload_listeners(&self, _: &dyn mod_api::Host, event: &mut mod_api::AddServerReloadListenersEvent<'_>) {
+        effect_tags::add_listener(event);
+    }
+
     fn register(&self, r: &mut dyn Registrar, ctx: &RegistrationContext) {
         game_tests::set_enabled(ctx.game_tests_enabled());
         // First: what's declared below is sized by the options.

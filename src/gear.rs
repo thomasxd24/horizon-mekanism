@@ -873,8 +873,7 @@ fn server_player_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()
             entity.set_air_supply(host, air + taken as i32);
         }
         // With full air, every effect runs out ten times as fast (`speedUpEffectSafely` nine
-        // more times a tick). Adapted: `#mekanism:speed_up_blacklist` (empty as shipped) isn't
-        // read, since the API can't test an effect against a tag.
+        // more times a tick).
         if entity.air_supply(&*host) == Some(max) {
             for e in living.effects(&*host).unwrap_or_default() {
                 if e.duration <= 0 {
