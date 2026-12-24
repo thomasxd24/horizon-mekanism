@@ -109,9 +109,23 @@ pub mod data {
     pub const MAX_ENERGY: usize = 3;
     pub const TANK: usize = 5;
     pub const TANK_MAX: usize = 6;
-    /// What the tank holds (`chemical::resource_index`), then an unused slot.
+    /// What the tank holds (`chemical::resource_index`).
     pub const TINT: usize = 7;
+    /// The warnings all processes share (`machines::warn::GLOBAL`).
+    pub const ISSUES: usize = 8;
+    /// Each process's progress, its own warnings (`machines::warn`) above [`ISSUE_SHIFT`].
     pub const PROGRESS: usize = 9;
+    pub const ISSUE_SHIFT: u32 = 16;
+    pub fn progress(d: &[i32], process: usize) -> i32 {
+        d[PROGRESS + process] & 0xFFFF
+    }
+    pub fn process_issues(d: &[i32], process: usize) -> i32 {
+        d[PROGRESS + process] >> ISSUE_SHIFT
+    }
+    /// Every process's warnings and the shared ones.
+    pub fn issues(d: &[i32], processes: usize) -> i32 {
+        (0..processes).fold(d[ISSUES], |all, p| all | process_issues(d, p))
+    }
     /// 1 while auto-sort is on.
     pub const fn sorting(processes: usize) -> usize {
         PROGRESS + processes
@@ -267,6 +281,7 @@ impl mod_api::BlockEntityPart for Factory {
         let can_function = crate::redstone::check_here(server, event.pos, &mut fields.nbt);
 
         let mut active = false;
+        let mut issues = vec![0; l.processes];
         let guard = RECIPES.read().unwrap();
         if let Some(recipes) = guard.as_ref() {
             machines::fill_tank(m, recipes, host, &mut fields.items, &mut state.tank, l.extra);
@@ -280,10 +295,12 @@ impl mod_api::BlockEntityPart for Factory {
                 let proc = l.proc(p);
                 let found = machines::find_recipe(m, recipes, host, &fields.items, &state.tank, proc);
                 let mut can_run = found.is_some_and(|r| machines::outputs_fit(r, &fields.items, host, proc));
+                let use_now = energy::constant_use(base_total, state.used_so_far[p], ticks_required, state.progress[p]);
+                issues[p] = machines::recipe_issues(m, recipes, host, &fields.items, &state.tank, proc, u64::from(use_now), state.energy < per_tick);
                 let mut chemical_now = 0;
                 let mut units = 0;
                 if let Some(crate::recipe::MachineRecipe::ItemChemicalToItem { chemical, per_tick: true, .. }) = found {
-                    units = energy::constant_use(base_total, state.used_so_far[p], ticks_required, state.progress[p]);
+                    units = use_now;
                     chemical_now = chemical.amount * u64::from(units);
                     can_run &= state.tank.amount >= chemical_now;
                 }
@@ -323,7 +340,7 @@ impl mod_api::BlockEntityPart for Factory {
         let [e0, e1] = machine::split_data(state.energy);
         let [m0, m1] = machine::split_data(max);
         // What the tank holds, by its index (clients take the tint and name from it).
-        let [t0, t1] = [crate::chemical::resource_index(state.tank.chemical.as_deref().filter(|_| state.tank.amount > 0)), 0];
+        let held = crate::chemical::resource_index(state.tank.chemical.as_deref().filter(|_| state.tank.amount > 0));
         let head = [
             ticks_required.min(0xFFFF) as i32,
             e0,
@@ -332,12 +349,12 @@ impl mod_api::BlockEntityPart for Factory {
             m1,
             state.tank.amount.min(0xFFFF) as i32,
             def.tank_capacity().min(0xFFFF) as i32,
-            t0,
-            t1,
+            held,
+            issues.iter().fold(0, |all, i| all | i & machines::warn::GLOBAL),
         ];
         fields.data[..data::PROGRESS].copy_from_slice(&head);
         for (p, progress) in state.progress.iter().enumerate() {
-            fields.data[data::PROGRESS + p] = (*progress).min(0xFFFF) as i32;
+            fields.data[data::PROGRESS + p] = (*progress).min(0xFFFF) as i32 | (issues[p] & !machines::warn::GLOBAL) << data::ISSUE_SHIFT;
         }
         fields.data[data::sorting(l.processes)] = i32::from(state.sorting);
         fields.data[count..data::total(l.processes)].copy_from_slice(&crate::sides::menu_data(&fields.nbt, &self.1));
@@ -384,9 +401,10 @@ impl mod_api::BlockEntityPart for Factory {
         let n = self.0.layout.processes;
         let d = event.data;
         if d.len() >= data::count(n) {
+            event.lines.extend(crate::gui::warning_tooltip(host, event.at, width(self.0), &machines::warnings(data::issues(d, n))));
             let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]);
             let max = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]);
-            let running = (0..n).filter(|p| d[data::PROGRESS + p] > 0).count() as u32;
+            let running = (0..n).filter(|&p| data::progress(d, p) > 0).count() as u32;
             let redstone = crate::sides::shown_redstone(&d[data::count(n)..]);
             let lines = crate::machine_screen::tooltip(host, &spec(self.0), running, energy, max, event.at, redstone);
             event.lines.extend(lines);
@@ -539,12 +557,21 @@ fn draw(host: &dyn mod_api::ClientHost, def: &FactoryDef, event: &mut ScreenDraw
     let (base, step) = columns(n);
     for p in 0..n {
         let r = [ox + 4.0 + base + step * p as f32, oy + 33.0, 8.0, 20.0];
-        let f = (d[data::PROGRESS + p].max(0) as f32 / ticks).min(1.0);
+        let f = (data::progress(d, p) as f32 / ticks).min(1.0);
+        let issues = data::process_issues(d, p);
+        let proc = l.proc(p);
+        for (bit, slot) in [(machines::warn::INPUT, Some(proc.input)), (machines::warn::OUTPUT, proc.outputs[0]), (machines::warn::SECOND_OUTPUT, proc.outputs[1])] {
+            if issues & bit != 0 {
+                machines::slot_warning(draw, event.origin, slot.and_then(|i| shown[i]));
+            }
+        }
         if !draw.sprite("mekanism:progress/down/empty", [0.0, 0.0, 8.0, 20.0], r, None) {
             draw.fill(r, 0xFF_37_37_37);
         }
         let filled = (20.0 * f).round();
-        if filled > 0.0 {
+        if issues & machines::warn::MISMATCH != 0 {
+            draw.sprite("mekanism:progress/down/warning", [0.0, 0.0, 8.0, 20.0], r, None);
+        } else if filled > 0.0 {
             draw.sprite("mekanism:progress/down/full", [0.0, 0.0, 8.0, filled], [r[0], r[1], 8.0, filled], None);
         }
         crate::gui::hover(r, crate::gui::Tip::Progress(f));
@@ -553,7 +580,11 @@ fn draw(host: &dyn mod_api::ClientHost, def: &FactoryDef, event: &mut ScreenDraw
     let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]) as f32;
     let max = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]).max(1) as f32;
     let bar_h = if def.machine.layout == Layout::Sawing { 75.0 } else { 54.0 };
-    crate::gui::power_bar(draw, [ox + w - 12.0, oy + 16.0, 6.0, bar_h], energy / max);
+    let bar = [ox + w - 12.0, oy + 16.0, 6.0, bar_h];
+    crate::gui::power_bar(draw, bar, energy / max);
+    if d[data::ISSUES] & machines::warn::ENERGY != 0 {
+        crate::gui::bar_warning(draw, bar, energy / max);
+    }
     crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max as u64));
     // `GuiChemicalBar` (7, 76), 138 (172) × 4, framed.
     if def.tank_capacity() > 0 {
@@ -561,9 +592,17 @@ fn draw(host: &dyn mod_api::ClientHost, def: &FactoryDef, event: &mut ScreenDraw
         let frac = (d[data::TANK].max(0) as f32 / d[data::TANK_MAX].max(1) as f32).min(1.0);
         let r = [ox + 7.0, oy + 76.0, if n >= 9 { 174.0 } else { 140.0 }, 6.0];
         crate::gui::horizontal_bar_of(draw, r, frac, tint, crate::gui::Fill::of_resource(d[data::TINT], true));
+        if d[data::ISSUES] & machines::warn::EXTRA != 0 {
+            crate::gui::bar_warning(draw, r, frac);
+        }
         let name = crate::chemical::resource_name(host, d[data::TINT], true);
         crate::gui::hover(r, crate::gui::Tip::Amount { key: name, amount: d[data::TANK].max(0) as u64 });
     }
+    // `GuiCombiningFactory`: the extra slot, for all processes.
+    if def.tank_capacity() == 0 && d[data::ISSUES] & machines::warn::EXTRA != 0 {
+        machines::slot_warning(draw, event.origin, l.extra.and_then(|i| shown[i]));
+    }
+    crate::gui::warning_tab(draw, event.origin, w, &machines::warnings(data::issues(d, n)));
 }
 
 /// Upgrade slots take only upgrades; outputs take nothing from the player.

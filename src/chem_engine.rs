@@ -474,7 +474,7 @@ pub fn energy_per_tick<I, O>(def: &ChemDef, recipe: &ChemRecipe<I, O>, upgrades:
     if def.power == Power::Sun {
         return 0;
     }
-    let base = energy::energy_per_tick(def.usage(), upgrades);
+    let base = energy::block_energy_per_tick(def.id, def.usage(), upgrades);
     match recipe {
         ChemRecipe::Reaction { energy_required, .. } => base + (*energy_required).min(i64::MAX as u64 / 2) as i64,
         ChemRecipe::FluidToChemicals { energy_multiplier, .. } if makes_hydrogen(recipe) => (f64::from(def.base_usage) * energy_multiplier).ceil() as i64,
@@ -639,6 +639,23 @@ mod tests {
         // Making hydrogen, speed upgrades add operations, not joules for each.
         assert!(makes_hydrogen(&r));
         assert_eq!(energy_per_tick(&SEPARATOR, &r, &Upgrades { speed: 8, ..Default::default() }), 800);
+    }
+
+    #[test]
+    fn exponential_machines_pay_again_for_each_speed_upgrade() {
+        let wash: ChemRecipe<&str, S> = ChemRecipe::FluidChemicalToChemical {
+            fluid: SizedFluid { ingredient: FluidIngredient::Tag("minecraft:water".into()), amount: 5 },
+            chemical: sized("mekanism:dirty_iron", 1),
+            output: stack("mekanism:clean_iron", 1),
+        };
+        let cost = |speed, energy| energy_per_tick(&WASHER, &wash, &Upgrades { speed, energy, ..Default::default() });
+        // The setting's joules (`chemicalWasher`, 5), whatever the test's def says.
+        assert_eq!(cost(0, 0), 5);
+        // 5 × 10^(2/8), rounded up, twice; and 5 × 100 × 9.
+        assert_eq!(cost(1, 0), 9 * 2);
+        assert_eq!(cost(8, 0), 4_500);
+        assert_eq!(cost(8, 8), 450);
+        assert_eq!(cost(0, 8), 1);
     }
 
     #[test]

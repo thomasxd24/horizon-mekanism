@@ -403,6 +403,7 @@ impl mod_api::BlockEntityPart for Machine {
         let can_function = crate::redstone::check_here(server, event.pos, &mut fields.nbt);
 
         let mut active = false;
+        let mut issues = 0;
         let guard = RECIPES.read().unwrap();
         if let Some(recipes) = guard.as_ref().filter(|_| can_function) {
             let proc = Proc::of(&slots);
@@ -410,12 +411,14 @@ impl mod_api::BlockEntityPart for Machine {
             let found = find_recipe(def, recipes, host, &fields.items, &state.tank, proc);
             let can_run = found.is_some_and(|r| outputs_fit(r, &fields.items, host, proc));
             let base_total = crate::energy::base_chemical_usage(def.base_ticks, &upgrades, def.chemical_upgrades);
+            let use_now = crate::energy::constant_use(base_total, state.used_so_far, ticks_required, state.progress);
+            issues = recipe_issues(def, recipes, host, &fields.items, &state.tank, proc, u64::from(use_now), state.energy < per_tick);
             // Chemical a per-tick recipe uses this tick, checked before the energy is spent.
             let mut chemical_now = 0;
             let mut units = 0;
             let mut can_run = can_run;
             if let Some(Recipe::ItemChemicalToItem { chemical, per_tick: true, .. }) = found {
-                units = crate::energy::constant_use(base_total, state.used_so_far, ticks_required, state.progress);
+                units = use_now;
                 chemical_now = chemical.amount * u64::from(units);
                 if state.tank.amount < chemical_now {
                     can_run = false;
@@ -455,7 +458,7 @@ impl mod_api::BlockEntityPart for Machine {
         let [e0, e1] = machine::split_data(state.energy);
         let [m0, m1] = machine::split_data(def.max_energy(&upgrades));
         // What the tank holds, by its index (clients take the tint and name from it).
-        let [t0, t1] = [crate::chemical::resource_index(state.tank.chemical.as_deref().filter(|_| state.tank.amount > 0)), 0];
+        let held = crate::chemical::resource_index(state.tank.chemical.as_deref().filter(|_| state.tank.amount > 0));
         let values = [
             state.progress as i32,
             ticks_required.min(0xFFFF) as i32,
@@ -465,8 +468,8 @@ impl mod_api::BlockEntityPart for Machine {
             m1,
             state.tank.amount.min(0xFFFF) as i32,
             def.chemical_capacity.min(0xFFFF) as i32,
-            t0,
-            t1,
+            held,
+            issues,
         ];
         fields.data[..data::COUNT].copy_from_slice(&values);
         fields.data[SIDE_DATA..DATA_SLOTS].copy_from_slice(&crate::sides::menu_data(&fields.nbt, &self.1));
@@ -496,6 +499,7 @@ impl mod_api::BlockEntityPart for Machine {
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         let d = event.data;
         if d.len() >= data::COUNT {
+            event.lines.extend(crate::gui::warning_tooltip(host, event.at, 176.0, &warnings(d[data::ISSUES])));
             let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]);
             let max = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]);
             let running = u32::from(d[data::PROGRESS] > 0);
@@ -570,6 +574,105 @@ pub(crate) fn outputs_fit(recipe: &Recipe, items: &[Option<ItemStack>], host: &d
                 && secondary.as_ref().is_none_or(|s| fits(proc.outputs[1], s, max(s)))
         }
         Recipe::ItemToChemical { .. } => false,
+    }
+}
+
+/// Why a machine or a factory's process doesn't run (`CachedRecipe.OperationTracker.RecipeError`),
+/// as bits of its menu data.
+pub(crate) mod warn {
+    /// `NOT_ENOUGH_INPUT`.
+    pub const INPUT: i32 = 1;
+    /// `NOT_ENOUGH_OUTPUT_SPACE`, and the sawmill's `NOT_ENOUGH_SPACE_SECONDARY_OUTPUT_ERROR`.
+    pub const OUTPUT: i32 = 1 << 1;
+    pub const SECOND_OUTPUT: i32 = 1 << 2;
+    /// `INPUT_DOESNT_PRODUCE_OUTPUT`.
+    pub const MISMATCH: i32 = 1 << 3;
+    /// `NOT_ENOUGH_SECONDARY_INPUT`: the combiner's second item or the chemical.
+    pub const EXTRA: i32 = 1 << 4;
+    /// `NOT_ENOUGH_ENERGY`.
+    pub const ENERGY: i32 = 1 << 5;
+    /// `GLOBAL_ERROR_TYPES` of a factory: one for all its processes.
+    pub const GLOBAL: i32 = EXTRA | ENERGY;
+}
+
+/// The warning tab's lines for `issues`, as `gui.mekanism.issues.<key>`, in `WarningType`'s
+/// order.
+pub(crate) fn warnings(issues: i32) -> Vec<&'static str> {
+    [
+        (warn::MISMATCH, "input_doesnt_produce_output"),
+        (warn::INPUT | warn::EXTRA, "no_recipe"),
+        (warn::OUTPUT | warn::SECOND_OUTPUT, "no_space"),
+        (warn::ENERGY, "no_energy"),
+    ]
+    .into_iter()
+    .filter(|(bits, _)| issues & bits != 0)
+    .map(|(_, key)| key)
+    .collect()
+}
+
+/// `OutputHelper.calculateOperationsCanSupport` for one `out` into a slot that holds `held`
+/// (which stacks to `held_max`): no room is `full`, another item in the way a mismatch.
+fn output_issue<S: machine::Stack>(held: Option<&S>, held_max: u32, out: &S, full: i32) -> i32 {
+    match held {
+        None => 0,
+        Some(h) if h.count() >= held_max => full,
+        Some(h) if !h.stacks_with(out) => warn::MISMATCH,
+        Some(h) if h.count() + out.count() > held_max => full,
+        Some(_) => 0,
+    }
+}
+
+/// The [`warn`] bits of the recipe whose inputs are all there in kind; without one, none. All of
+/// its errors at once, as Mekanism finds them while the screen is open
+/// (`TileEntityRecipeMachine.shouldRecheckAllErrors`). `units` is what a per-tick recipe
+/// multiplies its chemical by this tick, `no_energy` whether a tick's joules are missing.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn recipe_issues(
+    def: &MachineDef, recipes: &HashMap<&str, Vec<Recipe>>, host: &dyn Host, items: &[Option<ItemStack>], tank: &ChemicalTank, proc: Proc, units: u64, no_energy: bool,
+) -> i32 {
+    let Some(input) = items[proc.input].as_ref() else { return 0 };
+    let extra = proc.extra.and_then(|i| items[i].as_ref());
+    let in_kind = |r: &&Recipe| {
+        r.input().ingredient.test(host, input)
+            && match r {
+                Recipe::Combining { extra: e, .. } => extra.is_some_and(|s| e.ingredient.test(host, s)),
+                Recipe::ItemChemicalToItem { chemical, .. } => tank.holds(&chemical.ingredient),
+                _ => true,
+            }
+    };
+    // The recipe that runs, else the first that only lacks amounts.
+    let found = find_recipe(def, recipes, host, items, tank, proc)
+        .or_else(|| def.recipe_types.iter().flat_map(|k| recipes.get(k).into_iter().flatten()).find(in_kind));
+    let Some(recipe) = found else { return 0 };
+    let mut out = if no_energy { warn::ENERGY } else { 0 };
+    if input.count() < recipe.input().count {
+        out |= warn::INPUT;
+    }
+    let short = match recipe {
+        Recipe::Combining { extra: e, .. } => extra.is_none_or(|s| s.count() < e.count),
+        Recipe::ItemChemicalToItem { chemical, per_tick, .. } => tank.amount < chemical.amount * if *per_tick { units } else { 1 },
+        _ => false,
+    };
+    if short {
+        out |= warn::EXTRA;
+    }
+    let output = |slot: Option<usize>, stack: &ItemStack, full: i32| {
+        let held = slot.and_then(|i| items[i].as_ref());
+        output_issue(held, held.and_then(|h| host.max_stack_size(h.item())).unwrap_or(64), stack, full)
+    };
+    out | match recipe {
+        Recipe::ItemToItem { output: o, .. } | Recipe::ItemChemicalToItem { output: o, .. } | Recipe::Combining { output: o, .. } => output(proc.outputs[0], o, warn::OUTPUT),
+        Recipe::Sawing { main, secondary, .. } => {
+            main.as_ref().map_or(0, |m| output(proc.outputs[0], m, warn::OUTPUT)) | secondary.as_ref().map_or(0, |s| output(proc.outputs[1], s, warn::SECOND_OUTPUT))
+        }
+        Recipe::ItemToChemical { .. } => 0,
+    }
+}
+
+/// `slot.warning`: the warning frame over the slot whose item is at `place`.
+pub(crate) fn slot_warning(draw: &mut dyn mod_api::DrawContext, origin: [f32; 2], place: Option<[f32; 2]>) {
+    if let Some([x, y]) = place {
+        draw.sprite("mekanism:slot/warning", [0.0, 0.0, 18.0, 18.0], [origin[0] + x - 1.0, origin[1] + y - 1.0, 18.0, 18.0], None);
     }
 }
 
@@ -673,13 +776,32 @@ fn draw(host: &dyn mod_api::ClientHost, def: &MachineDef, event: &mut ScreenDraw
     let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]) as f32;
     let max_energy = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]).max(1) as f32;
     let draw = &mut *event.draw;
+    let issues = d[data::ISSUES];
+    for (bit, slot) in [
+        (warn::INPUT, Some(slots.input)),
+        (warn::EXTRA, slots.extra.filter(|_| def.chemical_capacity == 0)),
+        (warn::OUTPUT, slots.outputs.first().copied()),
+        (warn::SECOND_OUTPUT, slots.outputs.get(1).copied()),
+    ] {
+        if issues & bit != 0 {
+            slot_warning(draw, event.origin, slot.and_then(|i| shown[i]));
+        }
+    }
     // `GuiElectricMachine`: the up arrow from the energy slot to the input, the progress bar
     // between input and output, and the vertical power bar on the right.
     if matches!(def.layout, Layout::ItemToItem) && !draw.sprite("mekanism:arrow/up", [0.0, 0.0, 8.0, 10.0], [ox + 68.0, oy + 38.0, 8.0, 10.0], None) {
         draw.fill([ox + 71.0, oy + 39.0, 2.0, 8.0], 0xFF_37_37_37);
     }
-    crate::gui::progress(draw, [ox + 86.0, oy + 38.0], progress / ticks);
-    crate::gui::power_bar(draw, [ox + 164.0, oy + 16.0, 6.0, 54.0], energy / max_energy);
+    if issues & warn::MISMATCH != 0 {
+        crate::gui::progress_warned(draw, "bar", [ox + 86.0, oy + 38.0], progress / ticks);
+    } else {
+        crate::gui::progress(draw, [ox + 86.0, oy + 38.0], progress / ticks);
+    }
+    let bar = [ox + 164.0, oy + 16.0, 6.0, 54.0];
+    crate::gui::power_bar(draw, bar, energy / max_energy);
+    if issues & warn::ENERGY != 0 {
+        crate::gui::bar_warning(draw, bar, energy / max_energy);
+    }
     crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max_energy as u64));
     // Chemical gauge.
     if def.chemical_capacity > 0 {
@@ -687,11 +809,13 @@ fn draw(host: &dyn mod_api::ClientHost, def: &MachineDef, event: &mut ScreenDraw
         let max = d[data::CHEMICAL_MAX].max(1) as f32;
         let id = crate::chemical::resource_at(d[data::CHEMICAL_ID]);
         let tint = id.map_or(0, crate::chemical::tint);
-        crate::gui::gauge_of(draw, [ox + 30.0, oy + 8.0, 16.0, 42.0], amount / max, tint, crate::gui::Fill::of_resource(d[data::CHEMICAL_ID], true));
+        let fill = crate::gui::Fill::of_resource(d[data::CHEMICAL_ID], true);
+        crate::gui::gauge_warned(draw, [ox + 30.0, oy + 8.0, 16.0, 42.0], amount / max, tint, fill, issues & warn::EXTRA != 0);
         // `GuiChemicalGauge`: the chemical's name and amount.
         let name = crate::chemical::resource_name(host, d[data::CHEMICAL_ID], true);
         crate::gui::retip(crate::gui::Tip::Amount { key: name, amount: amount as u64 });
     }
+    crate::gui::warning_tab(draw, event.origin, 176.0, &warnings(issues));
 }
 
 /// Which items a machine's slots take: only upgrades in the upgrade slots.
@@ -701,6 +825,43 @@ struct MachineSlots(&'static MachineDef);
 impl mod_api::MenuPart for MachineSlots {
     fn menu_slot_rules(&self, host: &dyn Host, event: &mut MenuSlotRulesEvent<'_>) {
         crate::upgrade_install::slot_rule(host, self.0.id, self.0.layout.slots().upgrades, event);
+    }
+}
+
+#[cfg(test)]
+mod warning_tests {
+    use super::*;
+
+    #[derive(Clone)]
+    struct S(&'static str, u32);
+    impl machine::Stack for S {
+        fn count(&self) -> u32 {
+            self.1
+        }
+        fn with_count(&self, count: u32) -> Self {
+            S(self.0, count)
+        }
+        fn stacks_with(&self, other: &Self) -> bool {
+            self.0 == other.0
+        }
+    }
+
+    #[test]
+    fn an_output_is_full_or_holds_something_else() {
+        let issue = |held: Option<S>, out: S| output_issue(held.as_ref(), 64, &out, warn::OUTPUT);
+        assert_eq!(issue(None, S("dust", 2)), 0);
+        assert_eq!(issue(Some(S("dust", 62)), S("dust", 2)), 0);
+        assert_eq!(issue(Some(S("dust", 63)), S("dust", 2)), warn::OUTPUT);
+        assert_eq!(issue(Some(S("ingot", 1)), S("dust", 2)), warn::MISMATCH);
+        // A full slot has no room, whatever is in it.
+        assert_eq!(issue(Some(S("ingot", 64)), S("dust", 2)), warn::OUTPUT);
+    }
+
+    #[test]
+    fn warnings_keep_mekanisms_order_and_merge_kinds() {
+        assert_eq!(warnings(0), Vec::<&str>::new());
+        assert_eq!(warnings(warn::INPUT | warn::EXTRA), ["no_recipe"]);
+        assert_eq!(warnings(warn::ENERGY | warn::SECOND_OUTPUT | warn::MISMATCH), ["input_doesnt_produce_output", "no_space", "no_energy"]);
     }
 }
 

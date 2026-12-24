@@ -54,6 +54,21 @@ pub fn energy_per_tick(base_usage: u32, upgrades: &Upgrades) -> i64 {
     (f64::from(base_usage) * max_upgrade_multiplier().powf(exponent)).ceil() as i64
 }
 
+/// The machines that do more operations a tick with speed upgrades
+/// (`TileEntityExponentialMachine.upgradeInfoIsExponential`).
+pub fn is_exponential(block: &str) -> bool {
+    const EXPONENTIAL: [&str; 6] =
+        ["electrolytic_separator", "pigment_mixer", "isotopic_centrifuge", "chemical_infuser", "chemical_washer", "rotary_condensentrator"];
+    EXPONENTIAL.contains(&block.rsplit(':').next().unwrap_or(block))
+}
+
+/// `MachineEnergyContainer.calculateEnergyPerTick` of `block`: [`energy_per_tick`], and for an
+/// exponential machine that much again for each speed upgrade.
+pub fn block_energy_per_tick(block: &str, base_usage: u32, upgrades: &Upgrades) -> i64 {
+    let per_tick = energy_per_tick(base_usage, upgrades);
+    if is_exponential(block) { per_tick * (1 + i64::from(upgrades.speed)) } else { per_tick }
+}
+
 /// `AttributeEnergy.getMultiplier`: how many ticks of usage the buffer holds.
 pub fn storage_multiplier(ticks_required: u32, processes: u32) -> i64 {
     i64::from(ticks_required).max(STORAGE_MULTIPLIER) * i64::from(processes.max(1))

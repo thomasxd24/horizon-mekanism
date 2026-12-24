@@ -167,6 +167,9 @@ pub const TESTS: &[Test] = &[
     Test { id: "redstone/high_unpowered", structure: "redstone_high_unpowered", setup_ticks: OPERATION, checks: &[Check::NoItem { pos: M, item: "mekanism:dust_iron" }], known_failure: None },
     Test { id: "redstone/high_powered", structure: "redstone_high_powered", setup_ticks: OPERATION, checks: &[out(1, "mekanism:dust_iron", 2)], known_failure: None },
     Test { id: "redstone/low_powered", structure: "redstone_low_powered", setup_ticks: OPERATION, checks: &[Check::NoItem { pos: M, item: "mekanism:dust_iron" }], known_failure: None },
+    // The electric pump takes energy at its back only (`BACK_ONLY`).
+    Test { id: "machine/pump_back_energy", structure: "pump_back_energy", setup_ticks: 20, checks: &[Check::EnergyAtLeast { pos: M, min: 1 }], known_failure: None },
+    Test { id: "machine/pump_front_energy", structure: "pump_front_energy", setup_ticks: 20, checks: &[Check::EnergyBelow { pos: M, max: 1 }], known_failure: None },
     // 8 speed upgrades: 20 ticks an operation, so 60 ticks make at least two (an unupgraded
     // chamber makes none).
     Test { id: "upgrade/speed", structure: "speed_upgrade", setup_ticks: 60, checks: &[out(1, "mekanism:dust_iron", 4)], known_failure: None },

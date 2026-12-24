@@ -4,8 +4,8 @@
 //! It searches a square of radius 10 (up to 32) around it, from Y 0 to Y 60 (any range in the
 //! world), for blocks its filters name, then mines them top down, one per 80 ticks (fewer with
 //! speed upgrades) at 40 J/t, more for a bigger area and twelve times as much with silk touch.
-//! Drops go into its 27 slots as a fully charged atomic disassembler's would (a netherite pickaxe
-//! here); it waits when they don't fit. Inverse mode mines everything the filters don't name.
+//! Drops go into its 27 slots as an atomic disassembler's would; it waits when they don't fit.
+//! Inverse mode mines everything the filters don't name.
 //!
 //! Its screen is Mekanism's: the inner screen (running, low power or idle; the search state; the
 //! blocks left), the auto-eject, auto-pull and silk touch switches, Start, Stop, Config (only
@@ -520,7 +520,7 @@ impl mod_api::Component for Enchantments {
 
 /// The tool the miner digs with (`ItemAtomicDisassembler.fullyChargedStack`, with silk touch).
 fn tool(silk: bool) -> Option<ItemStack> {
-    let mut stack = ItemStack::of(*PICKAXE.get()?);
+    let mut stack = ItemStack::of(*DISASSEMBLER.get()?);
     if silk {
         let mut levels = Compound::new();
         levels.insert("minecraft:silk_touch".into(), Tag::Int(1));
@@ -721,7 +721,7 @@ pub fn anchored_chunks(miner: [i32; 3], mining: Option<[i32; 3]>) -> Vec<[i32; 2
 struct Miner;
 
 /// The atomic disassembler's stand-in (the port's disassembler is a plain item).
-static PICKAXE: std::sync::OnceLock<mod_api::ItemKey> = std::sync::OnceLock::new();
+static DISASSEMBLER: std::sync::OnceLock<mod_api::ItemKey> = std::sync::OnceLock::new();
 
 #[mod_api::horizon_part]
 impl mod_api::BlockPart for Miner {}
@@ -1116,7 +1116,7 @@ pub fn is_replace_target(nbt: &Compound, item: &str) -> bool {
 }
 
 pub fn register(r: &mut dyn Registrar) {
-    let _ = PICKAXE.set(r.item_key("minecraft:netherite_pickaxe"));
+    let _ = DISASSEMBLER.set(r.item_key("mekanism:atomic_disassembler"));
     let block = r.block_key(ID);
     r.menu_part(ID, MinerSlots);
     let main: Vec<usize> = slot::MAIN.collect();

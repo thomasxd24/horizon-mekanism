@@ -359,6 +359,7 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_energy(&block, ModEnergyBuffer { capacity: cap, max_insert: cap, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });
     let be = r.block_entity_type(&crate::mek_id("seismic_vibrator")).blocks(&[VIBRATOR]).build();
     r.block_entity_part(&be, Vibrator).expect("mekanism seismic vibrator type");
+    crate::sides::provide_back_energy(r, &be);
     r.block_entity_part(&be, crate::looks::VibratorLook).expect("mekanism seismic vibrator look");
     crate::use_prediction::open_menu(r, block);
     crate::security_tab::secured(&be);

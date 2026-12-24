@@ -186,7 +186,7 @@ fn installed(c: &crate::upgrade_install::Component) -> Vec<(usize, u32)> {
 
 /// The energy one process uses a tick while it runs, with the installed upgrades.
 fn usage(host: &dyn ClientHost, spec: &Spec) -> i64 {
-    crate::energy::energy_per_tick(spec.base_usage, &component(host).upgrades())
+    crate::energy::block_energy_per_tick(spec.id, spec.base_usage, &component(host).upgrades())
 }
 
 /// What `n` upgrades of a kind that stacks do (`IUpgradeTile.getUpgradeWindowInfo`,
@@ -195,11 +195,9 @@ fn usage(host: &dyn ClientHost, spec: &Spec) -> i64 {
 /// (`TileEntityQIOFilterHandler.getUpgradeEffectRaw`); a machine that works on more at once
 /// doubles per speed upgrade (`TileEntityExponentialMachine`).
 fn effect(id: &str, kind: &str, n: u32, max: u32) -> String {
-    const EXPONENTIAL: [&str; 6] =
-        ["electrolytic_separator", "pigment_mixer", "isotopic_centrifuge", "chemical_infuser", "chemical_washer", "rotary_condensentrator"];
     let times = if id.starts_with("qio_") {
         1.0 + f64::from(n) / 2.0
-    } else if kind == "mekanism:speed" && EXPONENTIAL.contains(&id) {
+    } else if kind == "mekanism:speed" && crate::energy::is_exponential(id) {
         2f64.powi(n as i32)
     } else {
         crate::energy::max_upgrade_multiplier().powf(f64::from(n) / f64::from(max.max(1)))
@@ -269,13 +267,8 @@ pub fn tooltip(host: &dyn ClientHost, spec: &Spec, running: u32, energy: i64, ma
         }
         return Vec::new();
     }
-    let arg = |key: &str, v: &str| tr(host, key).replace("%1$s", v).replace("%s", v);
     if spec.energy_tab && inside(at, ENERGY_TAB) {
-        let using = usage(host, spec) * i64::from(running);
-        return vec![
-            arg("gui.mekanism.using", &crate::mb_screen::joules(using.max(0) as u64)),
-            arg("gui.mekanism.needed", &crate::mb_screen::joules((max - energy).max(0) as u64)),
-        ];
+        return energy_lines(host, usage(host, spec) * i64::from(running), max - energy);
     }
     if inside(at, spec.upgrade_tab()) {
         return vec![tr(host, "gui.mekanism.upgrades")];
@@ -284,6 +277,21 @@ pub fn tooltip(host: &dyn ClientHost, spec: &Spec, running: u32, energy: i64, ma
         return Vec::new();
     }
     crate::redstone::tooltip(host, spec.width, at, redstone).into_iter().collect()
+}
+
+/// `GuiEnergyTab`'s lines: the joules used a tick and those that still fit.
+fn energy_lines(host: &dyn ClientHost, using: i64, needed: i64) -> Vec<String> {
+    let line = |key: &str, joules: i64| tr(host, key).replace("%1$s", "%s").replace("%s", &crate::mb_screen::joules(joules.max(0) as u64));
+    vec![line("gui.mekanism.using", using), line("gui.mekanism.needed", needed)]
+}
+
+/// [`tooltip`] of a machine with `hasVariableEnergyUsage`, whose energy tab shows the joules it
+/// really `used` last tick (`TileEntityExponentialMachine.getEnergyUsed`).
+pub fn tooltip_used(host: &dyn ClientHost, spec: &Spec, used: i64, energy: i64, max: i64, at: [f32; 2], redstone: usize) -> Vec<String> {
+    if spec.energy_tab && inside(at, ENERGY_TAB) && !window_covers(spec, at) {
+        return energy_lines(host, used, max - energy);
+    }
+    tooltip(host, spec, 0, energy, max, at, redstone)
 }
 
 /// Whether the open upgrade window is over `at` (then the tabs under it show no tooltip).

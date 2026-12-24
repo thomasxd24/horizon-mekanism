@@ -1008,11 +1008,10 @@ pub fn register(r: &mut dyn Registrar) {
         amplifier: r.block_key("mekanism:laser_amplifier"),
         tractor: r.block_key("mekanism:laser_tractor_beam"),
         air: [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")],
-        // Mekanism digs with a charged atomic disassembler, which is right for every block; the
-        // port's disassembler is a plain item, so a netherite pickaxe stands in.
-        disassembler: r.item_key("minecraft:netherite_pickaxe"),
+        // `ItemAtomicDisassembler.fullyChargedStack`: loot looks at the item, not its charge.
+        disassembler: r.item_key("mekanism:atomic_disassembler"),
     };
-    // Lasers take energy from any side (Mekanism: the back only); amplifiers take only beams
+    // Lasers take energy at the back only (`provide_back_energy` below); amplifiers take only beams
     // and give to cables on every side.
     r.block_energy(
         &keys.laser,
@@ -1058,7 +1057,9 @@ pub fn register(r: &mut dyn Registrar) {
         let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, Laser).expect("mekanism laser type");
         crate::machine_sound::attach(r, &kind, &id);
-        if name != "laser" {
+        if name == "laser" {
+            crate::sides::provide_back_energy(r, &kind);
+        } else {
             crate::security_tab::secured(&kind);
         }
     }

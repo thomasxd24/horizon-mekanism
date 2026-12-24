@@ -1091,7 +1091,7 @@ pub fn provide_cube_energy(r: &mut dyn Registrar, block: BlockKey, kind: &BlockE
         if side.is_none() || INNER.with(Cell::get) {
             return;
         }
-        offer.offer(|_, at| Box::new(SidedEnergy { at, cube: true }) as Box<dyn EnergyHandler>);
+        offer.offer(|_, at| Box::new(SidedEnergy { at, faces: Faces::Cube }) as Box<dyn EnergyHandler>);
     });
 }
 
@@ -1105,22 +1105,50 @@ pub fn provide_energy(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEntity
         if side.is_none() || INNER.with(Cell::get) {
             return;
         }
-        offer.offer(|_, at| Box::new(SidedEnergy { at, cube: false }) as Box<dyn EnergyHandler>);
+        offer.offer(|_, at| Box::new(SidedEnergy { at, faces: Faces::Machine }) as Box<dyn EnergyHandler>);
     });
 }
 
-/// One face of a machine's energy: closed when the face is set to none, else the game's buffer.
+/// Answers `ENERGY` for block entity type `kind` at its back only (`BasicSingleHolder` with
+/// `BACK_ONLY`): the other faces take nothing.
+pub fn provide_back_energy(r: &mut dyn Registrar, kind: &BlockEntityTypeKey) {
+    r.block_entity_capability_offer_before_game(&ENERGY, kind, move |_, _, side, offer| {
+        if side.is_none() || INNER.with(Cell::get) {
+            return;
+        }
+        offer.offer(|_, at| Box::new(SidedEnergy { at, faces: Faces::Back }) as Box<dyn EnergyHandler>);
+    });
+}
+
+/// Which faces of a block take energy.
+#[derive(Clone, Copy, PartialEq)]
+enum Faces {
+    /// Those its energy configuration opens.
+    Machine,
+    /// An energy cube's configuration.
+    Cube,
+    /// Its back.
+    Back,
+}
+
+/// One face of a block's energy: closed or the game's buffer.
 struct SidedEnergy {
     at: BlockSide,
-    cube: bool,
+    faces: Faces,
 }
 
 impl SidedEnergy {
     fn open(&self, host: &mut dyn ServerHost) -> Option<mod_api::Capability<dyn EnergyHandler>> {
         let side = self.at.side?;
-        let defaults = if self.cube { cube_defaults() } else { [DataType::Input; 6] };
-        let t = type_at(host, self.at, side, Transmission::Energy, defaults);
-        if t == DataType::None || (self.cube && t == DataType::Output) {
+        let open = if self.faces == Faces::Back {
+            relative(facing(&*host, self.at.level, self.at.pos), side) == Relative::Back
+        } else {
+            let cube = self.faces == Faces::Cube;
+            let defaults = if cube { cube_defaults() } else { [DataType::Input; 6] };
+            let t = type_at(host, self.at, side, Transmission::Energy, defaults);
+            t != DataType::None && !(cube && t == DataType::Output)
+        };
+        if !open {
             return None;
         }
         INNER.with(|c| c.set(true));
