@@ -1,3 +1,8 @@
 {
+  "components": {
+    "minecraft:entity_data": {
+      "id": "mekanismadditions:baby_creeper"
+    }
+  },
   "template": "minecraft:creeper_spawn_egg"
 }

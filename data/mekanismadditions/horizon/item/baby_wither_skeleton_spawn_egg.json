@@ -1,3 +1,8 @@
 {
+  "components": {
+    "minecraft:entity_data": {
+      "id": "mekanismadditions:baby_wither_skeleton"
+    }
+  },
   "template": "minecraft:wither_skeleton_spawn_egg"
 }

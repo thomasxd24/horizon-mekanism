@@ -1,3 +1,8 @@
 {
-  "template": "minecraft:husk_spawn_egg"
+  "components": {
+    "minecraft:entity_data": {
+      "id": "mekanismadditions:baby_parched"
+    }
+  },
+  "template": "minecraft:parched_spawn_egg"
 }

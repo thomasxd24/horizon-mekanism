@@ -140,6 +140,7 @@ mod server_config;
 mod networks;
 mod portable_qio;
 mod portal_fx;
+mod baby_mobs;
 mod balloons;
 mod flame;
 mod readers;
@@ -468,7 +469,24 @@ impl Hooks for Mekanism {
         if event.cancelled { Flow::Cancel } else { Flow::Continue }
     }
 
-    fn explosion_start(&self, _: &mut dyn ServerHost, event: &mut mod_api::ExplosionStartEvent<'_>) -> Flow {
+    fn entity_join_level(&self, host: &mut dyn ServerHost, event: &mut mod_api::EntityJoinLevelEvent<'_>) -> Flow {
+        baby_mobs::joined(host, event);
+        Flow::Continue
+    }
+
+    fn projectile_launch(&self, host: &mut dyn ServerHost, event: &mut mod_api::ProjectileLaunchEvent<'_>) {
+        baby_mobs::launched(host, event);
+    }
+
+    fn potential_spawns(&self, _: &dyn mod_api::Host, event: &mut mod_api::PotentialSpawnsEvent<'_>) -> Flow {
+        baby_mobs::add_spawns(event.category, event.entries);
+        Flow::Continue
+    }
+
+    fn explosion_start(&self, host: &mut dyn ServerHost, event: &mut mod_api::ExplosionStartEvent<'_>) -> Flow {
+        if baby_mobs::exploded(host, event.explosion) {
+            return Flow::Cancel;
+        }
         if obsidian_tnt::explosion(event.explosion.source, event.explosion.center) {
             return Flow::Cancel;
         }
@@ -545,6 +563,7 @@ impl Hooks for Mekanism {
 
     fn submit_custom_geometry(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::SubmitCustomGeometryEvent<'_>) {
         stabilizer::draw_visuals(host, event);
+        balloons::draw_remote(host, event);
     }
 
     fn mouse_scrolling(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::MouseScrollingEvent) -> Flow {
@@ -575,6 +594,7 @@ impl Hooks for Mekanism {
         visuals::standalone_models(event);
         looks::standalone_models(event);
         gear_model::standalone_models(event);
+        balloons::standalone_models(event);
     }
 
     fn model_baking_completed(&self, host: &mut dyn mod_api::ClientHost, _: &mut mod_api::ModelBakingCompletedEvent) {
@@ -582,6 +602,7 @@ impl Hooks for Mekanism {
         visuals::resolve(&*host);
         looks::resolve(&*host);
         gear_model::resolve(&*host);
+        balloons::resolve(&*host);
     }
 
     fn register_special_model_renderer(&self, _: &RegistrationContext, event: &mut mod_api::RegisterSpecialModelRendererEvent<'_>) {

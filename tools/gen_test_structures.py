@@ -171,6 +171,8 @@ STRUCTURES = {
     ], energy=Int(200)))],
     # Generators: open sky (the test sets the time to noon), lava beside the heat generator.
     "solar_generator": [((0, 0, 0), "mekanismgenerators:solar_generator", {"facing": "north"}, be("mekanismgenerators:solar_generator"))],
+    # A floor with room above for the baby mobs and a balloon.
+    "additions_entities": [((x, 0, z), "minecraft:stone", {}, None) for x in range(3) for z in range(3)],
     "advanced_solar_generator": [((0, 0, 0), "mekanismgenerators:advanced_solar_generator", {"facing": "north"}, be("mekanismgenerators:advanced_solar_generator"))],
     "heat_generator": [
         ((0, 0, 0), "minecraft:lava", {"level": "0"}, None),
