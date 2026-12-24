@@ -897,7 +897,7 @@ fn draw_amplifier(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDra
         draw.fill(r, if mine { 0xFF_FF_FF_FF } else { 0xFF_A0_A0_A0 });
         draw.fill([r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], 0xFF_00_00_00);
         if mine {
-            draw.text_scaled(&typed, [r[0] + 2.0, r[1] + 2.0], 0xFF_E0_E0_E0, false, 0.8);
+            crate::text_input::draw_text(draw, &typed, true, r, [2.0, 2.0], 0.8, 0xFF_E0_E0_E0);
         }
     }
     crate::gui::energy_tab(draw, at([crate::machine_screen::ENERGY_TAB[0], crate::machine_screen::ENERGY_TAB[1], 26.0, 26.0]));

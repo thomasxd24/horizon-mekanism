@@ -274,7 +274,7 @@ pub fn free_runner_modifiers(mode: FreeRunner, armored: bool) -> Vec<Tag> {
 /// What a fall of `distance` blocks costs free runners holding `stored` J (`livingFall`):
 /// `None` when it wouldn't hurt; else the joules taken and the distance left to hurt by (0 when
 /// all of it is absorbed and the fall is cancelled).
-pub fn absorb_fall(distance: f64, multiplier: f64, stored: i64) -> Option<(i64, f64)> {
+pub fn absorb_fall(distance: f64, multiplier: f64, stored: i64, suit: bool) -> Option<(i64, f64)> {
     let fallen = (distance - SAFE_FALL).max(0.0);
     if fallen <= 1e-5 {
         return None;
@@ -283,9 +283,15 @@ pub fn absorb_fall(distance: f64, multiplier: f64, stored: i64) -> Option<(i64, 
     if damage <= 0.0 {
         return None;
     }
-    let ratio = crate::config::gear::FREE_RUNNER_FALL_DAMAGE_RATIO.get();
+    // `getFallAbsorptionEnergyInfo`: the boots have their own ratio and cost.
+    use crate::config::gear as c;
+    let (ratio, cost) = if suit {
+        (c::MEKASUIT_FALL_DAMAGE_RATIO.get(), c::MEKASUIT_ENERGY_USAGE_FALL.get())
+    } else {
+        (c::FREE_RUNNER_FALL_DAMAGE_RATIO.get(), c::FREE_RUNNER_FALL_ENERGY_COST.get())
+    };
     let amount = damage * ratio;
-    let needed = (crate::config::gear::FREE_RUNNER_FALL_ENERGY_COST.get() as f64 * amount).ceil() as i64;
+    let needed = (cost as f64 * amount).ceil() as i64;
     let (taken, ratio) = if needed <= 0 {
         (0, ratio)
     } else {
@@ -399,8 +405,9 @@ static ASCEND: OnceLock<ToServer<Ascend>> = OnceLock::new();
 static ASCENDING: Mutex<BTreeSet<u128>> = Mutex::new(BTreeSet::new());
 /// The client's last sent jump state.
 static SENT_ASCEND: Mutex<Option<bool>> = Mutex::new(None);
-/// Server players (by entity id) wearing free runners that stop falls, with their joules.
-static FALL_GUARDS: Mutex<BTreeMap<u32, i64>> = Mutex::new(BTreeMap::new());
+/// Server players (by entity id) wearing free runners that stop falls or MekaSuit boots, with
+/// their joules, and whether it is the boots.
+static FALL_GUARDS: Mutex<BTreeMap<u32, (i64, bool)>> = Mutex::new(BTreeMap::new());
 /// Joules owed by free runners for falls they absorbed, by entity id.
 static FALL_BILLS: Mutex<BTreeMap<u32, i64>> = Mutex::new(BTreeMap::new());
 
@@ -784,7 +791,8 @@ fn server_player_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()
     let feet = living.equipment(&*host, EquipmentSlot::Feet);
     let bill = FALL_BILLS.lock().unwrap().remove(&id).unwrap_or(0);
     let mut guard = None;
-    if let Some(mut boots) = feet.filter(|s| is_free_runners(k, s)) {
+    let suit = feet.as_ref().is_some_and(|s| s.item().id(&*host) == "mekanism:mekasuit_boots");
+    if let Some(mut boots) = feet.filter(|s| suit || is_free_runners(k, s)) {
         let mut stored = energy_items::stored(&boots).unwrap_or(0);
         if bill > 0 && stored > 0 {
             let (_, paid) = energy_items::discharge(&boots, stored, bill);
@@ -792,8 +800,8 @@ fn server_player_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()
             stored = energy_items::stored(&boots).unwrap_or(0);
             let _ = living.set_equipment(host, EquipmentSlot::Feet, Some(boots.clone()));
         }
-        if stored > 0 && free_runner_mode(&boots).prevents_fall_damage() {
-            guard = Some(stored);
+        if stored > 0 && (suit || free_runner_mode(&boots).prevents_fall_damage()) {
+            guard = Some((stored, suit));
         }
     }
     {
@@ -905,10 +913,10 @@ pub fn living_fall(context: &dyn LoopContext, event: &mut LivingFallEvent<'_>) -
     if !matches!(context.side(), LoopSide::Server) {
         return mod_api::Flow::Continue;
     }
-    let Some(stored) = FALL_GUARDS.lock().unwrap().get(&event.entity).copied() else { return mod_api::Flow::Continue };
-    let Some((taken, left)) = absorb_fall(event.distance, f64::from(event.multiplier), stored) else { return mod_api::Flow::Continue };
+    let Some((stored, suit)) = FALL_GUARDS.lock().unwrap().get(&event.entity).copied() else { return mod_api::Flow::Continue };
+    let Some((taken, left)) = absorb_fall(event.distance, f64::from(event.multiplier), stored, suit) else { return mod_api::Flow::Continue };
     *FALL_BILLS.lock().unwrap().entry(event.entity).or_insert(0) += taken;
-    if let Some(j) = FALL_GUARDS.lock().unwrap().get_mut(&event.entity) {
+    if let Some((j, _)) = FALL_GUARDS.lock().unwrap().get_mut(&event.entity) {
         *j -= taken;
     }
     if left <= 0.0 {
@@ -1047,15 +1055,16 @@ mod tests {
     #[test]
     fn free_runners_absorb_a_fall_at_a_joule_a_half_heart() {
         // Three blocks are safe.
-        assert_eq!(absorb_fall(3.0, 1.0, 430), None);
+        assert_eq!(absorb_fall(3.0, 1.0, 430, false), None);
         // Ten blocks: 7 damage, 7 J, all absorbed.
-        assert_eq!(absorb_fall(10.0, 1.0, 430), Some((7, 0.0)));
+        assert_eq!(absorb_fall(10.0, 1.0, 430, false), Some((7, 0.0)));
+        assert_eq!(absorb_fall(10.0, 1.0, 430, true), Some((7, 0.0)));
         // With 3 J only 3/7 is absorbed: 4 damage left, as a 7-block fall.
-        let (taken, left) = absorb_fall(10.0, 1.0, 3).unwrap();
+        let (taken, left) = absorb_fall(10.0, 1.0, 3, false).unwrap();
         assert_eq!(taken, 3);
         assert!((left - 7.0).abs() < 1e-9, "{left}");
         // Empty runners do nothing.
-        assert_eq!(absorb_fall(10.0, 1.0, 0), None);
+        assert_eq!(absorb_fall(10.0, 1.0, 0, false), None);
     }
 
     #[test]

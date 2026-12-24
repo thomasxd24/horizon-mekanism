@@ -531,7 +531,17 @@ fn shift(host: &dyn ClientHost) -> bool {
 pub fn click(host: &dyn ClientHost, at: [f32; 2], right: bool) -> i32 {
     let shift = shift(host);
     let carried = || host.screen_menu().and_then(|m| m.carried(host)).flatten();
-    with(|c| pressed(c, at, right, shift, || carried().and_then(|s| Some((one(host, &s)?, s.item().id(host)))), |m, t| known(host, m, t)))
+    let (id, toggled) = with(|c| {
+        let queued = c.queue.len();
+        let id = pressed(c, at, right, shift, || carried().and_then(|s| Some((one(host, &s)?, s.item().id(host)))), |m, t| known(host, m, t));
+        let edit = c.queue.get(queued).filter(|e| e.op == op::TOGGLE);
+        (id, edit.and_then(|e| c.filters.get(e.index as usize)).map(|f| !f.enabled))
+    });
+    // A filter's `RadioButton` beeps.
+    if let Some(on) = toggled {
+        crate::gui::beep(host, on);
+    }
+    id
 }
 
 /// `carried` is the held stack as SNBT and its id.

@@ -20,7 +20,9 @@ use crate::config::gear as config;
 pub fn weapon_usage() -> i64 {
     config::DISASSEMBLER_ENERGY_USAGE_WEAPON.get()
 }
-pub const ATTACK_SPEED: f64 = -2.4;
+pub fn attack_speed() -> f64 {
+    config::DISASSEMBLER_ATTACK_SPEED.get()
+}
 
 /// `DisassemblerMode`, without vein mining (off by default).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,7 +191,7 @@ fn modifiers(energy: i64) -> Tag {
         c.insert("slot".into(), Tag::String("mainhand".into()));
         Tag::Compound(c)
     };
-    Tag::List(vec![modifier("attack_damage", "minecraft:base_attack_damage", attack_damage(energy)), modifier("attack_speed", "minecraft:base_attack_speed", ATTACK_SPEED)])
+    Tag::List(vec![modifier("attack_damage", "minecraft:base_attack_damage", attack_damage(energy)), modifier("attack_speed", "minecraft:base_attack_speed", attack_speed())])
 }
 
 struct Disassembler;

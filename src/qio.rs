@@ -361,6 +361,10 @@ pub fn set_frequency(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], tex
         let _ = set_search(host, player, pos, query);
         return;
     }
+    if let Some((sort, descending)) = parse_sort(text) {
+        let _ = set_sort(host, player, pos, sort, descending);
+        return;
+    }
     if text.starts_with(crate::filters::PREFIX) {
         let _ = set_filter_text(host, player, pos, text);
         return;
@@ -370,6 +374,28 @@ pub fn set_frequency(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], tex
 
 /// What the dashboard's search field sends.
 const SEARCH_PREFIX: &str = "search:";
+/// What a dashboard's screen sends with its player's sort type and direction.
+const SORT_PREFIX: &str = "sort:";
+
+fn sort_text(sort: usize, descending: bool) -> String {
+    format!("{SORT_PREFIX}{sort}:{}", u8::from(descending))
+}
+
+pub fn parse_sort(text: &str) -> Option<(usize, bool)> {
+    let (sort, descending) = text.strip_prefix(SORT_PREFIX)?.split_once(':')?;
+    Some((sort.parse().ok().filter(|s| *s < SORTS.len())?, descending == "1"))
+}
+
+/// The list is built on the server, for everyone at the block: it follows the player who opened
+/// it or changed the sorting last.
+fn set_sort(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], sort: usize, descending: bool) -> Option<()> {
+    let level = crate::text_input::near(host, player, pos, DASHBOARD)?;
+    let be = host.block_entity(level, pos)?;
+    let mut patch = Compound::new();
+    patch.insert("sort".into(), Tag::Int(sort as i32));
+    patch.insert("descending".into(), Tag::Byte(i8::from(descending)));
+    be.merge_data(host, patch).ok().map(|_| ())
+}
 
 fn set_search(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], query: &str) -> Option<()> {
     let level = crate::text_input::near(host, player, pos, DASHBOARD)?;
@@ -875,6 +901,9 @@ const SEARCH_FIELD: [f32; 4] = [30.0, 4.0, 66.0, 12.0];
 pub const SORT_BUTTON: i32 = 2;
 pub const DIRECTION_BUTTON: i32 = 3;
 pub const WINDOW_BUTTON: i32 = 4;
+/// `GuiTargetDirectionTab`: what a shift-click fills first (`toggleTargetDirection`).
+pub const TARGET_BUTTON: i32 = 740;
+const TARGET_TAB: [f32; 4] = [-26.0, 60.0, 26.0, 26.0];
 /// Server buttons: 730 + i sorts by type i (picked in the dropdown [`SORT_BUTTON`] opens).
 const SORT_PICK: i32 = 730;
 /// The sort type `id` picks.
@@ -1037,6 +1066,16 @@ impl mod_api::MenuPart for DashboardSlots {
 /// next tick.
 static SHIFTED: Mutex<BTreeMap<(String, [i32; 3]), u128>> = Mutex::new(BTreeMap::new());
 
+/// The dashboards at these positions got a shift-click that fills the crafting window first,
+/// until their next tick; for each, the grid slots already full.
+static WINDOW_FIRST: Mutex<BTreeMap<[i32; 3], [bool; 9]>> = Mutex::new(BTreeMap::new());
+
+/// Whether the crafting grid has room for a stack (`insertItem`: onto the same item, else in an
+/// empty slot).
+fn grid_takes<T>(grid: &[Option<T>], full: &[bool], same: impl Fn(&T) -> bool) -> bool {
+    grid.iter().zip(full).any(|(s, full)| s.as_ref().is_none_or(|s| same(s) && !full))
+}
+
 #[mod_api::horizon_part]
 impl mod_api::BlockEntityPart for Dashboard {
     fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
@@ -1052,6 +1091,15 @@ impl mod_api::BlockEntityPart for Dashboard {
         {
             SHIFTED.lock().unwrap().insert((host.dimension().to_owned(), event.pos), player.uuid());
         }
+        // `QIOItemViewerContainer.quickMoveStack`: into the crafting window before the
+        // frequency; `can_place_item` then closes the deposit slot to what the grid takes.
+        if event.slot >= event.container_slots && nbt_int(&event.entity.nbt, INTO_WINDOW) != 0 {
+            let full = std::array::from_fn(|i| {
+                let held = event.entity.items.get(CRAFT_GRID.start + i).and_then(Option::as_ref);
+                held.is_some_and(|s| s.count() >= host.max_stack_size(s.item()).unwrap_or(64))
+            });
+            WINDOW_FIRST.lock().unwrap().insert(event.pos, full);
+        }
         Flow::Continue
     }
 
@@ -1061,6 +1109,16 @@ impl mod_api::BlockEntityPart for Dashboard {
 
     fn can_place_item(&self, event: &mut mod_api::CanPlaceItemEvent<'_>) -> Option<bool> {
         let slot = event.slot as usize;
+        // The crafting window's own output still goes to the frequency.
+        let same = |s: &ItemStack| s.stacks_with(event.stack);
+        if slot == DEPOSIT
+            && let Some(full) = WINDOW_FIRST.lock().unwrap().get(&[event.pos.x, event.pos.y, event.pos.z])
+            && let Some(grid) = event.entity.items.get(CRAFT_GRID)
+            && !event.entity.items.get(CRAFT_RESULT).is_some_and(|r| r.as_ref().is_some_and(same))
+            && grid_takes(grid, full, same)
+        {
+            return Some(false);
+        }
         // With a named frequency the frequency item slot does nothing: a shift-click goes past it
         // into the deposit slot, so into the frequency (`QIOItemViewerContainer.quickMoveStack`).
         Some(slot == DEPOSIT || slot == DASH_FREQ && crate::frequencies::of(&event.entity.nbt).is_none() || CRAFT_GRID.contains(&slot))
@@ -1068,16 +1126,13 @@ impl mod_api::BlockEntityPart for Dashboard {
 
     fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let id = event.context.id;
-        if id == DIRECTION_BUTTON || picked_sort(id).is_some() || (WINDOW_BUTTON..WINDOW_BUTTON + CRAFTING_WINDOWS as i32).contains(&id) {
+        if id == TARGET_BUTTON || (WINDOW_BUTTON..WINDOW_BUTTON + CRAFTING_WINDOWS as i32).contains(&id) {
             let mut fields = (*event.entity).clone();
             resize(&mut fields, DASH_SLOTS, DASH_DATA);
             match id {
-                _ if picked_sort(id).is_some() => {
-                    fields.nbt.insert("sort".into(), Tag::Int(id - SORT_PICK));
-                }
-                DIRECTION_BUTTON => {
-                    let now = nbt_int(&fields.nbt, "descending") != 0;
-                    fields.nbt.insert("descending".into(), Tag::Byte(i8::from(!now)));
+                TARGET_BUTTON => {
+                    let now = nbt_int(&fields.nbt, INTO_WINDOW) != 0;
+                    fields.nbt.insert(INTO_WINDOW.into(), Tag::Byte(i8::from(!now)));
                 }
                 _ => {
                     // Another crafting window: its grid comes into the shown slots.
@@ -1114,6 +1169,8 @@ impl mod_api::BlockEntityPart for Dashboard {
         window(&*host, &mut fields, event.pos, DASH_OWN);
         let shown = read_view(&fields.nbt);
         let shifted = SHIFTED.lock().unwrap().remove(&(host.dimension().to_owned(), event.pos));
+        WINDOW_FIRST.lock().unwrap().remove(&event.pos);
+        let into_window = nbt_int(&fields.nbt, INTO_WINDOW) != 0;
         let Some(freq) = freq else {
             for s in &mut fields.items[FIRST_VIEW..FIRST_VIEW + VIEW] {
                 *s = None;
@@ -1121,6 +1178,7 @@ impl mod_api::BlockEntityPart for Dashboard {
             fields.items[CRAFT_RESULT] = None;
             fields.nbt.insert("view".into(), Tag::List(Vec::new()));
             fields.data[..DASH_OWN].fill(0);
+            fields.data[DASH_DESCENDING] = pack_flags(nbt_int(&fields.nbt, "descending") != 0, into_window);
             set_active(host, level, event.pos, false);
             return finish(&before, fields, event);
         };
@@ -1232,7 +1290,7 @@ impl mod_api::BlockEntityPart for Dashboard {
         fields.data[..DASH_SEARCH].copy_from_slice(&[row as i32, total_rows as i32, a, b, c, d, types as i32, cap_types as i32]);
         fields.data[DASH_SEARCH..DASH_OWN].copy_from_slice(&crate::mb_screen::pack_text(&query)[..crate::filters::TEXT_SLOTS]);
         fields.data[DASH_SORT] = sort as i32;
-        fields.data[DASH_DESCENDING] = i32::from(descending);
+        fields.data[DASH_DESCENDING] = pack_flags(descending, into_window);
         fields.data[DASH_WINDOW] = nbt_int(&fields.nbt, "craft_window").clamp(0, CRAFTING_WINDOWS as i32 - 1);
         set_active(host, level, event.pos, true);
         finish(&before, fields, event);
@@ -1278,8 +1336,10 @@ impl mod_api::BlockEntityPart for Dashboard {
         if d.len() >= DASH_DATA {
             window_of(DASHBOARD).tooltip(host, event.at, &d[DASH_OWN..], event.lines);
             auto_focus_tooltip(host, event.at, event.lines);
+            let (descending, into_window) = flags(d[DASH_DESCENDING]);
+            target_tooltip(host, event.at, into_window, event.lines);
             let at = [event.at[0], event.at[1] + lift(BLOCK_ROWS.load(Ordering::Relaxed))];
-            sort_and_window_tooltip(host, at, d[DASH_SORT], d[DASH_DESCENDING] != 0, event.lines);
+            sort_and_window_tooltip(host, at, d[DASH_SORT], descending, event.lines);
         }
     }
 
@@ -1305,6 +1365,10 @@ impl mod_api::BlockEntityPart for Dashboard {
         // The search field (`GuiQIOItemViewer`), then the crafting arrow.
         let pos: [i32; 3] = std::array::from_fn(|i| (d[DASH_OWN + 2 * i] << 16) | (d[DASH_OWN + 2 * i + 1] & 0xFFFF));
         crate::text_input::attach(DASHBOARD, pos, 2 * crate::filters::TEXT_SLOTS, crate::frequencies::valid_char);
+        if pos != [0; 3] {
+            send_sort(host, DASHBOARD, pos);
+        }
+        target_tab(draw, event.origin, flags(d[DASH_DESCENDING]).1);
         if let Some(focus) = opening(host) {
             SEARCHING.with(|s| s.set(focus));
             if focus {
@@ -1324,7 +1388,7 @@ impl mod_api::BlockEntityPart for Dashboard {
         } else {
             saved
         };
-        draw.text_scaled(&text, [f[0] + 3.0, f[1] + 3.0], 0xFF_E0_E0_E0, false, 0.65);
+        crate::text_input::draw_text(draw, &text, searching, f, [3.0, 3.0], 0.65, 0xFF_E0_E0_E0);
         crate::gui::progress(draw, [ox + 66.0, low[1] + 154.0], 0.0);
         for (x, label) in [(128.0, "<"), (152.0, ">")] {
             draw.fill([ox + x, oy + 4.0, 16.0, 12.0], 0xFF_55_55_55);
@@ -1336,7 +1400,7 @@ impl mod_api::BlockEntityPart for Dashboard {
         draw.text_scaled(&format!("{items}: {} / {}", join(d, 2), join(d, 4)), [ox + 8.0, low[1] + 116.0], 0xFF_40_40_40, false, 0.7);
         draw.text_scaled(&format!("{types}: {} / {}", d[6], d[7]), [ox + 8.0, low[1] + 124.0], 0xFF_40_40_40, false, 0.7);
         dashboard_labels(host, draw, low);
-        draw_sort_and_windows(host, draw, low, d[DASH_SORT], d[DASH_DESCENDING] != 0, d[DASH_WINDOW]);
+        draw_sort_and_windows(host, draw, low, d[DASH_SORT], flags(d[DASH_DESCENDING]).0, d[DASH_WINDOW]);
         window_of(DASHBOARD).draw(host, draw, event.origin, &d[DASH_OWN..]);
     }
 }
@@ -1368,6 +1432,56 @@ fn auto_focus(host: &dyn Host) -> bool {
 /// A dashboard's screen is made.
 pub fn screen_opened() {
     OPENING.store(true, Ordering::Relaxed);
+    SORT_CHANGED.store(true, Ordering::Relaxed);
+}
+
+/// The player's sorting is to be sent: a dashboard was opened, or the sorting changed.
+static SORT_CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The player's sort type and direction (`MekanismConfig.client.qioItemViewerSortType`,
+/// `qioItemViewerSortDirection`).
+fn own_sort(host: &dyn mod_api::ClientHost) -> (usize, bool) {
+    let sort = host.setting_choice(crate::settings::QIO_SORT).unwrap_or(0) as usize;
+    (sort.min(SORTS.len() - 1), crate::settings::client_bool(host, crate::settings::QIO_DESCENDING, false))
+}
+
+/// Sends the player's sorting for the open dashboard when it is due.
+pub fn send_sort(host: &dyn mod_api::ClientHost, menu: &'static str, pos: [i32; 3]) {
+    if SORT_CHANGED.swap(false, Ordering::Relaxed) {
+        let (sort, descending) = own_sort(host);
+        crate::text_input::send(menu, pos, sort_text(sort, descending));
+    }
+}
+
+/// The block's NBT: shift-clicks fill the crafting window before the frequency. Absent, the
+/// frequency comes first (`TileEntityQIODashboard.DEFAULT_INSERT_INTO_FREQUENCY`).
+const INTO_WINDOW: &str = "insert_into_window";
+
+fn pack_flags(descending: bool, into_window: bool) -> i32 {
+    i32::from(descending) | i32::from(into_window) << 1
+}
+
+fn flags(d: i32) -> (bool, bool) {
+    (d & 1 != 0, d & 2 != 0)
+}
+
+/// `GuiTargetDirectionTab`, at the left.
+pub fn target_tab(draw: &mut dyn mod_api::DrawContext, origin: [f32; 2], into_window: bool) {
+    let [x, y, w, h] = TARGET_TAB;
+    let r = [origin[0] + x, origin[1] + y, w, h];
+    crate::mb_screen::panel(draw, r);
+    let sprite = if into_window { "mekanism:button/crafting_in" } else { "mekanism:button/crafting_out" };
+    if !draw.sprite(sprite, [0.0, 0.0, 18.0, 18.0], [r[0] + 4.0, r[1] + 4.0, 18.0, 18.0], None) {
+        draw.text(if into_window { ">" } else { "<" }, [r[0] + 10.0, r[1] + 9.0], 0xFF_40_40_40, false);
+    }
+}
+
+/// The tab's tooltip says what a click on it will do.
+pub fn target_tooltip(host: &dyn mod_api::ClientHost, at: [f32; 2], into_window: bool, lines: &mut Vec<String>) {
+    if crate::mb_screen::inside(at, TARGET_TAB) {
+        let key = if into_window { "qio.mekanism.transfer.to_frequency" } else { "qio.mekanism.transfer.to_window" };
+        lines.push(crate::mb_screen::tr(host, key, &[]));
+    }
 }
 
 /// On a dashboard's first draw: whether its search field takes the typing (`setInitialFocus`).
@@ -1432,13 +1546,26 @@ pub fn controls_click(host: &dyn mod_api::ClientHost, at: [f32; 2], rows: usize)
         host.set_setting(crate::MOD_ID, crate::settings::QIO_AUTO_FOCUS, if auto_focus(host) { "false" } else { "true" });
         return Some(crate::sides::button::NOTHING);
     }
+    if crate::mb_screen::inside(at, TARGET_TAB) {
+        return Some(TARGET_BUTTON);
+    }
     let was = DROPDOWN.get();
     let (button, open) = dropdown_click([at[0], at[1] + lift(rows)], was);
     DROPDOWN.set(open);
     if open != was && button.is_some() || button == Some(DIRECTION_BUTTON) {
         crate::gui::beep(host, true);
     }
-    button
+    // The sorting is the player's own setting (`QIOItemViewerContainer.setSortType`,
+    // `setSortDirection`); the next draw sends it.
+    if let Some(sort) = button.and_then(picked_sort) {
+        host.set_setting(crate::MOD_ID, crate::settings::QIO_SORT, &sort.to_string());
+    } else if button == Some(DIRECTION_BUTTON) {
+        crate::settings::toggle_client(host, crate::settings::QIO_DESCENDING, false);
+    } else {
+        return button;
+    }
+    SORT_CHANGED.store(true, Ordering::Relaxed);
+    Some(crate::sides::button::NOTHING)
 }
 
 /// A click on the sort buttons or a crafting window tab (both dashboards).
@@ -1815,8 +1942,10 @@ impl mod_api::BlockEntityPart for Mover {
         crate::machine_screen::draw_tab(io_spec(self.export), &mut *event.draw, event.origin);
     }
 
-    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+    fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
         let id = if self.export { EXPORTER } else { IMPORTER };
+        // `GuiScreenSwitch`: beeps off when it was on.
+        let beep = |slot: usize| crate::gui::beep(host, event.data.get(slot).is_none_or(|v| *v == 0));
         if let Some(b) = crate::machine_screen::click(&io_spec(self.export), event.at, event.right) {
             return Some(b);
         }
@@ -1824,9 +1953,11 @@ impl mod_api::BlockEntityPart for Mover {
             return Some(b);
         }
         if crate::mb_screen::inside(event.at, IO_TOGGLE) {
+            beep(IO_WITHOUT);
             return Some(IO_WITHOUT_BUTTON);
         }
         if self.export && crate::mb_screen::inside(event.at, IO_RR_TOGGLE) {
+            beep(IO_RR);
             return Some(IO_RR_BUTTON);
         }
         window_of(id).click(event.at, event.right, event.data)
@@ -2101,7 +2232,7 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
         draw.fill(r, if mine { 0xFF_FF_FF_FF } else { 0xFF_A0_A0_A0 });
         draw.fill([r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], 0xFF_00_00_00);
         if mine {
-            draw.text_scaled(&typed, [r[0] + 2.0, r[1] + 2.0], 0xFF_E0_E0_E0, false, 0.8);
+            crate::text_input::draw_text(draw, &typed, true, r, [2.0, 2.0], 0.8, 0xFF_E0_E0_E0);
         }
         let title = tr("container.mekanism.qio_redstone_adapter", &[]);
         let w = draw.text_width(&title);
@@ -2275,6 +2406,14 @@ mod tests {
 
     #[test]
     fn crafting_windows_swap_through_the_shown_grid() {
+        for sorting in [(0, false), (3, true)] {
+            assert_eq!(parse_sort(&sort_text(sorting.0, sorting.1)), Some(sorting));
+            assert_eq!(flags(pack_flags(sorting.1, !sorting.1)), (sorting.1, !sorting.1));
+        }
+        assert_eq!((parse_sort("sort:4:0"), parse_sort("search:a")), (None, None));
+        let grid = [Some('a'), Some('b')];
+        assert!(grid_takes(&grid, &[false, false], |s| *s == 'b') && !grid_takes(&grid, &[false, true], |s| *s == 'b'));
+        assert!(grid_takes(&[Some('a'), None], &[true, false], |_| false));
         // The sort button opens the dropdown; an option picks and closes, a click elsewhere closes.
         let mid = |r: [f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
         assert_eq!(dropdown_click(mid(SORT_RECT), false), (Some(crate::sides::button::NOTHING), true));

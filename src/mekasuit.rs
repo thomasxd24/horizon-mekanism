@@ -246,7 +246,7 @@ pub fn armor_ratio(t: &DamageTags) -> Option<f32> {
     if t.technical || (!t.always_supported && t.bypasses_armor) {
         return None;
     }
-    Some(if t.sonic_boom { 0.75 } else { 1.0 })
+    Some(if t.sonic_boom { 0.75 } else { config::MEKASUIT_UNSPECIFIED_DAMAGE_RATIO.get() as f32 })
 }
 
 /// A worn piece, as the absorption sees it.

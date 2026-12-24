@@ -610,8 +610,7 @@ pub fn field(draw: &mut dyn mod_api::DrawContext, r: [f32; 4], menu: &'static st
     let (text, focused) = crate::text_input::shown(menu);
     draw.fill(r, if focused { 0xFF_FF_FF_FF } else { 0xFF_A0_A0_A0 });
     draw.fill([r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], 0xFF_00_00_00);
-    crate::text_input::draw_selection(draw, &text, focused, [r[0] + 2.0, r[1] + 1.0], r[3] - 2.0, 0.8);
-    draw.text_scaled(&text, [r[0] + 2.0, r[1] + 2.0], 0xFF_E0_E0_E0, false, 0.8);
+    crate::text_input::draw_text(draw, &text, focused, r, [2.0, 2.0], 0.8, 0xFF_E0_E0_E0);
 }
 
 pub fn valid_name_char(c: char) -> bool {

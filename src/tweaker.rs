@@ -311,7 +311,8 @@ fn options_click(host: &dyn ClientHost, at: [f32; 2]) {
         HOLD.with(|h| h.set(Some(Hold::Jitter)));
         slide(host, JITTER, at);
     } else if inside(rel, COMPASS) {
-        s::toggle_client(host, s::HUD_COMPASS, true);
+        // `GuiScreenSwitch`.
+        crate::gui::beep(host, s::toggle_client(host, s::HUD_COMPASS, true));
     }
 }
 

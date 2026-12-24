@@ -842,9 +842,6 @@ pub fn armor(kind: Kind) -> Option<(f64, &'static str, &'static str)> {
     }
 }
 
-pub const TOOL_BASE_DAMAGE: f64 = 4.0;
-pub const TOOL_ATTACK_SPEED: f64 = -2.4;
-
 /// `AttackDamage`'s damage by index.
 pub const ATTACK_DAMAGE: [f64; 6] = [0.0, 4.0, 8.0, 16.0, 24.0, 32.0];
 
@@ -878,8 +875,9 @@ pub fn attribute_modifiers(kind: Kind, c: &Container, energy: i64) -> Vec<Tag> {
     let mut out = Vec::new();
     if kind == Kind::Tool {
         let (bonus, _) = attack_bonus(c, energy);
-        out.push(m("attack_damage", "minecraft:base_attack_damage", TOOL_BASE_DAMAGE + bonus, "mainhand"));
-        out.push(m("attack_speed", "minecraft:base_attack_speed", TOOL_ATTACK_SPEED, "mainhand"));
+        let base = crate::config::gear::MEKATOOL_BASE_DAMAGE.get() as f64;
+        out.push(m("attack_damage", "minecraft:base_attack_damage", base + bonus, "mainhand"));
+        out.push(m("attack_speed", "minecraft:base_attack_speed", crate::config::gear::MEKATOOL_ATTACK_SPEED.get(), "mainhand"));
         return out;
     }
     let Some((armor, id, slot)) = armor(kind) else { return out };

@@ -389,7 +389,7 @@ impl Window {
             } else {
                 saved
             };
-            draw.text_scaled(&shown, [t[0] + 3.0, t[1] + 4.0], 0xFF_E0_E0_E0, false, 0.6);
+            crate::text_input::draw_text(draw, &shown, focus == Some(i), t, [3.0, 4.0], 0.6, 0xFF_E0_E0_E0);
             if self.requires {
                 crate::mb_screen::button(draw, at(req_r), self.flag.0, true, if flags & 4 != 0 { 0xFF_00_80_00 } else { 0xFF_60_60_60 });
             }
