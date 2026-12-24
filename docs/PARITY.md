@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 287 | 126 | 0 | 10 |
+| Now | 294 | 122 | 0 | 10 |
 
 ## Next (by priority)
 
@@ -808,6 +808,9 @@ Mekanism paths are relative to `refs/mekanism/src/`. Port paths are relative to 
 | Item/block tooltips: "Hold Shift for details" / "Hold Alt for description" (energy, tanks, upgrades, tier stats, descriptions on every machine item) | `ItemBlockTooltip` / `MekanismLang.HOLD_FOR_DETAILS`, `HOLD_FOR_DESCRIPTION` (client keys) | `tooltips.rs` | ✅ | Fixed: also modules and installed upgrades |
 | Multi-block outline for Meka-Tool / disassembler blasting area | `RenderTickHandler.java:274-313` (`onBlockHover` outlines every `getBlastedBlocks` position) | `mekatool.rs` `outline_area`: `block_highlight` notes the aimed block, `render_level_stage` (after translucent blocks) draws vanilla-style black 40% box outlines of every other block `blasted_blocks` (= `getBlastedBlocks`) takes | 🟡 | Adapted: full-block boxes (Mekanism: each block's own shape) |
 | Client gear effects: scuba mask speeds up effects ×9, vision enhancement night vision, jetpack client motion | `ClientTickHandler.java:186-218` | Jetpack client motion is in `gear.rs` (B71). Vision is night vision in `mekasuit.rs`. Scuba effect speed-up was not checked here. | ✅ | Scuba speed-up done (e119c04: at full air with the tank on, each effect loses 9 extra ticks a tick); vision is night vision (`mekasuit.rs`); jetpack client motion in `gear.rs` |
+| Creative tab: one upgrade per type, one module per type, prefilled creative fluid and chemical tanks | `ItemUpgrade.addItems` (no plain upgrade), `CreativeTabDeferredRegister.addToDisplay` (modules), `MekanismCreativeTabs.addFilledTanks` | `creative.rs` (`build_creative_mode_tab_contents`); convert.py leaves the plain upgrade and module out of the declared tab | ✅ | Fixed (task #105): the tab had only a typeless upgrade and module, which fit no slot. Items keep Mekanism's names ("Upgrade", "Module"); the type shows in the icon and the tooltip |
+| Gauge and bar contents drawn with the fluid's or chemical's texture, tinted (`GuiGauge` `drawTiledSprite`, `GuiChemicalBar`), energy with `mek_liquid/energy` | `GuiGauge.java:100-106`, `GuiUtils.drawTiledSprite`, `Chemical.icon` | `gui.rs` `gauge_of`/`fill_with`; `chemical.rs` `icon`; convert.py copies the textures under `gui/sprites/chemical/` | ✅ | Fixed (task #105): gauges were flat colour. Adapted: the still first frame (no animation) for chemicals and energy |
+| Mekanism fluid buckets (`neoforge:fluid_container`, mask `neoforge:item/mask/bucket_fluid`) | `assets/mekanism/items/*_bucket.json` | convert.py ships `mekanism:item/mask/bucket_fluid` | ✅ | Fixed (task #105): Horizon has no NeoForge mask, so the fluid filled the whole square |
 | Radial menu (mode selector) | `ClientTickHandler.java:220-228` | `radial.rs`: the ring with Mekanism's icons opens after the key is held 5 ticks; a tap steps the mode (see the E2 radial row) | 🟡 | Row corrected (round 4: it said none). Left: opening timing, flat wedges |
 
 ### Fix list
@@ -821,5 +824,5 @@ Mekanism paths are relative to `refs/mekanism/src/`. Port paths are relative to 
 8. **Holiday greetings and Christmas sounds; portable teleporter portal particles.** Size **S**. API: yes.
 9. **Robit and baby mobs.** Blocked by API gap 5.
 
-Counts: ✅ 12 · 🟡 13 · ⛔ 0 · 🚫 2
+Counts: ✅ 16 · 🟡 12 · ⛔ 0 · 🚫 2
 
