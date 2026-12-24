@@ -38,7 +38,6 @@ pub const RISE: f64 = 0.04 * 1.02;
 /// How far above a tied entity's head it floats (`getAddedHeight`).
 pub const ABOVE_HEAD: f64 = 0.8;
 /// How far off its place over a flying player a balloon may be held by blocks.
-#[cfg(not(target_arch = "wasm32"))]
 const LEFT_BEHIND: f64 = 2.0;
 
 /// The 18 balloon items and their colours (`EnumColor`, as the items' tints).
@@ -162,13 +161,25 @@ fn pop(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef) {
 /// Puts a balloon at `want` (`setPos`). `EntityRef::teleport_to` answers true but leaves an
 /// entity of a mod's type where it is, so it moves there; blocks can hold it back, which
 /// `setPos` doesn't care about, so one left behind is replaced by its copy over there.
-#[cfg(not(target_arch = "wasm32"))]
 fn follow(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef, want: [f64; 3], (colour, tie): (u32, Tie)) {
     let Some(at) = e.position(&*host) else { return };
     let _ = e.move_self(host, std::array::from_fn(|i| want[i] - at[i]));
     let left_behind = e.position(&*host).is_none_or(|p| (0..3).any(|i| (want[i] - p[i]).abs() > LEFT_BEHIND));
     if left_behind && spawn(host, level, want, colour, tie) {
         let _ = e.discard(host);
+    }
+}
+
+/// The game test of [`follow`]: a balloon at `at` told to be two blocks higher is there.
+pub(crate) fn follows(host: &mut dyn ServerHost, level: LevelRef, at: [f64; 3]) -> Result<(), String> {
+    let e = level.spawn_entity(host, ENTITY, at, &EntitySpawn::new(SpawnBody::General)).ok_or("no balloon spawned")?;
+    let want = [at[0], at[1] + 2.0, at[2]];
+    follow(host, level, e, want, (0xFF_FF_FF, Tie::Free));
+    let found = e.position(&*host);
+    let _ = e.discard(host);
+    match found {
+        Some(p) if (0..3).all(|i| (p[i] - want[i]).abs() < 1e-3) => Ok(()),
+        p => Err(format!("the balloon is at {p:?}, expected {want:?}")),
     }
 }
 

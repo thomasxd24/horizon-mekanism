@@ -57,6 +57,10 @@ pub enum Check {
     /// and stations; an upgrade must also fit `fits`' upgrade slots, a module be one the
     /// modification station takes.
     CraftTyped { pos: [i32; 3], result: &'static str, component: &'static str, value: &'static str, fits: &'static str },
+    /// Every baby mob spawned at `pos`, as its egg does, has half its parent's maximum health.
+    BabyHealth { pos: [i32; 3] },
+    /// A balloon let go at `pos` goes to where it should be, two blocks up, as over a flying player.
+    BalloonFollows { pos: [i32; 3] },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -142,6 +146,8 @@ pub const TESTS: &[Test] = &[
         checks: &[Check::CraftTyped { pos: [0, 0, 0], result: "mekanism:module", component: "mekanism:module_type", value: "mekanism:energy_unit", fits: "" }],
         known_failure: None,
     },
+    Test { id: "additions/baby_health", structure: "additions_entities", setup_ticks: 1, checks: &[Check::BabyHealth { pos: [1, 1, 1] }], known_failure: None },
+    Test { id: "additions/balloon_follows", structure: "additions_entities", setup_ticks: 1, checks: &[Check::BalloonFollows { pos: [1, 1, 1] }], known_failure: None },
     // A panel making energy shows it (`setActive(lastProductionAmount > 0)`), which is how its
     // clients hear it.
     Test {
@@ -347,6 +353,12 @@ impl GameTestFunction for Run {
                 if let Check::EnergyLong { pos, min } = c {
                     return energy_long(host, context, *pos, *min).err();
                 }
+                if let Check::BabyHealth { pos } = c {
+                    return baby_health(host, context, *pos).err();
+                }
+                if let Check::BalloonFollows { pos } = c {
+                    return crate::balloons::follows(host, context.level, centre(context, *pos)).err();
+                }
                 let via_items = match c {
                     Check::AnyItem { pos, item, .. } | Check::NoItem { pos, item } => held(host, context, *pos, item),
                     _ => None,
@@ -369,6 +381,34 @@ impl GameTestFunction for Run {
 
 fn energy(nbt: &mod_api::Compound) -> i64 {
     crate::power::energy_of(nbt)
+}
+
+/// The middle of the floor of the block at `rel`.
+fn centre(context: &GameTestContext, rel: [i32; 3]) -> [f64; 3] {
+    let [x, y, z] = context.absolute_pos(rel).map(f64::from);
+    [x + 0.5, y, z + 0.5]
+}
+
+/// [`Check::BabyHealth`].
+fn baby_health(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3]) -> Result<(), String> {
+    let at = centre(context, rel);
+    // (health, maximum health) of a fresh mob, which is taken away again.
+    let mut health = |kind: &str| -> Result<(f32, f32), String> {
+        let spawn = mod_api::EntitySpawn::new(mod_api::SpawnBody::Living { reason: mod_api::SpawnReason::SpawnItemUse });
+        let e = context.level.spawn_entity(host, kind, at, &spawn).ok_or_else(|| format!("{kind} did not spawn"))?;
+        let found = host.living(e).and_then(|l| Some((l.health(&*host)?, l.max_health(&*host)?)));
+        let _ = e.discard(host);
+        found.ok_or_else(|| format!("{kind} is no living entity"))
+    };
+    let mut wrong = vec![];
+    for (parent, baby) in crate::baby_mobs::BABIES {
+        match (health(parent), health(baby)) {
+            (Ok((_, full)), Ok((now, max))) if (max - full * 0.5).abs() < 1e-3 && now <= max => {}
+            (Ok((_, full)), Ok((now, max))) => wrong.push(format!("{baby} has {now} of {max} health, its parent {full}")),
+            (a, b) => wrong.extend([a.err(), b.err()].into_iter().flatten()),
+        }
+    }
+    if wrong.is_empty() { Ok(()) } else { Err(wrong.join(", ")) }
 }
 
 /// [`Check::EnergyLong`].
@@ -430,7 +470,9 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::Empty { pos, .. }
         | Check::Installed { pos, .. }
         | Check::Craft { pos, .. }
-        | Check::CraftTyped { pos, .. } => *pos,
+        | Check::CraftTyped { pos, .. }
+        | Check::BabyHealth { pos }
+        | Check::BalloonFollows { pos } => *pos,
     };
     let pos = context.absolute_pos(rel);
     if let Check::State { property, value, .. } = check {
@@ -457,7 +499,13 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
             .unwrap_or_default()
     };
     match check {
-        Check::Formed { .. } | Check::State { .. } | Check::Craft { .. } | Check::CraftTyped { .. } | Check::EnergyLong { .. } => unreachable!(),
+        Check::Formed { .. }
+        | Check::State { .. }
+        | Check::Craft { .. }
+        | Check::CraftTyped { .. }
+        | Check::EnergyLong { .. }
+        | Check::BabyHealth { .. }
+        | Check::BalloonFollows { .. } => unreachable!(),
         Check::AnyItem { item, min, .. } => {
             let slots: u32 = (0..27).map(slot_of).filter(|(id, _)| id == item).map(|(_, c)| c).sum();
             let count = slots.max(via_items.unwrap_or(0));

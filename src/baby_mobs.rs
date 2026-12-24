@@ -17,7 +17,7 @@ use mod_api::{AttributeModifier, AttributeOperation, ExplosionInteraction, Explo
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// `BabyType`: the parent's type and the baby's.
-const BABIES: [(&str, &str); 7] = [
+pub(crate) const BABIES: [(&str, &str); 7] = [
     ("minecraft:bogged", "mekanismadditions:baby_bogged"),
     ("minecraft:creeper", CREEPER),
     ("minecraft:enderman", "mekanismadditions:baby_enderman"),
