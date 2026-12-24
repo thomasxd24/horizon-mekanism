@@ -15,9 +15,10 @@
 //! percentages stay at 1, since the costs are data (`neoforge/biome_modifier/baby_*_cost_*`), and
 //! the values Mekanism reads at world start (spawning, size, weight) apply at once.
 
-use mod_api::{AttributeModifier, AttributeOperation, EquipmentSlot, ExplosionInteraction, ExplosionSettings, Host, Identifier, ModifierLifetime, Registrar, ServerHost, SettingSpec, SpawnEntry};
-use std::sync::RwLock;
+use mod_api::{AttributeModifier, AttributeOperation, Compound, EquipmentSlot, ExplosionInteraction, ExplosionSettings, Host, Identifier, ModifierLifetime, Registrar, ServerHost, SettingSpec, SpawnEntry};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, RwLock};
 
 /// `BabyType`: the parent's type and the baby's.
 pub(crate) const BABIES: [(&str, &str); 7] = [
@@ -70,7 +71,7 @@ fn parse(read: impl Fn(&str) -> Option<String>) -> Config {
     let number = |key: &str, max: f64, default: f64| read(key).and_then(|t| t.trim().parse::<f64>().ok()).filter(|v| v.is_finite()).map_or(default, |v| v.clamp(0.0, max));
     let flag = |key: &str, default: bool| crate::settings::parse(read(key).as_deref(), default);
     Config {
-        arrow_damage: number(ARROW_KEY, 10.0, DEFAULTS.arrow_damage),
+        arrow_damage: number(ARROW_KEY, 10.0, DEFAULTS.arrow_damage).max(0.1),
         spawns: std::array::from_fn(|i| {
             let (name, default) = (name(i), DEFAULTS.spawns[i]);
             Spawn {
@@ -84,7 +85,7 @@ fn parse(read: impl Fn(&str) -> Option<String>) -> Config {
 }
 
 fn specs() -> Vec<SettingSpec> {
-    let mut out = vec![SettingSpec::range(ARROW_KEY, "Baby mobs' arrow damage multiplier (server)", 0.0, 10.0, 0.01, DEFAULTS.arrow_damage)];
+    let mut out = vec![SettingSpec::range(ARROW_KEY, "Baby mobs' arrow damage multiplier (server)", 0.1, 10.0, 0.01, DEFAULTS.arrow_damage)];
     for (i, (_, kind)) in BABIES.iter().enumerate() {
         let (name, default) = (name(i), DEFAULTS.spawns[i]);
         let label = name.replace('_', " ").replacen('b', "B", 1);
@@ -132,6 +133,9 @@ pub fn is_archer(kind: &str) -> bool {
 pub fn joined(host: &mut dyn ServerHost, event: &mod_api::EntityJoinLevelEvent<'_>) {
     if !is_baby(event.kind) {
         return;
+    }
+    if event.kind == SKELETON {
+        FREEZING.lock().unwrap().insert(event.entity, (event.dimension.to_owned(), Freezing::default()));
     }
     let Some(living) = host.entity(event.entity).and_then(|e| host.living(e)) else { return };
     for (attribute, id, amount, operation) in MODIFIERS {
@@ -211,6 +215,147 @@ fn add_spawns_with(config: &Config, category: &str, entries: &mut Vec<SpawnEntry
     }
 }
 
+const SKELETON: &str = "mekanismadditions:baby_skeleton";
+
+/// Vanilla's `ConversionTracker` of a `Skeleton`: how long it has stood in powder snow, and how
+/// long it still shakes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Freezing {
+    afflicted: i32,
+    converting: Option<i32>,
+}
+
+impl Freezing {
+    /// `ConversionTracker.tick`: true when it converts now.
+    fn tick(&mut self, in_snow: bool) -> bool {
+        if !in_snow {
+            *self = Self { afflicted: -1, converting: None };
+            return false;
+        }
+        if let Some(left) = &mut self.converting {
+            *left -= 1;
+            return *left < 0;
+        }
+        self.afflicted += 1;
+        if self.afflicted >= 140 {
+            self.converting = Some(300);
+        }
+        false
+    }
+}
+
+/// The loaded baby skeletons, with the level each is in.
+static FREEZING: Mutex<BTreeMap<u32, (String, Freezing)>> = Mutex::new(BTreeMap::new());
+
+/// What a converted mob keeps (`Mob.convertTo` with `ConversionParams.single(mob, true, true)`).
+const KEPT: [&str; 17] = [
+    "equipment",
+    "drop_chances",
+    "CustomName",
+    "CustomNameVisible",
+    "PersistenceRequired",
+    "CanPickUpLoot",
+    "LeftHanded",
+    "active_effects",
+    "Rotation",
+    "Motion",
+    "Fire",
+    "OnGround",
+    "fall_distance",
+    "Silent",
+    "NoGravity",
+    "Invulnerable",
+    "Tags",
+];
+
+/// `EntityBabySkeleton` keeps `Skeleton`'s freezing: after 140 ticks in powder snow it shakes for
+/// 300 more and becomes a stray. That is vanilla's grown `minecraft:stray`, not a baby one:
+/// Mekanism doesn't override the conversion.
+///
+/// Adapted: Horizon has neither the conversion nor a call for one, so the stray is spawned with
+/// the skeleton's gear and the skeleton discarded. It doesn't shake, and the time starts again
+/// when its chunk loads.
+pub fn tick(host: &mut dyn ServerHost, level: mod_api::LevelRef) {
+    let dimension = host.dimension().to_string();
+    if host.level(&dimension) != Some(level) {
+        return;
+    }
+    let here: Vec<u32> = FREEZING.lock().unwrap().iter().filter(|(_, (d, _))| *d == dimension).map(|(id, _)| *id).collect();
+    for id in here {
+        let entity = host.entity(id).filter(|e| e.kind(&*host).is_some_and(|k| k.id(&*host) == SKELETON));
+        let Some(entity) = entity else {
+            FREEZING.lock().unwrap().remove(&id);
+            continue;
+        };
+        if entity.is_alive(&*host) != Some(true) || host.mob(entity).and_then(|m| m.no_ai(&*host)) == Some(true) {
+            continue;
+        }
+        let snow = in_powder_snow(&*host, level, entity) && !wears_leather(&*host, entity);
+        let done = FREEZING.lock().unwrap().get_mut(&id).is_some_and(|(_, f)| f.tick(snow));
+        if done {
+            FREEZING.lock().unwrap().remove(&id);
+            become_stray(host, level, &dimension, entity);
+        }
+    }
+}
+
+/// `Entity.isInPowderSnow`: a block of it touches the box.
+fn in_powder_snow(host: &dyn ServerHost, level: mod_api::LevelRef, entity: mod_api::EntityRef) -> bool {
+    let Some([min, max]) = entity.bounding_box(host) else { return false };
+    let span = |i: usize| (min[i] + 1e-5).floor() as i32..=(max[i] - 1e-5).floor() as i32;
+    span(0).any(|x| span(1).any(|y| span(2).any(|z| level.block_state(host, [x, y, z]).is_some_and(|s| s.block().id(host) == "minecraft:powder_snow"))))
+}
+
+/// `LivingEntity.isWearingFreezeImmuneWearables`: `#minecraft:freeze_immune_wearables`, whose
+/// pieces for a skeleton are the leather armour.
+fn wears_leather(host: &dyn ServerHost, entity: mod_api::EntityRef) -> bool {
+    let Some(living) = host.living(entity) else { return false };
+    [EquipmentSlot::Head, EquipmentSlot::Chest, EquipmentSlot::Legs, EquipmentSlot::Feet]
+        .into_iter()
+        .any(|slot| living.equipment(host, slot).is_some_and(|s| s.item().id(host).starts_with("minecraft:leather_")))
+}
+
+fn become_stray(host: &mut dyn ServerHost, level: mod_api::LevelRef, dimension: &str, skeleton: mod_api::EntityRef) -> Option<u32> {
+    let (nbt, at) = (skeleton.nbt(host)?, skeleton.position(&*host)?);
+    let mut kept = Compound::new();
+    for key in KEPT {
+        if let Some(value) = nbt.get(&key.into()) {
+            kept.insert(key.into(), value.clone());
+        }
+    }
+    let stray = host.summon(dimension, "minecraft:stray", at, kept)?;
+    let silent = skeleton.is_silent(&*host) == Some(true);
+    skeleton.discard(host);
+    if !silent {
+        // `SoundEvents.SKELETON_CONVERTED_TO_STRAY`.
+        level.level_event(host, 1048, at.map(|v| v.floor() as i32), 0);
+    }
+    Some(stray)
+}
+
+/// The game test `additions/baby_freezes`: a baby skeleton with a bow and a name at `at` becomes
+/// a stray that has both, and is gone.
+pub fn freezes(host: &mut dyn ServerHost, level: mod_api::LevelRef, at: [f64; 3]) -> Result<(), String> {
+    let dimension = host.dimension().to_string();
+    let mut nbt = Compound::new();
+    nbt.insert("CustomName".into(), mod_api::Tag::String("Frosty".into()));
+    let (mut bow, mut worn) = (Compound::new(), Compound::new());
+    bow.insert("id".into(), mod_api::Tag::String("minecraft:bow".into()));
+    bow.insert("count".into(), mod_api::Tag::Int(1));
+    worn.insert("mainhand".into(), mod_api::Tag::Compound(bow));
+    nbt.insert("equipment".into(), mod_api::Tag::Compound(worn));
+    let id = host.summon(&dimension, SKELETON, at, nbt).ok_or("no baby skeleton spawned")?;
+    let skeleton = host.entity(id).ok_or("the baby skeleton is gone")?;
+    let stray = become_stray(host, level, &dimension, skeleton).ok_or("no stray spawned")?;
+    let stray = host.entity(stray).ok_or("the stray is gone")?;
+    let kind = stray.kind(&*host).map(|k| k.id(&*host).to_string());
+    let bow = host.living(stray).and_then(|l| l.equipment(&*host, EquipmentSlot::MainHand)).is_some_and(|s| s.item().id(&*host) == "minecraft:bow");
+    let named = stray.nbt(host).is_some_and(|n| n.contains_key(&"CustomName".into()));
+    let left = host.entity(id).is_some_and(|e| e.is_alive(&*host) == Some(true));
+    let _ = stray.discard(host);
+    if kind.as_deref() == Some("minecraft:stray") && bow && named && !left { Ok(()) } else { Err(format!("became {kind:?}, bow {bow}, name {named}, skeleton left {left}")) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,6 +385,19 @@ mod tests {
         let mut entries = vec![entry("minecraft:creeper", 100, 4, 4)];
         add_spawns("creature", &mut entries);
         assert_eq!(entries.len(), 1);
+    }
+
+    #[test]
+    fn powder_snow_turns_a_skeleton_after_440_ticks_and_leaving_it_starts_over() {
+        let ticks = |f: &mut Freezing| (1..1000).find(|_| f.tick(true));
+        let mut f = Freezing::default();
+        assert_eq!(ticks(&mut f), Some(140 + 301));
+        let mut f = Freezing::default();
+        for _ in 0..400 {
+            assert!(!f.tick(true));
+        }
+        assert!(!f.tick(false));
+        assert_eq!(ticks(&mut f), Some(141 + 301));
     }
 
     #[test]
