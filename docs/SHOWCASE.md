@@ -1,13 +1,14 @@
 # The showcase world
 
-A creative world where Mekanism: Horizon Edition is set up and running: eight halls around a
-plaza, every exhibit with its sign, every machine powered by a creative energy cube and fed by
-creative bins and tanks. It is for screenshots, videos and anyone who wants to walk through the
+A creative world where Mekanism: Horizon Edition is set up and running: eight hall buildings
+around a plaza, a numbered tour through them, every exhibit with its sign, every machine powered
+by a creative energy cube and fed by creative bins and tanks, every line ending in a sink so the
+world keeps running for hours. It is for screenshots, videos and anyone who wants to walk through the
 mod before playing it.
 
-Download: the `showcase-world-v1` release
-(<https://github.com/thomasxd24/horizon-mekanism/releases/tag/showcase-world-v1>),
-`mekanism-showcase-world.zip`.
+Download: the `showcase-world-v2` release
+(<https://github.com/thomasxd24/horizon-mekanism/releases/tag/showcase-world-v2>),
+`mekanism-showcase-world.zip` (under 1 MB). The first version, `showcase-world-v1`, stays up.
 
 ## Install
 
@@ -18,53 +19,69 @@ Download: the `showcase-world-v1` release
    `%APPDATA%\horizon\instances\<instance>\saves`.
 3. Start Horizon and open **Mekanism Showcase**.
 
-You start on the plaza, in creative with cheats on. Daylight and weather are fixed (noon, clear),
-mobs don't spawn and you keep your inventory. Two chests at spawn hold a starter kit: charged
-gear (Meka-Tool, atomic disassembler, free runners, portable teleporter...) and machine blocks.
+You start on the plaza facing the welcome board (the mod's version, its registry name and how to
+report a bug), in creative with cheats on. Daylight and weather are fixed (noon, clear), mobs
+don't spawn and you keep your inventory. Two chests by the spawn hold a starter kit: charged
+gear (Meka-Tool, atomic disassembler, free runners, portable teleporter, MekaSuit...) and
+creative cubes, bins, tanks and machine blocks. Behind the board a 40-block viewpoint tower
+(ladder on its south face, or fly) looks over every hall.
 
 ## Map
 
-The halls are 56 × 56 on a 3 × 3 grid of 64-block cells, joined by plastic roads; signposts on
-the plaza point to each one. Coordinates are each hall's centre.
+The halls are 56 × 56 buildings on a 3 × 3 grid of 60-block cells, joined by plastic roads:
+steel casing and structural glass walls, a glass roof with glow panels, a door in the middle of
+each wall under the hall's name in big glowing plastic letters. The tour follows the yellow line
+from the plaza north into Hall 1, then clockwise; each hall has numbered stops (`Stop 3.2`) and
+a "Tour: next" sign by the door it leaves by. Coordinates are each hall's centre.
 
 | | West | Middle | East |
 | --- | --- | --- | --- |
-| **North** | 7 Gear (-64, -64) | 1 Ore processing (0, -64) | 2 Energy (64, -64) |
-| **Middle** | 8 Additions & decoration (-64, 0) | Plaza, spawn (0, 0) | 3 Chemicals (64, 0) |
-| **South** | 6 Logistics (-64, 64) | 5 Multiblocks (0, 64) | 4 Fluids (64, 64) |
+| **North** | 8 Additions & decoration (-60, -60) | 1 Ore processing (0, -60) | 2 Energy (60, -60) |
+| **Middle** | 7 Gear (-60, 0) | Plaza, spawn (0, 0) | 3 Chemicals (60, 0) |
+| **South** | 6 Logistics (-60, 60) | 5 Multiblocks (0, 60) | 4 Fluids (60, 60) |
 
 1. **Ore processing.** The nine basic machines in a row, each fed from a creative bin by a
-   transporter and ejecting into a chest (the chemical ones with a creative tank behind them).
-   Four ore chains from raw iron to ingots: 2× (basic enriching and smelting factories), 3×
-   (advanced purifying, crushing, enriching, smelting), 4× (elite injecting first) and 5×
-   (dissolution chamber, washer, crystallizer, then the ultimate factories).
-2. **Energy.** A wind generator on a 108-block tower, solar and advanced solar generators, heat,
-   bio and gas-burning generators each burning into a resistive heater, an induction matrix with
-   every cell and provider tier, the four universal cable tiers carrying power, the energy cube
-   tiers, a laser into a laser amplifier and a chargepad.
+   transporter and ejecting into a creative bin of its output (the chemical ones with a creative
+   tank behind them). Four ore chains from raw iron to ingots: 2× (basic enriching and smelting
+   factories), 3× (advanced purifying, crushing, enriching, smelting), 4× (elite injecting
+   first) and 5× (dissolution chamber, washer, crystallizer, then the ultimate factories).
+2. **Energy.** A wind generator on a 108-block tower through the roof, solar and advanced solar
+   generators under a skylight, heat, bio and gas-burning generators, each generator's cube
+   burnt by a resistive heater; an induction matrix with every cell and provider tier, the four
+   universal cable tiers carrying power, the energy cube tiers, a laser into a laser amplifier,
+   a chargepad, and the four thermodynamic conductor tiers glowing with a heater's heat.
 3. **Chemicals.** All fourteen chemical machines in working chains: sulfur to sulfuric acid to
    hydrofluoric acid to uranium hexafluoride to fissile fuel; water through the electrolytic
    separator into the pressurized reaction chamber (ethene and substrate); dyes through the
    pigment extractors and mixer into the painting machine; the antiprotonic nucleosynthesizer;
    nuclear waste through every tube and tank tier into the solar neutron activator; slurry
-   through the washer and crystallizer; the rotary condensentrator both ways.
-4. **Fluids.** Two thermal evaporation plants (water to brine, brine to lithium) with advanced
-   solar generators and heaters, two dynamic tanks, an electric pump over a pool, a fluidic
-   plenisher filling a glass-roofed lava pit, a loop of the four pipe tiers between the fluid
-   tank tiers, and the nutritional liquifier.
+   through the washer and crystallizer; two rotary condensentrators, oxygen to liquid oxygen
+   and back. Chemical lines end in tanks set to dump their excess.
+4. **Fluids.** Two thermal evaporation plants (water to brine, brine to lithium) under a
+   skylight, two dynamic tanks, an electric pump over a pool filling the big one, a closed lava
+   loop (a pump takes lava out of a trough, a fluidic plenisher puts it back), a loop of the four
+   pipe tiers between the fluid tank tiers, the tank tiers (the lava ones glow), a dark booth lit
+   only by a lava tank, and the nutritional liquifier pouring paste through a plenisher into a
+   pit under the floor.
 5. **Multiblocks.** A fission reactor burning at 0.1 mB/t with water in and steam and waste out,
    an industrial turbine on creative steam, a thermoelectric boiler heated by resistive heaters,
-   the supercritical phase shifter making antimatter from polonium, and a fusion reactor saved
-   already burning deuterium and tritium.
+   the supercritical phase shifter making antimatter from polonium, a fusion reactor saved
+   already burning deuterium and tritium, and an empty pad with the `/mek build` commands on
+   signs.
 6. **Logistics.** One line per transporter kind (basic to ultimate, restrictive, diversion,
-   some painted), a logistical sorter splitting by mod, a digital miner mining an ore pit, a QIO
-   network (drive array, dashboard, importer, exporter), a teleporter pair and a quantum
-   entangloporter pair.
-7. **Gear.** Armour stands in the MekaSuit, jetpacks, free runners, hazmat and scuba gear and
-   every material's armour; item frames with every tool, paxel, shield, gadget, upgrade and
-   module; a modification station installing a teleportation unit into a Meka-Tool.
+   some painted), a logistical sorter splitting by mod, a digital miner with two filters
+   (`#c:ores` and coal ore, each putting stone back from its stone generator upgrade) mining the
+   ores out of a pit, a QIO network (a drive array with six drives from empty to full, a
+   dashboard with its three crafting grids laid out, importer, exporter), a teleporter pair you
+   walk through (lime portals) and a quantum entangloporter pair.
+7. **Gear.** Armour stands in the MekaSuit, jetpacks, free runners, hazmat, scuba gear and every
+   material's armour; a full MekaSuit with its modules and a Meka-Tool on a lit pedestal; item
+   frames with every tool, paxel, shield, gadget, upgrade and module; a modification station
+   held half way through installing a teleportation unit (flip the lever beside it to finish),
+   and a sign for the Module Tweaker (`\` key).
 8. **Additions and decoration.** Every plastic block form in all 18 colours, glow panels,
-   balloons, baby mob spawn eggs, obsidian TNT behind glass (unlit), a plastic rainbow.
+   balloons in item frames (and ten tied to plastic fences, see Known gaps), baby mob spawn
+   eggs, obsidian TNT behind glass (unlit), a plastic rainbow.
 
 ## Regenerate
 
@@ -72,14 +89,16 @@ Everything is generated: change a hall, then build the world again.
 
 | File | What |
 | --- | --- |
-| `tools/showcase/showcase.py` | Writes one structure template per hall (`--check` only checks them), the server commands and the superflat settings |
+| `tools/showcase/showcase.py` | Writes one structure template per hall (`--check` only checks them), the server commands and the superflat settings; `standard_floor` builds each hall's building, tour line and exit sign |
 | `tools/showcase/halls/<hall>.py` | One hall each: `build(h)` places blocks in hall-local coordinates |
 | `tools/showcase/build_world.ps1` | On Windows: builds the mod's native code, starts a dedicated superflat server, places the halls with `/place template`, lets the world run a few minutes, saves and zips it |
-| `tools/showcase/run_vm.py` | From JARVIS's `run_script`: runs all of that on VM Windows and fetches the zip, then `patch_world.py` (names, creative, cheats) |
+| `tools/showcase/run_vm.py` | From JARVIS's `run_script`: runs all of that on VM Windows and fetches the zip, then `patch_world.py` (name, creative, cheats, the spawn's view, the teleporters' portal colour) |
 | `tools/showcase/inspect.ps1`, `shots.py` | Opens the built world offscreen with horizon-ctl, reports which machines are active per hall and takes the screenshots `shots.py` lists |
 
 ```sh
 python3 tools/showcase/showcase.py --check          # every hall builds
+SHOWCASE_LINT=1 python3 tools/showcase/showcase.py --check   # list long sign lines and blocks
+                                                             # that overwrite a sign or machine
 ```
 
 ```python
@@ -103,10 +122,26 @@ multiblock state. Things learned on the way:
 - A template doesn't run `on_place`, so the halls place bounding blocks themselves.
 - The dedicated server writes the world with the server's level name; `patch_world.py` renames
   it, turns on creative and cheats and rewrites the zip with forward slashes.
+- Walls and roofs are placed with `Hall.deco`, without block entities: thousands of casing and
+  glass block entities would tick for nothing.
+- What a template can't hold goes through `Hall.command`: the balloons are summoned after the
+  halls are placed, since their tie is a world position. Horizon refuses a summoned mod entity
+  without a `UUID`, so each balloon gets a fixed one.
+- A teleporter portal's colour is its frequency's, kept in the mod's world data (no command sets
+  it): `patch_world.py` writes it into `dimensions/minecraft/overworld/data/horizon/attachments.dat`.
+- A line that ends in a chest or a plain tank stops within the hour. Lines end in a creative bin
+  of their output (it takes all of it), a chemical tank dumping its excess, a resistive heater
+  burning energy, or a closed loop.
 
 ## Known gaps
 
-- Horizon doesn't draw Mekanism's own armour models yet: the MekaSuit, jetpacks, free runners
-  and scuba gear show as items on the stands, not worn (hazmat and material armour do show).
-- Balloons are in item frames: tied balloon entities can't be placed from a template yet.
-- Output chests fill after an hour or more of play; empty them to keep things moving.
+- Horizon doesn't draw Mekanism's own body models (MekaSuit, jetpacks, free runners, scuba
+  tank) on armour stands: its armour stand renderer runs no mod layers yet, and the mod's layers
+  only target players. They show as worn items on the stands, and in full when you wear them.
+- The ten balloons tied to the fence posts in Hall 8 are in the world (the server keeps them,
+  colour and tie included) but Horizon's client doesn't draw them yet; the balloons in the item
+  frames show.
+- The digital miner stops once it has mined every ore in its pit (about 20 minutes): its pit
+  stays stone. Reset, then Start in its screen to run it again.
+- The nutritional paste pit fills after about five hours of play.
+- `/mek build` needs a player, so the build pad is left empty with the commands on signs.

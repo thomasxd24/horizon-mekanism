@@ -30,7 +30,7 @@ Generators, Additions and Tools under their original namespaces (`mekanism`, `me
 
 ## Screenshots
 
-From the [showcase world](docs/SHOWCASE.md), a creative world with eight halls of running machines.
+From the [showcase world](docs/SHOWCASE.md) (v2), a creative world with eight hall buildings of running machines.
 
 <table>
   <tr>
@@ -54,7 +54,7 @@ From the [showcase world](docs/SHOWCASE.md), a creative world with eight halls o
     <td><img src="docs/images/multi-sps.webp" alt="A supercritical phase shifter"><br><sub><b>Supercritical phase shifter</b> making antimatter from polonium.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/images/logi-transporters.webp" alt="Lines of logistical transporters into chests"><br><sub><b>Logistical transporters,</b> one line per kind, some painted.</sub></td>
+    <td><img src="docs/images/logi-transporters.webp" alt="Lines of logistical transporters into creative bins"><br><sub><b>Logistical transporters,</b> one line per kind, some painted.</sub></td>
     <td><img src="docs/images/logi-qio-teleporters.webp" alt="A teleporter pair and a QIO network"><br><sub><b>Teleporters, QIO</b> and the quantum entangloporter.</sub></td>
   </tr>
   <tr>
@@ -177,7 +177,7 @@ Don't turn it on together with the registry's other Mekanism entries (`mekanism`
 namespaces, so the game refuses to load the two at once.
 
 **Showcase world:** to walk through the mod before playing it, download `mekanism-showcase-world.zip`
-from the [showcase-world-v1 release](https://github.com/thomasxd24/horizon-mekanism/releases/tag/showcase-world-v1)
+from the [showcase-world-v2 release](https://github.com/thomasxd24/horizon-mekanism/releases/tag/showcase-world-v2)
 and follow [docs/SHOWCASE.md](docs/SHOWCASE.md).
 
 ## Testing and bug reports
