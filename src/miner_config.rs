@@ -839,8 +839,7 @@ pub(crate) fn text_button(draw: &mut dyn DrawContext, r: [f32; 4], label: &str, 
 pub(crate) fn text_field(draw: &mut dyn DrawContext, r: [f32; 4], text: &str, focused: bool) {
     draw.fill(r, if focused { 0xFF_3C_FE_9A } else { 0xFF_1F_6B_45 });
     draw.fill([r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], 0xFF_0B_1B_12);
-    crate::text_input::draw_selection(draw, text, focused, [r[0] + 3.0, r[1] + 1.0], r[3] - 2.0, 0.75);
-    draw.text_scaled(text, [r[0] + 3.0, r[1] + (r[3] - 6.0) / 2.0], 0xFF_3C_FE_9A, false, 0.75);
+    crate::text_input::draw_text(draw, text, focused, r, [3.0, (r[3] - 6.0) / 2.0], 0.75, 0xFF_3C_FE_9A);
 }
 
 /// `GuiSlot` with a ghost item.
@@ -1083,6 +1082,10 @@ impl mod_api::MenuPart for ConfigScreen {
         // `GuiDigitalSwitch` beeps.
         if id == button::INVERSE {
             crate::gui::beep(host, !info.inverse);
+        }
+        // So does a filter's `RadioButton`.
+        if let Some(f) = usize::try_from(id - button::TOGGLE).ok().and_then(|i| filters.get(i)) {
+            crate::gui::beep(host, !f.enabled);
         }
         Some(id)
     }

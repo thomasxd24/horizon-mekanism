@@ -906,7 +906,7 @@ impl mod_api::MenuPart for Screen {
         } else {
             saved
         };
-        draw.text_scaled(&text, [f[0] + 3.0, f[1] + 3.0], 0xFF_E0_E0_E0, false, 0.65);
+        crate::text_input::draw_text(draw, &text, focused, f, [3.0, 3.0], 0.65, 0xFF_E0_E0_E0);
         for (id, r) in BUTTONS {
             crate::mb_screen::button(draw, [ox + r[0], oy + r[1], r[2], r[3]], if id == PREV { "<" } else { ">" }, true, 0xFF_55_55_55);
         }

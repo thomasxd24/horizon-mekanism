@@ -734,6 +734,7 @@ impl Hooks for Mekanism {
     }
 
     fn screen_mouse_button_pressed_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
+        text_input::mouse_pressed(event.screen.mouse, event.button, event.modifiers);
         station::pressed(event);
         if machine_screen::clicked(host, event) == Flow::Cancel
             || tweaker::clicked(host, event) == Flow::Cancel
@@ -747,6 +748,7 @@ impl Hooks for Mekanism {
     }
 
     fn screen_mouse_dragged_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseDraggedPreEvent<'_>) -> Flow {
+        text_input::mouse_dragged(event.screen.mouse);
         if station::dragged(event) == Flow::Cancel {
             return Flow::Cancel;
         }

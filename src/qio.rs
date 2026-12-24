@@ -1388,7 +1388,7 @@ impl mod_api::BlockEntityPart for Dashboard {
         } else {
             saved
         };
-        draw.text_scaled(&text, [f[0] + 3.0, f[1] + 3.0], 0xFF_E0_E0_E0, false, 0.65);
+        crate::text_input::draw_text(draw, &text, searching, f, [3.0, 3.0], 0.65, 0xFF_E0_E0_E0);
         crate::gui::progress(draw, [ox + 66.0, low[1] + 154.0], 0.0);
         for (x, label) in [(128.0, "<"), (152.0, ">")] {
             draw.fill([ox + x, oy + 4.0, 16.0, 12.0], 0xFF_55_55_55);
@@ -1400,7 +1400,7 @@ impl mod_api::BlockEntityPart for Dashboard {
         draw.text_scaled(&format!("{items}: {} / {}", join(d, 2), join(d, 4)), [ox + 8.0, low[1] + 116.0], 0xFF_40_40_40, false, 0.7);
         draw.text_scaled(&format!("{types}: {} / {}", d[6], d[7]), [ox + 8.0, low[1] + 124.0], 0xFF_40_40_40, false, 0.7);
         dashboard_labels(host, draw, low);
-        draw_sort_and_windows(host, draw, low, d[DASH_SORT], d[DASH_DESCENDING] != 0, d[DASH_WINDOW]);
+        draw_sort_and_windows(host, draw, low, d[DASH_SORT], flags(d[DASH_DESCENDING]).0, d[DASH_WINDOW]);
         window_of(DASHBOARD).draw(host, draw, event.origin, &d[DASH_OWN..]);
     }
 }
@@ -1935,8 +1935,10 @@ impl mod_api::BlockEntityPart for Mover {
         crate::machine_screen::draw_tab(io_spec(self.export), &mut *event.draw, event.origin);
     }
 
-    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+    fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
         let id = if self.export { EXPORTER } else { IMPORTER };
+        // `GuiScreenSwitch`: beeps off when it was on.
+        let beep = |slot: usize| crate::gui::beep(host, event.data.get(slot).is_none_or(|v| *v == 0));
         if let Some(b) = crate::machine_screen::click(&io_spec(self.export), event.at, event.right) {
             return Some(b);
         }
@@ -1944,9 +1946,11 @@ impl mod_api::BlockEntityPart for Mover {
             return Some(b);
         }
         if crate::mb_screen::inside(event.at, IO_TOGGLE) {
+            beep(IO_WITHOUT);
             return Some(IO_WITHOUT_BUTTON);
         }
         if self.export && crate::mb_screen::inside(event.at, IO_RR_TOGGLE) {
+            beep(IO_RR);
             return Some(IO_RR_BUTTON);
         }
         window_of(id).click(event.at, event.right, event.data)
@@ -2221,7 +2225,7 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
         draw.fill(r, if mine { 0xFF_FF_FF_FF } else { 0xFF_A0_A0_A0 });
         draw.fill([r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], 0xFF_00_00_00);
         if mine {
-            draw.text_scaled(&typed, [r[0] + 2.0, r[1] + 2.0], 0xFF_E0_E0_E0, false, 0.8);
+            crate::text_input::draw_text(draw, &typed, true, r, [2.0, 2.0], 0.8, 0xFF_E0_E0_E0);
         }
         let title = tr("container.mekanism.qio_redstone_adapter", &[]);
         let w = draw.text_width(&title);

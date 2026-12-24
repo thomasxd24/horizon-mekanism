@@ -15,6 +15,12 @@ struct Field {
     /// Where typing goes, in characters, and where the selection started (the same: none).
     cursor: usize,
     anchor: usize,
+    /// The first character drawn when the text is longer than its field.
+    scroll: usize,
+    /// A click (or, extending the selection, a drag or shift-click) the next draw places.
+    press: Option<([f32; 2], bool)>,
+    /// The last click was in the field: a drag selects.
+    dragging: bool,
     max: usize,
     allowed: Option<fn(char) -> bool>,
     pos: Option<[i32; 3]>,
@@ -198,13 +204,81 @@ pub fn shown(menu: &'static str) -> (String, bool) {
     with(|f| if f.menu == Some(menu) { (f.shown(), f.focused) } else { (String::new(), false) })
 }
 
-/// Marks the selection behind the focused field's text, which starts at `at` and is `shown`.
-pub fn draw_selection(draw: &mut dyn mod_api::DrawContext, shown: &str, focused: bool, at: [f32; 2], height: f32, scale: f32) {
-    let Some((from, to)) = with(|f| (focused && f.focused && f.cursor != f.anchor && f.shown() == shown).then(|| f.selection())) else { return };
-    // The cursor is a character of the text drawn: before the selection or after it.
-    let width = |n: usize| draw.text_width(&shown.chars().take(n).collect::<String>()) * scale;
-    let (x, end) = (width(from), width(to + 1));
-    draw.fill([at[0] + x, at[1], end - x, height], 0xFF_30_50_C0);
+/// The characters drawn of a text with these `widths` in `room` (`EditBox.scrollTo`): from where
+/// it was scrolled to, moved so that the one at `cursor` is seen and no room is left at the end.
+fn view(widths: &[f32], cursor: usize, scroll: usize, room: f32) -> (usize, usize) {
+    let sum = |from: usize, to: usize| widths[from..to].iter().sum::<f32>();
+    let cursor = cursor.min(widths.len().saturating_sub(1));
+    let mut from = scroll.min(cursor);
+    while from < cursor && sum(from, cursor + 1) > room {
+        from += 1;
+    }
+    while from > 0 && sum(from - 1, widths.len()) <= room {
+        from -= 1;
+    }
+    let mut to = from;
+    while to < widths.len() && sum(from, to + 1) <= room {
+        to += 1;
+    }
+    (from, to)
+}
+
+/// Which character of the text drawn from `from` a click `x` after its start falls on
+/// (`EditBox.findClickedPositionInText`: those wholly before it stay before the cursor).
+fn clicked(widths: &[f32], from: usize, x: f32) -> usize {
+    let mut end = 0.0;
+    from + widths[from..].iter().take_while(|w| { end += **w; end <= x }).count()
+}
+
+/// Draws `shown` in the field `r`, `inset` from its corner: as much as fits, scrolled to the
+/// cursor in the `focused` field, its selection marked. A click in it places the cursor.
+pub fn draw_text(draw: &mut dyn mod_api::DrawContext, shown: &str, focused: bool, r: [f32; 4], inset: [f32; 2], scale: f32, color: u32) {
+    let widths: Vec<f32> = shown.chars().map(|c| draw.text_width(c.encode_utf8(&mut [0; 4])) * scale).collect();
+    let (left, room) = (r[0] + inset[0], r[2] - 2.0 * inset[0]);
+    let (from, to, marked) = with(|f| {
+        if !focused || !f.focused || f.shown() != shown {
+            let (from, to) = view(&widths, 0, 0, room);
+            return (from, to, None);
+        }
+        let (from, to) = view(&widths, f.cursor, f.scroll, room);
+        f.scroll = from;
+        // The cursor is a character of the text drawn: before the selection or after it.
+        let marked = (f.cursor != f.anchor).then(|| f.selection()).map(|(a, b)| (a.clamp(from, to), (b + 1).clamp(from, to)));
+        // The text drawn has the cursor where it was; the next one has it at the click.
+        if let Some((at, extend)) = f.press.take()
+            && (f.dragging && extend || crate::mb_screen::inside(at, r))
+        {
+            let i = clicked(&widths, from, at[0] - left).min(f.len() + 1);
+            f.dragging = true;
+            f.move_to(if i > f.cursor { i - 1 } else { i }, extend);
+        }
+        (from, to, marked)
+    });
+    if let Some((a, b)) = marked.filter(|(a, b)| a < b) {
+        let x = left + widths[from..a].iter().sum::<f32>();
+        draw.fill([x, r[1] + 1.0, widths[a..b].iter().sum(), r[3] - 2.0], 0xFF_30_50_C0);
+    }
+    let part: String = shown.chars().skip(from).take(to - from).collect();
+    draw.text_scaled(&part, [left, r[1] + inset[1]], color, false, scale);
+}
+
+/// A mouse button went down at `at` on a screen; the field drawn there takes it.
+pub fn mouse_pressed(at: [f32; 2], button: i32, modifiers: u32) {
+    /// `GLFW_MOD_SHIFT`.
+    const SHIFT: u32 = 1;
+    with(|f| {
+        f.dragging = false;
+        f.press = (button == 0).then_some((at, f.focused && modifiers & SHIFT != 0));
+    });
+}
+
+/// The mouse is dragged from a click in the field: it selects up to there.
+pub fn mouse_dragged(at: [f32; 2]) {
+    with(|f| {
+        if f.dragging && f.focused {
+            f.press = Some((at, true));
+        }
+    });
 }
 
 /// The text itself, without a cursor.
@@ -399,6 +473,15 @@ mod tests {
 
     #[test]
     fn the_cursor_moves_selects_and_types_within_the_text() {
+        // Ten characters of width 1 in a field of 4: the cursor stays in sight.
+        let w = [1.0; 10];
+        assert_eq!(view(&w, 0, 0, 4.0), (0, 4));
+        assert_eq!(view(&w, 9, 0, 4.0), (6, 10));
+        assert_eq!(view(&w, 7, 6, 4.0), (6, 10));
+        assert_eq!(view(&w, 3, 6, 4.0), (3, 7));
+        assert_eq!(view(&w[..3], 2, 6, 4.0), (0, 3));
+        assert_eq!(view(&[], 0, 0, 4.0), (0, 0));
+        assert_eq!((clicked(&w, 6, -1.0), clicked(&w, 6, 1.5), clicked(&w, 6, 50.0)), (6, 7, 10));
         let mut f = Field { max: 8, allowed: Some(|c| c != '!'), focused: true, ..Default::default() };
         f.insert("ab!cd");
         assert_eq!((f.shown().as_str(), f.cursor), ("abcd_", 4));
