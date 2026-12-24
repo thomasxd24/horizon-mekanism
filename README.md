@@ -120,10 +120,10 @@ Mekanism's Java source and this port's code. Recounted with `tools/parity_counts
 play-test (PORT_STATUS.md says which).
 
 **In-game tests** ([docs/E2E.md](docs/E2E.md)): beside CI's unit and fake-host tests, the mod is built by
-the launcher on Windows, loaded on a dedicated Horizon server, and runs 36 game tests (the nine machines, factories,
+the launcher on Windows, loaded on a dedicated Horizon server, and runs 47 game tests (the nine machines, factories,
 upgrades, generators, energy cubes, cables, pipes, tubes, transporters, tanks, resistive heaters,
-redstone control and the dynamic tank, induction matrix and fission reactor forming). The last run
-(main at 094859e) passed 36/36.
+redstone control and the dynamic tank, induction matrix and fission reactor forming, an induction matrix past 2³² J, crafting and the modification station).
+The last run (0.4.0, 2026-12-24) passed 47/47.
 
 **Blocked by Horizon** ([docs/API_GAPS.md](docs/API_GAPS.md)): what Horizon's mod API still lacks.
 Eight earlier gaps were fixed in Nightly 2026-12-23 (4d72ee1); 0.4.0 uses seven of those fixes (64-bit

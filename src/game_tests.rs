@@ -374,7 +374,14 @@ fn energy(nbt: &mod_api::Compound) -> i64 {
 /// [`Check::EnergyLong`].
 fn energy_long(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], min: u64) -> Result<(), String> {
     let pos = context.absolute_pos(rel);
-    let long = context.level.capability(host, &mod_api::ENERGY_LONG, pos, None).ok_or_else(|| format!("no 64-bit energy at {rel:?}"))?;
+    let Some(long) = context.level.capability(host, &mod_api::ENERGY_LONG, pos, None) else {
+        // What is there, to tell a missing block entity from a missing capability.
+        let block = context.level.block(&*host, pos).map(|b| b.id(&*host));
+        let entity = host.block_entity(context.level, pos).and_then(|e| e.kind(&*host)).map(|k| k.id(&*host));
+        let short = context.level.capability(host, &mod_api::ENERGY, pos, None).map(|c| (c.amount(host), c.capacity(host)));
+        let formed = crate::induction::matrix_at(&*host, context.level, pos).is_some();
+        return Err(format!("no 64-bit energy at {rel:?} (block {block:?}, block entity {entity:?}, 32-bit energy {short:?}, matrix formed {formed})"));
+    };
     let (amount, capacity) = (long.amount(host), long.capacity(host));
     if amount < min || capacity < amount {
         return Err(format!("64-bit energy at {rel:?} is {amount} / {capacity}, expected at least {min}"));
