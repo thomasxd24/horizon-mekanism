@@ -393,6 +393,19 @@ fn energy(stack: &ItemStack) -> i64 {
     crate::energy_items::stored(stack).unwrap_or(0)
 }
 
+/// `CommonPlayerTickHandler.isGravitationalModulationOn`: `player` flies on their bodyarmor's
+/// gravitational modulation, with the energy for it.
+pub fn gravitational_modulation_on(host: &dyn mod_api::Host, player: mod_api::PlayerRef) -> bool {
+    player.abilities(host).is_some_and(|a| a.flying)
+        && player.is_creative(host) != Some(true)
+        && player.is_spectator(host) != Some(true)
+        && host.living(player.entity()).and_then(|l| l.equipment(host, EquipmentSlot::Chest)).is_some_and(|chest| {
+            modules::kind_of(&chest) == Some(Kind::Chest)
+                && Container::of(&chest).enabled("mekanism:gravitational_modulating_unit").is_some()
+                && energy(&chest) >= config::MEKASUIT_ENERGY_USAGE_GRAVITATIONAL_MODULATION.get()
+        })
+}
+
 /// `ChargeDistributionUnit.chargeSuit`: the joules spread evenly over the pieces, each up to its
 /// capacity, the rest to those with room (`EmitUtils.sendToAcceptors`).
 pub fn distribute(total: i64, caps: &[i64]) -> Vec<i64> {
