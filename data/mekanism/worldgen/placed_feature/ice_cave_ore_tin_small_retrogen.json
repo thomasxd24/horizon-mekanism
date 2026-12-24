@@ -1,0 +1,24 @@
+{
+  "feature": "mekanism:ice_cave_ore_tin_small",
+  "placement": [
+    {
+      "count": 14,
+      "type": "minecraft:count"
+    },
+    {
+      "type": "minecraft:in_square"
+    },
+    {
+      "height": {
+        "max_inclusive": {
+          "absolute": 94
+        },
+        "min_inclusive": {
+          "absolute": -20
+        },
+        "type": "minecraft:trapezoid"
+      },
+      "type": "minecraft:height_range"
+    }
+  ]
+}

@@ -6,7 +6,7 @@
   "experience": 0.000625,
   "fluid_input": {
     "amount": 5,
-    "ingredient": "#minecraft:water"
+    "ingredient": "#c:water"
   },
   "output": {
     "amount": 1,

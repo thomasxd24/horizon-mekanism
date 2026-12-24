@@ -1,0 +1,13 @@
+{
+  "features": [
+    {
+      "feature": "mekanism:ice_cave_ore_base",
+      "placement": []
+    },
+    {
+      "feature": "mekanism:ore_tin_large",
+      "placement": []
+    }
+  ],
+  "type": "minecraft:sequence"
+}

@@ -1,0 +1,13 @@
+{
+  "category": "efficiency",
+  "experience": 0.2,
+  "input": {
+    "count": 1,
+    "ingredient": "minecraft:blue_ice"
+  },
+  "output": {
+    "count": 3,
+    "id": "minecraft:ice_ball"
+  },
+  "type": "mekanism:crushing"
+}

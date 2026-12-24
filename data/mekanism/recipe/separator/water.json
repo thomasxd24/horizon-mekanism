@@ -2,7 +2,7 @@
   "experience": 0.000100000005,
   "input": {
     "amount": 2,
-    "ingredient": "#minecraft:water"
+    "ingredient": "#c:water"
   },
   "output": {
     "left": {

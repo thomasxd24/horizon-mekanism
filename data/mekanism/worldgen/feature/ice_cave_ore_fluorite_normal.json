@@ -1,0 +1,13 @@
+{
+  "features": [
+    {
+      "feature": "mekanism:ice_cave_ore_base",
+      "placement": []
+    },
+    {
+      "feature": "mekanism:ore_fluorite_normal",
+      "placement": []
+    }
+  ],
+  "type": "minecraft:sequence"
+}

@@ -1459,6 +1459,11 @@ class Converter:
         for rel, src in sorted(self.data.items()):
             if not self.keep_data(rel):
                 self.report.count("data.skipped")
+                parts = rel.split("/")
+                if len(parts) > 2 and parts[0] in OWN and parts[1] == "dispense_behavior":
+                    # 26.4's data-driven dispenser behaviours: Mekanism's own types (fluid tank,
+                    # balloons, MekaSuit, modules, obsidian TNT) are Java code the game can't read.
+                    self.report.note("dispenser behaviours of Mekanism's own types (left out)", rel)
                 continue
             parts = rel.split("/")
             dst = self.out / "data" / rel

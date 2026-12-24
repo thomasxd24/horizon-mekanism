@@ -1271,7 +1271,7 @@ pub const BLOCK_TAGS: [&str; 498] = [
 ];
 
 /// The fluid tags the dictionary checks (vanilla's and this mod's).
-pub const FLUID_TAGS: [&str; 33] = [
+pub const FLUID_TAGS: [&str; 36] = [
     "c:bioethanol",
     "c:brine",
     "c:chlorine",
@@ -1283,6 +1283,7 @@ pub const FLUID_TAGS: [&str; 33] = [
     "c:hydrofluoric_acid",
     "c:hydrogen",
     "c:hydrogen_chloride",
+    "c:lighter_than_air",
     "c:lithium",
     "c:nutritional_paste",
     "c:oxygen",
@@ -1295,6 +1296,7 @@ pub const FLUID_TAGS: [&str; 33] = [
     "c:tritium",
     "c:uranium_hexafluoride",
     "c:uranium_oxide",
+    "mekanism:breathing_unit_can_separate",
     "minecraft:axolotl_tries_to_find",
     "minecraft:bubble_column_can_occupy",
     "minecraft:dolphin_tries_to_find",
@@ -1304,11 +1306,12 @@ pub const FLUID_TAGS: [&str; 33] = [
     "minecraft:supports_frogspawn",
     "minecraft:supports_lily_pad",
     "minecraft:supports_sugar_cane_adjacently",
+    "minecraft:swimmable",
     "minecraft:water",
 ];
 
 /// The entity_type tags the dictionary checks (vanilla's and this mod's).
-pub const ENTITY_TYPE_TAGS: [&str; 58] = [
+pub const ENTITY_TYPE_TAGS: [&str; 63] = [
     "c:bogged",
     "c:creepers",
     "c:endermen",
@@ -1340,6 +1343,7 @@ pub const ENTITY_TYPE_TAGS: [&str; 58] = [
     "minecraft:cannot_be_pushed_onto_boats",
     "minecraft:deflects_projectiles",
     "minecraft:dismounts_underwater",
+    "minecraft:does_not_break_brittle_ice",
     "minecraft:fall_damage_immune",
     "minecraft:followable_friendly_mobs",
     "minecraft:freeze_hurts_extra_types",
@@ -1348,8 +1352,12 @@ pub const ENTITY_TYPE_TAGS: [&str; 58] = [
     "minecraft:ignores_poison_and_regen",
     "minecraft:illager",
     "minecraft:illager_friends",
+    "minecraft:immune_to_freezing",
     "minecraft:immune_to_infested",
     "minecraft:immune_to_oozing",
+    "minecraft:immune_to_poison",
+    "minecraft:immune_to_weakness",
+    "minecraft:immune_to_wither",
     "minecraft:impact_projectiles",
     "minecraft:inverted_healing_and_harm",
     "minecraft:nautilus_hostiles",

@@ -1,0 +1,25 @@
+{
+  "feature": "mekanism:ice_cave_ore_osmium_upper",
+  "placement": [
+    {
+      "count": 65,
+      "type": "minecraft:count"
+    },
+    {
+      "type": "minecraft:in_square"
+    },
+    {
+      "height": {
+        "max_inclusive": {
+          "below_top": -24
+        },
+        "min_inclusive": {
+          "absolute": 72
+        },
+        "plateau": 8,
+        "type": "minecraft:trapezoid"
+      },
+      "type": "minecraft:height_range"
+    }
+  ]
+}

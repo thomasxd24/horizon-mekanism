@@ -1,0 +1,25 @@
+{
+  "feature": "mekanism:ice_cave_ore_uranium_buried",
+  "placement": [
+    {
+      "count": 7,
+      "type": "minecraft:count"
+    },
+    {
+      "type": "minecraft:in_square"
+    },
+    {
+      "height": {
+        "max_inclusive": {
+          "above_bottom": 56
+        },
+        "min_inclusive": {
+          "above_bottom": -24
+        },
+        "plateau": 16,
+        "type": "minecraft:trapezoid"
+      },
+      "type": "minecraft:height_range"
+    }
+  ]
+}

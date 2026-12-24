@@ -1,10 +1,10 @@
 {
   "criteria": {
-    "has_deepslate_cobblestone": {
+    "has_cobbled_deepslate": {
       "conditions": {
         "items": [
           {
-            "items": "#c:cobblestones/deepslate"
+            "items": "minecraft:cobbled_deepslate"
           }
         ]
       },
@@ -21,7 +21,7 @@
   "requirements": [
     [
       "has_the_recipe",
-      "has_deepslate_cobblestone"
+      "has_cobbled_deepslate"
     ]
   ],
   "rewards": {
