@@ -519,7 +519,16 @@ impl mod_api::MenuPart for Screen {
     }
 
     fn menu_screen_tooltip(&self, host: &dyn ClientHost, event: &mut mod_api::MenuScreenTooltipEvent<'_>) {
-        if WINDOW_OPEN.with(Cell::get) || COLOR.with_borrow(Option::is_some) {
+        if COLOR.with_borrow(Option::is_some) {
+            return;
+        }
+        if WINDOW_OPEN.with(Cell::get) {
+            // `GuiColorPickerSlot.updateTooltip`: the colour in hex.
+            for (x, color) in SWATCHES.iter().zip(hud_colors(host)) {
+                if widgets::inside(event.at, [WINDOW[0] + x, WINDOW[1] + SWATCH_Y, 18.0, 18.0]) {
+                    event.lines.push(widgets::color_tooltip(host, color));
+                }
+            }
             return;
         }
         if let Some((_, c)) = shown_item(host) {
@@ -607,6 +616,16 @@ pub fn key_pressed(host: &dyn ClientHost, event: &mut mod_api::ScreenKeyPressedP
         } else if event.key == "key.keyboard.backspace" {
             COLOR.with_borrow_mut(|c| c.as_mut().is_some_and(|(_, w)| w.backspace()));
             update_preview();
+        } else if event.key == "key.keyboard.v" && event.modifiers & 2 != 0 {
+            // GLFW's control bit.
+            if let Some(text) = host.clipboard_text() {
+                COLOR.with_borrow_mut(|c| {
+                    if let Some((_, w)) = c.as_mut() {
+                        w.paste(&text);
+                    }
+                });
+                update_preview();
+            }
         }
         return Flow::Cancel;
     }
