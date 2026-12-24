@@ -347,6 +347,26 @@ pub fn dump_chemicals(host: &mut dyn ServerHost, pos: [i32; 3], saved: &mut Comp
     }
 }
 
+/// `ChemicalContainerType.dumpOrClearContents` on a saved `chemicals` list (the dump buttons,
+/// `IHasDumpButton`): every tank is emptied, and what was radioactive radiates.
+pub fn dump_or_clear(host: &mut dyn ServerHost, pos: [i32; 3], saved: &mut Compound) {
+    let total = clear_chemicals(saved);
+    radiate(host, pos, total);
+}
+
+/// Empties every tank of a saved `chemicals` list; answers the radiation they held.
+fn clear_chemicals(saved: &mut Compound) -> f64 {
+    let total = take_radioactive(saved);
+    if let Some(Tag::List(list)) = saved.get_mut(&"chemicals".into()) {
+        for tag in list.iter_mut() {
+            let Tag::Compound(c) = tag else { continue };
+            c.insert("id".into(), Tag::String(crate::tanks::EMPTY_CHEMICAL.into()));
+            c.insert("amount".into(), Tag::Long(0));
+        }
+    }
+    total
+}
+
 static RANDOM: Mutex<u64> = Mutex::new(0x2545_F491_4F6C_DD1D);
 pub(crate) fn roll() -> f64 {
     let mut r = RANDOM.lock().unwrap();
@@ -614,6 +634,16 @@ pub fn register(r: &mut dyn mod_api::Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The dump button empties a tank whatever it holds, not only a radioactive one.
+    #[test]
+    fn dumping_empties_every_chemical() {
+        let tank = |id: &str| crate::chemical::ChemicalTank { chemical: Some(id.into()), amount: 100, capacity: 1_000 };
+        let mut saved = Compound::new();
+        saved.insert("chemicals".into(), crate::tanks::chemicals_tag(&[tank("mekanism:redstone"), tank("mekanism:osmium")]));
+        assert_eq!(clear_chemicals(&mut saved), 0.0);
+        assert!(crate::tanks::read_chemicals(&saved, &[1_000, 1_000]).iter().all(|t| t.amount == 0));
+    }
 
     #[test]
     fn the_geiger_crackles_by_scale() {

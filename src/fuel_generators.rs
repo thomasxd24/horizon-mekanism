@@ -283,17 +283,12 @@ impl mod_api::BlockEntityPart for Generator {
                 let mut tank = tanks::read_chemicals(&fields.nbt, &[GAS_TANK]).remove(0);
                 // The fuel slot empties a chemical item of a fuel into the tank.
                 if let Some(stack) = fields.items[0].clone()
-                    && let Some((id, _)) = crate::chem_items::contents(&stack)
-                    && gas_fuel(0, &id)
-                    && (tank.amount == 0 || tank.chemical.as_deref() == Some(id.as_str()))
+                    && let Some((id, took, emptied)) = crate::item_chemicals::empty(host, &stack, tank.capacity.saturating_sub(tank.amount), |id| {
+                        gas_fuel(0, id) && (tank.amount == 0 || tank.chemical.as_deref() == Some(id))
+                    })
                 {
-                    let room = tank.capacity.saturating_sub(tank.amount).min(crate::chem_items::rate(&stack));
-                    if room > 0
-                        && let Some((id, took, emptied)) = crate::chem_items::drain(&stack, Some(&id), room)
-                    {
-                        tank.insert(&id, took, false);
-                        fields.items[0] = Some(emptied);
-                    }
+                    tank.insert(&id, took, false);
+                    fields.items[0] = Some(emptied);
                 }
                 if let Some(fuel) = tank.chemical.as_deref().and_then(|c| GAS_FUELS.iter().find(|f| f.chemical == c)).filter(|_| can_function) {
                     let (burnt, made) = gas_tick(fuel, tank.amount, tank.capacity, cap - energy);

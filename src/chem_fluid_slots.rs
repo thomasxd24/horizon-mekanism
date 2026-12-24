@@ -113,10 +113,10 @@ pub fn fill_from_tank(host: &mut dyn ServerHost, items: &mut [Option<ItemStack>]
     if settle(&*host, items, input, output, after, goes_on) { moved } else { 0 }
 }
 
-/// The fluid a container item holds, as far as a slot rule can tell.
+/// The fluid a bucket or one of Mekanism's own containers holds, from the item alone.
 ///
-/// Adapted: a rule has no transaction to open an item's fluid handler in, so it knows the
-/// buckets and Mekanism's own containers.
+/// Adapted: a menu slot's rule has no transaction to open an item's fluid handler in, so what
+/// another mod's container holds is read by [`held_fluids`] where the server can.
 pub fn holds(host: &dyn Host, stack: &ItemStack) -> Option<String> {
     if let Some(key) = host.bucket_fluid(stack.item()) {
         return Some(key.id(host));
@@ -135,6 +135,54 @@ pub fn is_container(host: &dyn Host, stack: &ItemStack) -> bool {
 
 fn known_container(id: &str) -> bool {
     matches!(id, "minecraft:bucket" | "mekanism:gauge_dropper") || id.strip_prefix("mekanism:").is_some_and(|n| n.ends_with("_fluid_tank"))
+}
+
+/// Whether an item is another mod's fluid container: it answers the item fluid capability
+/// (`Capabilities.FLUID.item()`), and [`holds`] can't read it.
+pub fn is_other_container(host: &dyn Host, stack: &ItemStack) -> bool {
+    other_mods(&stack.item().id(host)) && holds(host, stack).is_none() && mod_api::ITEM_FLUIDS.covers(host, stack.item())
+}
+
+/// Whether an item id is another mod's (this mod's canteen and helmet answer the capability
+/// too, but only for nutritional paste).
+fn other_mods(id: &str) -> bool {
+    !id.starts_with("minecraft:") && !id.starts_with("mekanism")
+}
+
+/// The fluids in a container through its fluid handler; none when it has no handler.
+fn held_fluids(host: &mut dyn ServerHost, stack: &ItemStack) -> Option<Vec<String>> {
+    let (held, _) = crate::mb_screen::with_item(host, stack, |h, _, cap| {
+        let mut held = Vec::new();
+        for i in 0..cap.size(h) {
+            if cap.amount(h, i) > 0
+                && let Some(key) = cap.resource(h, i).and_then(|r| r.fluid().key())
+            {
+                held.push(key.id(&*h));
+            }
+        }
+        held
+    })?;
+    Some(held)
+}
+
+/// Whether any container still holds a fluid, by its handler for another mod's.
+pub fn holds_any(host: &mut dyn ServerHost, stack: &ItemStack) -> bool {
+    holds(&*host, stack).is_some() || is_other_container(&*host, stack) && held_fluids(host, stack).is_some_and(|f| !f.is_empty())
+}
+
+/// Whether another mod's container belongs in a fluid slot for automation: it holds a fluid
+/// the machine `uses`, or nothing where an `empty` one may be filled (`canFill`,
+/// `canRotaryInsert`).
+pub fn other_fits(host: &mut dyn ServerHost, stack: &ItemStack, empty: bool, uses: impl Fn(&dyn Host, &str) -> bool) -> bool {
+    if !is_other_container(&*host, stack) {
+        return false;
+    }
+    let Some(held) = held_fluids(host, stack) else { return false };
+    contents_fit(&held, empty, |f| uses(&*host, f))
+}
+
+fn contents_fit(held: &[String], empty: bool, uses: impl Fn(&str) -> bool) -> bool {
+    if held.is_empty() { empty } else { held.iter().any(|f| uses(f)) }
 }
 
 #[cfg(test)]
@@ -166,5 +214,18 @@ mod tests {
     fn containers_by_id() {
         assert!(known_container("minecraft:bucket") && known_container("mekanism:basic_fluid_tank"));
         assert!(!known_container("minecraft:stone") && !known_container("mekanism:basic_chemical_tank"));
+        assert!(other_mods("othermod:canister") && !other_mods("mekanism:canteen") && !other_mods("minecraft:milk_bucket"));
+    }
+
+    #[test]
+    fn another_mods_container_goes_by_its_contents() {
+        let water = |f: &str| f == "minecraft:water";
+        let held = |f: &str| vec![f.to_owned()];
+        assert!(contents_fit(&held("minecraft:water"), false, water));
+        assert!(!contents_fit(&held("minecraft:lava"), true, water));
+        // Any of several tanks will do (`ResourceHandlerSlot.canFill`).
+        assert!(contents_fit(&["minecraft:lava".into(), "minecraft:water".into()], false, water));
+        // An empty one only where the slot fills items.
+        assert!(contents_fit(&[], true, water) && !contents_fit(&[], false, water));
     }
 }

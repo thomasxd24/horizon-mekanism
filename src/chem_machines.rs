@@ -586,7 +586,11 @@ fn fluid_slot_rule<const N: usize>(host: &mut dyn ServerHost, _: mod_api::BlockS
     if fluid_slots(def).is_none_or(|f| f.input != slot) {
         return true;
     }
-    resource.to_stack(1).is_some_and(|s| fluid_item_fits(&*host, def, &s))
+    let Some(stack) = resource.to_stack(1) else { return false };
+    if crate::chem_fluid_slots::is_other_container(&*host, &stack) {
+        return crate::chem_fluid_slots::other_fits(host, &stack, is_rotary(def), |h, f| uses_fluid(h, def, f));
+    }
+    fluid_item_fits(&*host, def, &stack)
 }
 
 /// Whether a container belongs in the fluid slot (`FluidInventorySlot.canFill` /
@@ -594,18 +598,19 @@ fn fluid_slot_rule<const N: usize>(host: &mut dyn ServerHost, _: mod_api::BlockS
 /// is empty.
 ///
 /// Adapted: Mekanism also asks whether the tank takes that fluid now, and the rotary
-/// condensentrator which way it runs.
+/// condensentrator which way it runs. Another mod's container is taken whatever it holds: a
+/// menu slot's rule can't open its handler (one that doesn't fit stays in the slot, unused).
 fn fluid_item_fits(host: &dyn Host, def: &ChemDef, stack: &ItemStack) -> bool {
     match crate::chem_fluid_slots::holds(host, stack) {
         Some(fluid) => uses_fluid(host, def, &fluid),
-        None => is_rotary(def) && crate::chem_fluid_slots::is_container(host, stack),
+        None => is_rotary(def) && crate::chem_fluid_slots::is_container(host, stack) || crate::chem_fluid_slots::is_other_container(host, stack),
     }
 }
 
 /// Moves chemicals between the chemical item slots' items and their tanks (`ChemicalInventorySlot`
 /// `fillTank` / `drainTank`): an item is emptied into an input tank only of a chemical the
 /// machine uses there.
-fn chem_slot_tick(def: &ChemDef, inv: &mut Inv<ItemStack>, rotary: Rotary) {
+fn chem_slot_tick(host: &mut dyn ServerHost, def: &ChemDef, inv: &mut Inv<ItemStack>, rotary: Rotary) {
     let l = &def.layout;
     let output = fluid_slots(def).and_then(|f| f.chem_output);
     for (slot, k, kind) in chem_slots(def) {
@@ -617,23 +622,19 @@ fn chem_slot_tick(def: &ChemDef, inv: &mut Inv<ItemStack>, rotary: Rotary) {
         };
         let tank = &mut inv.chems[k];
         if fills {
-            let Some((id, _)) = crate::chem_items::contents(&stack) else { continue };
             let input = l.chem_in.iter().position(|&i| i == k).unwrap_or(0);
-            if tank.amount > 0 && tank.chemical.as_deref() != Some(id.as_str()) || !accepts(def, input, &id) {
-                continue;
-            }
-            let room = tank.capacity.saturating_sub(tank.amount).min(crate::chem_items::rate(&stack));
-            if room > 0
-                && let Some((id, took, emptied)) = crate::chem_items::drain(&stack, Some(&id), room)
-                && settle_chemical(&mut inv.items, slot, output, emptied, true)
+            let room = tank.capacity.saturating_sub(tank.amount);
+            let takes = |id: &str| (tank.amount == 0 || tank.chemical.as_deref() == Some(id)) && accepts(def, input, id);
+            if let Some((id, took, emptied)) = crate::item_chemicals::empty(host, &stack, room, takes)
+                && settle_chemical(host, &mut inv.items, slot, output, emptied, true)
             {
                 tank.insert(&id, took, false);
             }
-        } else if let Some(chemical) = tank.chemical.clone().filter(|_| tank.amount > 0) {
-            let (went, filled) = crate::chem_items::fill(&stack, &chemical, tank.amount.min(crate::chem_items::rate(&stack)));
-            if went > 0 && settle_chemical(&mut inv.items, slot, output, filled, false) {
-                tank.extract(went, false);
-            }
+        } else if let Some(chemical) = tank.chemical.clone().filter(|_| tank.amount > 0)
+            && let Some((went, filled)) = crate::item_chemicals::pour(host, &stack, &chemical, tank.amount)
+            && settle_chemical(host, &mut inv.items, slot, output, filled, false)
+        {
+            tank.extract(went, false);
         }
     }
 }
@@ -641,9 +642,8 @@ fn chem_slot_tick(def: &ChemDef, inv: &mut Inv<ItemStack>, rotary: Rotary) {
 /// Puts a chemical item back after a transfer: into its slot, or once done (empty after
 /// `emptying`, else full) into the output slot of a machine that has one
 /// (`InOutSlotResourceItemAccess`). False when that slot is taken, and nothing moves.
-fn settle_chemical(items: &mut [Option<ItemStack>], slot: usize, output: Option<usize>, after: ItemStack, emptying: bool) -> bool {
-    let amount = crate::chem_items::contents(&after).map_or(0, |(_, a)| a);
-    let done = crate::chem_items::holds(&after).is_some_and(|h| crate::chem_items::leaves(h, amount, !emptying));
+fn settle_chemical(host: &mut dyn ServerHost, items: &mut [Option<ItemStack>], slot: usize, output: Option<usize>, after: ItemStack, emptying: bool) -> bool {
+    let done = output.is_some() && crate::item_chemicals::done(host, &after, !emptying);
     match output.filter(|_| done) {
         Some(o) if items[o].is_some() => false,
         Some(o) => {
@@ -866,7 +866,8 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
         machines::charge_from_slot(host, &mut inv.items, slot, &mut state.energy, cap);
     }
     state.energy = state.energy.clamp(0, cap);
-    chem_slot_tick(def, &mut inv, rotary);
+    chem_slot_tick(server, def, &mut inv, rotary);
+    let host: &dyn Host = &*server;
     // `canFunction`: held by redstone, no recipe runs and the progress waits.
     let can_function = match level {
         Some(level) => crate::redstone::check(host, level, pos, &mut fields.nbt),
@@ -1720,7 +1721,7 @@ impl mod_api::MenuPart for ChemSlots {
         if let Some(f) = fluid_slots(self.0).filter(|f| event.slot >= f.input) {
             event.may_place &= event.slot == f.input && fluid_item_fits(host, self.0, event.stack);
         } else if event.slot >= self.0.layout.slots {
-            event.may_place &= crate::chem_items::holds(event.stack).is_some();
+            event.may_place &= crate::item_chemicals::fits(host, event.stack);
         }
     }
 }

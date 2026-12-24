@@ -269,6 +269,13 @@ STRUCTURES.update({
             item(0, "mekanism:basic_fluid_tank", 1, {"mekanism:saved_data": {"fluids": [{"Fluid": "minecraft:water", "Amount": Int(3000)}]}}),
         ])),
     ],
+    # A chemical tank item holding hydrogen empties into the tank from its filling slot
+    # (src/item_chemicals.rs).
+    "chemical_tank_item": [
+        ((0, 0, 0), "mekanism:basic_chemical_tank", {"facing": "east"}, be("mekanism:basic_chemical_tank", [
+            item(1, "mekanism:basic_chemical_tank", 1, {"mekanism:saved_data": {"chemicals": chemicals(("mekanism:hydrogen", 3000))}}),
+        ])),
+    ],
     # A chemical tank outputs from its front: hydrogen tank facing east -> tube -> empty tank.
     "pressurized_tube": [
         ((0, 0, 0), "mekanism:basic_chemical_tank", {"facing": "east"}, be("mekanism:basic_chemical_tank", chemicals=chemicals(("mekanism:hydrogen", 8000)))),

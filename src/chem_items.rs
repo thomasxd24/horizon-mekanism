@@ -1,9 +1,8 @@
 //! Items that hold a chemical (`mekanism:chemicals`): the jetpacks, scuba tank, flamethrower,
 //! MekaSuit bodyarmor and gauge dropper, and chemical tanks as items (their tank in the
-//! `mekanism:saved_data` a broken tank keeps, `keep.rs`). Mekanism reaches them through an item
-//! chemical handler; Horizon has no item capability of a mod's own, so the port keeps a table of
-//! them and reads and writes the component directly. Chemical slots (the chemical tank's and the
-//! chemical machines') use it.
+//! `mekanism:saved_data` a broken tank keeps, `keep.rs`). The port keeps a table of them and
+//! reads and writes the component directly; other mods reach them through the item capability
+//! of `item_chemicals.rs`, which the chemical slots also use for other mods' items.
 
 use crate::gear::{chemical_list, CHEMICALS};
 use mod_api::{Compound, ItemKey, ItemStack, Tag};
@@ -33,17 +32,27 @@ type Rate = Box<dyn Fn() -> u64 + Send>;
 
 static ITEMS: Mutex<Vec<(ItemKey, Holds, Rate)>> = Mutex::new(Vec::new());
 
-/// Registers `item` as holding `chemical` (none: any) up to `capacity`, with the option that says
+/// Registers item `id` as holding `chemical` (none: any) up to `capacity`, with the option that says
 /// how fast slots fill and empty it.
-pub fn add(item: ItemKey, chemical: Option<&'static str>, capacity: u64, rate: &'static crate::config::Int) {
+pub fn add(r: &mut dyn mod_api::Registrar, id: &str, chemical: Option<&'static str>, capacity: u64, rate: &'static crate::config::Int) {
+    let item = r.item_key(id);
+    crate::item_chemicals::provide(r, id);
     ITEMS.lock().unwrap().push((item, Holds { chemical, capacity, store: Store::Component }, Box::new(|| rate.get() as u64)));
 }
 
-/// Registers a chemical tank's item, holding any chemical up to `capacity` in its saved tank and
+/// Registers a chemical tank's item `id`, holding any chemical up to `capacity` in its saved tank and
 /// moving up to `rate` a tick (`ComponentBackedChemicalTankTank`: its tier's output).
-pub fn add_tank(item: ItemKey, capacity: u64, rate: u64, creative: bool) {
+pub fn add_tank(r: &mut dyn mod_api::Registrar, id: &str, capacity: u64, rate: u64, creative: bool) {
+    let item = r.item_key(id);
+    crate::item_chemicals::provide(r, id);
     let store = if creative { Store::Creative } else { Store::SavedTank };
     ITEMS.lock().unwrap().push((item, Holds { chemical: None, capacity, store }, Box::new(move || rate)));
+}
+
+/// Stands in for [`add_tank`] where no registrar runs.
+#[cfg(all(test, host_tests))]
+pub fn add_test_tank(item: ItemKey, capacity: u64, rate: u64) {
+    ITEMS.lock().unwrap().push((item, Holds { chemical: None, capacity, store: Store::SavedTank }, Box::new(move || rate)));
 }
 
 pub fn holds(stack: &ItemStack) -> Option<Holds> {

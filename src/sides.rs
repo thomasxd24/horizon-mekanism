@@ -610,13 +610,13 @@ impl ResourceHandler<ItemResource> for Sided {
         if slot == self.layout.energy && resource.to_stack(1).is_some_and(|s| (self.charges)(&*host, &s)) {
             return 0;
         }
-        if self.layout.pair && resource.to_stack(1).is_some_and(|s| !pair_item_leaves(&*host, &s, self.layout.inputs.contains(&slot))) {
+        if self.layout.pair && resource.to_stack(1).is_some_and(|s| !pair_item_leaves(host, &s, self.layout.inputs.contains(&slot))) {
             return 0;
         }
-        if resource.to_stack(1).is_some_and(|s| !chemical_item_leaves(&self.layout, slot, &s)) {
+        if resource.to_stack(1).is_some_and(|s| !chemical_item_leaves(host, &self.layout, slot, &s)) {
             return 0;
         }
-        if self.layout.fluid.contains(&slot) && resource.to_stack(1).is_some_and(|s| crate::chem_fluid_slots::holds(&*host, &s).is_some()) {
+        if self.layout.fluid.contains(&slot) && resource.to_stack(1).is_some_and(|s| crate::chem_fluid_slots::holds_any(host, &s)) {
             return 0;
         }
         game_items(host, self.at).map_or(0, |h| h.extract(host, tx, slot, resource, amount))
@@ -624,13 +624,11 @@ impl ResourceHandler<ItemResource> for Sided {
 }
 
 /// Whether an item may leave chemical item slot `slot` of `layout` (any other slot: yes).
-fn chemical_item_leaves(layout: &ItemSlots, slot: usize, stack: &ItemStack) -> bool {
+fn chemical_item_leaves(host: &mut dyn ServerHost, layout: &ItemSlots, slot: usize, stack: &ItemStack) -> bool {
     let Some((_, filling)) = layout.chemical.iter().find(|(s, _)| *s == slot) else { return true };
-    let Some(h) = crate::chem_items::holds(stack) else { return true };
-    let amount = crate::chem_items::contents(stack).map_or(0, |(_, a)| a);
     match filling {
-        Some(f) => crate::chem_items::leaves(h, amount, *f),
-        None => crate::chem_items::leaves(h, amount, true) || crate::chem_items::leaves(h, amount, false),
+        Some(f) => crate::item_chemicals::done(host, stack, *f),
+        None => crate::item_chemicals::done(host, stack, true) || crate::item_chemicals::done(host, stack, false),
     }
 }
 
@@ -638,11 +636,11 @@ fn chemical_item_leaves(layout: &ItemSlots, slot: usize, stack: &ItemStack) -> b
 /// full) or its emptying slot (only once empty); an item holding no energy or chemical always
 /// leaves (`EnergyInventorySlot.drain` / `fillOrConvert`, `ChemicalInventorySlot.drain` / `fill`
 /// extract predicates).
-pub fn pair_item_leaves(host: &dyn Host, stack: &ItemStack, filling: bool) -> bool {
-    if let Some(h) = crate::chem_items::holds(stack) {
-        return crate::chem_items::leaves(h, crate::chem_items::contents(stack).map_or(0, |(_, a)| a), filling);
+pub fn pair_item_leaves(host: &mut dyn ServerHost, stack: &ItemStack, filling: bool) -> bool {
+    if crate::item_chemicals::fits(&*host, stack) {
+        return crate::item_chemicals::done(host, stack, filling);
     }
-    let Some(cap) = crate::energy_items::capacity(host, stack) else { return true };
+    let Some(cap) = crate::energy_items::capacity(&*host, stack) else { return true };
     cube_leaves(crate::energy_items::stored(stack).unwrap_or(0), cap, filling)
 }
 
@@ -825,7 +823,7 @@ pub fn eject_items(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], da
         let ejects = |s: &usize| layout.outputs.contains(s) || layout.numbered.iter().any(|(t, slots)| matches!(t, DataType::Output1 | DataType::Output2) && slots.contains(s));
         for slot in slots.into_iter().filter(ejects) {
             let Some(stack) = items.get(slot).cloned().flatten() else { continue };
-            if !chemical_item_leaves(layout, slot, &stack) {
+            if !chemical_item_leaves(host, layout, slot, &stack) {
                 continue;
             }
             let resource = ItemResource::of(&stack);

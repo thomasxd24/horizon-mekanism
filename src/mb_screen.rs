@@ -241,12 +241,22 @@ pub(crate) fn with_item<T>(
     stack: &mod_api::ItemStack,
     f: impl FnOnce(&mut dyn ServerHost, &mod_api::Transaction, &mod_api::Capability<dyn mod_api::ResourceHandler<mod_api::FluidResource>>) -> T,
 ) -> Option<(T, Option<mod_api::ItemStack>)> {
+    with_item_cap(host, stack, &mod_api::ITEM_FLUIDS, f)
+}
+
+/// [`with_item`] for any item capability.
+pub(crate) fn with_item_cap<C: ?Sized + 'static, T>(
+    host: &mut dyn ServerHost,
+    stack: &mod_api::ItemStack,
+    key: &mod_api::ItemCapabilityKey<C>,
+    f: impl FnOnce(&mut dyn ServerHost, &mod_api::Transaction, &mod_api::Capability<C>) -> T,
+) -> Option<(T, Option<mod_api::ItemStack>)> {
     use crate::machine::Stack;
     use mod_api::HostTransaction;
     let one = stack.with_count(1);
     let out: Result<(T, Option<mod_api::ItemStack>), ()> = host.transaction(|h, tx| {
         let place = h.scratch_slots(tx, one).ok().flatten().ok_or(())?;
-        let cap = place.capability(h, &mod_api::ITEM_FLUIDS).ok_or(())?;
+        let cap = place.capability(h, key).ok_or(())?;
         let answer = f(h, tx, &cap);
         Ok((answer, h.scratch_take_slots(tx, &place).and_then(|(first, caught)| first.or(caught))))
     });
