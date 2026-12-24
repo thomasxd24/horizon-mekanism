@@ -265,6 +265,16 @@ pub fn wired(e: &Entry) -> bool {
 
 /// `GeneralConfig`'s options read here (`settings.rs` and `server_config.rs` hold older ones).
 const GENERAL: &[&str] = &[
+    "maxUpgradeMultiplier",
+    "maxSolarNeutronActivatorRate",
+    "pump.pumpInfiniteFluidSources",
+    "digital_miner.maxRadius",
+    "radiation.wasteBarrelCapacity",
+    "auto_eject.dumpExcessKeepRatio",
+    "auto_eject.fluid",
+    "auto_eject.chemical",
+    "nutritional_paste.saturation",
+    "nutritional_paste.mbPerFood",
     "digital_miner.silkMultiplier",
     "digital_miner.ticksPerMine",
     "sps.inputPerAntimatter",

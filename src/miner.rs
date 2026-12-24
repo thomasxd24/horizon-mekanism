@@ -47,7 +47,9 @@ pub fn base_usage() -> u32 {
 pub fn base_ticks() -> u32 {
     crate::config::general::MINER_TICKS_PER_MINE.get() as u32
 }
-pub const MAX_RADIUS: i32 = 32;
+pub fn max_radius() -> i32 {
+    crate::config::general::MINER_MAX_RADIUS.get() as i32
+}
 /// `TileEntityDigitalMiner` defaults.
 pub const DEFAULT_RADIUS: i32 = 10;
 pub const DEFAULT_HEIGHT: i32 = 60;
@@ -325,7 +327,7 @@ pub fn energy_per_tick(base: i64, s: &State, world_height: i32) -> i64 {
     if s.silk {
         per_tick *= crate::config::general::MINER_SILK_MULTIPLIER.get() as f64;
     }
-    let radius_range = f64::from(MAX_RADIUS - DEFAULT_RADIUS);
+    let radius_range = f64::from(max_radius() - DEFAULT_RADIUS);
     let height_range = f64::from(world_height - 1 - DEFAULT_HEIGHT);
     let radius_cost = if radius_range == 0.0 { 0.0 } else { (f64::from(s.radius - DEFAULT_RADIUS) / radius_range).max(0.0) };
     let height_cost = if height_range <= 0.0 { 0.0 } else { (f64::from(s.max_y - s.min_y - DEFAULT_HEIGHT) / height_range).max(0.0) };
@@ -1112,7 +1114,7 @@ pub fn register(r: &mut dyn Registrar) {
             ..Default::default()
         },
     );
-    let most = energy::clamp_i32(energy_per_tick(energy::energy_per_tick(base_usage(), &Upgrades { speed: energy::MAX_UPGRADES, ..Default::default() }), &State { silk: true, radius: MAX_RADIUS, min_y: -64, max_y: 319, ..State::default() }, 384) * energy::STORAGE_MULTIPLIER);
+    let most = energy::clamp_i32(energy_per_tick(energy::energy_per_tick(base_usage(), &Upgrades { speed: energy::MAX_UPGRADES, ..Default::default() }), &State { silk: true, radius: max_radius(), min_y: -64, max_y: 319, ..State::default() }, 384) * energy::STORAGE_MULTIPLIER);
     r.block_energy(&block, ModEnergyBuffer { capacity: most, max_insert: most, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });
     let be = r.block_entity_type(&crate::mek_id(ID)).blocks(&[ID]).build();
     r.block_entity_part(&be, Miner).expect("mekanism digital miner type");

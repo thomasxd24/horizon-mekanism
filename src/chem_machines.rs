@@ -345,7 +345,9 @@ pub mod dump {
     /// `BASE_DUMP_RATE`: mB a tick while dumping, times the speed upgrades' operations.
     pub const BASE_RATE: u64 = 8;
     /// `general.chemicalAutoEjectRate`: the most dumped as excess a tick.
-    pub const EXCESS_RATE: u64 = 1_024;
+    pub fn excess_rate() -> u64 {
+        crate::config::general::CHEMICAL_AUTO_EJECT_RATE.get() as u64
+    }
 
     pub fn mode(nbt: &Compound, k: usize) -> DumpMode {
         match nbt.get(&KEYS[k].into()) {
@@ -359,13 +361,13 @@ pub mod dump {
         match mode {
             DumpMode::Idle => 0,
             DumpMode::Dumping => rate.min(amount),
-            DumpMode::DumpingExcess => amount.saturating_sub(target(capacity)).min(EXCESS_RATE),
+            DumpMode::DumpingExcess => amount.saturating_sub(target(capacity)).min(excess_rate()),
         }
     }
 
     /// `getDumpingExcessTarget`: `dumpExcessKeepRatio` of the capacity.
     pub fn target(capacity: u64) -> u64 {
-        (capacity as f64 * crate::logistics::KEEP_RATIO) as u64
+        (capacity as f64 * crate::logistics::keep_ratio()) as u64
     }
 }
 
@@ -809,7 +811,8 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
             if def.id == "mekanism:rotary_condensentrator" && rotary == Rotary::Condensentrate {
                 break;
             }
-            let max = tank.capacity;
+            // `TileComponentEjector`: at most `chemicalAutoEjectRate` a tick.
+            let max = tank.capacity.min(crate::config::general::CHEMICAL_AUTO_EJECT_RATE.get() as u64);
             transfer::emit_chemical(server, level, pos, &out_sides, &mut tank, max);
             inv.chems[i] = tank;
         }
@@ -818,7 +821,7 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
         {
             let out_sides = sides.fluid.as_ref().map(|c| crate::sides::fluid_eject_sides(&fields.nbt, facing, c, i)).unwrap_or_else(|| Direction::ALL.to_vec());
             let mut tank = inv.fluids[i].clone();
-            let max = tank.capacity;
+            let max = tank.capacity.min(crate::config::general::FLUID_AUTO_EJECT_RATE.fluid_amount());
             transfer::emit_fluid(server, level, pos, &out_sides, &mut tank, max);
             inv.fluids[i] = tank;
         }
@@ -900,7 +903,7 @@ fn sunny(def: &ChemDef, host: &dyn ServerHost, pos: [i32; 3]) -> u64 {
     if level.is_raining(host) == Some(true) {
         factor *= 0.2;
     }
-    (64.0 * factor) as u64
+    (crate::config::general::MAX_SOLAR_NEUTRON_ACTIVATOR_RATE.get() as f64 * factor) as u64
 }
 
 pub fn register(r: &mut dyn Registrar) {

@@ -62,7 +62,7 @@ pub const NUTRITION_CAPACITY: u32 = 128_000;
 /// `paste` mB and `energy` J (50 mB and 20,000 J a point, up to full).
 pub fn injected(level: i32, paste: u32, energy: i64) -> i32 {
     let missing = (crate::liquifier::MAX_FOOD - level).max(0);
-    let by_paste = (paste / crate::liquifier::PER_FOOD) as i32;
+    let by_paste = (paste / crate::liquifier::per_food()) as i32;
     let by_energy = (energy / config::MEKASUIT_ENERGY_USAGE_NUTRITIONAL_INJECTION.get().max(1)).min(i64::from(i32::MAX)) as i32;
     missing.min(by_paste).min(by_energy)
 }
@@ -534,7 +534,7 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
                 let _ = player.set_food_level(host, level);
                 let _ = player.set_saturation(host, saturation);
                 energies[0] -= i64::from(points) * config::MEKASUIT_ENERGY_USAGE_NUTRITIONAL_INJECTION.get();
-                *stack = crate::liquifier::with_paste(stack, paste - points as u32 * crate::liquifier::PER_FOOD);
+                *stack = crate::liquifier::with_paste(stack, paste - points as u32 * crate::liquifier::per_food());
             }
         }
     }

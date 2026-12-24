@@ -33,8 +33,12 @@ pub fn base_usage() -> u32 {
 }
 pub const TANK: u32 = 10_000;
 /// `GeneralConfig.nutritionalPasteMBPerFood`, `nutritionalPasteSaturation`.
-pub const PER_FOOD: u32 = 50;
-pub const SATURATION: f32 = 0.8;
+pub fn per_food() -> u32 {
+    crate::config::general::NUTRITIONAL_PASTE_MBPER_FOOD.get() as u32
+}
+pub fn saturation() -> f32 {
+    crate::config::general::NUTRITIONAL_PASTE_SATURATION.get() as f32
+}
 /// `GearConfig.canteenMaxStorage`.
 pub const CANTEEN_CAPACITY: u32 = 64_000;
 pub const MAX_FOOD: i32 = 20;
@@ -103,7 +107,7 @@ static SIDES: OnceLock<std::sync::Arc<crate::sides::BlockSides>> = OnceLock::new
 
 /// The paste one food gives (`getRecipe`): none for food with no nutrition.
 pub fn paste_for(nutrition: i32) -> Option<u32> {
-    (nutrition > 0).then(|| nutrition as u32 * PER_FOOD)
+    (nutrition > 0).then(|| (nutrition as u32).saturating_mul(per_food()))
 }
 
 /// A stack's nutrition: its own `minecraft:food`, else its item's.
@@ -129,14 +133,14 @@ fn remainder(host: &dyn Host, stack: &mod_api::ItemStack) -> Option<mod_api::Ite
 }
 
 /// `FoodData.eat(food, saturation)`: the new food level and saturation.
-pub fn eat(level: i32, saturation: f32, food: i32) -> (i32, f32) {
+pub fn eat(level: i32, before: f32, food: i32) -> (i32, f32) {
     let level = (level + food).clamp(0, MAX_FOOD);
-    (level, (saturation + food as f32 * SATURATION * 2.0).min(level as f32))
+    (level, (before + food as f32 * saturation() * 2.0).min(level as f32))
 }
 
 /// How many food points a drink gives a player at `level` from `paste` mB (`finishUsingItem`).
 pub fn drink(level: i32, paste: u32) -> i32 {
-    (MAX_FOOD - level).max(0).min((paste / PER_FOOD) as i32)
+    (MAX_FOOD - level).max(0).min((paste / per_food()) as i32)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -446,7 +450,7 @@ impl mod_api::ItemPart for Canteen {
     fn use_item(&self, host: HostSide, event: &mut mod_api::UseItemEvent<'_>) -> Option<InteractionResult> {
         let HostSide::Server(host) = host else { return None };
         let player = host.player(event.player)?;
-        if player.needs_food(&*host) == Some(true) && paste_in(event.stack) >= PER_FOOD { None } else { Some(InteractionResult::Pass) }
+        if player.needs_food(&*host) == Some(true) && paste_in(event.stack) >= per_food() { None } else { Some(InteractionResult::Pass) }
     }
 
     fn use_duration(&self, _: &dyn Host, event: &mut mod_api::UseDurationEvent<'_>) {
@@ -481,7 +485,7 @@ pub fn finish_using(host: HostSide, event: &mut mod_api::LivingEntityUseItemFini
     let (level, saturation) = eat(food.level, food.saturation, points);
     let _ = player.set_food_level(host, level);
     let _ = player.set_saturation(host, saturation);
-    *event.result = Some(with_paste(&held, paste - points as u32 * PER_FOOD));
+    *event.result = Some(with_paste(&held, paste - points as u32 * per_food()));
 }
 
 pub fn register(r: &mut dyn Registrar) {

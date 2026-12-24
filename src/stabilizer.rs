@@ -134,7 +134,7 @@ pub fn capacity(chunks: &Chunks, energy_upgrades: u32) -> i64 {
     }
     let fraction = f64::from(energy_upgrades.min(energy::MAX_UPGRADES)) / f64::from(energy::MAX_UPGRADES);
     let most = (energy::STORAGE_MULTIPLIER * usage() * (DIAMETER * DIAMETER) as i64) as f64;
-    (most * energy::MAX_UPGRADE_MULTIPLIER.powf(fraction - 1.0)) as i64
+    (most * energy::max_upgrade_multiplier().powf(fraction - 1.0)) as i64
 }
 
 /// The energy upgrades in the upgrade slot.

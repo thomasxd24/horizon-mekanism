@@ -460,8 +460,10 @@ fn dump_mode(nbt: &Compound) -> DumpMode {
     }
 }
 
-/// `dumpExcessKeepRatio`'s default.
-pub const KEEP_RATIO: f64 = 0.85;
+/// `dumpExcessKeepRatio`.
+pub fn keep_ratio() -> f64 {
+    crate::config::general::DUMP_EXCESS_KEEP_RATIO.get()
+}
 
 /// How much a tank holding `amount` of `capacity` voids this tick (`ChemicalUtils.dump` with
 /// `capacity / 400` and the tier's rate).
@@ -470,7 +472,7 @@ pub fn dumped(mode: DumpMode, amount: u64, capacity: u64, rate: u64) -> u64 {
         DumpMode::Idle => 0,
         DumpMode::Dumping => (capacity / 400).min(amount),
         DumpMode::DumpingExcess => {
-            let keep = (capacity as f64 * KEEP_RATIO) as u64;
+            let keep = (capacity as f64 * keep_ratio()) as u64;
             amount.saturating_sub(keep).min(rate)
         }
     }

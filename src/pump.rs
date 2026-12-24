@@ -191,6 +191,10 @@ impl World for Level<'_> {
     }
 
     fn infinite(&mut self, fluid: &str) -> bool {
+        // `pumpInfiniteFluidSources`: such sources are taken like any other.
+        if crate::config::general::PUMP_INFINITE_FLUID_SOURCES.get() {
+            return false;
+        }
         let rule = match fluid {
             "minecraft:water" => "minecraft:water_source_conversion",
             "minecraft:lava" => "minecraft:lava_source_conversion",
