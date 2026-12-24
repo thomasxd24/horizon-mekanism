@@ -489,7 +489,7 @@ impl mod_api::BlockEntityPart for Machine {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
-        Some(screen_for(self.0.layout))
+        Some(screen_for(self.0))
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
@@ -717,11 +717,15 @@ pub(crate) fn finish(recipe: &Recipe, items: &mut [Option<ItemStack>], tank: &mu
 const OFF_SCREEN: Option<[f32; 2]> = Some([-10_000.0, -10_000.0]);
 
 /// Slot positions on the machine screen, in GUI pixels from its top left.
-fn slot_positions(layout: Layout) -> Vec<Option<[f32; 2]>> {
-    match layout {
+fn slot_positions(def: &MachineDef) -> Vec<Option<[f32; 2]>> {
+    match def.layout {
         Layout::ItemToItem => vec![Some([56.0, 17.0]), Some([116.0, 35.0]), Some([56.0, 53.0]), OFF_SCREEN, OFF_SCREEN],
+        // `TileEntityMetallurgicInfuser`, else `TileEntityAdvancedElectricMachine`.
+        Layout::ItemChemical if is_infuser(def) => {
+            vec![Some([51.0, 43.0]), Some([17.0, 35.0]), Some([109.0, 43.0]), Some([143.0, 35.0]), OFF_SCREEN, OFF_SCREEN]
+        }
         Layout::ItemChemical => {
-            vec![Some([56.0, 17.0]), Some([30.0, 53.0]), Some([116.0, 35.0]), Some([56.0, 53.0]), OFF_SCREEN, OFF_SCREEN]
+            vec![Some([64.0, 17.0]), Some([64.0, 53.0]), Some([116.0, 35.0]), Some([39.0, 35.0]), OFF_SCREEN, OFF_SCREEN]
         }
         Layout::Combining => {
             vec![Some([56.0, 17.0]), Some([30.0, 35.0]), Some([116.0, 35.0]), Some([56.0, 53.0]), OFF_SCREEN, OFF_SCREEN]
@@ -732,11 +736,22 @@ fn slot_positions(layout: Layout) -> Vec<Option<[f32; 2]>> {
     }
 }
 
-fn screen_for(layout: Layout) -> Screen {
+/// The metallurgic infuser has a screen of its own (`GuiMetallurgicInfuser`).
+fn is_infuser(def: &MachineDef) -> bool {
+    def.id == "metallurgic_infuser"
+}
+
+/// The chemical bar with its frame: `GuiMetallurgicInfuser`'s 4 × 52 at (7, 15), else
+/// `GuiAdvancedElectricMachine`'s 6 × 12 at (68, 36), between its two item slots.
+fn chemical_bar_rect(def: &MachineDef) -> [f32; 4] {
+    if is_infuser(def) { [7.0, 15.0, 6.0, 54.0] } else { [68.0, 36.0, 8.0, 14.0] }
+}
+
+fn screen_for(def: &MachineDef) -> Screen {
     Screen {
         width: 176.0,
         height: 166.0,
-        slots: crate::machine::screen_slots(slot_positions(layout)),
+        slots: crate::machine::screen_slots(slot_positions(def)),
         inventory_y: 84.0,
         inventory_x: 8.0,
         own_background: true,
@@ -746,7 +761,7 @@ fn screen_for(layout: Layout) -> Screen {
 }
 
 /// Mekanism's look from its sprites: panel and coloured slots, a progress bar, the energy bar
-/// on the right and the chemical gauge on the left.
+/// on the right and the chemical bar.
 fn draw(host: &dyn mod_api::ClientHost, def: &MachineDef, event: &mut ScreenDrawEvent<'_>) {
     let d = event.data;
     if d.len() < data::COUNT {
@@ -754,7 +769,7 @@ fn draw(host: &dyn mod_api::ClientHost, def: &MachineDef, event: &mut ScreenDraw
     }
     let [ox, oy] = event.origin;
     let slots = def.layout.slots();
-    let mut shown = slot_positions(def.layout);
+    let mut shown = slot_positions(def);
     for i in slots.upgrades {
         shown[i] = None;
     }
@@ -792,27 +807,29 @@ fn draw(host: &dyn mod_api::ClientHost, def: &MachineDef, event: &mut ScreenDraw
     if matches!(def.layout, Layout::ItemToItem) && !draw.sprite("mekanism:arrow/up", [0.0, 0.0, 8.0, 10.0], [ox + 68.0, oy + 38.0, 8.0, 10.0], None) {
         draw.fill([ox + 71.0, oy + 39.0, 2.0, 8.0], 0xFF_37_37_37);
     }
+    let (kind, at) = if is_infuser(def) { ("right", [ox + 72.0, oy + 47.0]) } else { ("bar", [ox + 86.0, oy + 38.0]) };
     if issues & warn::MISMATCH != 0 {
-        crate::gui::progress_warned(draw, "bar", [ox + 86.0, oy + 38.0], progress / ticks);
+        crate::gui::progress_warned(draw, kind, at, progress / ticks);
     } else {
-        crate::gui::progress(draw, [ox + 86.0, oy + 38.0], progress / ticks);
+        crate::gui::progress_of(draw, kind, at, progress / ticks);
     }
-    let bar = [ox + 164.0, oy + 16.0, 6.0, 54.0];
+    let bar = [ox + 164.0, oy + if is_infuser(def) { 15.0 } else { 16.0 }, 6.0, 54.0];
     crate::gui::power_bar(draw, bar, energy / max_energy);
     if issues & warn::ENERGY != 0 {
         crate::gui::bar_warning(draw, bar, energy / max_energy);
     }
     crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max_energy as u64));
-    // Chemical gauge.
+    // `GuiChemicalBar`.
     if def.chemical_capacity > 0 {
         let amount = d[data::CHEMICAL].max(0) as f32;
         let max = d[data::CHEMICAL_MAX].max(1) as f32;
         let id = crate::chemical::resource_at(d[data::CHEMICAL_ID]);
         let tint = id.map_or(0, crate::chemical::tint);
         let fill = crate::gui::Fill::of_resource(d[data::CHEMICAL_ID], true);
-        crate::gui::gauge_warned(draw, [ox + 30.0, oy + 8.0, 16.0, 42.0], amount / max, tint, fill, issues & warn::EXTRA != 0);
+        let [x, y, w, h] = chemical_bar_rect(def);
+        crate::gui::chemical_bar(draw, [ox + x, oy + y, w, h], amount / max, tint, fill, issues & warn::EXTRA != 0);
         crate::gui::tank(0);
-        // `GuiChemicalGauge`: the chemical's name and amount.
+        // Its tooltip: the chemical's name and amount.
         let name = crate::chemical::resource_name(host, d[data::CHEMICAL_ID], true);
         crate::gui::retip(crate::gui::Tip::Amount { key: name, amount: amount as u64 });
     }
@@ -965,7 +982,17 @@ mod tests {
             assert!(json["data_slots"].as_u64().unwrap_or(0) >= DATA_SLOTS as u64, "{}: data slots", def.id);
             let results: Vec<usize> = json["results"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as usize).collect();
             assert_eq!(results, slots.outputs, "{}: results", def.id);
-            assert_eq!(screen_for(def.layout).slots.len(), slots.count, "{}: screen slots", def.id);
+            let screen = screen_for(def);
+            assert_eq!(screen.slots.len(), slots.count, "{}: screen slots", def.id);
+            crate::gui::assert_slots_inside(def.id, [screen.width, screen.height], screen.inventory_y, &screen.slots);
+            // The chemical bar keeps clear of the title (y 6 to 14) and of every slot.
+            if def.chemical_capacity > 0 {
+                let [x, y, w, h] = chemical_bar_rect(def);
+                assert!(y >= 14.0, "{}: the chemical bar over the title", def.id);
+                for [sx, sy] in screen.slots.iter().flatten() {
+                    assert!(sx + 17.0 <= x || sx - 1.0 >= x + w || sy + 17.0 <= y || sy - 1.0 >= y + h, "{}: the chemical bar over a slot", def.id);
+                }
+            }
         }
     }
 }

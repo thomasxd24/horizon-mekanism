@@ -175,8 +175,8 @@ const SIDE_DATA: usize = D_ROWS + ROWS * ROW;
 pub(crate) const DATA: usize = SIDE_DATA + crate::sides::MENU_SLOTS;
 
 const W: f32 = 176.0;
-const H: f32 = 204.0;
-const INV_Y: f32 = 122.0;
+const H: f32 = 210.0;
+const INV_Y: f32 = 128.0;
 const SCREEN_SLOTS: [Option<[f32; 2]>; SLOTS] = [Some([26.0, 98.0]), Some([134.0, 98.0])];
 const NEW: [f32; 4] = [8.0, 78.0, 116.0, 16.0];
 const UP: [f32; 4] = [128.0, 79.0, 18.0, 14.0];
@@ -184,6 +184,11 @@ const DOWN: [f32; 4] = [150.0, 79.0, 18.0, 14.0];
 
 fn row(i: usize) -> [f32; 4] {
     [8.0, 16.0 + 20.0 * i as f32, 160.0, 20.0]
+}
+
+/// The warning tab's lines (`WarningType.INVALID_OREDICTIONIFICATOR_FILTER`).
+fn broken(d: &[i32]) -> &'static [&'static str] {
+    if d[D_BROKEN] != 0 { &["invalid_oredictionificator_filter"] } else { &[] }
 }
 
 /// The buttons of row `i`: previous, next, on/off, delete.
@@ -399,6 +404,7 @@ impl mod_api::BlockEntityPart for Oredictionificator {
         crate::side_screen::screen_tooltip(host, event, SIDE_DATA, W);
         if event.data.len() >= DATA {
             event.lines.extend(crate::redstone::tooltip(host, W, event.at, crate::sides::shown_redstone(&event.data[SIDE_DATA..])));
+            event.lines.extend(crate::gui::warning_tooltip(host, event.at, W, broken(event.data)));
         }
         let tr = |k: &str| mb_screen::tr(host, k, &[]);
         if crate::oredict_filter::is_open() {
@@ -431,9 +437,10 @@ impl mod_api::BlockEntityPart for Oredictionificator {
         crate::text_input::attach(ID, shown_pos(d), 40, valid_char);
         let draw = &mut *event.draw;
         let tr = |k: &str| mb_screen::tr(host, k, &[]);
-        // `GuiOredictionificator`: the title at y 6, the inventory label 30 further right.
+        // `GuiOredictionificator`: the title at y 6. Adapted: Mekanism's 236 wide panel has its
+        // inventory and the label 30 further right; this one is 176 wide, so both start at 8.
         crate::gui::title(draw, event.origin, &tr("container.mekanism.oredictionificator"), [0.0, W], 6.0);
-        crate::gui::inventory_label(draw, event.origin, &tr("container.inventory"), [38.0, H - 94.0]);
+        crate::gui::inventory_label(draw, event.origin, &tr("container.inventory"), [8.0, H - 94.0]);
         let list = at([8.0, 15.0, 160.0, 62.0]);
         draw.fill(list, 0xFF_00_00_00);
         draw.fill([list[0] + 1.0, list[1] + 1.0, list[2] - 2.0, list[3] - 2.0], 0xFF_8B_8B_8B);
@@ -474,11 +481,12 @@ impl mod_api::BlockEntityPart for Oredictionificator {
         }
         crate::miner_config::text_button(draw, at(NEW), &tr("button.mekanism.new_filter"), d[D_COUNT] < MAX_FILTERS as i32);
         let first = d[D_FIRST];
-        mb_screen::button(draw, at(UP), "^", first > 0, 0xFF_40_40_40);
-        mb_screen::button(draw, at(DOWN), "v", first + (ROWS as i32) < d[D_COUNT], 0xFF_40_40_40);
-        if d[D_BROKEN] != 0 {
-            draw.text_scaled(&tr("gui.mekanism.issues.invalid_oredictionificator_filter"), [ox + 6.0, oy + 116.0], 0xFF_A0_00_00, false, 0.6);
+        for (rect, sprite, on) in [(UP, "mekanism:button/arrow_up", first > 0), (DOWN, "mekanism:button/arrow_down", first + (ROWS as i32) < d[D_COUNT])] {
+            let r = at(rect);
+            crate::gui::button_frame(draw, r, on);
+            draw.sprite(sprite, [0.0, 0.0, 6.0, 6.0], [r[0] + (r[2] - 6.0) / 2.0, r[1] + (r[3] - 6.0) / 2.0, 6.0, 6.0], None);
         }
+        crate::gui::warning_tab(draw, event.origin, W, broken(d));
         crate::gui::progress(draw, [ox + 64.0, oy + 102.0], if d[D_DID] != 0 { 1.0 } else { 0.0 });
         crate::redstone::draw_tab(draw, event.origin, W, crate::sides::shown_redstone(&d[SIDE_DATA..]));
         crate::oredict_filter::draw(host, draw, event.origin);
@@ -606,5 +614,8 @@ mod tests {
         // Rows, the field and the page buttons don't overlap the slots.
         assert!(row(ROWS - 1)[1] + 20.0 <= NEW[1]);
         assert!(NEW[1] + NEW[3] <= SCREEN_SLOTS[0].unwrap()[1]);
+        // Nor do the slots reach the inventory label.
+        assert!(SCREEN_SLOTS.iter().flatten().all(|p| p[1] + 17.0 <= H - 94.0));
+        crate::gui::assert_slots_inside("oredictionificator", [W, H], INV_Y, &SCREEN_SLOTS);
     }
 }

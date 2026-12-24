@@ -897,6 +897,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_slots_lie_in_the_panel() {
+        crate::gui::assert_slots_inside("formulaic_assemblicator", [176.0, 230.0], 148.0, &slot_positions());
+    }
+
+    #[test]
     fn formulas_keep_their_state_and_old_lists_are_read() {
         let mut f = Formula::default();
         f[4] = "minecraft:oak_log".into();

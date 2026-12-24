@@ -588,6 +588,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_slots_lie_in_the_panel() {
+        crate::gui::assert_slots_inside("nutritional_liquifier", [176.0, 166.0], 84.0, &SCREEN_SLOTS);
+        crate::gui::assert_slots_inside("electric_pump", [176.0, 166.0], 84.0, &crate::pump_screen::SLOTS);
+    }
+
+    #[test]
     fn food_becomes_paste_and_the_canteen_feeds_what_it_covers() {
         // A steak (8) makes 400 mB; a food with no nutrition makes none.
         assert_eq!(paste_for(8), Some(400));

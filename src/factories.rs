@@ -704,6 +704,8 @@ mod tests {
             l.extra.into_iter().chain([l.energy]).chain(l.upgrades).for_each(&mut mark);
             assert!(seen.iter().all(|s| *s), "{}: unused slots", def.id);
             assert_eq!(slot_positions(&l).iter().filter(|p| p.is_some()).count(), l.count);
+            let screen = screen_for(&def);
+            crate::gui::assert_slots_inside(&def.id, [screen.width, screen.height], screen.inventory_y, &screen.slots);
         }
     }
 

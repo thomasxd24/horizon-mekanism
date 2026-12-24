@@ -1530,7 +1530,7 @@ pub(crate) const IO_DATA: usize = IO_RR + 1;
 const IO_MODE: i32 = 500;
 const IO_WITHOUT_BUTTON: i32 = 520;
 const IO_RR_BUTTON: i32 = 521;
-const IO_TOGGLE: [f32; 4] = [36.0, 16.0, 132.0, 11.0];
+const IO_TOGGLE: [f32; 4] = [8.0, 16.0, 160.0, 11.0];
 /// The exporter's round robin switch (`GuiQIOExporter`'s second `GuiScreenSwitch`), under the
 /// filters, left of the upgrade slot.
 const IO_RR_TOGGLE: [f32; 4] = [36.0, 54.0, 110.0, 11.0];
@@ -1785,11 +1785,12 @@ impl mod_api::BlockEntityPart for Mover {
         let d = event.data;
         crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &io_slots(), |_| crate::gui::SlotKind::Extra, [8.0, 84.0]);
         let id = if self.export { EXPORTER } else { IMPORTER };
-        // `GuiQIOFilterHandler`: the title at y 6, the inventory label 30 right of vanilla's.
+        // `GuiQIOFilterHandler`: the title at y 6. Adapted: Mekanism's 236 wide panel has its
+        // inventory and the label 30 further right; this one is 176 wide, so both start at 8.
         let tr = |k: &str| host.translate(k).unwrap_or_else(|| k.to_owned());
         let title = tr(if self.export { "block.mekanism.qio_exporter" } else { "block.mekanism.qio_importer" });
         crate::gui::title(&mut *event.draw, event.origin, &title, [0.0, 176.0], 6.0);
-        crate::gui::inventory_label(&mut *event.draw, event.origin, &tr("container.inventory"), [38.0, 72.0]);
+        crate::gui::inventory_label(&mut *event.draw, event.origin, &tr("container.inventory"), [8.0, 72.0]);
         if d.len() >= IO_DATA {
             let pos: [i32; 3] = std::array::from_fn(|i| (d[2 * i] << 16) | (d[2 * i + 1] & 0xFFFF));
             io_window(id).draw(host, &mut *event.draw, event.origin, &d[IO_FILTER_DATA..], pos);
@@ -1887,8 +1888,9 @@ impl mod_api::BlockEntityPart for Mover {
 }
 
 fn io_slots() -> Vec<Option<[f32; 2]>> {
-    let mut s = vec![Some([8.0, 27.0])];
-    s.extend(grid(44.0, 30.0, 9, FILTERS).into_iter().map(|p| p.map(|[x, y]| [x - 8.0, y])));
+    // The filters over the inventory's nine columns, the frequency item's slot under them.
+    let mut s = vec![Some([8.0, 52.0])];
+    s.extend((0..FILTERS).map(|i| Some([8.0 + 18.0 * i as f32, 30.0])));
     // The speed upgrades live in the upgrade window: their real slots sit off the screen.
     s.extend([Some([-10_000.0, -10_000.0]); 2]);
     s
@@ -2349,6 +2351,12 @@ mod tests {
     fn io_slots_and_data_fit() {
         assert_eq!(io_slots().len(), IO_SLOTS);
         assert_eq!(array_slots().len(), DRIVE_SLOTS + 1);
+        crate::gui::assert_slots_inside("qio_importer", [176.0, 166.0], 84.0, &io_slots());
+        crate::gui::assert_slots_inside("qio_drive_array", ARRAY_SIZE, 124.0, &array_slots());
+        crate::gui::assert_slots_inside("qio_redstone_adapter", RA_SIZE, RA_SIZE[1] - 82.0, &RA_SLOTS.map(Some));
+        // The toggles lie between the slots, and nothing reaches the label at y 72.
+        assert!(io_slots()[1..=FILTERS].iter().flatten().all(|p| p[1] > IO_TOGGLE[1] + IO_TOGGLE[3] && p[1] + 17.0 <= IO_RR_TOGGLE[1]));
+        assert!(io_slots().iter().flatten().all(|p| p[1] + 17.0 <= 72.0));
         const { assert!(IO_DATA <= 256 && DASH_DATA <= 256) };
         for rows in MIN_ROWS..=MAX_ROWS {
             assert_eq!(dash_slots(rows).len(), DASH_SLOTS);

@@ -77,7 +77,8 @@ pub struct Spec {
     /// Whether it has the redstone control tab (`supportsRedstone`; not the tractor beam).
     pub redstone: bool,
     /// `renderTitleTextWithOffset`: the title between these x (centred, or from the start with
-    /// `true`) instead of centred on the whole width.
+    /// `true`) instead of centred on the whole width. A title from the start stops at a gauge in
+    /// the middle, and so does the inventory label (`renderInventoryText(graphics, end)`).
     pub title_span: Option<(f32, f32, bool)>,
 }
 
@@ -205,6 +206,13 @@ fn effect(id: &str, kind: &str, n: u32, max: u32) -> String {
     format!("{}", (times * 100.0).round() / 100.0)
 }
 
+/// Left aligned text in `room` pixels, shrunk to fit where Mekanism would scroll it.
+fn fitted(draw: &mut dyn DrawContext, text: &str, at: [f32; 2], room: f32) {
+    let w = draw.text_width(text);
+    let scale = if w > room { room / w } else { 1.0 };
+    draw.text_scaled(text, [at[0], at[1] + (1.0 - scale) * 4.0], crate::gui::TEXT, false, scale);
+}
+
 /// Draws the labels and the tabs (`screen_draw`, under the slots' items); `redstone` is the
 /// redstone control mode.
 pub fn draw(host: &dyn ClientHost, spec: Spec, draw: &mut dyn DrawContext, origin: [f32; 2], redstone: usize) {
@@ -216,15 +224,17 @@ pub fn draw(host: &dyn ClientHost, spec: Spec, draw: &mut dyn DrawContext, origi
         Some((ns, path)) => format!("block.{ns}.{path}"),
         None => format!("block.mekanism.{}", spec.id),
     });
-    let w = draw.text_width(&title);
-    let x = match spec.title_span {
-        Some((start, _, true)) => start + 2.0,
-        Some((start, end, false)) => start + (end - start - w) / 2.0,
-        None => (spec.width - w) / 2.0,
-    };
-    draw.text(&title, [ox + x, oy + spec.title_y], crate::gui::TEXT, false);
     let [lx, ly] = spec.inventory_label;
-    draw.text(&tr(host, "container.inventory"), [ox + lx, oy + ly], crate::gui::TEXT, false);
+    let mut label_end = spec.width;
+    match spec.title_span {
+        Some((start, end, true)) => {
+            fitted(draw, &title, [ox + start + 4.0, oy + spec.title_y], end - start - 8.0);
+            label_end = end;
+        }
+        Some((start, end, false)) => crate::gui::title(draw, origin, &title, [start, end], spec.title_y),
+        None => crate::gui::title(draw, origin, &title, [0.0, spec.width], spec.title_y),
+    }
+    fitted(draw, &tr(host, "container.inventory"), [ox + lx, oy + ly], label_end - lx - 6.0);
     if spec.energy_tab {
         crate::gui::energy_tab(draw, at(ENERGY_TAB));
     }

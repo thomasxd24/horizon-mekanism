@@ -1262,7 +1262,8 @@ pub fn register(r: &mut dyn Registrar) {
 struct Mek {
     size: [f32; 2],
     title_y: f32,
-    /// The inventory label (None: the rotary condensentrator's mode text instead).
+    /// The inventory label (None: its GUI class never calls `renderInventoryText`; the rotary
+    /// condensentrator has its mode text there instead).
     inventory_label: Option<[f32; 2]>,
     /// (gauge: chemical tank k, or the fluid tank after them; x, y; height: STANDARD 60,
     /// SMALL_MED 48, SMALL 30).
@@ -1301,6 +1302,7 @@ fn mek(def: &ChemDef) -> Mek {
         },
         "mekanism:chemical_dissolution_chamber" => Mek {
             title_y: 4.0,
+            inventory_label: None,
             gauges: &[(0, 7.0, 4.0, 60.0), (1, 131.0, 13.0, 60.0)],
             item_in: [28.0, 36.0],
             energy: [152.0, 14.0],
@@ -1310,6 +1312,7 @@ fn mek(def: &ChemDef) -> Mek {
         },
         "mekanism:chemical_washer" => Mek {
             title_y: 4.0,
+            inventory_label: None,
             gauges: &[(0, 28.0, 13.0, 60.0), (2, 7.0, 13.0, 60.0), (1, 131.0, 13.0, 60.0)],
             energy: [152.0, 14.0],
             chem_slots: &[(1, [152.0, 56.0])],
@@ -1318,6 +1321,7 @@ fn mek(def: &ChemDef) -> Mek {
         },
         "mekanism:chemical_crystallizer" => Mek {
             title_y: 4.0,
+            inventory_label: None,
             gauges: &[(0, 7.0, 4.0, 60.0)],
             item_out: [129.0, 57.0],
             energy: [152.0, 5.0],
@@ -1336,6 +1340,7 @@ fn mek(def: &ChemDef) -> Mek {
             ..base
         },
         "mekanism:electrolytic_separator" => Mek {
+            inventory_label: None,
             gauges: &[(2, 5.0, 10.0, 60.0), (0, 58.0, 18.0, 30.0), (1, 100.0, 18.0, 30.0)],
             energy: [143.0, 35.0],
             chem_slots: &[(0, [59.0, 52.0]), (1, [101.0, 52.0])],
@@ -1456,7 +1461,7 @@ fn spec(def: &'static ChemDef) -> crate::machine_screen::Spec {
         "mekanism:chemical_infuser" | "mekanism:pigment_mixer" => Some((1.0, 79.0, true)),
         _ => None,
     };
-    // The rotary condensentrator's mode text stands where the label would (drawn off it).
+    // No label (the rotary condensentrator's mode text stands there): drawn off the screen.
     spec.inventory_label = m.inventory_label.unwrap_or([-10_000.0, -10_000.0]);
     spec
 }
@@ -1740,12 +1745,13 @@ mod tests {
             assert_eq!(results, def.layout.item_out.into_iter().collect::<Vec<_>>(), "{}: results", def.id);
             let at = slot_positions(def);
             assert_eq!(at.iter().filter(|s| s.is_some()).count(), total_slots(def), "{}: every slot drawn", def.id);
-            // No two slots on the screen overlap (the upgrade slots wait off it).
-            let at: Vec<[f32; 2]> = at.into_iter().flatten().filter(|p| Some(*p) != OFF_SCREEN).collect();
-            for (i, a) in at.iter().enumerate() {
-                for b in &at[i + 1..] {
-                    assert!((a[0] - b[0]).abs() >= 18.0 || (a[1] - b[1]).abs() >= 18.0, "{}: {a:?} and {b:?} overlap", def.id);
-                }
+            // They lie in the panel, apart (the upgrade slots wait off the screen).
+            let screen = screen_for(def);
+            crate::gui::assert_slots_inside(def.id, [screen.width, screen.height], screen.inventory_y, &at);
+            // Nor does one lie over the inventory label.
+            if let Some([lx, ly]) = mek(def).inventory_label {
+                let over = |p: &[f32; 2]| p[0] >= 0.0 && p[0] - 1.0 < lx + 54.0 && p[0] + 17.0 > lx && p[1] - 1.0 < ly + 8.0 && p[1] + 17.0 > ly;
+                assert!(!at.iter().flatten().any(over), "{}: a slot over the inventory label", def.id);
             }
             // Each machine's recipe types are registered.
             for t in def.recipe_types {

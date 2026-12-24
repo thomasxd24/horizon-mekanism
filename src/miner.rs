@@ -1167,6 +1167,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_slots_lie_in_the_panel() {
+        crate::gui::assert_slots_inside("digital_miner", [SCREEN_W, SCREEN_H], INVENTORY_Y, &screen_slots());
+    }
+
+    #[test]
     fn replacement_blocks_are_those_of_the_mode() {
         let mut s = State { inverse: true, inverse_replace: "minecraft:dirt".into(), ..State::default() };
         let mut nbt = Compound::new();

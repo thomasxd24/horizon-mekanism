@@ -341,6 +341,25 @@ pub fn horizontal_bar_of(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f
     }
 }
 
+/// A framed vertical `GuiChemicalBar`, `rect` with its frame, filling from the bottom. A click
+/// or a tooltip finds it as it does a gauge ([`tank`], [`retip`]); with `warning` the empty part
+/// is striped ([`bar_warning`]).
+pub fn chemical_bar(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32, argb: u32, fill: Fill<'_>, warning: bool) {
+    GAUGE.with(|g| g.set(Some(rect)));
+    hover(rect, Tip::Fill(fraction));
+    let [x, y, w, h] = rect;
+    if !sliced(draw, "mekanism:bar/base", [5.0, 5.0], 1.0, rect) {
+        draw.fill(rect, 0xFF_37_37_37);
+    }
+    if warning {
+        bar_warning(draw, rect, fraction);
+    }
+    let filled = ((h - 2.0) * fraction.clamp(0.0, 1.0)).round();
+    if filled > 0.0 {
+        fill_with(draw, [x + 1.0, y + h - 1.0 - filled, w - 2.0, filled], fill, argb);
+    }
+}
+
 /// `GuiDigitalBar`: the QIO's green bar, `rect` with its frame.
 pub fn digital_bar(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32) {
     let [x, y, w, h] = rect;
@@ -683,6 +702,24 @@ pub fn progress(draw: &mut dyn DrawContext, at: [f32; 2], fraction: f32) {
     let w = (25.0 * f).round();
     if w > 0.0 {
         draw.sprite("mekanism:progress/bar/full", [0.0, 0.0, w, 9.0], [x, y, w, 9.0], None);
+    }
+}
+
+#[cfg(test)]
+/// Every slot a screen shows lies in its panel (`size`, with the frame) and above the player
+/// inventory (its first row at `inventory_y`), and no two overlap. A slot on a left side holder
+/// ([`slot_holder`]) must stand wholly beside the panel; slots parked far off the screen are
+/// left out.
+pub(crate) fn assert_slots_inside(name: &str, size: [f32; 2], inventory_y: f32, slots: &[Option<[f32; 2]>]) {
+    let shown: Vec<[f32; 2]> = slots.iter().flatten().copied().filter(|p| p[0] > -1000.0).collect();
+    for (i, a) in shown.iter().enumerate() {
+        let [x, y] = [a[0] - 1.0, a[1] - 1.0];
+        let held = x >= -26.0 && x + 18.0 <= 0.0;
+        assert!((held || x >= 0.0) && y >= 0.0 && x + 18.0 <= size[0] && y + 18.0 <= size[1], "{name}: the slot at {a:?} leaves the {size:?} panel");
+        assert!(held || y + 18.0 <= inventory_y - 1.0, "{name}: the slot at {a:?} runs into the inventory at {inventory_y}");
+        for b in &shown[i + 1..] {
+            assert!((a[0] - b[0]).abs() >= 18.0 || (a[1] - b[1]).abs() >= 18.0, "{name}: {a:?} and {b:?} overlap");
+        }
     }
 }
 
