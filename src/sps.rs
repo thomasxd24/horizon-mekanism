@@ -783,6 +783,7 @@ pub fn register(r: &mut dyn Registrar) {
         r.block_container(&block, mod_api::ModContainer { slots: 1, menu: Some("mekanism:sps".to_owned()), ..Default::default() });
         let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, SpsBlock).expect("mekanism sps type");
+        crate::config::ber_range(r, &kind);
         crate::machine_sound::attach(r, &kind, &id);
         if name == "sps_port" {
             r.block_entity_capability_offer(&CHEMICAL, &kind, crate::transfer::always(|at| Box::new(Port { at }) as Box<dyn ChemicalHandler>));

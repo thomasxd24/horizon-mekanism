@@ -1534,6 +1534,7 @@ pub fn register(r: &mut dyn Registrar) {
         r.block_container(&block, mod_api::ModContainer { slots: 1, menu: Some(menu.to_owned()), ..Default::default() });
         let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, ReactorBlock).expect("mekanism fission type");
+        crate::config::ber_range(r, &kind);
         crate::machine_sound::attach(r, &kind, &id);
         if name == "fission_reactor_port" {
             r.block_entity_capability_offer(&FLUIDS, &kind, crate::transfer::always(|at| Box::new(Water { at }) as Box<dyn ResourceHandler<FluidResource>>));

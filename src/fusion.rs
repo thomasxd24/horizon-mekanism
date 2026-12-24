@@ -1302,6 +1302,7 @@ pub fn register(r: &mut dyn Registrar) {
         let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         crate::machine_sound::attach(r, &kind, &id);
         r.block_entity_part(&kind, ReactorBlock).expect("mekanism fusion type");
+        crate::config::ber_range(r, &kind);
         if name == "fusion_reactor_port" {
             r.block_entity_capability_offer(&FLUIDS, &kind, crate::transfer::always(|at| Box::new(Water { at }) as Box<dyn ResourceHandler<FluidResource>>));
             r.block_entity_capability_offer(&CHEMICAL, &kind, crate::transfer::always(|at| Box::new(Chemicals { at }) as Box<dyn ChemicalHandler>));

@@ -1153,6 +1153,7 @@ pub fn register(r: &mut dyn Registrar) {
         let be = r.block_entity_type(&crate::mek_id(name)).blocks(&[id]).build();
         r.block_entity_capability_offer(&ITEMS, &be, crate::transfer::always(move |at| Box::new(Input { at, tier }) as Box<dyn ResourceHandler<ItemResource>>));
         r.block_entity_part(&be, Transporter(tier)).expect("mekanism transporter type");
+        crate::config::ber_range(r, &be);
     }
     let _ = KEYS.set(keys);
     // Conductors take the configurator's modes too (`none` cuts them off).

@@ -559,6 +559,7 @@ pub fn register(r: &mut dyn Registrar) {
         let name = id.split(':').nth(1).unwrap_or(id);
         let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id]).build();
         r.block_entity_part(&kind, Bin(capacity)).expect("mekanism bin type");
+        crate::config::ber_range(r, &kind);
     }
     let _ = KEYS.set(keys);
     let items: Vec<mod_api::ItemKey> = bins().iter().map(|(id, _)| r.item_key(id)).collect();

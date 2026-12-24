@@ -750,6 +750,7 @@ pub fn register(r: &mut dyn Registrar) {
         let id = format!("mekanism:{name}");
         let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, TowerBlock).expect("mekanism evaporation type");
+        crate::config::ber_range(r, &kind);
         r.block_entity_capability_offer(&HEAT, &kind, crate::transfer::always(|at| Box::new(TowerHeat { at }) as Box<dyn HeatHandler>));
         if name == "thermal_evaporation_valve" {
             r.block_entity_capability_offer(&FLUIDS, &kind, crate::transfer::always(|at| Box::new(Fluids { at }) as Box<dyn ResourceHandler<FluidResource>>));

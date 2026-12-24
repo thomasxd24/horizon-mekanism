@@ -154,6 +154,7 @@ impl Entry {
 
 /// The other files' options that size something declared once.
 const RESTART: &[(File, &str)] = &[
+    (File::Client, "rendering.berRange"),
     (File::General, "digital_miner.silkMultiplier"),
     (File::General, "digital_miner.maxRadius"),
     (File::General, "maxUpgradeMultiplier"),
@@ -271,6 +272,7 @@ pub fn wired(e: &Entry) -> bool {
         File::Storage => true,
         File::General => GENERAL.contains(&e.path),
         File::Gear => GEAR.contains(&e.path),
+        File::Client => CLIENT.contains(&e.path),
         // The features keep the sizes; `settings.rs` has retrogen's switch (`vein_placement.rs`).
         File::World => {
             const SIZES: [&str; 5] = [".maxVeinSize", ".discardChanceOnAirExposure", ".minRadius", ".maxRadius", ".halfHeight"];
@@ -318,6 +320,9 @@ const GENERAL: &[&str] = &[
     "laser.energyPerHardness",
     "laser.energyPerDamage",
 ];
+
+/// `ClientConfig`'s options read here.
+const CLIENT: &[&str] = &["rendering.energyColor", "rendering.berRange"];
 
 /// `GearConfig`'s options read here.
 const GEAR: &[&str] = &[
@@ -422,6 +427,24 @@ pub fn refresh(host: &dyn Host) {
     if TICKS.fetch_add(1, Ordering::Relaxed).is_multiple_of(20) {
         each_wired(&mut |e| e.read(host.setting(crate::MOD_ID, &e.key()).as_deref()));
     }
+}
+
+/// `MekanismTileEntityRenderer.getViewDistance`: `berRange`. Horizon asks each block once.
+struct BerRange;
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for BerRange {}
+
+#[mod_api::horizon_part]
+impl mod_api::BlockEntityPart for BerRange {
+    fn block_entity_view_distance(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntityViewDistanceEvent<'_>) {
+        event.distance = client::BER_RANGE.get() as f64;
+    }
+}
+
+/// Block entities whose renderer is a `MekanismTileEntityRenderer`.
+pub fn ber_range(r: &mut dyn Registrar, kind: &mod_api::BlockEntityTypeKey) {
+    r.block_entity_part(kind, BerRange).expect("mekanism renderer type");
 }
 
 pub fn register(r: &mut dyn Registrar, context: &mod_api::RegistrationContext) {

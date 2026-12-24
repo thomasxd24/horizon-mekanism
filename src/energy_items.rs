@@ -148,8 +148,14 @@ impl mod_api::ItemPart for Bar {
         if cap == i64::MAX {
             return;
         }
-        *event.bar = Some(bar(stored(event.stack).unwrap_or(0), cap));
+        let (width, color) = bar(stored(event.stack).unwrap_or(0), cap);
+        // `ClientConfig.energyColor`.
+        *event.bar = Some((width, crate::settings::client_color(host, &gear_color_key(), color)));
     }
+}
+
+fn gear_color_key() -> String {
+    config::client::ENERGY_COLOR.0.key()
 }
 
 /// Puts up to `max` joules into a stack: what went, and the stack after.
