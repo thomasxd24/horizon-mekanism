@@ -307,10 +307,10 @@ fn merge_data(result: &mut ItemStack, inputs: &[&ItemStack], info: Option<&ItemI
         }
     }
     let _ = result.set_components(patch);
-    // Chemical items (a jetpack into an armored one): every ingredient's chemical goes in.
+    // Chemical items (a jetpack into an armored one, a chemical tank into a scuba tank): every
+    // ingredient's chemical goes in, or the craft fails.
     if crate::chem_items::holds(result).is_some_and(|h| h.store == crate::chem_items::Store::Component) {
-        let component_item = |s: &ItemStack| crate::chem_items::holds(s).is_some_and(|h| h.store == crate::chem_items::Store::Component);
-        for (chemical, amount) in inputs.iter().filter(|s| component_item(s)).filter_map(|s| crate::chem_items::contents(s)) {
+        for (chemical, amount) in inputs.iter().filter(|s| crate::chem_items::holds(s).is_some()).filter_map(|s| crate::chem_items::contents(s)) {
             let (went, filled) = crate::chem_items::fill(result, &chemical, amount);
             if went < amount {
                 return false;
