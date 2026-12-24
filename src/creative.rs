@@ -22,7 +22,36 @@ pub const TAB: &str = "mekanism:mekanism";
 /// Mekanism's upgrade types (`MekanismUpgrades`), in its registration order.
 pub const UPGRADES: [&str; 8] = ["speed", "energy", "filter", "muffling", "chemical", "anchor", "stone_generator", "xp_containment"];
 
+/// The items also listed full (`ContainerType.getFilledVariant`): of energy (`ItemEnergized`,
+/// `ItemElectricBow`, `ItemFreeRunners`, `ItemMekaSuitArmor`, `ItemBlockEnergyCube`)...
+pub const CHARGED: [&str; 15] = [
+    "mekanism:energy_tablet",
+    "mekanism:portable_teleporter",
+    "mekanism:electric_bow",
+    "mekanism:atomic_disassembler",
+    "mekanism:meka_tool",
+    "mekanism:free_runners",
+    "mekanism:free_runners_armored",
+    "mekanism:mekasuit_helmet",
+    "mekanism:mekasuit_bodyarmor",
+    "mekanism:mekasuit_pants",
+    "mekanism:mekasuit_boots",
+    "mekanism:basic_energy_cube",
+    "mekanism:advanced_energy_cube",
+    "mekanism:elite_energy_cube",
+    "mekanism:ultimate_energy_cube",
+];
+/// ...and of their chemical (`IChemicalItem.addItems`).
+pub const FILLED: [(&str, &str); 4] = [
+    ("mekanism:jetpack", "mekanism:hydrogen"),
+    ("mekanism:jetpack_armored", "mekanism:hydrogen"),
+    ("mekanism:scuba_tank", "mekanism:oxygen"),
+    ("mekanism:flamethrower", "mekanism:hydrogen"),
+];
+
 struct Keys {
+    charged: Vec<ItemKey>,
+    filled: Vec<(ItemKey, &'static str)>,
     upgrade: ItemKey,
     fluid_tank: ItemKey,
     chemical_tank: ItemKey,
@@ -32,6 +61,8 @@ static KEYS: OnceLock<Keys> = OnceLock::new();
 
 pub fn register(r: &mut dyn Registrar) {
     let _ = KEYS.set(Keys {
+        charged: CHARGED.iter().map(|id| r.item_key(id)).collect(),
+        filled: FILLED.iter().map(|(id, chemical)| (r.item_key(id), *chemical)).collect(),
         upgrade: r.item_key("mekanism:upgrade"),
         fluid_tank: r.item_key("mekanism:creative_fluid_tank"),
         chemical_tank: r.item_key("mekanism:creative_chemical_tank"),
@@ -78,6 +109,15 @@ pub fn stacks(has_fluid: impl Fn(&str) -> bool) -> Vec<ItemStack> {
     let mut out: Vec<ItemStack> = UPGRADES.iter().filter_map(|k| upgrade_stack(k, 1)).collect();
     out.extend(crate::modules::MODULES.iter().filter_map(|d| crate::modules::module_stack(d.id, 1)));
     let Some(keys) = KEYS.get() else { return out };
+    out.extend(keys.charged.iter().filter_map(|key| {
+        let stack = ItemStack::new(*key, 1)?;
+        let capacity = crate::energy_items::capacity_of(&stack)?;
+        Some(crate::energy_items::with_stored(&stack, capacity))
+    }));
+    out.extend(keys.filled.iter().filter_map(|(key, chemical)| {
+        let (went, stack) = crate::chem_items::fill(&ItemStack::new(*key, 1)?, chemical, u64::MAX);
+        (went > 0).then_some(stack)
+    }));
     if let Some((capacity, _)) = crate::fluid_tank_item::tank_info(keys.fluid_tank).filter(|_| config::PREFILLED_FLUID_TANKS.get()) {
         for fluid in tank_fluids(has_fluid) {
             out.extend(with_saved(keys.fluid_tank, crate::fluid_tank_item::with_fluid(Compound::new(), fluid, capacity, capacity)));
