@@ -14,13 +14,23 @@ static KEYS: OnceLock<Vec<(ItemKey, Holds)>> = OnceLock::new();
 /// Resolves the energy items' keys once, at registration.
 pub fn register(r: &mut dyn Registrar) {
     let keys: Vec<(ItemKey, Holds)> = ENERGY_ITEMS.iter().map(|(id, holds)| (r.item_key(id), *holds)).collect();
-    for (key, _) in &keys {
-        r.item_part(*key, Bar);
+    let tablet = r.item_key("mekanism:energy_tablet");
+    for (key, holds) in &keys {
+        // The cubes are block items: only their decorator shows their charge.
+        let cube = matches!(holds, Holds::Cube(_));
+        if cube || *key == tablet {
+            r.item_part(*key, UprightBar);
+        }
+        if !cube {
+            r.item_part(*key, Bar);
+        }
     }
     let _ = KEYS.set(keys);
 }
 
 pub const COMPONENT: &str = "mekanism:energy";
+/// The creative cube's tier in `ENERGY_CUBE_CAPACITY`.
+const CREATIVE_CUBE: usize = 4;
 
 /// What an energy item holds when full, and how fast it charges.
 #[derive(Clone, Copy)]
@@ -134,9 +144,43 @@ pub fn with_stored(stack: &ItemStack, energy: i64) -> ItemStack {
 }
 
 /// `ItemEnergized`'s bar: the share charged, in Mekanism's energy colour (`energyColor`).
+/// `StorageUtils.getBarWidth` rounds it to 13 pixels.
 pub fn bar(stored: i64, capacity: i64) -> (i32, u32) {
     let share = if capacity <= 0 { 0.0 } else { stored.clamp(0, capacity) as f64 / capacity as f64 };
     ((13.0 * share).round() as i32, 0x3C_FE_9A)
+}
+
+/// `GenericBarDecorator`'s vertical bar on an icon at `at`: its black strip, two pixels wide, and
+/// the bar `filled` pixels up its left one.
+pub fn upright_bar(at: [f32; 2], filled: i32) -> [[f32; 4]; 2] {
+    let filled = filled.clamp(0, 13) as f32;
+    let (x, y) = (at[0] + 1.0, at[1] + 2.0);
+    [[x, y, 2.0, 13.0], [x, y + 13.0 - filled, 1.0, filled]]
+}
+
+pub(crate) fn draw_upright_bar(event: &mut mod_api::ItemDecorationsEvent<'_>, filled: i32, rgb: u32) {
+    let [strip, bar] = upright_bar([event.x, event.y], filled);
+    event.draw.fill(strip, 0xFF00_0000);
+    if filled > 0 {
+        event.draw.fill(bar, 0xFF00_0000 | rgb);
+    }
+}
+
+/// The vertical energy bar of the energy cubes and the energy tablet
+/// (`ClientRegistration.registerItemDecorations`), hidden while empty.
+struct UprightBar;
+
+#[mod_api::horizon_part]
+impl mod_api::ItemPart for UprightBar {
+    fn item_decorations(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ItemDecorationsEvent<'_>) {
+        let Some(holds) = holds(event.stack) else { return };
+        let cap = holds.capacity();
+        let stored = if matches!(holds, Holds::Cube(CREATIVE_CUBE)) { cap } else { stored(event.stack).unwrap_or(0) };
+        if stored > 0 {
+            let (filled, color) = bar(stored, cap);
+            draw_upright_bar(event, filled, crate::settings::client_color(host, &gear_color_key(), color));
+        }
+    }
 }
 
 pub(crate) struct Bar;
@@ -145,10 +189,12 @@ pub(crate) struct Bar;
 impl mod_api::ItemPart for Bar {
     fn item_bar(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ItemBarEvent<'_>) {
         let Some(cap) = capacity(host, event.stack) else { return };
-        if cap == i64::MAX {
+        let stored = stored(event.stack).unwrap_or(0);
+        // `EnergyContainerType.isBarVisible` hides an empty one's, `ItemEnergized` a stack's.
+        if cap == i64::MAX || stored == 0 || event.stack.count() > 1 {
             return;
         }
-        let (width, color) = bar(stored(event.stack).unwrap_or(0), cap);
+        let (width, color) = bar(stored, cap);
         // `ClientConfig.energyColor`.
         *event.bar = Some((width, crate::settings::client_color(host, &gear_color_key(), color)));
     }
@@ -178,6 +224,13 @@ pub fn plan_charge(now: i64, capacity: i64, max: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_upright_bar_rises_from_the_icons_bottom_left() {
+        assert_eq!(bar(500_000, 1_000_000).0, 7);
+        assert_eq!(upright_bar([10.0, 20.0], 7), [[11.0, 22.0, 2.0, 13.0], [11.0, 28.0, 1.0, 7.0]]);
+        assert_eq!(upright_bar([0.0, 0.0], 13)[1], [1.0, 2.0, 1.0, 13.0]);
+    }
 
     #[test]
     fn charging_stops_at_capacity() {

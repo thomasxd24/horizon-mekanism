@@ -46,7 +46,23 @@ pub fn add_tank(r: &mut dyn mod_api::Registrar, id: &str, capacity: u64, rate: u
     let item = r.item_key(id);
     crate::item_chemicals::provide(r, id);
     let store = if creative { Store::Creative } else { Store::SavedTank };
+    r.item_part(item, TankBar);
     ITEMS.lock().unwrap().push((item, Holds { chemical: None, capacity, store }, Box::new(move || rate)));
+}
+
+/// The vertical bar of a chemical tank's item in its chemical's colour, hidden while empty
+/// (`GenericBarDecorator.showChemical`, `ClientRegistration.registerItemDecorations`).
+struct TankBar;
+
+#[mod_api::horizon_part]
+impl mod_api::ItemPart for TankBar {
+    fn item_decorations(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ItemDecorationsEvent<'_>) {
+        let (Some(holds), Some((id, amount))) = (holds(event.stack), contents(event.stack)) else { return };
+        if amount > 0 {
+            let filled = if matches!(holds.store, Store::Creative) { 13 } else { (13.0 * amount as f64 / holds.capacity.max(1) as f64).round() as i32 };
+            crate::energy_items::draw_upright_bar(event, filled, crate::chemical::tint(&id) & 0x00FF_FFFF);
+        }
+    }
 }
 
 /// Stands in for [`add_tank`] where no registrar runs.
