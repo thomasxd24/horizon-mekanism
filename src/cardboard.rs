@@ -172,6 +172,10 @@ fn pack_at(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Option<
     if host.block_in_tag(state.block(), BLACKLIST).unwrap_or(false) || Some(state.block()) == KEYS.get().map(|k| k.block) {
         return None;
     }
+    // `cardboardModBlacklist`: whole mods the box leaves alone.
+    if state.block().id(&*host).split_once(':').is_some_and(|(ns, _)| crate::config::general::CARDBOARD_MOD_BLACKLIST.has(ns)) {
+        return None;
+    }
     let state_nbt = host.block_state_nbt(state)?;
     let entity = host.block_entity(level, pos);
     let full = entity.and_then(|e| e.data(&*host));
