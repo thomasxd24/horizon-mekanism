@@ -134,8 +134,6 @@ lightning on one entity, entity type tags). The baby mobs' fix isn't used yet.
 | --- | --- | --- |
 | Baby and custom living entities | No baby mobs yet (fixed upstream, not adopted); no Robit (no template) | [#25810](https://github.com/horizon-rust/horizon/issues/25810), partly fixed |
 | Block entity data on every drop | Contents kept when a player or an explosion breaks the block, not on `/setblock`, pistons or `/loot mine` | [#25223](https://github.com/horizon-rust/horizon/issues/25223), partly fixed |
-| Motion in `block_step_on` | Plastic roads don't speed you up | [draft](docs/issues/block-step-on-entity.md), not filed |
-| Swim speed attribute | MekaSuit hydrostatic repulsor gives no swim boost | [draft](docs/issues/swim-speed-attribute.md), not filed |
 | Block tints from block entities | Placed QIO blocks aren't tinted | [draft](docs/issues/block-tint-block-entity.md), not filed |
 | Unloading unneeded chunks | No `/mek chunk flush` | [draft](docs/issues/unload-unneeded-chunks.md), not filed |
 

@@ -14,7 +14,7 @@ Status: ✅ same behaviour · 🟡 differs (how is in the row) · ⛔ missing ·
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 294 | 122 | 0 | 10 |
+| Now | 295 | 123 | 0 | 8 |
 
 ## Next (by priority)
 
@@ -39,8 +39,8 @@ boiler, evaporation, SPS), bio generator fuel, digital miner, conductor heat col
 6. ~~Transmitter networks with a shared buffer (cables, pipes, tubes), cable connection modes, pipe and tube input sides~~
    (`networks.rs`); left: heat network two-phase update, conductor heat colour.
 7. Fluid tank: ~~on/off toggle~~, ~~container slots and screen~~, ~~bucket clicks~~, ~~the item's bucket mode~~; ~~resistive heater usage setting, screen and faces~~; ~~gas, heat and bio generator fuel slots~~;
-   ~~factory dump button~~; ~~evaporation solar check~~; MekaSuit swim boost (blocked, API gap 11).
-8. ~~Tools module armour values, enchantability and repair items, shields' blocking~~; plastic roads (blocked, API gap 10); ~~transparent plastic
+   ~~factory dump button~~; ~~evaporation solar check~~; ~~MekaSuit swim boost~~.
+8. ~~Tools module armour values, enchantability and repair items, shields' blocking~~; ~~plastic roads~~ (a speed factor, approximated); ~~transparent plastic
    slabs and stairs; mobs spawning with Mekanism gear~~.
 9. ~~Tier-up crafting keeping slot items and contents~~; ~~laser amplifier thresholds, delay and redstone output~~; ~~multiblock
    contents surviving the keeper block breaking~~ (`mb_cache.rs`; merging caches when structures join left); ~~factory sorting~~; ~~separator dump modes~~; ~~`radiation_poisoning_death`~~.
@@ -440,7 +440,7 @@ Mekanism = refs/mekanism/src/main/java/mekanism/...; Port = .worktrees/horizon-m
 9. **Security**: guard configurator/wrench and automation of private machines; drop 12-trusted cap (menu data size). M. API: yes (cap: menu-data width, gap 4-ish workaround).
 10. ~~**Visuals**: translucent teleporter portal cuboid + portal particles; miner config card filters~~ (round 4). S–M. API: likely yes.
 
-Counts: ✅ 14 · 🟡 17 · ⛔ 0 · 🚫 0
+Counts: ✅ 19 · 🟡 12 · ⛔ 0 · 🚫 0
 
 ## D2: Pump, plenisher, stabilizer, liquifier, chargepad, lasers, seismic vibrator, oredictionificator, assemblicator, modification station, entangloporter, alarm, cardboard box, bounding block
 
@@ -558,7 +558,7 @@ Port root: `.worktrees/horizon-mekanism/parity/`. Mekanism root: `refs/mekanism/
 | Meka-Tool numbers (dig 1/1/5/10/15 J, silk 10, slow chance 0.5, base damage 4, speed −2.4, efficiency 4, attack amp 0/4/8/16/24/32, weapon 2 J, hoe/shovel/axe/shear 1, teleport 1 J/block, reach 100) | GearConfig.java:255-296 | `src/mekatool.rs:31-44`, `modules.rs:780-818` | ✅ | — |
 | Meka-Tool teleport (pick 100, two air/liquid blocks above, dist² ≥ 5, ceil(√d²) J, teleport/dismount, reset fall, portal FX, teleport sound, `MekanismTeleportEvent`) | item/gear/ItemMekaTool.java:420-475 | `mekatool.rs:512-547`: same rules, fall reset and sound; portal particles in the two blocks the player lands in (`portal_fx.rs`) | ✅ | Fixed (round 4): `PacketPortalFX` particles. `MekanismTeleportEvent` is a Java API for other mods |
 | Meka-Tool blast / vein / farming / shearing / dispenser | ItemMekaTool.java:287-394, content/gear/mekatool/* | the shapes and costs match; extra blocks are broken one by one with `destroy_block` and paid at the end of the tick; bolts are spark particles; a dispensed tool only shears mobs (no beehive, shear-harvest or leash); farming plays only the first block's sound (Debt B81) | 🟡 | see Debt B81 |
-| Hydrostatic repulsor swim boost (4 units: NeoForge `SWIM_SPEED` modifier and 500 J/t while swimming) | content/gear/mekasuit/ModuleHydrostaticRepulsorUnit.java:31-47; GearConfig.java:350 | only `water_movement_efficiency` 1/3 a unit (`modules.rs:833`); the swim_boost setting exists but does nothing and nothing drains 500 J/t | 🚫 | API gap 11 (`docs/issues/swim-speed-attribute.md`): no `neoforge:swim_speed` |
+| Hydrostatic repulsor swim boost (4 units: NeoForge `SWIM_SPEED` modifier and 500 J/t while swimming) | content/gear/mekasuit/ModuleHydrostaticRepulsorUnit.java:31-47; GearConfig.java:350 | `water_movement_efficiency` 1/3 a unit (`modules.rs`); with 4 units, swim_boost on and 500 J in the pants, `living_fluid_travel` doubles the water acceleration (after water movement efficiency, as `SWIM_SPEED` 2 does), on the client for the local player and on the server; the server tick drains 500 J/t while the wearer is in water, creative too (`mekasuit.rs` `fluid_travel`, `swim_boosted`) | ✅ | Fixed without an attribute: the travel hook scales the same acceleration NeoForge's `SWIM_SPEED` scales (players only, as the hook is) |
 | MekaSuit boots walk on powder snow | ItemMekaSuitArmor.java:150-152 `canWalkOnPowderedSnow` (boots) | not implemented (no match in src) | 🚫 | NEW gap: no `IItemExtension.canWalkOnPowderedSnow` hook in surface.json (only `powder_snow_walkable_mobs` entity tag) |
 | Elytra unit (glides with ≥ 32,000 J and not hovering; pays on each glide-wear tick) | ItemMekaSuitArmor.java:291-303, ModuleElytraUnit | `mekasuit.rs:663-688` `item_can_glide` and `item_glide_tick` (the 20th-tick wear hook); Debt: no flight attribute | ✅ | — |
 | Suit damage absorption (shares 15/40/30/15%, applied after armour/enchants on what is left) | ItemMekaSuitArmor.java:373+ `getDamageAbsorbed` | shares match, but it is applied before armour and enchantments and billed the next tick (Debt B82) | 🟡 | gives more protection against enchanted attackers |
@@ -580,7 +580,7 @@ Port root: `.worktrees/horizon-mekanism/parity/`. Mekanism root: `refs/mekanism/
 ### Fix list
 1. **Module Tweaker screen and `\` key**: register the key (`key.keyboard.backslash`, label `key.mekanism.module_tweaker`), and when a worn or held module item exists open a no-block mod menu that reuses the station's module list and controls on the chosen stack. Port: `station.rs` (move the list and controls into a shared fn), new `tweaker.rs`, `gear.rs` keys. Ref: MekanismKeyHandler.java:82-90, GuiModuleTweaker.java. Size M. API: yes (open mod menu without a block).
 2. **Colour modulation colour editing**: add a colour config control (RGB sliders or presets) in the station/tweaker screens and send it as a setting; the suit model tint then follows it. `station.rs:61` filters `Cfg::Color` out. Ref: ModuleColorConfig, GuiModuleScreen colour picker. Size M. API: yes.
-3. **Hydrostatic repulsor swim boost**: at 4 units with swim_boost on, in a swimmable fluid, add swim velocity (emulating NeoForge `SWIM_SPEED` +1) and drain 500 J/t. `mekasuit.rs` server tick, `modules.rs:833`. Ref: ModuleHydrostaticRepulsorUnit.java:31-47. Size S. API: partly (no swim_speed attribute → velocity workaround, or a new gap).
+3. ~~**Hydrostatic repulsor swim boost**: at 4 units with swim_boost on, in a swimmable fluid, add swim velocity (emulating NeoForge `SWIM_SPEED` +1) and drain 500 J/t.~~ Done: `living_fluid_travel` doubles the water acceleration (`mekasuit.rs` `fluid_travel`).
 4. **Station tabs**: add the energy tab (usage 10 J/t), redstone control tab and security tab like other machines. `station.rs` screen_draw. Ref: GuiModificationStation.java:43; MekanismBlockTypes.java:557. Size S. API: yes (other machines have them).
 5. **Module and gear tooltips**: module items list what they fit, their max stack and description; suit/tool stacks list installed modules with counts. `modules.rs`. Ref: ItemModule, ItemMekaSuitArmor/ItemMekaTool appendHoverText. Size S. API: yes.
 6. **Suit damage order**: apply the suit's share after armour/enchant reduction (on the remaining damage), as `getDamageAbsorbed` does. `mekasuit.rs`. Size M. API: needs a post-armour damage hook (check).
@@ -590,7 +590,7 @@ Port root: `.worktrees/horizon-mekanism/parity/`. Mekanism root: `refs/mekanism/
 10. **Powder snow walking for MekaSuit boots**. Size S. API: NEW gap (no `canWalkOnPowderedSnow` hook).
 11. **Radial**: ~~icons on the wedges~~, MekaSuit radial modes, ~~Meka-Tool teleport portal particles~~ (round 4). `radial.rs`, `mekatool.rs`. Size M. API: yes.
 
-Counts: ✅ 11 · 🟡 13 · ⛔ 0 · 🚫 2
+Counts: ✅ 13 · 🟡 12 · ⛔ 0 · 🚫 1
 
 ## F. Additions and Tools modules
 
@@ -600,7 +600,7 @@ Mekanism paths are relative to `refs/mekanism/src/{additions,tools}/java/mekanis
 |---|---|---|---|---|
 | Plastic, glow, reinforced and road block strength | plastic, slick, glow, road, fence, gate, stairs, slab 5/6; reinforced 50/1200; glow light 10 (`common/registries/AdditionsBlocks.java:39-68`) | same hardness, resistance and light 10 (`tools/convert.py` `classify_plastic` :595-620) | ✅ | Glow plastic has no `emissiveRendering` (it is still lit at 10). This only changes how it looks. |
 | Slick plastic | `friction(0.98F)` (`AdditionsBlocks.java:42`) | `friction 0.98` (convert.py:616-617) | ✅ | — |
-| Plastic road speed boost | `BlockPlasticRoad.stepOn`: adds `sin/cos(atan2(vx,vz)) × 1.6 × friction` to the motion every tick an entity stands on it (`block/plastic/BlockPlasticRoad.java:18-25`) | convert.py tags roads with the class `"plastic_road"` (:619), but no Rust code handles that class. Roads are plain stone-template blocks. | 🚫 | Roads don't speed anything up. Checked: `block_step_on` gets no host and runs on the server only, so it can't push the entity, and a server tick setting velocity would fight the client's movement of players. API gap 10 (`docs/issues/block-step-on-entity.md`) |
+| Plastic road speed boost | `BlockPlasticRoad.stepOn`: adds `sin/cos(atan2(vx,vz)) × 1.6 × friction` to the motion every tick an entity stands on it (`block/plastic/BlockPlasticRoad.java:18-25`) | `src/plastic_road.rs`: a `block_speed_factor` Part on all 18 roads gives them a speed factor of 1.66 (both sides, replayed ticks too), so a sprinting player settles at about 28 m/s on a road (Mekanism's push: about 29 m/s; vanilla 5.7) | 🟡 | Approximation: `block_step_on` runs on the server only and can't move the entity, so the roads multiply the velocity instead of pushing along it. Walking comes out slower than Mekanism's (about 21 against 27 m/s), and standing still there is no push (Mekanism's pushes towards +Z when the motion is zero). Mobs, boats and minecarts read the factor too |
 | Transparent plastic (full block) | `noOcclusion`, shade 1.0, passes skylight, hides faces shared with same-colour transparent plastic (`BlockPlasticTransparent.java:21-70`) | `minecraft:glass` template, `occludes: false` (convert.py:613-615) | ✅ | Vanilla glass only hides faces against the same block, so faces between a transparent block and its own colour's stair or slab still draw (visual). |
 | Transparent plastic stairs and slabs | `noOcclusion`, translucent, pass skylight (`BlockPlasticTransparentStairs.java:16-45`, `BlockPlasticTransparentSlab.java:16-45`) | **Bug:** `classify_plastic` checks `_slab` and `_stairs` (convert.py:605-608) before `"transparent"` (:613). These blocks get the `smooth_stone_slab` or `stone_stairs` template, which occludes and is not translucent. | ✅ | Fixed (`classify_plastic`): `occludes: false` on the transparent stairs and slabs too, so light passes and neighbours' faces draw; the game picks the translucent layer from the texture's alpha |
 | Plastic dyeing and recolour recipes | `recipe/plastic/*/recolor/*.json` and `recolor/painting/*.json`, pigment extracting (datagen) | Same files, e.g. `data/mekanismadditions/recipe/plastic/road/` has all 18 colours, `recolor/` and `recolor/painting/` | ✅ | — |
@@ -628,7 +628,7 @@ Mekanism paths are relative to `refs/mekanism/src/{additions,tools}/java/mekanis
 
 ### Fix list
 1. **Armour stats.** In `tools/convert.py` `tool_item`, give the helmet, chestplate, leggings, boots, horse armour and nautilus armour items `minecraft:attribute_modifiers` (armour, armour toughness, knockback resistance) from each `*MaterialDefaults` `defense`, `toughness` and `knockbackResistance`. Add these to `tools/overrides/stats.json` "tools". Size M. API: yes (convert.py:176-177 already does this for the MekaSuit).
-2. **Plastic road boost.** Add a `block_step_on` handler for `*_plastic_road` that adds `(sin a, 0, cos a) × 1.6 × friction` to the velocity, with `a = atan2(vx, vz)` (`BlockPlasticRoad.java:18-25`). Size S. API: yes.
+2. ~~**Plastic road boost.**~~ Approximated with a block speed factor (`src/plastic_road.rs`). The exact push (`(sin a, 0, cos a) × 1.6 × friction` added to the velocity, `a = atan2(vx, vz)`, `BlockPlasticRoad.java:18-25`) isn't possible: `block_step_on` has no host, runs on the server only and can't move the entity.
 3. **Mob gear spawning.** New `src/mob_gear.rs` on `hook:mob_spawned`, porting `MobEquipmentHelper` and the `ToolsConfig` defaults. Size M. API: yes, but use the level's difficulty in place of the special multiplier.
 4. **Transparent stairs and slabs.** In `classify_plastic`, check `"transparent"` before `_slab`/`_stairs` and give those blocks `occludes: false` and a translucent render type (convert.py:605-615). Size S. API: yes.
 5. **Enchantability and repair.** Set `minecraft:enchantable` and `minecraft:repairable` (the material's ingot tag) on all Mekanism-material tools, armour and shields. Size S. API: yes.
@@ -638,7 +638,7 @@ Mekanism paths are relative to `refs/mekanism/src/{additions,tools}/java/mekanis
 9. **Baby mobs.** Blocked by API gap 5. When it is resolved, add the 7 entity types, the spawn eggs, the biome modifiers and the `baby_mobs` config.
 10. **Visuals.** Full-bright refined glowstone armour, the Mekanism shield model, the primed obsidian TNT model, emissive glow plastic, balloon pop particles and dispenser behaviour. Size S–M each. API: mostly yes.
 
-Counts: ✅ 16 · 🟡 9 · ⛔ 0 · 🚫 2
+Counts: ✅ 16 · 🟡 10 · ⛔ 0 · 🚫 1
 
 ## G1: Config, commands, keybinds
 

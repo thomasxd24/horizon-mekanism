@@ -162,6 +162,7 @@ mod retrogen;
 mod tooltips;
 mod creative;
 mod game_tests;
+mod plastic_road;
 
 use mod_api::{BreakBlockEvent, ServerTickEvent, ServerTickPhase, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
 
@@ -240,6 +241,7 @@ impl Hooks for Mekanism {
         balloons::register(r);
         walkie::register(r);
         oredictionificator::register(r);
+        plastic_road::register(r);
         tweaker::register(r);
         text_input::register(
             r,
@@ -305,6 +307,10 @@ impl Hooks for Mekanism {
 
     fn living_jump_velocity(&self, context: &dyn mod_api::LoopContext, event: &mut mod_api::LivingJumpVelocityEvent<'_>) {
         mekasuit::jump_velocity(context, event);
+    }
+
+    fn living_fluid_travel(&self, context: &dyn mod_api::LoopContext, event: &mut mod_api::LivingFluidTravelEvent<'_>) {
+        mekasuit::fluid_travel(context, event);
     }
 
     fn use_item_on_block(&self, host: HostSide<'_>, event: &mut mod_api::UseItemOnBlockEvent<'_>) -> Flow {

@@ -14,8 +14,9 @@
 //!   (glides, 32,000 J a wear tick), charge distribution (evens energy across the suit and charges
 //!   held items), gravitational modulation (creative flight while charged).
 //! - Pants: locomotive boosting (energy only), gyroscopic stabilization, hydrostatic repulsor
-//!   and motorized servo (attributes), geothermal generator (charges in lava or fire and takes
-//!   fire damage).
+//!   and motorized servo (attributes), the hydrostatic repulsor's swim boost (four units: twice
+//!   the water acceleration for 500 J a tick in water), geothermal generator (charges in lava or
+//!   fire and takes fire damage).
 //! - Boots: hydraulic propulsion (step assist), magnetic attraction (pulls item drops), frost
 //!   walker and soul surfer (enchantments).
 //! - Any piece: radiation shielding (the hazmat piece's shielding).
@@ -85,6 +86,29 @@ pub const BREATH_USAGE: i64 = 4;
 /// boost.
 pub const SPRINT_USAGE: f64 = 100.0;
 pub const JUMP_USAGE: f64 = 1_000.0;
+/// `mekaSuitEnergyUsageHydrostaticRepulsion`: joules a tick the swim boost draws in water, and
+/// what the pants must hold for it to work.
+pub const SWIM_USAGE: i64 = 500;
+/// `ModuleHydrostaticRepulsorUnit.BOOST_STACKS`.
+pub const SWIM_BOOST_UNITS: u8 = 4;
+/// NeoForge's `SWIM_SPEED` (base 1) with the unit's +1 modifier: `LivingEntity.travelInWater`
+/// multiplies the water acceleration (after water movement efficiency) by it.
+pub const SWIM_SPEED: f32 = 2.0;
+
+/// `ModuleHydrostaticRepulsorUnit.isSwimBoost`: four units or more, swim boost on.
+pub fn swim_boost(c: &Container) -> bool {
+    c.enabled("mekanism:hydrostatic_repulsor_unit").is_some_and(|m| m.amount >= SWIM_BOOST_UNITS && m.flag("swim_boost"))
+}
+
+/// `adjustAttributes`: the pants add the swim speed modifier while they hold a tick's joules.
+pub fn swim_boosted(c: &Container, energy: i64) -> bool {
+    swim_boost(c) && energy >= SWIM_USAGE
+}
+
+/// The fluids `#minecraft:swimmable` holds (water), as the travel hook names them.
+pub fn swimmable(fluid: &str) -> bool {
+    matches!(fluid.strip_prefix("minecraft:").unwrap_or(fluid), "water" | "flowing_water")
+}
 
 /// The locomotive boosting unit's push forward this tick and its joules
 /// (`ModuleLocomotiveBoostingUnit.tick`): a fifth in the air, a fifth again in water.
@@ -144,6 +168,10 @@ static LOCAL_ID: AtomicU32 = AtomicU32::new(u32::MAX);
 static LOCAL_JUMP: AtomicU32 = AtomicU32::new(0);
 static LOCAL_SPRINTING: AtomicBool = AtomicBool::new(false);
 static LOCAL_JUMPED: AtomicBool = AtomicBool::new(false);
+/// Client: the local player's pants give the swim boost now.
+static LOCAL_SWIM: AtomicBool = AtomicBool::new(false);
+/// Server: the players (entity ids) whose pants give the swim boost now.
+static SWIM_BOOSTED: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
 
 const SLOTS: [(EquipmentSlot, Kind); 4] = [(EquipmentSlot::Head, Kind::Helmet), (EquipmentSlot::Chest, Kind::Chest), (EquipmentSlot::Legs, Kind::Legs), (EquipmentSlot::Feet, Kind::Feet)];
 
@@ -414,6 +442,7 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
     if stacks.iter().all(Option::is_none) {
         WORN.lock().unwrap().remove(&id);
         BILLS.lock().unwrap().remove(&id);
+        SWIM_BOOSTED.lock().unwrap().remove(&entity.id());
         return None;
     }
     let original = stacks.clone();
@@ -537,6 +566,19 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
     {
         let (_, usage) = sprint_boost(modules::SPRINT_BOOST[m.choice("sprint_boost")], true, false);
         use_energy(&mut energies[2], usage);
+    }
+    // Pants: the hydrostatic repulsor's swim boost draws its joules in water (`tickServer`:
+    // `useAllEnergy` with no player, so creative pays too), and works while a tick's are left.
+    if stacks[2].is_some() && swim_boost(&containers[2]) && entity.is_in_water(&*host).unwrap_or(false) {
+        energies[2] -= SWIM_USAGE.min(energies[2]);
+    }
+    {
+        let mut boosted = SWIM_BOOSTED.lock().unwrap();
+        if stacks[2].is_some() && swim_boosted(&containers[2], energies[2]) {
+            boosted.insert(entity.id());
+        } else {
+            boosted.remove(&entity.id());
+        }
     }
     // Bodyarmor: gravitational modulation and charge distribution.
     if stacks[1].is_some() {
@@ -790,6 +832,7 @@ fn client_tick(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> Option<
     }
     let living = host.living(entity)?;
     let legs = living.equipment(&*host, EquipmentSlot::Legs).filter(|s| modules::kind_of(s) == Some(Kind::Legs));
+    LOCAL_SWIM.store(legs.as_ref().is_some_and(|l| swim_boosted(&Container::of(l), energy(l))), Ordering::Relaxed);
     let mut boosting = false;
     if let Some(legs) = legs
         && let Some(m) = Container::of(&legs).enabled("mekanism:locomotive_boosting_unit")
@@ -845,6 +888,22 @@ pub fn jump_velocity(context: &dyn mod_api::LoopContext, event: &mut mod_api::Li
     if up > 0.0 {
         event.velocity[1] += f64::from(up);
         LOCAL_JUMPED.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The hydrostatic repulsor's swim boost (NeoForge's `SWIM_SPEED` +1): a player whose pants
+/// give it accelerates twice as fast in water, on the side that moves it.
+pub fn fluid_travel(context: &dyn mod_api::LoopContext, event: &mut mod_api::LivingFluidTravelEvent<'_>) {
+    if !swimmable(event.fluid) {
+        return;
+    }
+    let boosted = match context.side() {
+        mod_api::LoopSide::Client => event.entity == LOCAL_ID.load(Ordering::Relaxed) && LOCAL_SWIM.load(Ordering::Relaxed),
+        mod_api::LoopSide::Server => SWIM_BOOSTED.lock().unwrap().contains(&event.entity),
+        _ => false,
+    };
+    if boosted {
+        event.acceleration *= SWIM_SPEED;
     }
 }
 
@@ -1009,5 +1068,18 @@ mod tests {
             let values: Vec<&str> = text.split('"').filter(|s| s.starts_with("minecraft:")).collect();
             assert_eq!(values, list, "{file}");
         }
+    }
+
+    #[test]
+    fn the_swim_boost_needs_four_units_the_setting_and_a_ticks_joules() {
+        let mut c = Container::default();
+        c.install(Kind::Legs, "mekanism:hydrostatic_repulsor_unit", 3);
+        assert!(!swim_boost(&c), "three units only give water movement efficiency");
+        c.install(Kind::Legs, "mekanism:hydrostatic_repulsor_unit", 1);
+        assert!(swim_boost(&c), "swim_boost defaults on at four");
+        assert!(swim_boosted(&c, SWIM_USAGE));
+        assert!(!swim_boosted(&c, SWIM_USAGE - 1));
+        assert!(swimmable("minecraft:water") && swimmable("minecraft:flowing_water"));
+        assert!(!swimmable("minecraft:lava") && !swimmable("mekanism:heavy_water"));
     }
 }
