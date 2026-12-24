@@ -13,12 +13,12 @@ Horizon launcher signed in and the Nightly the mod pins prepared.
    `horizon-launcher native-build --trust-native-code --instance mekanism-e2e`. The instance
    Thomas plays (`Mekanism Test`) is never touched. (`native-build --server-output` would be
    simpler but refuses on Windows: "Horizon has no game package for its system yet".)
-2. **Load test**: that build's `horizon-client.exe --dedicated --nogui --resources <nightly>\.local\horizon-client\26.3`
+2. **Load test**: that build's `horizon-client.exe --dedicated --nogui --resources <nightly>\.local\horizon-client\<game version>`
    on a fresh world in `C:\hz-e2e\run-load`. It must print `Done (`, place four Mekanism blocks
    (`setblock` answers `Changed the block`), and stop cleanly. Any crash report, non-zero exit,
    or log line matching panic / refused / ERROR / `No component with type` / couldn't read /
    failed to load|parse|read / unknown item|block|tag|component fails it (a short allowlist of
-   lines every Horizon c666da0 run prints is in the script).
+   lines every Horizon run prints is in the script).
 3. **Game tests** (`-GameTests`): a second fresh server with `--game-tests` runs
    `test run mekanism:*` and waits for the runner's summary. Per-test results come from the
    runner (`<id> passed!`, `<id> failed! <why>`) and from the mod's own
@@ -111,7 +111,7 @@ Item checks now also count through the items capability, which reads the game's 
 - `test runall` doesn't exist in Horizon's grammar; `test run mekanism:*` runs every mod test.
 - A structure template leaves positions it doesn't list as they were: the generator fills its
   box with air, and the solar ones are 24 high so terrain above the runner's spot is cleared.
-- Each build leaves a `native-c666da0-<hash>` folder in `%APPDATA%\horizon-launcher\versions`;
+- Each build leaves a `native-<horizon sha7>-<hash>` folder in `%APPDATA%\horizon-launcher\versions`;
   prune old ones with `horizon-launcher remove <name>` now and then.
 - If downloads hang on the VM, a leftover NordVPN tunnel is back: kill `openvpn-nordvpn` as SYSTEM.
 

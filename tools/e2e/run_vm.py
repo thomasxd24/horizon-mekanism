@@ -48,7 +48,7 @@ def state_path(sha):
 def horizon_commit(repo):
     with open(os.path.join(repo, "horizon-mod.toml")) as f:
         m = re.search(r'^horizon\s*=\s*"([0-9a-f]{7,})', f.read(), re.M)
-    return m.group(1)[:7] if m else "c666da0"
+    return m.group(1)[:7] if m else "4d72ee1"
 
 
 def manifest_id(repo):

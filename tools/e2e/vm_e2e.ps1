@@ -15,7 +15,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Hmod,
     [Parameter(Mandatory = $true)][string]$Out,
-    [string]$HorizonCommit = "c666da0",
+    [string]$HorizonCommit = "4d72ee1",
     [string]$Instance = "mekanism-e2e",
     [switch]$GameTests,
     [switch]$SkipBuild,
@@ -48,7 +48,7 @@ function Read-Shared([string]$path) {
     try { return (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Close() }
 }
 
-# Lines that are fine on every run of this Horizon (checked on c666da0 without the mod's
+# Lines that are fine on every run of this Horizon (checked on c666da0 and 4d72ee1 without the mod's
 # problems). Anything else matching $bad fails the run.
 $benign = @(
     'ambient_entity_effect: no such vanilla particle',
@@ -96,7 +96,10 @@ Launcher "instance list" $list | Out-Null
 $m = Select-String -Path $list -Pattern "\($Instance\).*(native-[0-9a-f]+-[0-9a-f]+)" | Select-Object -First 1
 if (-not $m) { Fail "build" "instance $Instance has no native build"; Save-Result; "x" | Set-Content "$Out\DONE"; exit 1 }
 $game = Join-Path $versions $m.Matches[0].Groups[1].Value
-$resources = Get-ChildItem $versions -Directory -Filter "nightly-*-$HorizonCommit" | Sort-Object Name | Select-Object -Last 1 | ForEach-Object { "$($_.FullName)\.local\horizon-client\26.3" }
+# The Nightly keeps the game's resources under .local\horizon-client\<game version> (26.3, 26.4.1...).
+$resources = Get-ChildItem $versions -Directory -Filter "nightly-*-$HorizonCommit" | Sort-Object Name | Select-Object -Last 1 | ForEach-Object {
+    Get-ChildItem "$($_.FullName)\.local\horizon-client" -Directory | Where-Object { $_.Name -match '^\d+(\.\d+)+$' } | Sort-Object Name | Select-Object -Last 1 -ExpandProperty FullName
+}
 $result.game = $game
 
 # ---- server runner --------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 
 - Original: Mekanism 10.8.0 (core, Generators, Additions, Tools), NeoForge, Minecraft 26.3, https://github.com/mekanism/Mekanism (resources taken from commit in `tools/MEKANISM_COMMIT`)
 - Licence: MIT / MIT (textures and models by CyanideX, Ridanisaurus, Cheapshot and Archadia, shipped under the same licence) -> publishable
-- Horizon pin: c666da0ce8ba97d5542e9d321d40f9df10455e29 (Nightly 2026-12-20; earlier play-tests on 7ec3f5b)
+- Horizon pin: 4d72ee15124290ff73153c4e6ae696e730b69484 (Nightly 2026-12-23, Minecraft 26.4.1; the data is still converted from Mekanism's 26.3 branch; earlier pins c666da0 and 7ec3f5b)
 - Shape: native
 - Evidence: Mekanism's own source at the commit in `tools/MEKANISM_COMMIT`, read at the owner's request (`docs/SOURCE_FACTS.md`), besides its wiki, data and play.
 - Scope of this version: Mekanism's content (blocks, items, recipes, worldgen, assets) with the energy network, basic and chemical machines, ore processing to ×4, fuel and ambient generators, and chemical, fluid and energy transport; multiblocks, QIO, teleporter, digital miner, radiation and the MekaSuit are left for later versions.
@@ -193,6 +193,7 @@ Only builds that were checked.
 
 | Build | `check` and `fits` | Tests | Played |
 |---|---|---|---|
+| 4d72ee15124290ff73153c4e6ae696e730b69484 (Minecraft 26.4.1) | `cargo horizon-mod check`: OK, portable | 436 unit tests and 4 fake-host tests pass; clippy clean | e2e on VM Windows, see docs/E2E.md |
 | c666da0ce8ba97d5542e9d321d40f9df10455e29 | `cargo horizon-mod check`: OK, portable | 223 unit tests and 4 fake-host tests pass; clippy clean | not yet |
 | 7ec3f5b46c2cd06bff377e8080bffef3e7edff19 | `cargo horizon-mod check`: OK, portable; launcher `native-build` OK | 56 unit tests pass; clippy clean | 2026-12-18, creative world, offscreen with horizon-ctl |
 

@@ -25,7 +25,7 @@ Each file in [issues/](issues/) starts with the title to use (`mod API: ...`, as
 
 ## Resolved upstream
 
-All eight fixes below are in Nightly 2026-12-23 · 4d72ee1 (checked 2026-12-24), which targets Minecraft 26.4.1. No 26.3 Nightly has them, so adopting them comes with the port's move to 26.4.1 (Mekanism's 26.4 branch, vanilla 26.4.1 ids); until then the workarounds stay. "Not in a Nightly yet" below means not in a 26.3 one.
+All eight fixes below are in Nightly 2026-12-23 · 4d72ee1 (checked 2026-12-24), which targets Minecraft 26.4.1. No 26.3 Nightly has them, Since 0.3.0 the mod builds on that Nightly (API renames only, from PR #1); the data is still converted from Mekanism's 26.3 branch and checked against vanilla 26.3 ids. Adopting the fixes comes with the rest of the 26.4.1 move (Mekanism's 26.4 branch, vanilla 26.4.1 ids); until then the workarounds stay. "Not in a Nightly yet" below means not in a 26.3 one.
 
 | Gap | Horizon fix | In this port |
 | --- | --- | --- |

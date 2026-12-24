@@ -18,7 +18,7 @@ stays Mekanism's. Code that needs the mod's id (settings, key mappings, mod scre
    at that commit with both files, not marked latest (the `build-*` releases stay the launcher's
    GitHub "latest"). CI's cleanup deletes only `build-*` releases.
 3. Open a pull request on horizon-rust/horizon-mods from a fork that adds a `[[versions]]` record on
-   top of `mods/mekanism_horizon.toml`: `version`, `published`, `game = "26.3"`, `file`, `sha256`, the
+   top of `mods/mekanism_horizon.toml`: `version`, `published`, `game` (the pinned SDK's `sdk.json` `build.game`, "26.4.1" since 0.3.0), `file`, `sha256`, the
    `.minisig` text as `signature`, `changelog`. Link the release file in the description; its `stage`
    workflow fetches it. Include the build proof (CI run, `cargo horizon-mod check`, the launcher's
    native build of that exact file on VM Windows and the e2e result).

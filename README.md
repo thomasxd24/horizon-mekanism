@@ -4,12 +4,12 @@
 
 # Mekanism: Horizon Edition
 
-**All four Mekanism modules, rewritten in Rust as a native mod for [Horizon](https://github.com/horizon-rust/horizon), the Rust rewrite of Minecraft: Java Edition 26.3.**
+**All four Mekanism modules, rewritten in Rust as a native mod for [Horizon](https://github.com/horizon-rust/horizon), the Rust rewrite of Minecraft: Java Edition (26.4.1).**
 
 [![CI](https://github.com/thomasxd24/horizon-mekanism/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/thomasxd24/horizon-mekanism/actions/workflows/check.yml)
-[![Release](https://img.shields.io/github/v/release/thomasxd24/horizon-mekanism?filter=v*&label=release)](https://github.com/thomasxd24/horizon-mekanism/releases/tag/v0.2.1)
+[![Release](https://img.shields.io/github/v/release/thomasxd24/horizon-mekanism?filter=v*&label=release)](https://github.com/thomasxd24/horizon-mekanism/releases/tag/v0.3.0)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
-[![Horizon Nightly 2026-12-20 c666da0](https://img.shields.io/badge/Horizon-Nightly%202026--12--20%20c666da0-8a2be2)](https://github.com/horizon-rust/horizon/commit/c666da0ce8ba97d5542e9d321d40f9df10455e29)
+[![Horizon Nightly 2026-12-23 4d72ee1](https://img.shields.io/badge/Horizon-Nightly%202026--12--23%204d72ee1-8a2be2)](https://github.com/horizon-rust/horizon/commit/4d72ee15124290ff73153c4e6ae696e730b69484)
 [![Horizon registry: listed](https://img.shields.io/badge/registry-listed-brightgreen)](https://playhorizon.dev/mods/mekanism_horizon)
 
 <img src="docs/images/hero-plaza.webp" alt="The showcase world's plaza, with the halls of running Mekanism machines around it" width="100%">
@@ -125,9 +125,9 @@ upgrades, generators, energy cubes, cables, pipes, tubes, transporters, tanks, r
 redstone control and the dynamic tank, induction matrix and fission reactor forming). The last run
 (main at 094859e) passed 36/36.
 
-**Blocked by Horizon** ([docs/API_GAPS.md](docs/API_GAPS.md)): what Horizon's mod API (Nightly 2026-12-20)
-still lacks. The first eight are fixed upstream and wait for the next Nightly; the port works around
-them until then.
+**Blocked by Horizon** ([docs/API_GAPS.md](docs/API_GAPS.md)): what Horizon's mod API lacked at
+Nightly 2026-12-20. The first eight are fixed in Nightly 2026-12-23 (4d72ee1), which the mod now
+builds on; the port still uses its workarounds until it adopts the new APIs.
 
 | Gap | Effect here | Upstream |
 | --- | --- | --- |
@@ -146,7 +146,8 @@ them until then.
 
 ## Install
 
-The mod needs Horizon **Nightly 2026-12-20 (c666da0)** or a newer build with the same mod API.
+The mod needs Horizon **Nightly 2026-12-23 (4d72ee1, Minecraft 26.4.1)** or a newer build with the same
+mod API. Version 0.2.1 is the last one for Nightly 2026-12-20 (Minecraft 26.3).
 
 **From the Horizon registry** (reviewed releases, [listing](https://playhorizon.dev/mods/mekanism_horizon)):
 in Horizon Launcher, open **Mods**, pick **Horizon** (beside Modrinth), search for
