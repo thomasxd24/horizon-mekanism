@@ -80,6 +80,20 @@ pub fn shown(menu: &'static str) -> (String, bool) {
     with(|f| if f.menu == Some(menu) { (if f.focused { format!("{}_", f.typed) } else { f.typed.clone() }, f.focused) } else { (String::new(), false) })
 }
 
+/// The text itself, without a cursor.
+pub fn typed(menu: &'static str) -> String {
+    with(|f| if f.menu == Some(menu) { f.typed.clone() } else { String::new() })
+}
+
+/// Fills the field in (one that starts with a value).
+pub fn set_text(menu: &'static str, text: &str) {
+    with(|f| {
+        if f.menu == Some(menu) {
+            f.typed = text.to_owned();
+        }
+    });
+}
+
 fn focused_on(menu: Option<&str>) -> bool {
     with(|f| f.focused && f.menu.is_some() && f.menu == menu)
 }
@@ -137,6 +151,13 @@ static TOKEN: OnceLock<ToServer<TextEntry>> = OnceLock::new();
 /// Sends what Enter left waiting.
 pub fn client_tick(host: &mut dyn ClientHost) {
     let pending = with(|f| f.pending.take());
+    // The sorter's fields belong to a window on the client (`GuiFilter`): nothing to send yet.
+    if let Some((menu, _, text)) = &pending
+        && menu == crate::sorter::ID
+    {
+        crate::sorter_filters::entered(&*host, text);
+        return;
+    }
     if let (Some((menu, pos, text)), Some(token)) = (pending, TOKEN.get()) {
         let _ = token.send(host, &TextEntry { menu, pos: pos.to_vec(), text });
     }

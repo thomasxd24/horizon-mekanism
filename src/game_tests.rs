@@ -191,6 +191,34 @@ pub const TESTS: &[Test] = &[
         known_failure: None,
     },
     Test { id: "multiblock/dynamic_tank", structure: "dynamic_tank", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::DynamicTank }], known_failure: None },
+    // The twelve filter rows of an old sorter work on as a list, their slots emptied.
+    Test {
+        id: "system/sorter_legacy_filters",
+        structure: "sorter_legacy_filters",
+        setup_ticks: 60,
+        checks: &[
+            Check::AnyItem { pos: [2, 0, 0], item: "minecraft:cobblestone", min: 7 },
+            Check::AnyItem { pos: [0, 0, 0], item: "minecraft:dirt", min: 5 },
+            Check::Empty { pos: [1, 0, 0], slot: 0 },
+        ],
+        known_failure: None,
+    },
+    // Fourteen filters: the last takes 5 of 7 gravel (then fewer than its min of 2 never stay:
+    // the other 2 follow), a disabled one nothing, an exact one no damaged sword, a fuzzy axe and
+    // an exactly damaged pickaxe go.
+    Test {
+        id: "system/sorter_filter_list",
+        structure: "sorter_filter_list",
+        setup_ticks: 80,
+        checks: &[
+            Check::AnyItem { pos: [2, 0, 0], item: "minecraft:gravel", min: 7 },
+            Check::AnyItem { pos: [2, 0, 0], item: "minecraft:iron_axe", min: 1 },
+            Check::AnyItem { pos: [2, 0, 0], item: "minecraft:iron_pickaxe", min: 1 },
+            Check::AnyItem { pos: [0, 0, 0], item: "minecraft:iron_sword", min: 1 },
+            Check::AnyItem { pos: [0, 0, 0], item: "minecraft:dirt", min: 5 },
+        ],
+        known_failure: None,
+    },
     Test { id: "multiblock/induction_matrix", structure: "induction_matrix", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::InductionMatrix }], known_failure: None },
     // 5 GJ in an ultimate cell's matrix, past 2³² J: its port answers the whole amount through
     // `ENERGY_LONG`, and `u32::MAX` through the 32-bit key.

@@ -6,17 +6,10 @@
 //! holds and the front takes wins. With auto-eject on, items no filter names go out painted with
 //! the default colour. Single item sends one at a time instead of a stack.
 //!
-//! Each of twelve filters (`SorterItemStackFilter`, `SorterTagFilter`, `SorterModIDFilter`) is
-//! the item in its filter slot, a typed item tag or a typed mod id (wildcards), with a colour
-//! picked under its slot, an "allow default" switch (items it names may still go out by
-//! auto-eject) and a size range (`sizeMode`, `min` / `max`: at least `min` must be there and fit,
-//! at most `max` go). Round robin sends to the line's inventories in turn
-//! (`IAdvancedTransportEjector.getRoundRobin`).
-//!
-//! Adapted: Mekanism's filter list with a window per filter is one window of twelve rows left of
-//! the screen (`filters.rs`), with the size range as two cells clicked up (left) and down
-//! (right).
+//! The filters, their list and their windows are in `sorter_filters.rs`. Round robin sends to
+//! the line's inventories in turn (`IAdvancedTransportEjector.getRoundRobin`).
 
+use crate::sorter_filters::{self, SorterFilter};
 use crate::transporters::{self, COLORS};
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, Compound, Direction, Host, HostTransaction, ItemResource, ItemStack, LevelRef, LevelSide, ModContainer, Registrar,
@@ -24,87 +17,40 @@ use mod_api::{
 };
 
 pub const ID: &str = "mekanism:logistical_sorter";
-pub const FILTERS: usize = 12;
+/// The item slots that held the filters' items before the list: kept for old worlds, empty
+/// after the first tick (`sorter_filters::migrate`) and off the screen.
+pub const FILTERS: usize = sorter_filters::LEGACY;
 /// `TICKS_PER_HALF_SECOND`.
 const DELAY: i32 = 10;
-/// Menu data: each filter's colour (0 none, else index + 1), the default colour, auto-eject,
-/// single item, round robin, each filter's size range (min | max << 8), the block's position
-/// (2 a coordinate), then the filter window's, then the redstone control.
-const D_DEFAULT: usize = FILTERS;
-const D_AUTO: usize = FILTERS + 1;
-const D_SINGLE: usize = FILTERS + 2;
-const D_RR: usize = FILTERS + 3;
-const D_SIZE: usize = FILTERS + 4;
-const D_POS: usize = D_SIZE + FILTERS;
-const D_FILTERS: usize = D_POS + 6;
-const D_REDSTONE: usize = D_FILTERS + crate::filters::data_len(FILTERS);
+/// Menu data: the default colour (0 none, else index + 1), auto-eject, single item, round robin,
+/// the block's position and the filter list's hash (2 a number), then the redstone control.
+const D_DEFAULT: usize = 0;
+const D_AUTO: usize = 1;
+const D_SINGLE: usize = 2;
+const D_RR: usize = 3;
+const D_POS: usize = 4;
+const D_HASH: usize = D_POS + 6;
+const D_REDSTONE: usize = D_HASH + 2;
 pub(crate) const DATA: usize = D_REDSTONE + 1;
-const AUTO: [f32; 4] = [8.0, 84.0, 52.0, 14.0];
-const SINGLE: [f32; 4] = [62.0, 84.0, 40.0, 14.0];
-const ROUND_ROBIN: [f32; 4] = [104.0, 84.0, 32.0, 14.0];
-const DEFAULT: [f32; 4] = [138.0, 84.0, 30.0, 14.0];
-/// Menu buttons: colours 0.., default 20, auto-eject 30, single 31, round robin 32 (100 + back);
-/// filter modes 40.., allow default 60.., min 200.. / max 220.. (100 + down), nothing.
-const MODE: i32 = 40;
-const ALLOW: i32 = 60;
-const MIN: i32 = 200;
-const MAX: i32 = 220;
-const NOTHING: i32 = 9_999;
 
-const WINDOW: crate::filters::Window = crate::filters::Window {
-    menu: ID,
-    rows: FILTERS,
-    requires: true,
-    flag: ("D", "filter.mekanism.allow_default"),
-    extra: 40.0,
-    width: 176.0,
-    mode_button: MODE,
-    requires_button: ALLOW,
-    nothing: NOTHING,
-};
-
-/// The min and max cells at row `i`'s end.
-fn size_cells(i: usize) -> [[f32; 4]; 2] {
-    let [x, y, w, h] = WINDOW.extra_at(i);
-    let half = w / 2.0;
-    [[x, y, half - 1.0, h], [x + half, y, half - 1.0, h]]
+/// Menu buttons (the default colour's: `CHANGE_COLOR` forward, back and to none).
+pub mod button {
+    pub const DEFAULT: i32 = 20;
+    pub const DEFAULT_CLEAR: i32 = 21;
+    pub const AUTO: i32 = 30;
+    pub const SINGLE: i32 = 31;
+    pub const ROUND_ROBIN: i32 = 32;
+    pub const DEFAULT_BACK: i32 = 120;
+    pub const NOTHING: i32 = 9_999;
 }
 
-/// A size bound clicked up (or down): by one to 8, then by 8, within 0..=64.
-pub fn step_size(v: u8, down: bool) -> u8 {
-    match (down, v) {
-        (false, 0..8) => v + 1,
-        (false, _) => (v + 8).min(64),
-        (true, 0) => 0,
-        (true, 1..=8) => v - 1,
-        (true, _) => v - 8,
-    }
-}
-
-/// Where filter slot `i` is: two rows of six.
-fn slot_position(i: usize) -> [f32; 2] {
-    [17.0 + 26.0 * (i % 6) as f32, 22.0 + 30.0 * (i / 6) as f32]
-}
-
-/// The colour square under filter `i`.
-fn color_rect(i: usize) -> [f32; 4] {
-    let [x, y] = slot_position(i);
-    [x - 1.0, y + 18.0, 18.0, 6.0]
-}
-
-/// What the sorter keeps besides its filter items.
+/// What the sorter keeps besides its filters.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
-    pub colors: [Option<u8>; FILTERS],
     pub default: Option<u8>,
     pub auto_eject: bool,
     pub single: bool,
     pub round_robin: bool,
-    /// `allowDefault` per filter.
-    pub allow_default: [bool; FILTERS],
-    /// `min` / `max` per filter; size mode is on while `max` > 0.
-    pub min: [u8; FILTERS],
-    pub max: [u8; FILTERS],
     /// The next round-robin destination and its face.
     pub rr_target: Option<([i32; 3], Direction)>,
 }
@@ -120,30 +66,12 @@ fn byte_color(b: i8) -> Option<u8> {
 impl Settings {
     pub fn read(nbt: &Compound) -> Self {
         let mut s = Settings::default();
-        if let Some(Tag::ByteArray(b)) = nbt.get(&"filter_colors".into()) {
-            for (i, v) in b.iter().take(FILTERS).enumerate() {
-                s.colors[i] = byte_color(*v as i8);
-            }
-        }
         if let Some(Tag::Byte(b)) = nbt.get(&"color".into()) {
             s.default = byte_color(*b);
         }
         s.auto_eject = matches!(nbt.get(&"auto_eject".into()), Some(Tag::Byte(1)));
         s.single = matches!(nbt.get(&"single_item".into()), Some(Tag::Byte(1)));
         s.round_robin = matches!(nbt.get(&"round_robin".into()), Some(Tag::Byte(1)));
-        let bytes = |k: &str| match nbt.get(&k.into()) {
-            Some(Tag::ByteArray(b)) => b.clone(),
-            _ => Vec::new(),
-        };
-        for (i, v) in bytes("allow_default").iter().take(FILTERS).enumerate() {
-            s.allow_default[i] = *v != 0;
-        }
-        for (i, v) in bytes("size_min").iter().take(FILTERS).enumerate() {
-            s.min[i] = (*v).min(64);
-        }
-        for (i, v) in bytes("size_max").iter().take(FILTERS).enumerate() {
-            s.max[i] = (*v).min(64);
-        }
         if let Some(Tag::IntArray(t)) = nbt.get(&"rr_target".into())
             && let [x, y, z, f] = t[..]
         {
@@ -153,14 +81,10 @@ impl Settings {
     }
 
     pub fn write(&self, nbt: &mut Compound) {
-        nbt.insert("filter_colors".into(), Tag::ByteArray(self.colors.iter().map(|c| color_byte(*c) as u8).collect()));
         nbt.insert("color".into(), Tag::Byte(color_byte(self.default)));
         nbt.insert("auto_eject".into(), Tag::Byte(i8::from(self.auto_eject)));
         nbt.insert("single_item".into(), Tag::Byte(i8::from(self.single)));
         nbt.insert("round_robin".into(), Tag::Byte(i8::from(self.round_robin)));
-        nbt.insert("allow_default".into(), Tag::ByteArray(self.allow_default.iter().map(|b| u8::from(*b)).collect()));
-        nbt.insert("size_min".into(), Tag::ByteArray(self.min.to_vec()));
-        nbt.insert("size_max".into(), Tag::ByteArray(self.max.to_vec()));
         match self.rr_target {
             Some((p, d)) => {
                 let f = Direction::ALL.iter().position(|x| *x == d).unwrap_or(0) as i32;
@@ -172,20 +96,31 @@ impl Settings {
         }
     }
 
-    /// The size range filter `i` asks (`sizeMode`), unless single item is on.
-    pub fn size(&self, i: usize) -> Option<(u32, u32)> {
-        (!self.single && self.max[i] > 0).then(|| (u32::from(self.min[i].min(self.max[i])), u32::from(self.max[i])))
-    }
-
-    fn data(&self) -> Vec<i32> {
-        let mut d: Vec<i32> = self.colors.iter().map(|c| c.map_or(0, |c| i32::from(c) + 1)).collect();
-        d.push(self.default.map_or(0, |c| i32::from(c) + 1));
-        d.push(i32::from(self.auto_eject));
-        d.push(i32::from(self.single));
-        d.push(i32::from(self.round_robin));
-        d.extend((0..FILTERS).map(|i| i32::from(self.min[i]) | (i32::from(self.max[i]) << 8)));
+    /// The menu data but for the redstone control.
+    fn data(&self, pos: [i32; 3], hash: i32) -> Vec<i32> {
+        let mut d = vec![self.default.map_or(0, |c| i32::from(c) + 1), i32::from(self.auto_eject), i32::from(self.single), i32::from(self.round_robin)];
+        for v in pos.into_iter().chain([hash]) {
+            d.push(v >> 16);
+            d.push(v & 0xFFFF);
+        }
         d
     }
+}
+
+/// The screen's view of the menu data (None before it came).
+fn shown(d: &[i32]) -> Option<sorter_filters::Data> {
+    if d.len() < DATA {
+        return None;
+    }
+    let int = |i: usize| (d[i] << 16) | (d[i + 1] & 0xFFFF);
+    Some(sorter_filters::Data {
+        pos: std::array::from_fn(|i| int(D_POS + 2 * i)),
+        hash: int(D_HASH),
+        default: d[D_DEFAULT],
+        auto: d[D_AUTO] != 0,
+        single: d[D_SINGLE] != 0,
+        round_robin: d[D_RR] != 0,
+    })
 }
 
 /// `TransporterUtils.increment` / `decrement`.
@@ -217,44 +152,42 @@ fn send(host: &mut dyn ServerHost, level: LevelRef, front: [i32; 3], facing: Dir
     went.unwrap_or(0)
 }
 
-fn item_id(host: &dyn Host, stack: &ItemStack) -> Option<String> {
-    Some(stack.item().id(host))
-}
-
-/// The sorter's enabled filters (`getEnabledFilters`): index, settings, an item filter's item id.
-pub struct Enabled(pub Vec<(usize, crate::filters::Filter, Option<String>)>);
+/// The sorter's enabled filters (`getEnabledFilters`), an item filter with its item and id.
+struct Enabled(Vec<(SorterFilter, Option<(ItemStack, String)>)>);
 
 impl Enabled {
-    fn read(host: &dyn Host, nbt: &Compound, items: &[Option<ItemStack>]) -> Self {
-        let config = crate::filters::read(nbt, FILTERS);
-        let mut out = Vec::new();
-        for (i, f) in config.into_iter().enumerate() {
-            match f.mode {
-                crate::filters::Mode::Item => {
-                    if let Some(id) = items.get(i).and_then(Option::as_ref).and_then(|st| item_id(host, st)) {
-                        out.push((i, f, Some(id)));
-                    }
-                }
-                _ if f.text.is_empty() => {}
-                _ => out.push((i, f, None)),
-            }
-        }
-        Enabled(out)
+    fn read(host: &dyn Host, nbt: &Compound) -> Self {
+        let filters = sorter_filters::read(nbt).into_iter().filter(|f| f.enabled && f.has_filter());
+        let with_item = filters.map(|f| {
+            let item = if f.mode == crate::filters::Mode::Item { host.item_from_snbt(&f.item) } else { None };
+            let item = item.map(|st| {
+                let id = st.item().id(host);
+                (st, id)
+            });
+            (f, item)
+        });
+        Enabled(with_item.collect())
     }
 
-    fn test(&self, i: usize, id: &str, tags: &[String]) -> bool {
-        self.0.iter().any(|(j, f, item)| *j == i && crate::filters::matches(f, item.as_deref(), id, tags))
-    }
-
-    fn needs_tags(&self) -> bool {
-        self.0.iter().any(|(_, f, _)| f.mode == crate::filters::Mode::Tag)
+    /// Which of them name `stack` (one item).
+    fn naming(&self, host: &dyn Host, stack: &ItemStack) -> Vec<bool> {
+        let id = stack.item().id(host);
+        let needs_tags = self.0.iter().any(|(f, _)| f.mode == crate::filters::Mode::Tag);
+        let tags = if needs_tags { crate::filters::item_tags(host, stack) } else { Vec::new() };
+        let names = |(f, item): &(SorterFilter, Option<(ItemStack, String)>)| {
+            let own = item.as_ref().map(|(_, id)| id.as_str());
+            // `ItemResource.equals`: as stacks, or as written out (which leaves defaults away).
+            let same = !f.fuzzy && own == Some(&id) && (item.as_ref().is_some_and(|(st, _)| st == stack) || sorter_filters::one(host, stack).is_some_and(|s| s == f.item));
+            f.names(own, &id, &tags, same)
+        };
+        self.0.iter().map(names).collect()
     }
 }
 
 /// `strictFinder`: whether auto-eject may send an item, no filter without "allow default"
-/// naming it.
-pub fn default_may_send(filters: &Enabled, allow_default: &[bool; FILTERS], id: &str, tags: &[String]) -> bool {
-    !filters.0.iter().any(|(i, f, item)| !allow_default[*i] && crate::filters::matches(f, item.as_deref(), id, tags))
+/// naming it (`filters` pairs each one's `allow_default` with whether it names the item).
+pub fn default_may_send(filters: impl IntoIterator<Item = (bool, bool)>) -> bool {
+    !filters.into_iter().any(|(allow_default, names)| names && !allow_default)
 }
 
 /// One half-second's work: the first filter (then the default) that moves something.
@@ -263,36 +196,46 @@ fn run(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direct
     let front = transfer_offset(pos, facing);
     let Some(cap) = level.capability(host, &ITEMS, back, Some(facing)) else { return false };
     let size = cap.size(host);
-    // What the back inventory holds: each slot's item, its id and tags, and the item's total.
-    let mut held: Vec<(usize, ItemResource, String, Vec<String>)> = Vec::new();
+    // What the back inventory holds: each slot's item and which filters name it.
+    let mut held: Vec<(usize, ItemResource, Vec<bool>)> = Vec::new();
     for slot in 0..size {
         let Some(resource) = cap.resource(host, slot) else { continue };
         if cap.amount(host, slot) == 0 {
             continue;
         }
-        let Some(stack) = resource.to_stack(1) else { continue };
-        let Some(id) = item_id(&*host, &stack) else { continue };
-        let tags = if filters.needs_tags() { crate::filters::item_tags(&*host, &stack) } else { Vec::new() };
-        held.push((slot, resource, id, tags));
+        let names = match held.iter().find(|(_, r, _)| *r == resource) {
+            Some((_, _, names)) => names.clone(),
+            None => {
+                let Some(stack) = resource.to_stack(1) else { continue };
+                filters.naming(&*host, &stack)
+            }
+        };
+        held.push((slot, resource, names));
     }
-    let total = |host: &mut dyn ServerHost, r: &ItemResource| -> u32 { held.iter().filter(|(_, x, _, _)| x == r).map(|(slot, _, _, _)| cap.amount(host, *slot)).sum() };
+    let total = |host: &mut dyn ServerHost, r: &ItemResource| -> u32 { held.iter().filter(|(_, x, _)| x == r).map(|(slot, _, _)| cap.amount(host, *slot)).sum() };
     // Filters in order, then the rest with the default colour.
-    let mut passes: Vec<(Option<usize>, u32, u32, Option<u8>)> =
-        filters.0.iter().map(|(i, _, _)| (Some(*i), s.size(*i).map_or(1, |(min, _)| min.max(1)), s.size(*i).map_or(if s.single { 1 } else { 64 }, |(_, max)| max), s.colors[*i])).collect();
+    let mut passes: Vec<(Option<usize>, u32, u32, Option<u8>)> = Vec::new();
+    for (i, (f, _)) in filters.0.iter().enumerate() {
+        let (min, max) = f.range(s.single);
+        // A size range up to 0 sends nothing.
+        if max > 0 {
+            passes.push((Some(i), min.max(1), max, f.color));
+        }
+    }
     if s.auto_eject {
-        passes.push((None, 1, if s.single { 1 } else { 64 }, s.default));
+        passes.push((None, 1, if s.single { 1 } else { sorter_filters::MAX_STACK }, s.default));
     }
     let mut tried: Vec<ItemResource> = Vec::new();
     for (filter, min, max, color) in passes {
         tried.clear();
-        for (_, resource, id, tags) in &held {
+        for (_, resource, names) in &held {
             if tried.contains(resource) {
                 continue;
             }
             tried.push(resource.clone());
             let ok = match filter {
-                Some(i) => filters.test(i, id, tags),
-                None => default_may_send(filters, &s.allow_default, id, tags),
+                Some(i) => names[i],
+                None => default_may_send(filters.0.iter().map(|(f, _)| f.allow_default).zip(names.iter().copied())),
             };
             if !ok {
                 continue;
@@ -308,7 +251,7 @@ fn run(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direct
                 s.rr_target = rr;
                 // Take what went from the slots holding it.
                 let mut left = sent;
-                for (slot, r, _, _) in &held {
+                for (slot, r, _) in &held {
                     if left == 0 {
                         break;
                     }
@@ -341,6 +284,7 @@ impl mod_api::BlockEntityPart for Sorter {
     fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
         let mut nbt = Compound::new();
         Settings::default().write(&mut nbt);
+        sorter_filters::write(&mut nbt, &[]);
         Some(nbt)
     }
 
@@ -354,7 +298,9 @@ impl mod_api::BlockEntityPart for Sorter {
         let before = (*event.entity).clone();
         let mut fields = before.clone();
         fields.items.resize(fields.items.len().max(UPGRADE + 1), None);
-        fields.data.resize(fields.data.len().max(DATA), 0);
+        // An older sorter had more menu data.
+        fields.data.resize(DATA, 0);
+        sorter_filters::migrate(host, level, pos, &mut fields.nbt, &mut fields.items);
         let mut s = Settings::read(&fields.nbt);
         let mut delay = match fields.nbt.get(&"delay".into()) {
             Some(Tag::Int(v)) => *v,
@@ -369,7 +315,7 @@ impl mod_api::BlockEntityPart for Sorter {
         let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
         if can_function && delay == 0 {
             let facing = level.block_property(&*host, pos, "facing").and_then(|f| crate::transfer::direction(&f)).unwrap_or(Direction::North);
-            let filters = Enabled::read(&*host, &fields.nbt, &fields.items);
+            let filters = Enabled::read(&*host, &fields.nbt);
             if run(host, level, pos, facing, &filters, &mut s) {
                 active = true;
                 s.write(&mut fields.nbt);
@@ -383,16 +329,9 @@ impl mod_api::BlockEntityPart for Sorter {
         }
         // `TileEntityLogisticalSorter.getRedstoneLevel`: full while active.
         crate::comparator::report(host, level, pos, if active { 15 } else { 0 });
-        let mut d = s.data();
-        for v in pos {
-            d.push(v >> 16);
-            d.push(v & 0xFFFF);
-        }
-        let config = crate::filters::read(&fields.nbt, FILTERS);
-        let ids: Vec<String> = (0..FILTERS).map(|i| fields.items[i].as_ref().and_then(|st| item_id(&*host, st)).unwrap_or_default()).collect();
-        d.extend(crate::filters::menu_data(&config, &ids));
+        let mut d = s.data(pos, sorter_filters::hash(&sorter_filters::read(&fields.nbt)));
         d.push(crate::redstone::data(&fields.nbt));
-        fields.data[..DATA].copy_from_slice(&d);
+        fields.data.copy_from_slice(&d);
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {
@@ -400,9 +339,7 @@ impl mod_api::BlockEntityPart for Sorter {
         }
     }
 
-    /// 0..12 step filter i's colour (100.. back); 20 / 120 the default colour; 30 auto-eject;
-    /// 31 single item; 32 round robin; 40.. a filter's mode; 60.. its allow default; 200.. its
-    /// min, 220.. its max (300.., 320.. down).
+    /// The default colour and the switches ([`button`]); filters change by their own payload.
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
         fields.items.resize(fields.items.len().max(UPGRADE + 1), None);
@@ -411,45 +348,15 @@ impl mod_api::BlockEntityPart for Sorter {
             return;
         }
         let mut s = Settings::read(&fields.nbt);
-        let id = event.context.id;
-        if (MIN..MAX + 120).contains(&id) {
-            let down = id >= MIN + 100;
-            let base = if down { id - 100 } else { id };
-            let (i, is_max) = if base >= MAX { ((base - MAX) as usize, true) } else { ((base - MIN) as usize, false) };
-            if i >= FILTERS {
-                return;
-            }
-            if is_max {
-                s.max[i] = step_size(s.max[i], down);
-                s.min[i] = s.min[i].min(s.max[i]);
-            } else {
-                s.min[i] = step_size(s.min[i], down);
-                s.max[i] = s.max[i].max(s.min[i]);
-            }
-            s.write(&mut fields.nbt);
-            *event.entity = fields;
-            return;
-        }
-        let (back, base) = if id >= 100 { (true, id - 100) } else { (false, id) };
-        match base {
-            i @ 0..12 => s.colors[i as usize] = step_color(s.colors[i as usize], back),
-            20 => s.default = step_color(s.default, back),
-            30 if !back => s.auto_eject = !s.auto_eject,
-            31 if !back => s.single = !s.single,
-            32 if !back => {
+        match event.context.id {
+            button::DEFAULT => s.default = step_color(s.default, false),
+            button::DEFAULT_BACK => s.default = step_color(s.default, true),
+            button::DEFAULT_CLEAR => s.default = None,
+            button::AUTO => s.auto_eject = !s.auto_eject,
+            button::SINGLE => s.single = !s.single,
+            button::ROUND_ROBIN => {
                 s.round_robin = !s.round_robin;
                 s.rr_target = None;
-            }
-            i @ 40..52 if !back => {
-                let n = (i - MODE) as usize;
-                let mut config = crate::filters::read(&fields.nbt, FILTERS);
-                config[n].mode = config[n].mode.next();
-                config[n].text = crate::filters::default_text(&*host, fields.items.get(n).and_then(Option::as_ref), config[n].mode);
-                crate::filters::write(&mut fields.nbt, &config);
-            }
-            i @ 60..72 if !back => {
-                let n = (i - ALLOW) as usize;
-                s.allow_default[n] = !s.allow_default[n];
             }
             _ => return,
         }
@@ -459,179 +366,79 @@ impl mod_api::BlockEntityPart for Sorter {
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
         Some(mod_api::Screen {
-            width: 176.0,
-            height: 196.0,
+            width: sorter_filters::SIZE[0],
+            height: sorter_filters::SIZE[1],
             slots: crate::machine::screen_slots(screen_slots()),
-            inventory_x: 8.0,
-            inventory_y: 114.0,
+            inventory_x: sorter_filters::INV[0],
+            inventory_y: sorter_filters::INV[1],
             own_background: true,
             own_labels: true,
             ..Default::default()
         })
     }
 
-    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+    fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
         if let Some(b) = crate::machine_screen::click(&spec(), event.at, event.right) {
             return Some(b);
         }
-        let back = if event.right { 100 } else { 0 };
-        let flags = event.data.get(D_FILTERS..D_FILTERS + FILTERS).unwrap_or_default();
-        if WINDOW.is_open() {
-            for i in 0..FILTERS {
-                let [min, max] = size_cells(i);
-                if crate::mb_screen::inside(event.at, min) {
-                    return Some(MIN + i as i32 + back);
-                }
-                if crate::mb_screen::inside(event.at, max) {
-                    return Some(MAX + i as i32 + back);
-                }
-            }
+        // Below is the player's inventory; outside, a click drops the held item.
+        let own = [0.0, 0.0, sorter_filters::SIZE[0], sorter_filters::INV[1] - 1.0];
+        if crate::machine_screen::window_covers(&spec(), event.at) || !crate::mb_screen::inside(event.at, own) {
+            return None;
         }
-        if !event.right
-            && let Some(b) = WINDOW.click(flags, event.at, None)
-        {
-            return Some(b);
-        }
-        if crate::mb_screen::inside(event.at, ROUND_ROBIN) {
-            return Some(32);
-        }
-        if let Some(i) = (0..FILTERS).find(|i| crate::mb_screen::inside(event.at, color_rect(*i))) {
-            return Some(i as i32 + back);
-        }
-        if crate::mb_screen::inside(event.at, DEFAULT) {
-            return Some(20 + back);
-        }
-        if crate::mb_screen::inside(event.at, AUTO) {
-            return Some(30);
-        }
-        crate::mb_screen::inside(event.at, SINGLE).then_some(31)
+        Some(sorter_filters::click(host, event.at, event.right))
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
-        let d = event.data;
-        if d.len() < DATA {
-            return;
-        }
-        event.lines.extend(crate::machine_screen::tooltip(host, &spec(), 0, 0, 0, event.at, crate::redstone::shown(d[D_REDSTONE])));
+        let Some(data) = shown(event.data) else { return };
+        event.lines.extend(crate::machine_screen::tooltip(host, &spec(), 0, 0, 0, event.at, crate::redstone::shown(event.data[D_REDSTONE])));
         if crate::machine_screen::window_covers(&spec(), event.at) || !event.lines.is_empty() {
             return;
         }
-        let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
-        let color_name = |v: i32| if v <= 0 { tr("gui.mekanism.none", &[]) } else { tr(&format!("color.mekanism.{}", COLORS[(v - 1) as usize % COLORS.len()].0), &[]) };
-        if let Some(i) = (0..FILTERS).find(|i| crate::mb_screen::inside(event.at, color_rect(*i))) {
-            event.lines.push(color_name(d[i]));
-        } else if crate::mb_screen::inside(event.at, DEFAULT) {
-            event.lines.push(format!("{} {}", tr("logistical_sorter.mekanism.default", &[]), color_name(d[D_DEFAULT])));
-        } else if crate::mb_screen::inside(event.at, AUTO) {
-            event.lines.push(tr("logistical_sorter.mekanism.auto_eject.description", &[]));
-        } else if crate::mb_screen::inside(event.at, SINGLE) {
-            event.lines.push(tr("logistical_sorter.mekanism.single_item.description", &[]));
-        } else if crate::mb_screen::inside(event.at, ROUND_ROBIN) {
-            event.lines.push(tr("logistical_sorter.mekanism.round_robin.description", &[]));
-        }
-        if WINDOW.is_open() {
-            for i in 0..FILTERS {
-                let [min, max] = size_cells(i);
-                if crate::mb_screen::inside(event.at, min) || crate::mb_screen::inside(event.at, max) {
-                    event.lines.push(format!("{} ({})", tr("filter.mekanism.sorter.size_mode", &[]), tr("filter.mekanism.sorter.size_missing", &[])));
-                    if d[D_SINGLE] != 0 {
-                        event.lines.push(tr("filter.mekanism.sorter.size_mode.conflict", &[]));
-                    }
-                }
-            }
-        }
-        WINDOW.tooltip(host, &d[D_FILTERS..], event.at, event.lines);
+        sorter_filters::tooltip(host, event.at, &data, event.lines);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
-        let d = event.data;
-        if d.len() < DATA {
-            return;
-        }
-        let [ox, oy] = event.origin;
-        let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
-        let slots: Vec<Option<[f32; 2]>> = (0..FILTERS).map(|i| Some(slot_position(i))).collect();
-        crate::gui::background(&mut *event.draw, event.origin, [176.0, 196.0], &slots, |_| crate::gui::SlotKind::Normal, [8.0, 114.0]);
+        let Some(data) = shown(event.data) else { return };
         let draw = &mut *event.draw;
-        let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
-        let swatch = |draw: &mut dyn mod_api::DrawContext, r: [f32; 4], v: i32| {
-            draw.fill(r, 0xFF_00_00_00);
-            let inner = [r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0];
-            if v > 0 {
-                draw.fill(inner, 0xFF_00_00_00 | COLORS[(v - 1) as usize % COLORS.len()].1);
-            } else {
-                draw.fill(inner, 0xFF_8B_8B_8B);
-            }
-        };
-        for (i, v) in d.iter().take(FILTERS).enumerate() {
-            swatch(draw, at(color_rect(i)), *v);
-        }
-        let on = |v: i32| if v != 0 { 0xFF_00_80_00 } else { 0xFF_80_00_00 };
-        crate::mb_screen::button(draw, at(AUTO), "Eject", true, on(d[D_AUTO]));
-        crate::mb_screen::button(draw, at(SINGLE), "Single", true, on(d[D_SINGLE]));
-        crate::mb_screen::button(draw, at(ROUND_ROBIN), "RR", true, on(d[D_RR]));
-        let pos: [i32; 3] = std::array::from_fn(|i| (d[D_POS + 2 * i] << 16) | (d[D_POS + 2 * i + 1] & 0xFFFF));
-        WINDOW.draw(host, draw, [ox, oy], &d[D_FILTERS..], pos);
-        if WINDOW.is_open() {
-            for i in 0..FILTERS {
-                let v = d[D_SIZE + i];
-                let (min, max) = (v & 0xFF, (v >> 8) & 0xFF);
-                let [a, b] = size_cells(i);
-                let shade = if max > 0 { 0xFF_40_40_40 } else { 0xFF_80_80_80 };
-                crate::mb_screen::button(draw, at(a), &min.to_string(), true, shade);
-                crate::mb_screen::button(draw, at(b), &max.to_string(), true, shade);
-            }
-        }
-        swatch(draw, at(DEFAULT), d[D_DEFAULT]);
-        draw.text_scaled(&tr("filter.mekanism.filters", &[]), [ox + 8.0, oy + 12.0], 0xFF_40_40_40, false, 0.7);
+        sorter_filters::draw(host, draw, event.origin, &data);
         // The title, inventory label, upgrade window (muffling), redstone and security tabs.
-        crate::machine_screen::draw(host, spec(), draw, event.origin, crate::redstone::shown(d[D_REDSTONE]));
+        crate::machine_screen::draw(host, spec(), draw, event.origin, crate::redstone::shown(event.data[D_REDSTONE]));
     }
 }
 
-/// The upgrade slot after the filters (`AttributeUpgradeSupport.MUFFLING_ONLY`), shown in the
-/// upgrade window: its real slot sits off the screen.
+/// The upgrade slot after the old filter slots (`AttributeUpgradeSupport.MUFFLING_ONLY`), shown
+/// in the upgrade window: its real slot sits off the screen, as do theirs.
 const UPGRADE: usize = FILTERS;
 
 fn screen_slots() -> Vec<Option<[f32; 2]>> {
-    let mut slots: Vec<Option<[f32; 2]>> = (0..FILTERS).map(|i| Some(slot_position(i))).collect();
-    slots.push(Some([-10_000.0, -10_000.0]));
-    slots
+    vec![Some([-10_000.0, -10_000.0]); UPGRADE + 1]
 }
 
 fn spec() -> crate::machine_screen::Spec {
-    crate::machine_screen::Spec { inventory_label: [8.0, 102.0], ..crate::machine_screen::Spec::single("logistical_sorter", 0, UPGRADE, false) }
+    let label = [sorter_filters::INV[0], sorter_filters::SIZE[1] - 94.0];
+    crate::machine_screen::Spec { width: sorter_filters::SIZE[0], inventory_label: label, ..crate::machine_screen::Spec::single("logistical_sorter", 0, UPGRADE, false) }
 }
 
-/// Only a muffling upgrade goes in the upgrade slot.
+/// Only a muffling upgrade goes in the upgrade slot, and nothing in the old filter slots.
 struct UpgradeSlot;
 
 #[mod_api::horizon_part]
 impl mod_api::MenuPart for UpgradeSlot {
     fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
-        if event.container == mod_api::MenuContainer::Main && event.slot == UPGRADE {
+        if event.container != mod_api::MenuContainer::Main {
+            return;
+        }
+        if event.slot < FILTERS {
+            event.may_place = false;
+        } else if event.slot == UPGRADE {
             event.may_place &= crate::machines::upgrade_fits(host, ID, event.stack);
         }
     }
 }
 
-/// A tag or mod id typed for filter `n` (`filter:n:text`) in the screen of the sorter at `pos`.
-pub fn set_filter_text(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text: &str) {
-    let Some((n, typed)) = crate::filters::parse_typed(text, FILTERS) else { return };
-    let Some(level) = crate::text_input::near(host, player, pos, ID) else { return };
-    let Some(be) = host.block_entity(level, pos) else { return };
-    let data = be.data(&*host).unwrap_or_default();
-    let mut config = crate::filters::read(&data, FILTERS);
-    if config[n].mode == crate::filters::Mode::Item {
-        return;
-    }
-    config[n].text = typed;
-    let mut patch = Compound::new();
-    crate::filters::write(&mut patch, &config);
-    let _ = be.merge_data(host, patch);
-}
-
 pub fn register(r: &mut dyn Registrar) {
+    sorter_filters::register(r);
     let block = r.block_key(ID);
     r.block_container(&block, ModContainer { slots: UPGRADE + 1, faces: std::array::from_fn(|_| vec![]), menu: Some(ID.to_owned()), ..Default::default() });
     r.menu_part(ID, UpgradeSlot);
@@ -648,42 +455,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn filters_match_by_kind_and_strict_default_keeps_their_items() {
-        use crate::filters::{Filter, Mode};
-        let f = Enabled(vec![
-            (0, Filter::default(), Some("minecraft:cobblestone".to_owned())),
-            (3, Filter { mode: Mode::Tag, text: "c:ingots/*".into(), requires: false }, None),
-            (5, Filter { mode: Mode::Mod, text: "mekanism".into(), requires: false }, None),
-        ]);
-        let iron = vec!["c:ingots/iron".to_owned()];
-        assert!(f.test(0, "minecraft:cobblestone", &[]));
-        assert!(!f.test(0, "minecraft:dirt", &[]));
-        assert!(f.test(3, "minecraft:iron_ingot", &iron));
-        assert!(!f.test(3, "minecraft:iron_ingot", &[]), "the tag decides, not the id");
-        assert!(f.test(5, "mekanism:ingot_osmium", &[]));
-        assert!(f.needs_tags());
-        let mut allow = [false; FILTERS];
-        assert!(!default_may_send(&f, &allow, "minecraft:iron_ingot", &iron), "a filter names it");
-        assert!(default_may_send(&f, &allow, "minecraft:dirt", &[]));
-        allow[3] = true;
-        assert!(default_may_send(&f, &allow, "minecraft:iron_ingot", &iron), "allow default");
+    fn strict_default_keeps_the_filters_items() {
+        assert!(default_may_send([]));
+        assert!(default_may_send([(false, false), (true, true)]), "allow default");
+        assert!(!default_may_send([(true, true), (false, true)]), "a filter names it");
     }
 
     #[test]
-    fn size_ranges_step_and_round_robin_cycles() {
-        assert_eq!(step_size(0, false), 1);
-        assert_eq!(step_size(8, false), 16);
-        assert_eq!(step_size(60, false), 64);
-        assert_eq!(step_size(16, true), 8);
-        assert_eq!(step_size(3, true), 2);
-        assert_eq!(step_size(0, true), 0);
-        let mut s = Settings::default();
-        s.max[2] = 16;
-        s.min[2] = 4;
-        assert_eq!(s.size(2), Some((4, 16)));
-        assert_eq!(s.size(1), None);
-        s.single = true;
-        assert_eq!(s.size(2), None, "single item overrides size mode");
+    fn round_robin_cycles() {
         let d = ['a', 'b', 'c'];
         assert_eq!(crate::transporters::pick_round_robin(&d, None), Some((0, 'b')));
         assert_eq!(crate::transporters::pick_round_robin(&d, Some('b')), Some((1, 'c')));
@@ -694,33 +473,21 @@ mod tests {
     }
 
     #[test]
-    fn colours_step_both_ways_through_none() {
+    fn settings_and_menu_data_round_trip() {
         assert_eq!(step_color(None, false), Some(0));
         assert_eq!(step_color(None, true), Some(17));
         assert_eq!(step_color(Some(0), true), None);
         assert_eq!(step_color(Some(17), false), None);
-        let mut s = Settings { default: Some(4), auto_eject: true, round_robin: true, rr_target: Some(([1, -2, 3], Direction::East)), ..Default::default() };
-        s.colors[2] = Some(9);
-        s.allow_default[4] = true;
-        s.min[1] = 2;
-        s.max[1] = 32;
+        let s = Settings { default: Some(4), auto_eject: true, round_robin: true, rr_target: Some(([1, -2, 3], Direction::East)), ..Default::default() };
         let mut nbt = Compound::new();
         s.write(&mut nbt);
         assert_eq!(Settings::read(&nbt), s);
-        assert_eq!(s.data()[2], 10);
-        assert_eq!(s.data()[D_AUTO], 1);
-        // Filter slots and colour squares don't overlap.
-        assert!(color_rect(0)[1] >= slot_position(0)[1] + 16.0);
-        assert!(slot_position(6)[1] >= color_rect(0)[1] + 6.0);
-        assert_eq!(s.data()[D_SIZE + 1], 2 | (32 << 8));
-        assert_eq!(s.data().len(), D_POS);
-        const { assert!(DATA <= 256) };
-        // The window's rows and size cells don't overlap the screen.
-        for i in 0..FILTERS {
-            let [_, b] = size_cells(i);
-            assert!(b[0] + b[2] <= 0.0);
-            let [mode, text, flag] = WINDOW.row(i);
-            assert!(mode[0] + mode[2] <= text[0] && text[0] + text[2] <= flag[0] && flag[0] + flag[2] <= size_cells(i)[0][0]);
-        }
+        let mut d = s.data([-70_000, 64, 3], -123_456_789);
+        assert_eq!(d.len(), D_REDSTONE);
+        assert!(shown(&d).is_none(), "not all there yet");
+        d.push(0);
+        let v = shown(&d).unwrap();
+        assert_eq!((v.pos, v.hash, v.default, v.auto, v.single, v.round_robin), ([-70_000, 64, 3], -123_456_789, 5, true, false, true));
+        assert_eq!(screen_slots().len(), 13, "the upgrade slot stays at 12");
     }
 }

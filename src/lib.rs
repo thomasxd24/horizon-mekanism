@@ -123,6 +123,7 @@ mod stabilizer;
 mod liquifier;
 mod security;
 mod sorter;
+mod sorter_filters;
 mod walkie;
 mod mob_gear;
 mod fluid_tank_item;
@@ -258,7 +259,6 @@ impl Hooks for Mekanism {
                 (miner_config::ID, miner_config::text),
                 (portable_qio::ID, portable_qio::set_search),
                 (portable_teleporter::ID, portable_teleporter::set_frequency),
-                (sorter::ID, sorter::set_filter_text),
                 (teleporter::ID, teleporter::set_frequency),
                 (qio::DRIVE_ARRAY, qio::set_frequency),
                 (qio::DASHBOARD, qio::set_frequency),
@@ -539,6 +539,7 @@ impl Hooks for Mekanism {
         portable_teleporter::client_tick(host);
         gear_sound::end_tick(&*host);
         text_input::client_tick(host);
+        sorter_filters::client_tick(host);
         security_tab::client_tick(host);
         machine_screen::client_tick(host);
         dropper::client_tick(host);
@@ -657,6 +658,7 @@ impl Hooks for Mekanism {
     fn screen_closing(&self, _: &dyn mod_api::ClientHost, _: &mut mod_api::ScreenClosingEvent<'_>) {
         security_tab::closed();
         machine_screen::closed();
+        sorter_filters::closed();
     }
 
     fn screen_key_released_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenKeyReleasedPreEvent<'_>) -> Flow {
@@ -664,7 +666,7 @@ impl Hooks for Mekanism {
     }
 
     fn screen_mouse_scrolled_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> Flow {
-        if fission::scrolled(event) == Flow::Cancel || miner_config::scrolled(event) == Flow::Cancel {
+        if fission::scrolled(event) == Flow::Cancel || miner_config::scrolled(event) == Flow::Cancel || sorter_filters::scrolled(event) == Flow::Cancel {
             return Flow::Cancel;
         }
         seismic::scrolled(host, event)
