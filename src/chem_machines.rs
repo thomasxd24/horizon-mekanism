@@ -586,7 +586,11 @@ fn fluid_slot_rule<const N: usize>(host: &mut dyn ServerHost, _: mod_api::BlockS
     if fluid_slots(def).is_none_or(|f| f.input != slot) {
         return true;
     }
-    resource.to_stack(1).is_some_and(|s| fluid_item_fits(&*host, def, &s))
+    let Some(stack) = resource.to_stack(1) else { return false };
+    if crate::chem_fluid_slots::is_other_container(&*host, &stack) {
+        return crate::chem_fluid_slots::other_fits(host, &stack, is_rotary(def), |h, f| uses_fluid(h, def, f));
+    }
+    fluid_item_fits(&*host, def, &stack)
 }
 
 /// Whether a container belongs in the fluid slot (`FluidInventorySlot.canFill` /
@@ -594,11 +598,12 @@ fn fluid_slot_rule<const N: usize>(host: &mut dyn ServerHost, _: mod_api::BlockS
 /// is empty.
 ///
 /// Adapted: Mekanism also asks whether the tank takes that fluid now, and the rotary
-/// condensentrator which way it runs.
+/// condensentrator which way it runs. Another mod's container is taken whatever it holds: a
+/// menu slot's rule can't open its handler (one that doesn't fit stays in the slot, unused).
 fn fluid_item_fits(host: &dyn Host, def: &ChemDef, stack: &ItemStack) -> bool {
     match crate::chem_fluid_slots::holds(host, stack) {
         Some(fluid) => uses_fluid(host, def, &fluid),
-        None => is_rotary(def) && crate::chem_fluid_slots::is_container(host, stack),
+        None => is_rotary(def) && crate::chem_fluid_slots::is_container(host, stack) || crate::chem_fluid_slots::is_other_container(host, stack),
     }
 }
 

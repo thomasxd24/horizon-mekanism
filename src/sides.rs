@@ -616,7 +616,7 @@ impl ResourceHandler<ItemResource> for Sided {
         if resource.to_stack(1).is_some_and(|s| !chemical_item_leaves(&self.layout, slot, &s)) {
             return 0;
         }
-        if self.layout.fluid.contains(&slot) && resource.to_stack(1).is_some_and(|s| crate::chem_fluid_slots::holds(&*host, &s).is_some()) {
+        if self.layout.fluid.contains(&slot) && resource.to_stack(1).is_some_and(|s| crate::chem_fluid_slots::holds_any(host, &s)) {
             return 0;
         }
         game_items(host, self.at).map_or(0, |h| h.extract(host, tx, slot, resource, amount))
