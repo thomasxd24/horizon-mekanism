@@ -361,7 +361,10 @@ fn hit_block(host: &mut dyn ServerHost, level: LevelRef, flame: &Flame, at: [f64
                 smelt_block(host, level, pos, player);
             }
         }
-        Mode::Inferno => set_alight(host, level, pos, hit.face),
+        Mode::Inferno => {
+            let shooter = flame.owner.and_then(|u| host.player(u));
+            set_alight(host, level, pos, hit.face, shooter);
+        }
     }
 }
 
@@ -386,10 +389,12 @@ fn set_block(host: &mut dyn ServerHost, pos: [i32; 3], what: &str) {
 }
 
 /// Inferno's part of `onHitBlock`: lights the block, sets fire on the side hit, or sets TNT off.
-fn set_alight(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], face: BlockFace) {
+/// Adapted: `EventHooks.onBlockPlace`, which lets protection refuse what the shooter places, is
+/// the shooter's own leave to build there. Setting TNT off fires no event in Java either.
+fn set_alight(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], face: BlockFace, shooter: Option<PlayerRef>) {
     let id = block_id(&*host, level, pos);
     // `FIRESTARTER_LIGHT`: campfires, candles and candle cakes.
-    if (id.ends_with("campfire") || id.ends_with("candle") || id.ends_with("candle_cake")) && light(host, level, pos) {
+    if (id.ends_with("campfire") || id.ends_with("candle") || id.ends_with("candle_cake")) && may_place(&*host, shooter, pos) && light(host, level, pos) {
         return;
     }
     let n = face_normal(face);
@@ -399,10 +404,13 @@ fn set_alight(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], face: B
         let below = block_id(&*host, level, add_i(side, [0, -1, 0]));
         let fire = if matches!(below.as_str(), "minecraft:soul_sand" | "minecraft:soul_soil") { "minecraft:soul_fire" } else { "minecraft:fire" };
         if holds_fire(&*host, level, side, fire) {
-            return set_block(host, side, fire);
+            if may_place(&*host, shooter, side) {
+                set_block(host, side, fire);
+            }
+            return;
         }
         let framed = [BlockFace::Down, BlockFace::Up, BlockFace::North, BlockFace::South, BlockFace::West, BlockFace::East].iter().any(|f| block_id(&*host, level, add_i(side, face_normal(*f))) == "minecraft:obsidian");
-        if framed {
+        if framed && may_place(&*host, shooter, side) {
             set_block(host, side, fire);
             // Nothing lit: the frame wasn't one.
             if block_id(&*host, level, side) != fire {
@@ -424,6 +432,12 @@ fn set_alight(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], face: B
 
 fn add_i(a: [i32; 3], b: [i32; 3]) -> [i32; 3] {
     std::array::from_fn(|i| a[i] + b[i])
+}
+
+/// Whether the shooter may change the block at `pos`: not in adventure, nor where they may not
+/// touch the world. A flame without a player behind it may.
+fn may_place(host: &dyn Host, shooter: Option<PlayerRef>, pos: [i32; 3]) -> bool {
+    shooter.is_none_or(|p| p.may_build(host) != Some(false) && p.may_interact(host, pos) != Some(false))
 }
 
 fn holds_fire(host: &dyn Host, level: LevelRef, pos: [i32; 3], fire: &str) -> bool {
@@ -463,8 +477,8 @@ fn smelt_block(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], player
     let id = state.block().id(&*host).to_string();
     let Some(item) = Identifier::parse(&id).ok().and_then(|i| host.item_key(&i)) else { return };
     let Some(stack) = ItemStack::new(item, 1) else { return };
-    // `fireBlockBreak`: not in adventure, nor where the player may not touch the world.
-    if player.may_build(&*host) == Some(false) || player.may_interact(&*host, pos) == Some(false) {
+    // `fireBlockBreak`.
+    if !may_place(&*host, Some(player), pos) {
         return;
     }
     let Some(out) = smelted(&*host, level, &stack) else { return };

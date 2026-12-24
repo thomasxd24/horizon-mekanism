@@ -41,7 +41,8 @@ pub(crate) mod slot {
 pub(crate) mod data {
     pub const ENERGY: usize = 0;
     pub const PROGRESS: usize = 2;
-    /// Value 3 was the selected row, which the screen keeps itself now.
+    /// Whether the last tick used energy (`usedEnergy`).
+    pub const USED: usize = 3;
     pub const ROWS: usize = 4;
     /// The redstone control ([`crate::redstone::data`]).
     pub const REDSTONE: usize = ROWS + 4 * super::ROWS;
@@ -220,6 +221,7 @@ impl mod_api::BlockEntityPart for Station {
         let mut progress = int_of(&fields.nbt, "progress");
         crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut energy, capacity());
         // `if (canFunction())`: held by redstone, the progress stays where it is.
+        let charged = energy;
         if crate::redstone::check_here(&*host, event.pos, &mut fields.nbt) {
             let (head, tail) = fields.items.split_at_mut(slot::CONTAINER);
             install_step(&mut head[slot::MODULE], &mut tail[0], &mut energy, &mut progress);
@@ -230,6 +232,7 @@ impl mod_api::BlockEntityPart for Station {
         let mut d = [0i32; data::COUNT];
         d[data::ENERGY..data::ENERGY + 2].copy_from_slice(&crate::machine::split_data(energy));
         d[data::PROGRESS] = progress;
+        d[data::USED] = i32::from(energy < charged);
         for (i, m) in c.modules.iter().take(ROWS).enumerate() {
             d[data::ROWS + 4 * i..data::ROWS + 4 * i + 4].copy_from_slice(&pack(m));
         }
@@ -300,6 +303,14 @@ impl mod_api::BlockEntityPart for Station {
             if inside(event.at, REMOVE) {
                 event.lines.push(tr(host, "gui.mekanism.modification.remove.tooltip"));
             }
+            if inside(event.at, crate::machine_screen::ENERGY_TAB) {
+                // `GuiEnergyTab(energyContainer, usedEnergy)`.
+                let used = if event.data[data::USED] != 0 { USAGE } else { 0 };
+                let stored = crate::machine::join_data(event.data[data::ENERGY], event.data[data::ENERGY + 1]);
+                for (key, amount) in [("gui.mekanism.using", used), ("gui.mekanism.needed", CAPACITY - stored)] {
+                    event.lines.push(crate::mb_screen::tr(host, key, &[&crate::mb_screen::joules(amount.max(0) as u64)]));
+                }
+            }
         }
         crate::gui::screen_tooltip(host, event);
     }
@@ -323,6 +334,7 @@ impl mod_api::BlockEntityPart for Station {
         let energy = crate::machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]) as f32;
         crate::gui::power_bar(draw, [ox + 156.0, oy + 40.0, 6.0, 54.0], energy / capacity() as f32);
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+        crate::gui::energy_tab(draw, at(crate::machine_screen::ENERGY_TAB));
         let items = listed(d);
         LISTED.with(|n| n.set(items.len()));
         let row = selected(&items);

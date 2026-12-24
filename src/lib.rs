@@ -334,6 +334,10 @@ impl Hooks for Mekanism {
         mekasuit::jump_velocity(context, event);
     }
 
+    fn living_visibility(&self, host: &dyn mod_api::Host, event: &mut mod_api::LivingVisibilityEvent) {
+        mekasuit::visibility(host, event);
+    }
+
     fn living_fluid_travel(&self, context: &dyn mod_api::LoopContext, event: &mut mod_api::LivingFluidTravelEvent<'_>) {
         mekasuit::fluid_travel(context, event);
     }
@@ -344,6 +348,10 @@ impl Hooks for Mekanism {
 
     fn living_incoming_damage(&self, level: &mut dyn mod_api::LevelRandomHost, event: &mut mod_api::LivingIncomingDamageEvent<'_>) -> Flow {
         mekasuit::incoming_damage(&*level, event)
+    }
+
+    fn living_damage_pre(&self, level: &mut dyn mod_api::LevelRandomHost, event: &mut mod_api::LivingDamagePreEvent<'_>) {
+        mekasuit::damage_pre(&*level, event);
     }
 
     fn get_enchantment_level(&self, event: &mut mod_api::GetEnchantmentLevelEvent<'_>) {

@@ -104,6 +104,11 @@ pub fn color_slot(draw: &mut dyn DrawContext, at: [f32; 2], argb: u32) {
     draw.fill([at[0] + 1.0, at[1] + 1.0, 16.0, 16.0], argb);
 }
 
+/// `GuiColorPickerSlot.updateTooltip`: the colour in hex, without its alpha.
+pub fn color_tooltip(host: &dyn ClientHost, argb: u32) -> String {
+    tr(host, "generic.mekanism.hex").replace("%1$s", &format!("{:06X}", argb & 0xFF_FF_FF))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Picker {
     Shade,
@@ -272,6 +277,15 @@ impl ColorWindow {
         if self.focused && (c.is_ascii_digit() || c == ',') && self.text.len() < max {
             self.text.push(c);
             self.read_text();
+        }
+    }
+
+    /// Pasted text goes at the end of the field, its spaces dropped (`setPasteTransformer`):
+    /// all of it that fits, or nothing when it holds any other character.
+    pub fn paste(&mut self, text: &str) {
+        let text = text.replace(' ', "");
+        if text.chars().all(|c| c.is_ascii_digit() || c == ',') {
+            text.chars().for_each(|c| self.char_typed(c));
         }
     }
 
@@ -794,6 +808,13 @@ mod tests {
         }
         "1,2,3x,300".chars().for_each(|c| w.char_typed(c));
         assert_eq!((w.text.as_str(), w.argb()), ("1,2,3,300", 0x1E_01_02_03));
+        while !w.text.is_empty() {
+            w.backspace();
+        }
+        w.paste("rgb(1)");
+        assert_eq!(w.text, "");
+        w.paste("10, 20, 30, 40");
+        assert_eq!((w.text.as_str(), w.argb()), ("10,20,30,40", 0x28_0A_14_1E));
         assert_eq!(w.press(at(&w, 130.0, 135.0)), ColorPress::Confirm);
         assert_eq!(w.press(at(&w, 8.0, 8.0)), ColorPress::Close);
     }
