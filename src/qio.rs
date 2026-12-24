@@ -2015,7 +2015,36 @@ impl mod_api::MenuPart for IoSlots {
 // ------------------------------------------------------------------ redstone adapter
 
 const RA_FREQ: usize = 0;
+/// Where the target was a real item: kept so the menu's slots keep their places, empty and off
+/// the screen. The target is a ghost (`TileEntityQIORedstoneAdapter.itemType`), saved under
+/// [`RA_ITEM`].
 const TARGET: usize = 1;
+const RA_ITEM: &str = "item_type";
+/// Buttons: the ghost slot takes the type of the held item, or is cleared (shift, nothing held).
+const RA_SET: i32 = 750;
+const RA_CLEAR: i32 = 751;
+/// The ghost slot's frame (`GuiSlot` at 7, 30).
+const RA_GHOST: [f32; 4] = [7.0, 30.0, 18.0, 18.0];
+
+/// The type the adapter watches, as a single item.
+fn watched(host: &dyn Host, nbt: &Compound) -> Option<ItemStack> {
+    match nbt.get(&RA_ITEM.into()) {
+        Some(Tag::Compound(c)) => stack_of(host, c, 1),
+        _ => None,
+    }
+}
+
+/// Nothing goes into the slot the target used to sit in.
+struct AdapterSlots;
+
+#[mod_api::horizon_part]
+impl mod_api::MenuPart for AdapterSlots {
+    fn menu_slot_rules(&self, _: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
+        if event.container == mod_api::MenuContainer::Main && event.slot == TARGET {
+            event.may_place = false;
+        }
+    }
+}
 
 /// The adapter's menu data after the frequency window's: inverted, fuzzy, trigger count (2),
 /// stored count (2), the target item's id (text).
@@ -2037,7 +2066,7 @@ const COUNT_PREFIX: &str = "count:";
 /// `GuiQIORedstoneAdapter`: 176 × 192.
 const RA_SIZE: [f32; 2] = [176.0, 192.0];
 /// The target slot (`GuiSlot` at 7, 30); the port's frequency item slot in a holder on the left.
-const RA_SLOTS: [[f32; 2]; 2] = [[-20.0, 31.0], [8.0, 31.0]];
+const RA_SLOTS: [[f32; 2]; 2] = [[-20.0, 31.0], [-10_000.0, -10_000.0]];
 const RA_FREQ_HOLDER: [f32; 4] = [-26.0, 26.0, 26.0, 26.0];
 const RA_TOGGLE: [f32; 4] = [9.0, 64.0, 14.0, 14.0];
 const RA_FUZZY_BUTTON: [f32; 4] = [9.0, 80.0, 14.0, 14.0];
@@ -2108,8 +2137,22 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
         let online = freq.is_some();
         window(&*host, &mut fields, event.pos, 0);
         let (inverted, fuzzy, count) = (flag(&fields.nbt, "inverse"), flag(&fields.nbt, "fuzzy"), long(&fields.nbt, "amount"));
+        // Older worlds hold the target itself: its type stays watched and the item is given back,
+        // beside the adapter.
+        if let Some(old) = fields.items[TARGET].clone() {
+            if !fields.nbt.contains_key(&RA_ITEM.into())
+                && let Some(key) = key_of(&*host, &old)
+            {
+                fields.nbt.insert(RA_ITEM.into(), Tag::Compound(key));
+            }
+            let [x, y, z] = event.pos.map(|v| f64::from(v) + 0.5);
+            if let Ok(Some(_)) = level.spawn_item(host, x, y, z, old, 0) {
+                fields.items[TARGET] = None;
+            }
+        }
+        let target = watched(&*host, &fields.nbt);
         // `getStored`: the item's exact type, or with fuzzy mode every type of its item.
-        let stored = match (&freq, fields.items[TARGET].as_ref()) {
+        let stored = match (&freq, target.as_ref()) {
             (Some(freq), Some(target)) => {
                 let (all, _, _) = stored(&*host, freq);
                 if fuzzy {
@@ -2129,7 +2172,7 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
             fields.data[ra::FUZZY] = i32::from(fuzzy);
             fields.data[ra::COUNT..ra::COUNT + 2].copy_from_slice(&crate::machine::split_data(count as i64));
             fields.data[ra::STORED..ra::STORED + 2].copy_from_slice(&crate::machine::split_data(stored.min(i64::MAX as u64) as i64));
-            let id = fields.items[TARGET].as_ref().map(|s| s.item().id(&*host)).unwrap_or_default();
+            let id = target.as_ref().map(|s| s.item().id(&*host)).unwrap_or_default();
             fields.data[ra::TARGET..ra::DATA].copy_from_slice(&crate::mb_screen::pack_text(&id));
         }
         // `TileEntityQIOComponent`: online with a frequency; `EMITTING` picks the lit model
@@ -2185,6 +2228,7 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
             let key = id.replacen(':', ".", 1);
             host.translate(&format!("item.{key}")).or_else(|| host.translate(&format!("block.{key}"))).unwrap_or(id.clone())
         });
+        crate::miner_config::ghost_slot(host, draw, at(RA_GHOST), &id);
         let mut lines = vec![target.clone().unwrap_or_else(|| tr("qio.mekanism.item_type_undefined", &[]))];
         let trigger = tr("qio.mekanism.trigger_count", &[]);
         lines.push(tr(if inverted { "generic.mekanism.less_than" } else { "generic.mekanism.greater_equal" }, &[&trigger, &count.to_string()]));
@@ -2223,6 +2267,13 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
             crate::text_input::set_rules(REDSTONE_ADAPTER, 10, |c| c.is_ascii_digit());
             return Some(crate::sides::button::NOTHING);
         }
+        if crate::mb_screen::inside(event.at, RA_GHOST) {
+            // `GuiQIORedstoneAdapter`: a held item sets the type, shift with nothing held clears
+            // it (the server knows what is held).
+            let shift = crate::side_screen::sneaking(host);
+            crate::gui::beep(host, !shift);
+            return Some(if shift { RA_CLEAR } else { RA_SET });
+        }
         if crate::mb_screen::inside(event.at, RA_TOGGLE) {
             crate::gui::beep(host, true);
             return Some(RA_INVERT);
@@ -2243,7 +2294,21 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
         }
     }
 
-    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        if [RA_SET, RA_CLEAR].contains(&event.context.id) {
+            let held = crate::portable_qio::cursor(host, event.context.player).and_then(|(_, held)| held);
+            let mut fields = (*event.entity).clone();
+            match (event.context.id, held) {
+                (RA_SET, Some(stack)) => match key_of(&*host, &stack) {
+                    Some(key) => fields.nbt.insert(RA_ITEM.into(), Tag::Compound(key)),
+                    None => return,
+                },
+                (RA_CLEAR, None) => fields.nbt.remove(&RA_ITEM.into()),
+                _ => return,
+            };
+            *event.entity = fields;
+            return;
+        }
         let key = match event.context.id {
             RA_INVERT => "inverse",
             RA_FUZZY => "fuzzy",
@@ -2303,6 +2368,7 @@ pub fn register(r: &mut dyn Registrar) {
     }
 
     let block = container(r, REDSTONE_ADAPTER, 2);
+    r.menu_part(REDSTONE_ADAPTER, AdapterSlots);
     let be = r.block_entity_type(&crate::mek_id(REDSTONE_ADAPTER)).blocks(&[REDSTONE_ADAPTER]).build();
     r.block_entity_part(&be, RedstoneAdapter).expect("mekanism qio redstone adapter type");
     crate::own_block_part(r, block, RedstoneAdapter);

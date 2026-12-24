@@ -843,7 +843,7 @@ pub(crate) fn text_field(draw: &mut dyn DrawContext, r: [f32; 4], text: &str, fo
 }
 
 /// `GuiSlot` with a ghost item.
-fn ghost_slot(host: &dyn ClientHost, draw: &mut dyn DrawContext, r: [f32; 4], id: &str) {
+pub(crate) fn ghost_slot(host: &dyn ClientHost, draw: &mut dyn DrawContext, r: [f32; 4], id: &str) {
     crate::gui::slot_frame(draw, [r[0] + 1.0, r[1] + 1.0], crate::gui::SlotKind::Normal);
     if let Some(stack) = item_stack(host, id) {
         draw.gui_draw_item_with(&stack, [r[0] + 1.0, r[1] + 1.0], None);
