@@ -5,16 +5,12 @@
 //! Flame enchantment.
 //!
 //! The flamethrower holds 24,000 mB of hydrogen (filled by a click on a block giving it, as the
-//! jetpack) and burns 1 mB a tick while used. Mekanism shoots flame entities flying 0.5 blocks a
-//! tick for 4 seconds; Horizon can't declare that entity, so each tick's flame strikes at once
-//! along the player's aim (up to 10 blocks), with flame particles along the way. What it hits
-//! depends on the mode (mode key): Combat burns entities (10 damage, 5 s on fire); Heat also
-//! smelts the block it hits and dropped items; Inferno also sets fire where it hits.
+//! jetpack) and burns 1 mB a tick while used, shooting a flame each (`flame.rs`): Combat burns
+//! entities, Heat also smelts blocks and dropped items, Inferno also sets fire where it hits.
 
 use crate::energy_items;
 use mod_api::{
-    BlockFace, ClipBlock, ClipFluid, Compound, Hand, Host, HostSide, Identifier, InteractionResult, ItemStack, PlayerRef, RecipeInput, Registrar, ServerHost,
-    Tag, UseAnimation,
+    Compound, Hand, Host, HostSide, InteractionResult, ItemStack, PlayerRef, Registrar, ServerHost, Tag, UseAnimation,
 };
 
 pub const BOW: &str = "mekanism:electric_bow";
@@ -28,10 +24,6 @@ pub const BOW_MODE: &str = "mekanism:electric_bow_mode";
 pub const FLAMETHROWER_MODE: &str = "mekanism:flamethrower_mode";
 /// `gear.flamethrower.capacity`.
 pub const FLAMETHROWER_CAPACITY: u64 = 24_000;
-/// How far a tick's flame reaches (a flame entity's 4 s at 0.5 blocks a tick would be 40).
-const REACH: f64 = 10.0;
-/// `EntityFlame.DAMAGE`.
-const FLAME_DAMAGE: f32 = 10.0;
 const USE_FOREVER: i32 = 72_000;
 
 struct Flag(&'static str);
@@ -87,7 +79,7 @@ impl Mode {
         }
     }
 
-    fn parse(s: &str) -> Self {
+    pub fn parse(s: &str) -> Self {
         Mode::ALL.into_iter().find(|m| m.name() == s).unwrap_or(Mode::Combat)
     }
 
@@ -267,147 +259,14 @@ impl mod_api::ItemPart for Flamethrower {
             }
             return;
         }
-        flame(host, player, flame_mode(event.stack));
-        if !creative(&*host, player) {
-            let hand = if hand_item(host, player, Hand::Main).is_some_and(|s| s.item() == event.stack.item()) { Hand::Main } else { Hand::Off };
-            if let Some(held) = hand_item(host, player, hand) {
-                set_hand(host, player, hand, crate::gear::with_hydrogen(&held, crate::gear::hydrogen(&held).saturating_sub(1)));
-            }
+        let hand = living.and_then(|l| l.used_item_hand(&*host)).unwrap_or(Hand::Main);
+        crate::flame::shoot(host, player, hand, flame_mode(event.stack));
+        if !creative(&*host, player)
+            && let Some(held) = hand_item(host, player, hand)
+        {
+            set_hand(host, player, hand, crate::gear::with_hydrogen(&held, crate::gear::hydrogen(&held).saturating_sub(1)));
         }
     }
-}
-
-/// One tick's flame from `player` (`EntityFlame`, struck at once).
-fn flame(host: &mut dyn ServerHost, player: PlayerRef, mode: Mode) {
-    let (Some(eye), Some(rotation), Some(level)) = (player.entity().eye_position(&*host), player.entity().rotation(&*host), player.level(&*host)) else { return };
-    let dir = look(rotation);
-    let from = [eye[0], eye[1] - 0.1, eye[2]];
-    let to = std::array::from_fn(|i| from[i] + dir[i] * REACH);
-    let hit = level.clip(&*host, from, to, ClipBlock::Collider, ClipFluid::Any).filter(|h| !h.miss);
-    let end = hit.as_ref().map_or(to, |h| h.location);
-    let dim = host.dimension().to_owned();
-    let _ = host.commands().run_command(&format!(
-        "execute in {dim} run particle minecraft:flame {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} 0.02 6 force",
-        (from[0] + end[0]) / 2.0,
-        (from[1] + end[1]) / 2.0,
-        (from[2] + end[2]) / 2.0,
-        (end[0] - from[0]).abs() / 4.0,
-        (end[1] - from[1]).abs() / 4.0,
-        (end[2] - from[2]).abs() / 4.0
-    ));
-    // The first entity along the way (`ProjectileUtil.getEntityHitResult`, inflated by 1).
-    let min = std::array::from_fn(|i| from[i].min(end[i]) - 1.0);
-    let max = std::array::from_fn(|i| from[i].max(end[i]) + 1.0);
-    let me = player.entity();
-    let mut first: Option<(f64, mod_api::EntityRef)> = None;
-    for e in level.entities_in(&*host, min, max).unwrap_or_default() {
-        if e == me {
-            continue;
-        }
-        let Some(p) = e.position(&*host) else { continue };
-        let centre = [p[0], p[1] + 0.5, p[2]];
-        let t = (0..3).map(|i| (centre[i] - from[i]) * dir[i]).sum::<f64>();
-        let reach = (0..3).map(|i| (end[i] - from[i]).powi(2)).sum::<f64>().sqrt();
-        if t < 0.0 || t > reach + 0.5 {
-            continue;
-        }
-        let off = (0..3).map(|i| (from[i] + dir[i] * t - centre[i]).powi(2)).sum::<f64>().sqrt();
-        if off <= 1.2 && first.is_none_or(|(d, _)| t < d) {
-            first = Some((t, e));
-        }
-    }
-    if let Some((_, target)) = first {
-        let is_item = target.kind(&*host).is_some_and(|k| k.id(&*host) == "minecraft:item");
-        if is_item && mode == Mode::Heat {
-            smelt_item(host, level, target);
-        } else if !is_item || FLAMETHROWER_DESTROYS_ITEMS {
-            burn(host, me, target);
-        }
-        return;
-    }
-    let Some(hit) = hit else { return };
-    let pos = hit.block;
-    let fluid = level.fluid_state(&*host, pos).is_some_and(|f| !f.is_empty());
-    if fluid {
-        let _ = host.commands().run_command(&format!("execute in {dim} run playsound minecraft:block.fire.extinguish block @a {} {} {} 1 1", pos[0], pos[1], pos[2]));
-        return;
-    }
-    // `aestheticWorldDamage`: off, the flame changes no block.
-    if !crate::settings::server_bool(&*host, crate::settings::WORLD_DAMAGE, true) {
-        return;
-    }
-    match mode {
-        Mode::Heat => smelt_block(host, level, pos, player),
-        Mode::Inferno => {
-            let n = face_normal(hit.face);
-            let side = [pos[0] + n[0], pos[1] + n[1], pos[2] + n[2]];
-            if level.block(&*host, side).is_some_and(|b| b.id(&*host).ends_with(":air")) {
-                let _ = host.commands().run_command(&format!("execute in {dim} run setblock {} {} {} minecraft:fire keep", side[0], side[1], side[2]));
-            }
-        }
-        Mode::Combat => {}
-    }
-}
-
-/// `gear.flamethrower.destroyItems`.
-const FLAMETHROWER_DESTROYS_ITEMS: bool = true;
-
-fn face_normal(face: BlockFace) -> [i32; 3] {
-    match face {
-        BlockFace::Down => [0, -1, 0],
-        BlockFace::Up => [0, 1, 0],
-        BlockFace::North => [0, 0, -1],
-        BlockFace::South => [0, 0, 1],
-        BlockFace::West => [-1, 0, 0],
-        _ => [1, 0, 0],
-    }
-}
-
-/// `EntityFlame.burn`: 10 flamethrower damage, then 5 s on fire.
-fn burn(host: &mut dyn ServerHost, by: mod_api::EntityRef, target: mod_api::EntityRef) {
-    if target.fire_immune(&*host) == Some(true) {
-        return;
-    }
-    if target.hurt(host, "mekanism:flamethrower", FLAME_DAMAGE, Some(by), Some(by)) == Some(true) {
-        target.set_remaining_fire_ticks(host, 100);
-    }
-}
-
-fn smelted(host: &dyn Host, level: mod_api::LevelRef, stack: &ItemStack) -> Option<ItemStack> {
-    let id = Identifier::parse("minecraft:smelting").ok()?;
-    level.recipe_for(host, &id, &RecipeInput::Single(stack.clone())).ok()?.map(|m| m.output)
-}
-
-/// `EntityFlame.smeltItem`: a dropped stack becomes what it smelts into, all of it.
-fn smelt_item(host: &mut dyn ServerHost, level: mod_api::LevelRef, item: mod_api::EntityRef) {
-    let Some(entity) = host.item_entity(item) else { return };
-    let Some(stack) = entity.stack(&*host) else { return };
-    let Some(out) = smelted(&*host, level, &stack) else { return };
-    let n = out.count() * stack.count();
-    let _ = entity.set_stack(host, crate::machine::Stack::with_count(&out, n));
-}
-
-/// `EntityFlame.smeltBlock`: a block whose item smelts into a block becomes it; into an item,
-/// it breaks into that item.
-fn smelt_block(host: &mut dyn ServerHost, level: mod_api::LevelRef, pos: [i32; 3], player: PlayerRef) {
-    let Some(block) = level.block(&*host, pos) else { return };
-    let id = block.id(&*host).to_string();
-    let Some(item) = Identifier::parse(&id).ok().and_then(|i| host.item_key(&i)) else { return };
-    let Some(stack) = ItemStack::new(item, 1) else { return };
-    let Some(out) = smelted(&*host, level, &stack) else { return };
-    if player.may_build(&*host) == Some(false) {
-        return;
-    }
-    let out_id = out.item().id(&*host).to_string();
-    let dim = host.dimension().to_owned();
-    let is_block = host.block_key(&out_id).is_some();
-    if is_block {
-        let _ = host.commands().run_command(&format!("execute in {dim} run setblock {} {} {} {out_id}", pos[0], pos[1], pos[2]));
-    } else {
-        let _ = host.commands().run_command(&format!("execute in {dim} run setblock {} {} {} minecraft:air", pos[0], pos[1], pos[2]));
-        let _ = level.spawn_item(host, f64::from(pos[0]) + 0.5, f64::from(pos[1]) + 0.5, f64::from(pos[2]) + 0.5, out, 10);
-    }
-    let _ = host.commands().run_command(&format!("execute in {dim} run particle minecraft:smoke {} {} {} 0.3 0.3 0.3 0 10", f64::from(pos[0]) + 0.5, f64::from(pos[1]) + 0.5, f64::from(pos[2]) + 0.5));
 }
 
 pub fn register(r: &mut dyn Registrar) {

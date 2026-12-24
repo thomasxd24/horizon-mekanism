@@ -5,22 +5,26 @@
 //! the off hand, opens Mekanism's tweaker: the armour slots down the left (head to feet), the
 //! off hand under them and the hotbar along the bottom, each module item selectable and the
 //! others greyed (`isTweakableItem`); the selected item's module list (`GuiModuleScrollList`);
-//! the selected module's controls (`GuiModuleScreen`: enabled, mode key, every setting) with
-//! the player in their armour under them; and for a MekaSuit helmet the Options button, whose
+//! the selected module's controls (`GuiModuleScreen`: enabled, mode key, every setting); and
+//! for a MekaSuit helmet the Options button, whose
 //! window (`GuiMekaSuitHelmetOptions`) sets the HUD's three colours, its opacity and jitter and
 //! the compass, kept as the client settings the HUD reads (`settings.rs`). Up and down, left
 //! and right step the selected item as in Mekanism.
 //!
-//! Adapted: settings are buttons (left click forward, right click back) instead of Mekanism's
-//! sliders and dropdowns; colours (the colour modulation unit's and the HUD's) step through
-//! [`modules::PALETTE`] instead of a colour picker; the preview is the player as they stand
-//! (Mekanism: an armour stand showing the selected piece). The menu is a mod menu with no
-//! block: its one slot and the player's inventory sit off the screen, which draws the
-//! items itself.
+//! The controls are the shared widgets of [`crate::widgets`]: switches as radio buttons, options
+//! on a bar with a draggable arrow, colours (the colour modulation unit's and the HUD's) in the
+//! colour picker window. A changed setting goes to the server as [`Set`]
+//! (`PacketUpdateModuleSettings`). Picking the colour modulation unit's colour shows the armour
+//! beside the picker, the selected piece in the colour being picked.
+//!
+//! Adapted: that preview is the player as they stand (Mekanism: an armour stand). The menu is a
+//! mod menu with no block: its one slot and the player's inventory sit off the screen, which
+//! draws the items itself.
 
-use crate::modules::{self, Cfg, Container};
+use crate::modules::{self, Container};
+use crate::widgets::{self, ColorPress, ColorWindow, ENABLED, MODE_KEY, ModulePress, SETTING, inside, settings, tr};
 use mod_api::{ClientHost, EquipmentSlot, Flow, ItemStack, MenuReplace, PayloadCodec, PayloadId, Registrar, ServerHost, Text, ToServer};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 
 pub const ID: &str = "mekanism:module_tweaker";
@@ -38,30 +42,17 @@ fn slots() -> Vec<(u32, [f32; 2])> {
     out.extend((0..9).map(|i| (i, [58.0 + 18.0 * i as f32, 161.0])));
     out
 }
-const LIST: [f32; 4] = [30.0, 20.0, 116.0, 114.0];
-const ROW: f32 = 9.0;
+const LIST: [f32; 4] = [30.0, 20.0, 120.0, 116.0];
 const PANEL: [f32; 4] = [150.0, 20.0, 108.0, 134.0];
-const CONTROL_H: f32 = 13.0;
-const PREVIEW: [f32; 4] = [150.0, 96.0, 108.0, 58.0];
 const OPTIONS: [f32; 4] = [31.0, 137.0, 118.0, 16.0];
 /// `GuiMekaSuitHelmetOptions`: 140 × 140, centred.
 const WINDOW: [f32; 4] = [(W - 140.0) / 2.0, (H - 140.0) / 2.0, 140.0, 140.0];
 const CLOSE: [f32; 4] = [6.0, 6.0, 8.0, 8.0];
 const SWATCHES: [f32; 3] = [12.0, 61.0, 110.0];
 const SWATCH_Y: f32 = 32.0;
-const OPACITY: [f32; 4] = [10.0, 62.0, 120.0, 10.0];
-const JITTER: [f32; 4] = [10.0, 87.0, 120.0, 10.0];
+const OPACITY: [f32; 4] = [10.0, 62.0, 120.0, 12.0];
+const JITTER: [f32; 4] = [10.0, 87.0, 120.0, 12.0];
 const COMPASS: [f32; 4] = [7.0, 112.0, 126.0, 16.0];
-
-/// Server buttons: `BASE + slot * SLOT + row * ROW_STEP + control`, plus [`BACK`] for a right
-/// click. Controls: 0 enabled, 1 mode key, 2.. the module's settings in config order.
-const BASE: i32 = 1_000_000;
-const SLOT: i32 = 100_000;
-const ROW_STEP: i32 = 1_000;
-const BACK: i32 = 500;
-const ENABLED: i32 = 0;
-const MODE_KEY: i32 = 1;
-const SETTING: i32 = 2;
 
 /// `PacketOpenGui(MODULE_TWEAKER)`.
 #[derive(PayloadCodec)]
@@ -69,18 +60,49 @@ pub struct Open {
     unused: u8,
 }
 
+/// `PacketUpdateModuleSettings`: control `control` ([`widgets::ENABLED`], [`widgets::MODE_KEY`]
+/// or a setting) of module `row` of the item in inventory slot `slot` becomes `value`.
+#[derive(PayloadCodec, Clone, Debug, PartialEq)]
+pub struct Set {
+    slot: u8,
+    row: u8,
+    control: u8,
+    value: i32,
+}
+
+/// What the open colour window edits.
+#[derive(Clone, Copy)]
+enum Target {
+    Module { slot: u32, row: usize, control: u8 },
+    /// The HUD's regular, warning or danger colour.
+    Hud(usize),
+}
+
+/// What the held mouse button drags.
+#[derive(Clone, Copy)]
+enum Hold {
+    Option { slot: u32, row: usize, control: u8, options: usize, last: usize },
+    Scroll(i32),
+    List(i32),
+    Opacity,
+    Jitter,
+}
+
 static OPEN_TOKEN: OnceLock<ToServer<Open>> = OnceLock::new();
+static SET_TOKEN: OnceLock<ToServer<Set>> = OnceLock::new();
 static MENU_KEY: OnceLock<mod_api::MenuKey> = OnceLock::new();
 
 thread_local! {
     static SELECTED: Cell<Option<u32>> = const { Cell::new(None) };
     static ROW_SELECTED: Cell<Option<usize>> = const { Cell::new(None) };
     static WINDOW_OPEN: Cell<bool> = const { Cell::new(false) };
-}
-
-/// The module item's settings the screen shows for a module with `amount` installed.
-pub fn settings(def: &modules::Def, amount: u8) -> Vec<&'static Cfg> {
-    def.configs.iter().filter(|c| c.present(amount)).collect()
+    static SCROLL: Cell<f32> = const { Cell::new(0.0) };
+    static LIST_SCROLL: Cell<f32> = const { Cell::new(0.0) };
+    static HOLD: Cell<Option<Hold>> = const { Cell::new(None) };
+    static COLOR: RefCell<Option<(Target, ColorWindow)>> = const { RefCell::new(None) };
+    static MOUSE: Cell<[f32; 2]> = const { Cell::new([-1.0, -1.0]) };
+    /// Changes waiting for the next client tick, which may send.
+    static PENDING: RefCell<Vec<Set>> = const { RefCell::new(Vec::new()) };
 }
 
 /// `isTweakableItem`: a module container.
@@ -118,39 +140,23 @@ fn stack_in(all: &[(u32, ItemStack)], slot: u32) -> Option<&ItemStack> {
     all.iter().find(|(i, _)| *i == slot).map(|(_, s)| s)
 }
 
-/// The button id for `control` of module `row` of the item in inventory slot `slot`.
-pub fn encode(slot: u32, row: usize, control: i32, back: bool) -> i32 {
-    BASE + slot as i32 * SLOT + row as i32 * ROW_STEP + control + if back { BACK } else { 0 }
+/// Queues a change; a later one to the same control replaces it.
+fn send(slot: u32, row: usize, control: u8, value: i32) {
+    let set = Set { slot: slot as u8, row: row as u8, control, value };
+    PENDING.with_borrow_mut(|p| {
+        p.retain(|s| (s.slot, s.row, s.control) != (set.slot, set.row, set.control));
+        p.push(set);
+    });
 }
 
-/// [`encode`] read back.
-pub fn decode(id: i32) -> Option<(u32, usize, i32, bool)> {
-    if id < BASE {
-        return None;
-    }
-    let rest = id - BASE;
-    let slot = (rest / SLOT) as u32;
-    let row = ((rest % SLOT) / ROW_STEP) as usize;
-    let c = rest % ROW_STEP;
-    let (control, back) = if c >= BACK { (c - BACK, true) } else { (c, false) };
-    (slot <= OFFHAND).then_some((slot, row, control, back))
-}
-
-/// What a control does to module `row` of container `c`; false when nothing changed.
-pub fn apply(c: &mut Container, row: usize, control: i32, back: bool) -> bool {
+/// Sets control `control` of module `row` of container `c`; false when it can't be.
+pub fn apply(c: &mut Container, row: usize, control: u8, value: i32) -> bool {
     let Some(m) = c.modules.get(row).cloned() else { return false };
     let Some(def) = m.def() else { return false };
     match control {
-        ENABLED if def.can_disable => c.set_enabled(&m.id, !m.enabled),
-        MODE_KEY if def.mode_key => c.set_mode_key(&m.id, !m.mode_key),
-        s if s >= SETTING => {
-            let Some(cfg) = settings(def, m.amount).get((s - SETTING) as usize).copied() else { return false };
-            let shift = if back { -1 } else { 1 };
-            match cfg {
-                Cfg::Color { .. } => c.step_color(&m.id, cfg.name(), shift),
-                _ => c.cycle(&m.id, cfg.name(), shift),
-            }
-        }
+        ENABLED if def.can_disable => c.set_enabled(&m.id, value != 0),
+        MODE_KEY if def.mode_key => c.set_mode_key(&m.id, value != 0),
+        s if s >= SETTING => settings(def, m.amount).get(usize::from(s - SETTING)).is_some_and(|cfg| c.set_value(&m.id, cfg.name(), value)),
         _ => false,
     }
 }
@@ -172,26 +178,51 @@ fn open(host: &mut dyn ServerHost, player: mod_api::PlayerRef) {
 
 /// Client tick: the tweaker key (`MekanismKeyHandler.moduleTweakerKey`, backslash).
 pub fn client_tick(host: &mut dyn ClientHost) {
+    for set in PENDING.take() {
+        if let Some(token) = SET_TOKEN.get() {
+            let _ = token.send(host, &set);
+        }
+    }
     while host.consume_click(crate::MOD_ID, KEY) {
         let Some(player) = host.local_player() else { continue };
         if !local_inventory(&*host, player).iter().any(|(i, s)| (*i < 9 || *i >= 36) && tweakable(s)) {
             continue;
         }
-        SELECTED.with(|s| s.set(None));
-        ROW_SELECTED.with(|r| r.set(None));
-        WINDOW_OPEN.with(|w| w.set(false));
+        closed();
         if let Some(token) = OPEN_TOKEN.get() {
             let _ = token.send(host, &Open { unused: 0 });
         }
     }
 }
 
-fn inside(at: [f32; 2], r: [f32; 4]) -> bool {
-    at[0] >= r[0] && at[0] < r[0] + r[2] && at[1] >= r[1] && at[1] < r[1] + r[3]
+/// Forgets what the screen had open and selected.
+pub fn closed() {
+    SELECTED.with(|s| s.set(None));
+    select_row(None);
+    LIST_SCROLL.with(|s| s.set(0.0));
+    WINDOW_OPEN.with(|w| w.set(false));
+    HOLD.with(|h| h.set(None));
+    close_color();
 }
 
-fn tr(host: &dyn ClientHost, key: &str) -> String {
-    host.translate(key).unwrap_or_else(|| key.to_owned())
+fn select_row(row: Option<usize>) {
+    ROW_SELECTED.with(|r| r.set(row));
+    SCROLL.with(|s| s.set(0.0));
+}
+
+/// `GuiColorWindow.close`: the previewed armour goes back to its own colour.
+fn close_color() {
+    COLOR.with_borrow_mut(|c| *c = None);
+    crate::mekasuit_model::preview_colour(None);
+}
+
+/// `updatePreviewColor`: the worn piece being edited in the colour picked so far.
+fn update_preview() {
+    let piece = COLOR.with_borrow(|c| match c {
+        Some((Target::Module { slot, .. }, w)) if w.preview && (36..=HEAD).contains(slot) => Some(((HEAD - slot) as usize, w.argb())),
+        _ => None,
+    });
+    crate::mekasuit_model::preview_colour(piece);
 }
 
 /// The selected inventory slot: the one chosen, else the first tweakable one (`select` at init).
@@ -209,40 +240,7 @@ fn step_selection(all: &[(u32, ItemStack)], forward: bool) {
     let at = selected(all).and_then(|s| order.iter().position(|i| *i == s)).unwrap_or(0);
     let next = if forward { (at + 1) % order.len() } else { (at + order.len() - 1) % order.len() };
     SELECTED.with(|s| s.set(Some(order[next])));
-    ROW_SELECTED.with(|r| r.set(None));
-}
-
-fn control_rect(i: usize) -> [f32; 4] {
-    [PANEL[0], PANEL[1] + (CONTROL_H + 1.0) * i as f32, PANEL[2], CONTROL_H]
-}
-
-/// The controls the selected module shows: (control id, label key or text, current value text).
-fn controls(host: &dyn ClientHost, c: &Container, row: usize) -> Vec<(i32, String, Option<u32>)> {
-    let Some(m) = c.modules.get(row) else { return Vec::new() };
-    let Some(def) = m.def() else { return Vec::new() };
-    let on = |b: bool| tr(host, if b { "boolean.mekanism.on" } else { "boolean.mekanism.off" });
-    let mut out = Vec::new();
-    if def.can_disable {
-        out.push((ENABLED, format!("{}: {}", tr(host, "module.mekanism.enabled"), on(m.enabled)), None));
-    }
-    if def.mode_key {
-        out.push((MODE_KEY, format!("{}: {}", tr(host, "module.mekanism.handle_mode_change"), on(m.mode_key)), None));
-    }
-    for (i, cfg) in settings(def, m.amount).into_iter().enumerate() {
-        let name = tr(host, &format!("module.mekanism.{}", cfg.name()));
-        match cfg {
-            Cfg::Color { .. } => out.push((SETTING + i as i32, name, c.color(&m.id, cfg.name()))),
-            _ => {
-                let value = modules::value_label(cfg.name(), c.setting(&m.id, cfg.name()).unwrap_or(0));
-                let value = match value.strip_prefix('#') {
-                    Some(key) => tr(host, key),
-                    None => value,
-                };
-                out.push((SETTING + i as i32, format!("{name}: {value}"), None));
-            }
-        }
-    }
-    out
+    select_row(None);
 }
 
 fn is_helmet(host: &dyn ClientHost, stack: &ItemStack) -> bool {
@@ -270,8 +268,7 @@ fn draw_options(host: &dyn ClientHost, draw: &mut dyn mod_api::DrawContext, orig
     draw.text(&tr(host, "gui.mekanism.hud_overlay"), [win[0] + 7.0, win[1] + 20.0], crate::gui::TEXT, false);
     for ((x, color), label) in SWATCHES.iter().zip(hud_colors(host)).zip(["gui.mekanism.default", "gui.mekanism.warning", "gui.mekanism.danger"]) {
         let r = at([*x, SWATCH_Y, 18.0, 18.0]);
-        crate::gui::slot_frame(draw, [r[0] + 1.0, r[1] + 1.0], crate::gui::SlotKind::Normal);
-        draw.fill([r[0] + 2.0, r[1] + 2.0, 14.0, 14.0], 0xFF_00_00_00 | color);
+        widgets::color_slot(draw, [r[0], r[1]], 0xFF_00_00_00 | color);
         let text = tr(host, label);
         let tw = draw.text_width(&text) * 0.8;
         draw.text_scaled(&text, [r[0] + 9.0 - tw / 2.0, win[1] + 52.0], crate::gui::TEXT, false, 0.8);
@@ -283,9 +280,7 @@ fn draw_options(host: &dyn ClientHost, draw: &mut dyn mod_api::DrawContext, orig
         (JITTER, (jitter - 1.0) / 99.0, tr(host, "gui.mekanism.jitter").replace("%1$s", &(jitter as i64).to_string())),
     ] {
         let s = at(r);
-        crate::gui::holder(draw, s);
-        let knob = s[0] + 1.0 + (s[2] - 6.0) * value as f32;
-        draw.fill([knob, s[1] + 1.0, 4.0, s[3] - 2.0], 0xFF_3C_FE_9A);
+        widgets::slider(draw, [s[0], s[1]], s[2], value);
         let label = label.replace("%%", "%");
         let tw = draw.text_width(&label) * 0.8;
         draw.text_scaled(&label, [win[0] + (win[2] - tw) / 2.0, s[1] + 13.0], crate::gui::TEXT, false, 0.8);
@@ -296,30 +291,167 @@ fn draw_options(host: &dyn ClientHost, draw: &mut dyn mod_api::DrawContext, orig
 }
 
 /// A press inside the open options window (relative to the screen): it changes the settings.
-fn options_click(host: &dyn ClientHost, at: [f32; 2], right: bool) {
+fn options_click(host: &dyn ClientHost, at: [f32; 2]) {
     use crate::settings as s;
     let rel = [at[0] - WINDOW[0], at[1] - WINDOW[1]];
     if inside(rel, CLOSE) {
         WINDOW_OPEN.with(|w| w.set(false));
         return;
     }
-    let keys = [s::HUD_COLOR, s::HUD_WARNING_COLOR, s::HUD_DANGER_COLOR];
-    for ((x, key), now) in SWATCHES.iter().zip(keys).zip(hud_colors(host)) {
+    for (i, (x, now)) in SWATCHES.iter().zip(hud_colors(host)).enumerate() {
         if inside(rel, [*x, SWATCH_Y, 18.0, 18.0]) {
-            let palette = modules::PALETTE.map(|c| c & 0xFF_FF_FF);
-            let i = palette.iter().position(|c| *c == now).map_or(-1, |i| i as i32);
-            let next = palette[(i + if right { -1 } else { 1 }).rem_euclid(palette.len() as i32) as usize];
-            host.set_setting(crate::MOD_ID, key, &format!("#{next:06X}"));
+            COLOR.with_borrow_mut(|c| *c = Some((Target::Hud(i), ColorWindow::new([W, H], now, false, false))));
             return;
         }
     }
-    let fraction = |r: [f32; 4]| ((rel[0] - r[0] - 3.0) / (r[2] - 6.0)).clamp(0.0, 1.0) as f64;
     if inside(rel, OPACITY) {
-        host.set_setting(crate::MOD_ID, s::HUD_OPACITY, &format!("{:.2}", (fraction(OPACITY) * 20.0).round() / 20.0));
+        HOLD.with(|h| h.set(Some(Hold::Opacity)));
+        slide(host, OPACITY, at);
     } else if inside(rel, JITTER) {
-        host.set_setting(crate::MOD_ID, s::HUD_JITTER, &format!("{}", (99.0 * fraction(JITTER) + 1.0).round()));
+        HOLD.with(|h| h.set(Some(Hold::Jitter)));
+        slide(host, JITTER, at);
     } else if inside(rel, COMPASS) {
         s::toggle_client(host, s::HUD_COMPASS, true);
+    }
+}
+
+/// Moves the opacity or jitter slider to `at` (relative to the screen).
+fn slide(host: &dyn ClientHost, r: [f32; 4], at: [f32; 2]) {
+    use crate::settings as s;
+    let v = widgets::slider_value(at[0] - WINDOW[0] - r[0], r[2]);
+    if r == OPACITY {
+        host.set_setting(crate::MOD_ID, s::HUD_OPACITY, &format!("{:.2}", (v * 20.0).round() / 20.0));
+    } else {
+        host.set_setting(crate::MOD_ID, s::HUD_JITTER, &format!("{}", (99.0 * v + 1.0).round()));
+    }
+}
+
+/// Whether `screen` is the tweaker; the mouse relative to it.
+fn mouse_in(screen: &mod_api::ScreenView<'_>) -> Option<[f32; 2]> {
+    let at = [screen.mouse[0] - screen.rect[0], screen.mouse[1] - screen.rect[1]];
+    (screen.menu == Some(ID)).then_some(at)
+}
+
+/// A press while the colour window is open goes to it and nowhere else.
+pub fn clicked(host: &dyn ClientHost, event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
+    let Some(at) = mouse_in(event.screen) else { return Flow::Continue };
+    let Some((target, press, argb)) = COLOR.with_borrow_mut(|c| {
+        c.as_mut().map(|(t, w)| {
+            let press = if event.button == 0 { w.press(at) } else { ColorPress::Stay };
+            (*t, press, w.argb())
+        })
+    }) else {
+        return Flow::Continue;
+    };
+    if press == ColorPress::Confirm {
+        match target {
+            Target::Module { slot, row, control } => send(slot, row, control, argb as i32),
+            Target::Hud(i) => {
+                use crate::settings as s;
+                let key = [s::HUD_COLOR, s::HUD_WARNING_COLOR, s::HUD_DANGER_COLOR][i];
+                host.set_setting(crate::MOD_ID, key, &format!("#{:06X}", argb & 0xFF_FF_FF));
+            }
+        }
+    }
+    if press == ColorPress::Stay { update_preview() } else { close_color() }
+    Flow::Cancel
+}
+
+/// Dragging: the colour window's pickers, an option bar's arrow, the scroll bar, the sliders.
+pub fn dragged(host: &dyn ClientHost, event: &mut mod_api::ScreenMouseDraggedPreEvent<'_>) -> Flow {
+    let Some(at) = mouse_in(event.screen) else { return Flow::Continue };
+    if COLOR.with_borrow_mut(|c| c.as_mut().map(|(_, w)| w.drag(at))).is_some() {
+        update_preview();
+        return Flow::Cancel;
+    }
+    match HOLD.with(Cell::get) {
+        None => return Flow::Continue,
+        Some(Hold::Option { slot, row, control, options, last }) => {
+            let to = widgets::enum_at(at[0] - PANEL[0] - 2.0, PANEL[2], options);
+            if to != last {
+                HOLD.with(|h| h.set(Some(Hold::Option { slot, row, control, options, last: to })));
+                send(slot, row, control, to as i32);
+            }
+        }
+        Some(Hold::Scroll(offset)) => SCROLL.with(|s| s.set(widgets::scroll_drag(PANEL, at[1], offset))),
+        Some(Hold::List(offset)) => LIST_SCROLL.with(|s| s.set(widgets::scroll_drag(LIST, at[1], offset))),
+        Some(Hold::Opacity) => slide(host, OPACITY, at),
+        Some(Hold::Jitter) => slide(host, JITTER, at),
+    }
+    Flow::Cancel
+}
+
+pub fn released(screen: &mod_api::ScreenView<'_>) {
+    if screen.menu == Some(ID) {
+        HOLD.with(|h| h.set(None));
+        COLOR.with_borrow_mut(|c| c.iter_mut().for_each(|(_, w)| w.release()));
+    }
+}
+
+/// The wheel over the module list and the module screen.
+pub fn scrolled(host: &dyn ClientHost, event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> Flow {
+    let Some(at) = mouse_in(event.screen) else { return Flow::Continue };
+    if WINDOW_OPEN.with(Cell::get) || COLOR.with_borrow(Option::is_some) {
+        return Flow::Continue;
+    }
+    if inside(at, LIST) {
+        let count = shown_item(host).map_or(0, |(_, c)| c.modules.len());
+        LIST_SCROLL.with(|s| s.set(widgets::list_step(LIST[3], count, s.get(), event.scroll[1])));
+        return Flow::Cancel;
+    }
+    if !inside(at, PANEL) {
+        return Flow::Continue;
+    }
+    let Some((_, c, row)) = shown_module(host) else { return Flow::Continue };
+    let (_, full) = widgets::module_elements(&|k| tr(host, k), &c, row);
+    SCROLL.with(|s| s.set(widgets::scroll_step(full, PANEL[3], s.get(), event.scroll[1])));
+    Flow::Cancel
+}
+
+/// Typing in the colour window.
+pub fn char_typed(event: &mut mod_api::ScreenCharTypedPreEvent<'_>) -> Flow {
+    if event.screen.menu != Some(ID) || COLOR.with_borrow_mut(|c| c.as_mut().map(|(_, w)| w.char_typed(event.c))).is_none() {
+        return Flow::Continue;
+    }
+    update_preview();
+    Flow::Cancel
+}
+
+/// The selected item's slot and modules.
+fn shown_item(host: &dyn ClientHost) -> Option<(u32, Container)> {
+    let all = local_inventory(host, host.local_player()?);
+    let slot = selected(&all)?;
+    Some((slot, Container::of(stack_in(&all, slot)?)))
+}
+
+/// The selected item's slot and modules, and the selected module's row.
+fn shown_module(host: &dyn ClientHost) -> Option<(u32, Container, usize)> {
+    let (slot, c) = shown_item(host)?;
+    let row = ROW_SELECTED.with(Cell::get).filter(|r| *r < c.modules.len())?;
+    Some((slot, c, row))
+}
+
+/// A press in the module screen.
+fn module_click(host: &dyn ClientHost, at: [f32; 2]) {
+    let Some((slot, c, row)) = shown_module(host) else { return };
+    let (elements, full) = widgets::module_elements(&|k| tr(host, k), &c, row);
+    let Some(press) = widgets::module_press(&elements, full, PANEL, SCROLL.with(Cell::get), at) else { return };
+    match press {
+        ModulePress::Toggle(control, on) => {
+            crate::gui::beep(host, on);
+            send(slot, row, control, i32::from(on));
+        }
+        ModulePress::Hold(control, options) => {
+            let last = widgets::enum_at(at[0] - PANEL[0] - 2.0, PANEL[2], options);
+            HOLD.with(|h| h.set(Some(Hold::Option { slot, row, control, options, last })));
+        }
+        ModulePress::Choose(control, to) => send(slot, row, control, to as i32),
+        ModulePress::Color(control, argb) => {
+            let window = ColorWindow::new([W, H], argb, true, true);
+            COLOR.with_borrow_mut(|w| *w = Some((Target::Module { slot, row, control }, window)));
+            update_preview();
+        }
+        ModulePress::Scroll(offset) => HOLD.with(|h| h.set(Some(Hold::Scroll(offset)))),
     }
 }
 
@@ -347,7 +479,7 @@ impl mod_api::MenuPart for Screen {
         let at = event.at;
         if WINDOW_OPEN.with(Cell::get) {
             if inside(at, WINDOW) {
-                options_click(host, at, event.right);
+                options_click(host, at);
             }
             return nothing;
         }
@@ -357,7 +489,7 @@ impl mod_api::MenuPart for Screen {
             if inside(at, [p[0] - 1.0, p[1] - 1.0, 18.0, 18.0]) {
                 if stack_in(&all, slot).is_some_and(tweakable) {
                     SELECTED.with(|s| s.set(Some(slot)));
-                    ROW_SELECTED.with(|r| r.set(None));
+                    select_row(None);
                     let _ = host.play_local_sound(&mod_api::SoundPlay::ui("mekanism:gui.digital_beep_on"), 0);
                 }
                 return nothing;
@@ -372,16 +504,27 @@ impl mod_api::MenuPart for Screen {
             return nothing;
         }
         let c = Container::of(stack);
-        if inside(at, LIST) {
-            let row = ((at[1] - LIST[1] - 1.0) / ROW).floor().max(0.0) as usize;
-            if row < c.modules.len() {
-                ROW_SELECTED.with(|r| r.set(Some(row)));
+        if let Some(press) = widgets::list_press(LIST, c.modules.len(), LIST_SCROLL.with(Cell::get), at) {
+            match press {
+                widgets::ListPress::Select(row) => select_row(row),
+                widgets::ListPress::Scroll(offset) => HOLD.with(|h| h.set(Some(Hold::List(offset)))),
             }
             return nothing;
         }
-        let row = ROW_SELECTED.with(Cell::get)?;
-        let id = controls(host, &c, row).into_iter().enumerate().find(|(i, _)| inside(at, control_rect(*i))).map(|(_, (id, _, _))| id)?;
-        Some(encode(slot, row, id, event.right))
+        if !event.right && inside(at, PANEL) {
+            module_click(host, at);
+            return nothing;
+        }
+        None
+    }
+
+    fn menu_screen_tooltip(&self, host: &dyn ClientHost, event: &mut mod_api::MenuScreenTooltipEvent<'_>) {
+        if WINDOW_OPEN.with(Cell::get) || COLOR.with_borrow(Option::is_some) {
+            return;
+        }
+        if let Some((_, c)) = shown_item(host) {
+            event.lines.extend(widgets::list_tooltip(host, LIST, &widgets::ListItem::all(&c), LIST_SCROLL.with(Cell::get), event.at));
+        }
     }
 
     fn menu_screen_draw(&self, host: &dyn ClientHost, event: &mut mod_api::MenuScreenDrawEvent<'_>) {
@@ -409,63 +552,69 @@ impl mod_api::MenuPart for Screen {
                 draw.fill([ox + p[0], oy + p[1], 16.0, 16.0], 0x60_3C_FE_9A);
             }
         }
-        let list = at(LIST);
-        crate::gui::holder(draw, list);
         crate::gui::holder(draw, at([30.0, 136.0, 120.0, 18.0]));
         let stack = sel.and_then(|s| stack_in(&all, s));
         let helmet = stack.is_some_and(|s| is_helmet(host, s));
         crate::mb_screen::button(draw, at(OPTIONS), &tr(host, "button.mekanism.options"), helmet, 0xFF_40_40_40);
-        crate::gui::holder(draw, at(PANEL));
-        let Some(stack) = stack else { return };
-        let c = Container::of(stack);
+        let c = stack.map(Container::of).unwrap_or_default();
         let row = ROW_SELECTED.with(Cell::get).filter(|r| *r < c.modules.len());
-        if c.modules.is_empty() {
-            draw.text_scaled(&tr(host, "module.mekanism.installed.none"), [list[0] + 3.0, list[1] + 3.0], crate::gui::TEXT, false, 0.6);
-        }
-        for (i, m) in c.modules.iter().enumerate().take((LIST[3] / ROW) as usize) {
-            let Some(def) = m.def() else { continue };
-            let y = list[1] + 1.0 + ROW * i as f32;
-            if row == Some(i) {
-                draw.fill([list[0] + 1.0, y, list[2] - 2.0, ROW], 0xFF_89_89_89);
-            }
-            let color = if m.enabled { crate::gui::TEXT } else { 0xFF_8A_8A_8A };
-            let name = tr(host, &format!("module.{}.{}", def.namespace(), def.path()));
-            draw.text_scaled(&name, [list[0] + 3.0, y + 2.0], color, false, 0.6);
-            draw.text_scaled(&format!("x{}", m.amount), [list[0] + list[2] - 14.0, y + 2.0], color, false, 0.6);
-        }
-        if let Some(row) = row {
-            for (i, (_, label, color)) in controls(host, &c, row).into_iter().enumerate() {
-                let r = at(control_rect(i));
-                crate::mb_screen::button(draw, r, &label, true, 0xFF_40_40_40);
-                if let Some(argb) = color {
-                    draw.fill([r[0] + r[2] - 12.0, r[1] + 2.0, 10.0, r[3] - 4.0], argb | 0xFF_00_00_00);
-                }
-            }
-        }
-        // The player in their armour (`ArmorPreview`).
-        let p = at(PREVIEW);
-        let view = mod_api::GuiEntityView::new([p[0], p[1], p[0] + p[2], p[1] + p[3]], 24.0, 0.0625, mod_api::GuiEntityLook::Turned { yaw: 210.0, pitch: 0.0 });
-        let _ = draw.entity(&mod_api::GuiEntity::existing(player.entity()), view);
+        widgets::module_list(host, draw, at(LIST), &widgets::ListItem::all(&c), row, LIST_SCROLL.with(Cell::get), MOUSE.with(Cell::get));
+        widgets::module_screen(host, draw, at(PANEL), &c, row, SCROLL.with(Cell::get), MOUSE.with(Cell::get));
         if WINDOW_OPEN.with(Cell::get) {
             draw_options(host, draw, event.origin);
         }
-    }
-
-    fn menu_button_click(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonClickEvent<'_>) {
-        let Some((slot, row, control, back)) = decode(event.context.id) else { return };
-        let Some(player) = host.player(event.context.player) else { return };
-        let all = inventory(&*host, player);
-        let Some(stack) = stack_in(&all, slot).filter(|s| tweakable(s)).cloned() else { return };
-        let mut c = Container::of(&stack);
-        if apply(&mut c, row, control, back) {
-            let _ = player.set_inventory_slot(host, slot, Some(modules::rewrite(&stack, &c)));
-        }
+        COLOR.with_borrow(|open| {
+            let Some((_, window)) = open else { return };
+            window.draw(host, draw, event.origin);
+            if window.preview {
+                // The player in their armour (`ArmorPreview`).
+                let p = at(window.preview_rect());
+                let view = mod_api::GuiEntityView::new([p[0], p[1], p[0] + p[2], p[1] + p[3]], 45.0, 0.0625, mod_api::GuiEntityLook::Turned { yaw: 210.0, pitch: 0.0 });
+                let _ = draw.entity(&mod_api::GuiEntity::existing(player.entity()), view);
+            }
+        });
     }
 }
 
-/// Arrow keys step the selected item (`GuiModuleTweaker.keyPressed`).
+/// `PacketUpdateModuleSettings.handle`, on the server.
+fn set(host: &mut dyn ServerHost, player: mod_api::PlayerRef, set: &Set) {
+    let slot = u32::from(set.slot);
+    let all = inventory(&*host, player);
+    let Some(stack) = stack_in(&all, slot).filter(|s| tweakable(s)).cloned() else { return };
+    let mut c = Container::of(&stack);
+    if apply(&mut c, usize::from(set.row), set.control, set.value) {
+        let _ = player.set_inventory_slot(host, slot, Some(modules::rewrite(&stack, &c)));
+    }
+}
+
+/// Where the mouse is, for the radio buttons' hover.
+pub fn frame(screen: &mod_api::ScreenView<'_>) {
+    if screen.menu == Some(ID) {
+        MOUSE.with(|m| m.set(screen.mouse));
+    }
+}
+
+/// Escape closes the top window; Backspace edits its numbers; arrow keys step the selected item
+/// (`GuiModuleTweaker.keyPressed`).
 pub fn key_pressed(host: &dyn ClientHost, event: &mut mod_api::ScreenKeyPressedPreEvent<'_>) -> Flow {
-    if event.screen.menu != Some(ID) || WINDOW_OPEN.with(Cell::get) {
+    if event.screen.menu != Some(ID) {
+        return Flow::Continue;
+    }
+    let escape = event.key == "key.keyboard.escape";
+    if COLOR.with_borrow(Option::is_some) {
+        if escape {
+            close_color();
+        } else if event.key == "key.keyboard.backspace" {
+            COLOR.with_borrow_mut(|c| c.as_mut().is_some_and(|(_, w)| w.backspace()));
+            update_preview();
+        }
+        return Flow::Cancel;
+    }
+    if WINDOW_OPEN.with(Cell::get) {
+        if escape {
+            WINDOW_OPEN.with(|w| w.set(false));
+            return Flow::Cancel;
+        }
         return Flow::Continue;
     }
     let forward = match event.key {
@@ -493,6 +642,13 @@ pub fn register(r: &mut dyn Registrar) {
         Ok(())
     });
     let _ = OPEN_TOKEN.set(token);
+    let token = r.payload_handlers().registrar("1").play_to_server_typed::<Set>(PayloadId("mekanism:update_module_settings".into()), |payload, cx| {
+        let player = cx.player().map_err(|e| format!("{e:?}"))?;
+        let host = cx.server_host().map_err(|e| format!("{e:?}"))?;
+        set(host, player, &payload);
+        Ok(())
+    });
+    let _ = SET_TOKEN.set(token);
 }
 
 #[cfg(test)]
@@ -501,31 +657,31 @@ mod tests {
     use modules::Kind;
 
     #[test]
-    fn buttons_encode_and_decode() {
-        for (slot, row, control, back) in [(HEAD, 0, ENABLED, false), (OFFHAND, 9, SETTING + 3, true), (8, 4, MODE_KEY, false)] {
-            assert_eq!(decode(encode(slot, row, control, back)), Some((slot, row, control, back)));
-        }
-        assert_eq!(decode(crate::sides::button::NOTHING), None);
+    fn a_dragged_control_sends_its_last_value() {
+        send(HEAD, 0, SETTING, 1);
+        send(HEAD, 1, SETTING, 3);
+        send(HEAD, 0, SETTING, 2);
+        let sent: Vec<_> = PENDING.take().into_iter().map(|s| (s.slot, s.row, s.control, s.value)).collect();
+        assert_eq!(sent, [(39, 1, SETTING, 3), (39, 0, SETTING, 2)]);
     }
 
     #[test]
-    fn controls_toggle_step_and_colour() {
+    fn controls_set_switches_options_and_colours() {
         let mut c = Container::default();
         c.install(Kind::Chest, "mekanism:jetpack_unit", 2);
         c.install(Kind::Chest, "mekanism:color_modulation_unit", 1);
-        assert!(apply(&mut c, 0, SETTING, false));
+        assert!(apply(&mut c, 0, SETTING, 1));
         assert_eq!(c.setting("mekanism:jetpack_unit", "jetpack_mode"), Some(1));
-        assert!(apply(&mut c, 0, SETTING, true));
-        assert_eq!(c.setting("mekanism:jetpack_unit", "jetpack_mode"), Some(0));
-        assert!(apply(&mut c, 0, ENABLED, false));
+        // Out of range: refused, nothing changes.
+        assert!(!apply(&mut c, 0, SETTING, 99) && !apply(&mut c, 0, SETTING, -1));
+        assert_eq!(c.setting("mekanism:jetpack_unit", "jetpack_mode"), Some(1));
+        assert!(apply(&mut c, 0, ENABLED, 0));
         assert!(c.enabled("mekanism:jetpack_unit").is_none());
         assert_eq!(c.color("mekanism:color_modulation_unit", "color"), Some(0xFFFF_FFFF));
-        assert!(apply(&mut c, 1, SETTING, false));
-        assert_eq!(c.color("mekanism:color_modulation_unit", "color"), Some(modules::PALETTE[1]));
-        assert!(apply(&mut c, 1, SETTING, true) && apply(&mut c, 1, SETTING, true));
-        assert_eq!(c.color("mekanism:color_modulation_unit", "color"), Some(*modules::PALETTE.last().unwrap()));
+        assert!(apply(&mut c, 1, SETTING, 0x80_12_34_56_u32 as i32));
+        assert_eq!(c.color("mekanism:color_modulation_unit", "color"), Some(0x80_12_34_56));
         // The colour modulation unit can't be switched off (`canDisable` false).
-        assert!(!apply(&mut c, 1, ENABLED, false));
-        assert!(!apply(&mut c, 5, ENABLED, false));
+        assert!(!apply(&mut c, 1, ENABLED, 0));
+        assert!(!apply(&mut c, 5, ENABLED, 0));
     }
 }

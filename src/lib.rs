@@ -141,9 +141,11 @@ mod networks;
 mod portable_qio;
 mod portal_fx;
 mod balloons;
+mod flame;
 mod readers;
 mod redstone;
 mod weapons;
+mod widgets;
 mod assemblicator;
 mod seismic;
 mod entangloporter;
@@ -246,6 +248,7 @@ impl Hooks for Mekanism {
         readers::register(r);
         portable_qio::register(r);
         balloons::register(r);
+        flame::register(r);
         walkie::register(r);
         oredictionificator::register(r);
         plastic_road::register(r);
@@ -553,6 +556,7 @@ impl Hooks for Mekanism {
         settings::client_tick(host);
         tweaker::client_tick(host);
         gear::client_tick(host);
+        flame::client_tick(host);
         gear_sound::end_tick(&*host);
         text_input::client_tick(host);
         security_tab::client_tick(host);
@@ -637,6 +641,7 @@ impl Hooks for Mekanism {
 
     fn register_entity_renderers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterEntityRenderersEvent<'_>) {
         balloons::register_renderers(event);
+        flame::register_renderers(event);
     }
 
     fn entity_interact(&self, host: HostSide<'_>, event: &mut mod_api::EntityInteractEvent<'_>) -> Option<mod_api::InteractionResult> {
@@ -652,6 +657,8 @@ impl Hooks for Mekanism {
     }
 
     fn screen_render_post(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenRenderPostEvent<'_>) {
+        tweaker::frame(event.screen);
+        station::frame(event.screen);
         seismic::render(host, event);
         radial::render(host, event);
         security_tab::render(host, event);
@@ -660,7 +667,9 @@ impl Hooks for Mekanism {
     }
 
     fn screen_mouse_button_pressed_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
+        station::pressed(event);
         if machine_screen::clicked(host, event) == Flow::Cancel
+            || tweaker::clicked(host, event) == Flow::Cancel
             || radial::clicked(host, event) == Flow::Cancel
             || security_tab::clicked(host, event) == Flow::Cancel
             || dropper::clicked(host, event) == Flow::Cancel
@@ -670,7 +679,22 @@ impl Hooks for Mekanism {
         seismic::clicked(host, event)
     }
 
+    fn screen_mouse_dragged_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseDraggedPreEvent<'_>) -> Flow {
+        if station::dragged(event) == Flow::Cancel {
+            return Flow::Cancel;
+        }
+        tweaker::dragged(host, event)
+    }
+
+    fn screen_mouse_button_released_pre(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButtonReleasedPreEvent<'_>) -> Flow {
+        tweaker::released(event.screen);
+        station::released();
+        Flow::Continue
+    }
+
     fn screen_closing(&self, _: &dyn mod_api::ClientHost, _: &mut mod_api::ScreenClosingEvent<'_>) {
+        tweaker::closed();
+        station::closed();
         security_tab::closed();
         machine_screen::closed();
     }
@@ -680,7 +704,7 @@ impl Hooks for Mekanism {
     }
 
     fn screen_mouse_scrolled_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> Flow {
-        if machine_screen::scrolled(host, event) == Flow::Cancel || fission::scrolled(event) == Flow::Cancel || miner_config::scrolled(event) == Flow::Cancel {
+        if machine_screen::scrolled(host, event) == Flow::Cancel || fission::scrolled(event) == Flow::Cancel || miner_config::scrolled(event) == Flow::Cancel || tweaker::scrolled(host, event) == Flow::Cancel || station::scrolled(event) == Flow::Cancel {
             return Flow::Cancel;
         }
         seismic::scrolled(host, event)
@@ -694,6 +718,9 @@ impl Hooks for Mekanism {
     }
 
     fn screen_char_typed_pre(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenCharTypedPreEvent<'_>) -> Flow {
+        if tweaker::char_typed(event) == Flow::Cancel {
+            return Flow::Cancel;
+        }
         text_input::char_typed(event)
     }
 

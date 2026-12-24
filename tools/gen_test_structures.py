@@ -400,6 +400,8 @@ STRUCTURES.update({
 TALL = {"solar_generator": 24, "advanced_solar_generator": 24}
 # A copy of the basic panel's test run in rain: it still makes 0.4 a tick there (fixed 0f4fe11).
 STRUCTURES["solar_generator_rain"] = STRUCTURES["solar_generator"]
+# An inferno flame's flight (src/flame.rs): open along a stone floor to a stone wall.
+STRUCTURES["flame_inferno"] = [((x, 0, 0), "minecraft:stone", {}, None) for x in range(5)] + [((4, 1, 0), "minecraft:stone", {}, None)]
 TALL["solar_generator_rain"] = 24
 
 # Test environments (`test_environment`), by id under mekanism: the rain one sets rain while its

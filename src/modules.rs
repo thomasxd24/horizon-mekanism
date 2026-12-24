@@ -590,14 +590,26 @@ impl Container {
         Some(m.int(name).map_or(default, |v| v as u32))
     }
 
-    /// Steps colour setting `name` of module `id` through [`PALETTE`] (the module tweaker's
-    /// stand-in for Mekanism's colour picker). False when there is no such setting.
-    pub fn step_color(&mut self, id: &str, name: &str, shift: i32) -> bool {
-        let Some(now) = self.color(id, name) else { return false };
-        let at = PALETTE.iter().position(|c| *c == now).map_or(if shift < 0 { 0 } else { -1 }, |i| i as i32);
-        let next = PALETTE[(at + shift).rem_euclid(PALETTE.len() as i32) as usize];
+    /// Sets setting `name` of module `id` to `value` (`PacketUpdateModuleSettings`): an enum's
+    /// index, a switch's 0 or 1, a colour's ARGB. False when there is no such setting or value.
+    pub fn set_value(&mut self, id: &str, name: &str, value: i32) -> bool {
         let Some(m) = self.get_mut(id) else { return false };
-        m.config.insert(name.to_owned(), Value::Int(next as i32));
+        let Some(cfg) = m.def().and_then(|d| d.configs.iter().find(|c| c.name() == name)).copied() else { return false };
+        if !cfg.present(m.amount) {
+            return false;
+        }
+        let v = match cfg {
+            Cfg::Enum { values, .. } => match usize::try_from(value) {
+                Ok(i) if i < cfg.open(m.amount) => Value::Text(values[i].to_owned()),
+                _ => return false,
+            },
+            Cfg::Bool { .. } => match value {
+                0 | 1 => Value::Flag(value == 1),
+                _ => return false,
+            },
+            Cfg::Color { .. } => Value::Int(value),
+        };
+        m.config.insert(name.to_owned(), v);
         true
     }
 
@@ -784,13 +796,6 @@ pub fn module_stack(id: &str, count: u32) -> Option<ItemStack> {
     stack.apply_components(&patch).ok()?;
     Some(stack)
 }
-
-/// The colours a colour setting steps through: white (Mekanism's default) and the 16 dye
-/// colours' text colours (`EnumColor`), opaque.
-pub const PALETTE: [u32; 17] = [
-    0xFFFF_FFFF, 0xFFF9_FFFE, 0xFFF9_801D, 0xFFC7_4EBD, 0xFF3A_B3DA, 0xFFFE_D83D, 0xFF80_C71F, 0xFFF3_8BAA, 0xFF47_4F52, 0xFF9D_9D97,
-    0xFF16_9C9C, 0xFF89_32B8, 0xFF3C_44AA, 0xFF83_5432, 0xFF5E_7C16, 0xFFB0_2E26, 0xFF1D_1D21,
-];
 
 /// The stack after a module change: the settings written, the energy kept within the new
 /// capacity (`ModuleEnergyUnit.onRemoved`) and the attribute modifiers the modules give.

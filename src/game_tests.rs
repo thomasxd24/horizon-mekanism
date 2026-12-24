@@ -65,6 +65,9 @@ pub enum Check {
     /// `/setblock ... air destroy` on the block drops it as `drop`, which kept at least `min` of
     /// `item` in its saved slots and `energy` joules (`keep.rs` `level_drops`), and nothing else.
     Destroyed { pos: [i32; 3], drop: &'static str, item: &'static str, min: u32, energy: i64 },
+    /// An inferno flame (`flame.rs`) shot from a quarter into the block at `from` along +x of the
+    /// structure ends in exactly `ticks` of its ticks, with `block` then at `pos`.
+    Flame { from: [i32; 3], ticks: i32, pos: [i32; 3], block: &'static str },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -112,6 +115,14 @@ pub const TESTS: &[Test] = &[
             Check::EnergyAtLeast { pos: [3, 1, 1], min: 1 },
             Check::State { pos: [1, 1, 1], property: "powered", value: "true" },
         ],
+        known_failure: None,
+    },
+    // 3.75 blocks to the wall at half a block a tick; fire then on the floor before it.
+    Test {
+        id: "gear/flame_inferno",
+        structure: "flame_inferno",
+        setup_ticks: 5,
+        checks: &[Check::Flame { from: [0, 1, 0], ticks: 8, pos: [3, 1, 0], block: "minecraft:fire" }],
         known_failure: None,
     },
     Test { id: "machine/enrichment_chamber", structure: "enrichment_chamber", setup_ticks: OPERATION, checks: &[out(1, "mekanism:dust_iron", 2)], known_failure: None },
@@ -449,6 +460,9 @@ impl GameTestFunction for Run {
                 if let Check::KeeperCache { pos, count } = c {
                     return keeper_cache(host, context, *pos, *count).err();
                 }
+                if let Check::Flame { from, ticks, pos, block } = c {
+                    return flame(host, context, *from, *ticks, *pos, block).err();
+                }
                 let via_items = match c {
                     Check::AnyItem { pos, item, .. } | Check::NoItem { pos, item } => held(host, context, *pos, item),
                     _ => None,
@@ -492,6 +506,25 @@ fn keeper_cache(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32;
     } else {
         Err(format!("the keeper held {before}, {after} once broken, and got back {back:?}; expected {count}, 0 and [{count}, 0]"))
     }
+}
+
+/// [`Check::Flame`]: ticks the flame itself, within this one game tick.
+fn flame(host: &mut dyn ServerHost, context: &GameTestContext, from: [i32; 3], ticks: i32, pos: [i32; 3], block: &str) -> Result<(), String> {
+    let (a, b) = (context.absolute_pos(from), context.absolute_pos([from[0] + 1, from[1], from[2]]));
+    let motion: [f64; 3] = std::array::from_fn(|i| f64::from(b[i] - a[i]) * 0.5);
+    let shot = crate::flame::Flame { mode: crate::weapons::Mode::Inferno, owner: None, left_owner: true, motion };
+    let at = std::array::from_fn(|i| f64::from(a[i]) + 0.5 - motion[i] * 0.5);
+    let e = crate::flame::spawn(host, context.level, at, [0.0, 0.0], &shot).ok_or("no flame spawned")?;
+    let mut age = 0;
+    while e.is_alive(&*host) == Some(true) && age <= crate::flame::LIFESPAN {
+        age += 1;
+        crate::flame::tick(host, context.level, e, age);
+    }
+    let found = context.level.block(&*host, context.absolute_pos(pos)).map(|b| b.id(&*host).to_string()).unwrap_or_default();
+    if age != ticks || found != block {
+        return Err(format!("the flame ended after {age} ticks with {found} at {pos:?}, expected {ticks} and {block}"));
+    }
+    Ok(())
 }
 
 /// [`Check::EnergyLong`].
@@ -556,7 +589,8 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::Installed { pos, .. }
         | Check::Craft { pos, .. }
         | Check::CraftTyped { pos, .. }
-        | Check::Destroyed { pos, .. } => *pos,
+        | Check::Destroyed { pos, .. }
+        | Check::Flame { pos, .. } => *pos,
     };
     let pos = context.absolute_pos(rel);
     if let Check::State { property, value, .. } = check {
@@ -590,7 +624,15 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
             .unwrap_or_default()
     };
     match check {
-        Check::Formed { .. } | Check::RotorTurns { .. } | Check::State { .. } | Check::Craft { .. } | Check::CraftTyped { .. } | Check::Destroyed { .. } | Check::EnergyLong { .. } | Check::KeeperCache { .. } => unreachable!(),
+        Check::Formed { .. }
+        | Check::RotorTurns { .. }
+        | Check::State { .. }
+        | Check::Craft { .. }
+        | Check::CraftTyped { .. }
+        | Check::Destroyed { .. }
+        | Check::EnergyLong { .. }
+        | Check::KeeperCache { .. }
+        | Check::Flame { .. } => unreachable!(),
         Check::AnyItem { item, min, .. } => {
             let slots: u32 = (0..27).map(slot_of).filter(|(id, _)| id == item).map(|(_, c)| c).sum();
             let count = slots.max(via_items.unwrap_or(0));
