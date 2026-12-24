@@ -285,7 +285,33 @@ impl mod_api::ItemPart for BucketMode {
     }
 }
 
+/// The fluid a mod bucket holds, as its `neoforge:fluid_container` model draws it. NeoForge
+/// answers `FluidUtil.getFirstStackContained` for every `BucketItem` (`BucketResourceHandler`),
+/// so Mekanism's buckets draw their fluid's still sprite tinted; Horizon only does that for
+/// vanilla's buckets and asks a mod's own item, else the white sprite draws untinted.
+struct BucketFluid(mod_api::FluidKey);
+
+#[mod_api::horizon_part]
+impl mod_api::ItemPart for BucketFluid {
+    fn contained_fluid(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ContainedFluidEvent<'_>) {
+        *event.fluid = Some(self.0);
+    }
+}
+
+/// Each mod fluid with a bucket (`<fluid>_bucket`); spent nuclear waste has none.
+pub fn bucket_fluids() -> impl Iterator<Item = (String, &'static str)> {
+    crate::chemical::FLUIDS
+        .iter()
+        .filter(|f| !f.starts_with("minecraft:") && **f != "mekanism:spent_nuclear_waste")
+        .map(|f| (format!("{f}_bucket"), *f))
+}
+
 pub fn register(r: &mut dyn Registrar) {
+    for (bucket, fluid) in bucket_fluids() {
+        let key = r.fluid_key(fluid);
+        let item = r.item_key(&bucket);
+        r.item_part(item, BucketFluid(key));
+    }
     let mut tanks = Vec::new();
     for (tier, capacity, _) in crate::logistics::FLUID_TANKS {
         let id = format!("mekanism:{tier}_fluid_tank");
@@ -304,6 +330,14 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_mod_fluid_but_waste_has_a_bucket() {
+        let buckets: Vec<_> = bucket_fluids().collect();
+        assert_eq!(buckets.len(), 22);
+        assert!(buckets.contains(&("mekanism:brine_bucket".into(), "mekanism:brine")));
+        assert!(buckets.contains(&("mekanismgenerators:fusion_fuel_bucket".into(), "mekanismgenerators:fusion_fuel")));
+    }
 
     #[test]
     fn the_saved_fluid_round_trips_and_keeps_the_rest() {

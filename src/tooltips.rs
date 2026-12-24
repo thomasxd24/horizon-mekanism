@@ -274,7 +274,13 @@ pub fn lines(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Text> {
         }
     }
     // MODULE_TYPE: a module item.
-    if let Some(d) = crate::modules::module_type(stack).and_then(|m| crate::modules::def_of(&m)) {
+    // Read from the stack's components as the client sees them (`stack.get` answers nothing
+    // for a creative tab's stack there).
+    let module_type = match components.get(&crate::modules::MODULE_TYPE.into()) {
+        Some(Tag::String(m)) if id == "mekanism:module" => Some(m.to_string_lossy()),
+        _ => None,
+    };
+    if let Some(d) = module_type.and_then(|m| crate::modules::def_of(&m)) {
         out.push(line(host, "tooltip.mekanism.module.type", color::PURPLE, &[Arg(module_name(host, d), color::DARK_AQUA)]));
         out.push(line(host, "module.mekanism.stackable", color::GRAY, &[Arg(d.max.to_string(), color::AQUA)]));
         out.push(Text::literal(tr(host, &format!("description.{}.{}", d.namespace(), d.path()))));
