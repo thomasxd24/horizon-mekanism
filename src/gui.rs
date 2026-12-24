@@ -326,13 +326,18 @@ pub fn power_bar(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32) {
 
 /// A framed horizontal bar (`GuiBar`, e.g. `GuiChemicalBar`) filling from the left with `argb`.
 pub fn horizontal_bar(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32, argb: u32) {
+    horizontal_bar_of(draw, rect, fraction, argb, Fill::Plain);
+}
+
+/// [`horizontal_bar`] drawing what it holds with its texture (`GuiChemicalBar`).
+pub fn horizontal_bar_of(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32, argb: u32, fill: Fill<'_>) {
     let [x, y, w, h] = rect;
     if !sliced(draw, "mekanism:bar/base", [5.0, 5.0], 1.0, rect) {
         draw.fill(rect, 0xFF_37_37_37);
     }
     let filled = ((w - 2.0) * fraction.clamp(0.0, 1.0)).round();
     if filled > 0.0 {
-        draw.fill([x + 1.0, y + 1.0, filled, h - 2.0], argb);
+        fill_with(draw, [x + 1.0, y + 1.0, filled, h - 2.0], fill, argb);
     }
 }
 
@@ -582,6 +587,27 @@ pub fn progress_colored(draw: &mut dyn DrawContext, kind: &str, at: [f32; 2], fr
     }
 }
 
+/// `GuiProgress` with its warning on: `ProgressType`'s warning sprite over the whole arrow; the
+/// tooltip keeps the real `fraction`.
+pub fn progress_warned(draw: &mut dyn DrawContext, kind: &str, at: [f32; 2], fraction: f32) {
+    progress_of(draw, kind, at, 0.0);
+    retip(Tip::Progress(fraction.clamp(0.0, 1.0)));
+    let [w, h] = progress_size(kind);
+    draw.sprite(&format!("mekanism:progress/{kind}/warning"), [0.0, 0.0, w, h], [at[0], at[1], w, h], None);
+}
+
+/// `ProgressType`'s width and height by its sprite folder.
+fn progress_size(kind: &str) -> [f32; 2] {
+    match kind {
+        "large_right" | "large_left" => [48.0, 8.0],
+        "tall_right" => [20.0, 15.0],
+        "right" => [32.0, 8.0],
+        "small_right" | "small_left" => [28.0, 8.0],
+        "bidirectional" => [16.0, 6.0],
+        _ => [25.0, 9.0],
+    }
+}
+
 /// `ARGB.srgbLerp`: each channel on its own.
 pub fn lerp_argb(t: f32, from: u32, to: u32) -> u32 {
     [24, 16, 8, 0].into_iter().fold(0, |out, s| {
@@ -609,14 +635,7 @@ pub fn bar_warning(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32) {
 /// A `GuiProgress` of `ProgressType` `kind` (its sprite folder) at `at`: the empty sprite, then
 /// the full one cut to `fraction`, from the right for the left-pointing kinds.
 pub fn progress_of(draw: &mut dyn DrawContext, kind: &str, at: [f32; 2], fraction: f32) {
-    let [w, h] = match kind {
-        "large_right" | "large_left" => [48.0, 8.0],
-        "tall_right" => [20.0, 15.0],
-        "right" => [32.0, 8.0],
-        "small_right" | "small_left" => [28.0, 8.0],
-        "bidirectional" => [16.0, 6.0],
-        _ => [25.0, 9.0],
-    };
+    let [w, h] = progress_size(kind);
     let [x, y] = at;
     let f = fraction.clamp(0.0, 1.0);
     hover([x, y, w, h], Tip::Progress(f));
