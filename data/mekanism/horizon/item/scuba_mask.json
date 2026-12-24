@@ -4,7 +4,6 @@
       "value": 9
     },
     "minecraft:equippable": {
-      "asset_id": "mekanism:special",
       "slot": "head"
     }
   },

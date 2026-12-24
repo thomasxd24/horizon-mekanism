@@ -350,7 +350,7 @@ pub fn direction(mode: usize, item_holds_fluid: bool) -> bool {
 pub(crate) fn handle_container(host: &mut dyn ServerHost, items: &mut [Option<mod_api::ItemStack>], c: &mut Contents, capacity: u64, mode: usize) -> bool {
     use mod_api::HostTransaction;
     let max = |s: &mod_api::ItemStack| host.max_stack_size(s.item()).unwrap_or(64);
-    let out_max = items[OUTPUT].as_ref().map_or(64, &max);
+    let out_max = items[OUTPUT].as_ref().map_or(64, max);
     let Some(input) = items[INPUT].clone() else { return false };
     let one = input.with_count(1);
     let held = c.clone();

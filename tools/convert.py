@@ -119,6 +119,8 @@ ARMORED_JETPACK = [
 
 def _worn(slot: str, asset: str | None = None, rarity: str = "rare", **components) -> dict:
     equippable = {"slot": slot, "asset_id": asset or "mekanism:special"}
+    if asset == "":
+        del equippable["asset_id"]
     comps = {"minecraft:equippable": equippable}
     comps.update({f"minecraft:{k}": v for k, v in components.items()})
     return {"template": "minecraft:stick", "max_stack_size": 1, "rarity": rarity, "components": comps}
@@ -127,14 +129,15 @@ def _worn(slot: str, asset: str | None = None, rarity: str = "rare", **component
 # Mekanism's worn gear (MekanismItems, ItemSpecialArmor, ItemHazmatSuitArmor, ItemScubaMask): worn in
 # its slot. Jetpacks, scuba gear and free runners are drawn by Java renderers (marker equipment
 # assets), so here theirs is `mekanism:special`, with no layers: without one, the game would draw a
-# worn helmet's item icon on the head (`CustomHeadLayer`).
+# worn helmet's item icon on the head (`CustomHeadLayer`). The scuba mask has none (""), since that
+# layer draws its item model, which is the mask itself.
 GEAR = {
     "mekanism:free_runners": _worn("feet", attribute_modifiers=FREE_RUNNER_MODIFIERS),
     "mekanism:free_runners_armored": _worn("feet", attribute_modifiers=ARMORED_FREE_RUNNERS + FREE_RUNNER_MODIFIERS),
     "mekanism:jetpack": _worn("chest"),
     "mekanism:jetpack_armored": _worn("chest", attribute_modifiers=ARMORED_JETPACK),
     "mekanism:scuba_tank": _worn("chest"),
-    "mekanism:scuba_mask": _worn("head", enchantable={"value": 9}),
+    "mekanism:scuba_mask": _worn("head", "", enchantable={"value": 9}),
     "mekanism:hazmat_mask": _worn("head", "mekanism:hazmat", "uncommon"),
     "mekanism:hazmat_gown": _worn("chest", "mekanism:hazmat", "uncommon"),
     "mekanism:hazmat_pants": _worn("legs", "mekanism:hazmat", "uncommon"),
