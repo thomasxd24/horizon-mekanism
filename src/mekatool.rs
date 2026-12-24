@@ -182,17 +182,12 @@ pub fn bolts(found: &[([i32; 3], u32)]) -> Vec<([i32; 3], [i32; 3])> {
 /// At most this many bolts are drawn for one use.
 const MAX_BOLTS: usize = 128;
 
-/// Draws bolts between block centres (or the given points) as electric sparks along each
-/// (Mekanism: its own lightning renderer).
+/// Shows bolts between block centres (or the given points) to the clients near by
+/// (`LightningPreset.TOOL_AOE`).
 pub fn draw_bolts(host: &mut dyn ServerHost, links: &[([f64; 3], [f64; 3])]) {
-    let dim = host.dimension().to_owned();
+    let Some(level) = host.acting_player().and_then(|p| p.entity().level(&*host)) else { return };
     for (a, b) in links.iter().take(MAX_BOLTS) {
-        let mid: [f64; 3] = std::array::from_fn(|i| (a[i] + b[i]) / 2.0);
-        let spread: [f64; 3] = std::array::from_fn(|i| (b[i] - a[i]).abs() / 4.0);
-        let _ = host.commands().run_command(&format!(
-            "execute in {dim} run particle minecraft:electric_spark {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} 0 4 force",
-            mid[0], mid[1], mid[2], spread[0], spread[1], spread[2]
-        ));
+        crate::lightning::send(host, level, crate::lightning::Preset::ToolAoe, *a, *b);
     }
 }
 

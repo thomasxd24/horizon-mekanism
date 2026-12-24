@@ -177,6 +177,7 @@ mod transporter_paths;
 mod visuals;
 mod looks;
 mod effect_tags;
+mod lightning;
 mod retrogen;
 mod tooltips;
 mod creative;
@@ -200,6 +201,7 @@ impl Hooks for Mekanism {
         // First: what's declared below is sized by the options.
         config::register(r, ctx);
         vein_placement::register(r);
+        lightning::register(r);
         // Mekanism's recipe types: registered so their recipes load; the machines read the
         // JSON themselves (`recipe.rs`). Each type is its own serializer, as in Mekanism.
         for kind in generated::RECIPE_TYPES {
@@ -617,6 +619,7 @@ impl Hooks for Mekanism {
         settings::client_tick(host);
         tweaker::client_tick(host);
         gear::client_tick(host);
+        lightning::client_tick(host);
         portable_teleporter::client_tick(host);
         gear_sound::end_tick(&*host);
         text_input::client_tick(host);

@@ -831,6 +831,7 @@ fn attract(host: &mut dyn ServerHost, player: PlayerRef, size: f64, usage: i64, 
         }
         let v: [f64; 3] = std::array::from_fn(|a| (diff[a].min(1.0) - motion[a]) * 0.2);
         let _ = e.set_velocity(host, v);
+        crate::lightning::send(host, level, crate::lightning::Preset::MagneticAttraction, [at[0], at[1] + 0.2, at[2]], p);
     }
 }
 
