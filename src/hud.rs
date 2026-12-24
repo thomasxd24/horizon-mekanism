@@ -76,7 +76,7 @@ fn lines(host: &dyn ClientHost, stack: &ItemStack, slot: Option<EquipmentSlot>) 
         }
         crate::disassembler::ID => {
             let mode = crate::disassembler::mode(stack);
-            out.push(tr("tooltip.mekanism.mode", &[&tr(&format!("radial.mekanism.excavation_speed.{}", mode.name()), &[])]));
+            out.push(tr("tooltip.mekanism.mode", &[&tr(&mode.lang(), &[])]));
             out.push(tr("disassembler.mekanism.efficiency", &[&format!("{}", mode.efficiency())]));
         }
         crate::weapons::BOW => {

@@ -478,10 +478,11 @@ fn mode_lines(host: &dyn ClientHost, id: &str, components: &Compound) -> Vec<Tex
                 crate::disassembler::Mode::Normal => color::BRIGHT_GREEN,
                 crate::disassembler::Mode::Slow => color::PINK,
                 crate::disassembler::Mode::Fast => color::RED,
+                crate::disassembler::Mode::Vein => color::AQUA,
                 crate::disassembler::Mode::Off => color::WHITE,
             };
             vec![
-                line(host, "tooltip.mekanism.mode", color::INDIGO, &[Arg(tr(host, &format!("radial.mekanism.excavation_speed.{}", m.name())), rgb)]),
+                line(host, "tooltip.mekanism.mode", color::INDIGO, &[Arg(tr(host, &m.lang()), rgb)]),
                 line(host, "disassembler.mekanism.efficiency", color::INDIGO, &[Arg((m.efficiency() as i32).to_string(), color::INDIGO)]),
             ]
         }

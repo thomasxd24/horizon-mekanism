@@ -73,8 +73,12 @@ pub fn configurator_icon(mode: &str) -> Option<String> {
     Some(format!("mekanism:{id}"))
 }
 
-/// The atomic disassembler's (`DisassemblerMode`: fast shares the extreme icon).
+/// The atomic disassembler's (`DisassemblerMode`: fast shares the extreme icon, vein the
+/// Meka-Tool's).
 pub fn disassembler_icon(mode: &str) -> String {
+    if mode == "vein" {
+        return "mekanism:radial/vein_normal".to_owned();
+    }
     let speed = if mode == "fast" { "extreme" } else { mode };
     format!("mekanism:radial/speed_{speed}")
 }
@@ -151,7 +155,7 @@ fn entries(host: &dyn ClientHost, stack: &ItemStack, module: Option<(&str, &str)
         crate::disassembler::ID => {
             let now = crate::disassembler::mode(stack);
             let modes = crate::disassembler::Mode::ALL.iter().enumerate().filter(|(_, m)| m.enabled());
-            modes.map(|(i, m)| own(tr(host, &format!("radial.mekanism.excavation_speed.{}", m.name())), i, *m == now, Some(disassembler_icon(m.name())))).collect()
+            modes.map(|(i, m)| own(tr(host, &m.lang()), i, *m == now, Some(disassembler_icon(m.name())))).collect()
         }
         crate::weapons::FLAMETHROWER => {
             let now = component(stack, crate::weapons::FLAMETHROWER_MODE).unwrap_or_else(|| "combat".into());

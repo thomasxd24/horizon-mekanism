@@ -487,7 +487,7 @@ impl Hooks for Mekanism {
     fn player_destroyed_block(&self, host: &mut dyn ServerHost, event: &mut mod_api::PlayerDestroyedBlockEvent) {
         let hardness = mod_api::HostBlockStates::block_states(&*host).destroy_speed(event.state).unwrap_or(1.0);
         let roll = (event.pos[0].wrapping_mul(73_856_093) ^ event.pos[1].wrapping_mul(19_349_663) ^ event.pos[2].wrapping_mul(83_492_791)) as u32 as f64 / f64::from(u32::MAX);
-        disassembler::destroyed(host, hardness, roll);
+        disassembler::destroyed(host, event.pos, hardness, roll);
         mekatool::destroyed(host, event.pos, hardness, roll);
     }
 
