@@ -82,11 +82,21 @@ pub fn clear() {
 }
 
 #[cfg(test)]
+static TESTING: Mutex<()> = Mutex::new(());
+
+/// Held by a test that reads back what it kept here: [`clear`]'s own test empties the store.
+#[cfg(test)]
+pub(crate) fn test_guard() -> std::sync::MutexGuard<'static, ()> {
+    TESTING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn sections_are_kept_and_a_clear_starts_a_new_generation() {
+        let _world = test_guard();
         let before = generation();
         let mut c = Compound::new();
         c.insert("x".into(), mod_api::Tag::Int(3));

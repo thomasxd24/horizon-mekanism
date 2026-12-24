@@ -32,7 +32,7 @@ pub const PUBLIC: i32 = 1;
 pub const TRUSTED: i32 = 2;
 
 /// The typed text's prefix of `mode`.
-fn prefix(mode: i32) -> &'static str {
+pub fn prefix(mode: i32) -> &'static str {
     match mode {
         PRIVATE => "private:",
         TRUSTED => "trusted:",
@@ -40,7 +40,7 @@ fn prefix(mode: i32) -> &'static str {
     }
 }
 
-fn mode_key(mode: i32) -> &'static str {
+pub fn mode_key(mode: i32) -> &'static str {
     match mode {
         PRIVATE => "security.mekanism.private",
         TRUSTED => "security.mekanism.trusted",
@@ -123,6 +123,11 @@ fn session<T>(f: impl FnOnce(&mut Session) -> T) -> T {
     f(s)
 }
 
+/// Who made `key`; None for a public one from before 0.5.0.
+pub fn maker(kind: &str, key: &Key) -> Option<u128> {
+    key.owner.or_else(|| read_owners(&crate::world_data::section(&section(kind))?).get(&key.encode()).copied())
+}
+
 /// Saves `key` in the list of `kind` (named by `player`, who becomes a public one's maker when
 /// it has none).
 pub fn add(kind: &str, key: &Key, player: u128) {
@@ -167,6 +172,8 @@ pub fn delete(kind: &str, key: &Key, player: u128) -> bool {
         crate::entangloporter::forget(key);
     } else if kind == crate::teleporter::KIND {
         crate::teleporter::set_color(key, crate::teleporter::DEFAULT_COLOR);
+    } else if kind == crate::qio_select::KIND {
+        crate::qio_select::forget_color(key);
     }
     true
 }
@@ -344,7 +351,7 @@ pub fn closed() {
 }
 
 /// Listed row `i` of the menu data: its name, mode, and whether the list's owner made it.
-fn listed_row(d: &[i32], i: usize) -> Option<(String, i32, bool)> {
+pub fn listed_row(d: &[i32], i: usize) -> Option<(String, i32, bool)> {
     let base = D_LIST + i * (NAME + 1);
     let v = *d.get(base).filter(|v| **v > 0)?;
     Some((mb_screen::unpack_text(d.get(base + 1..base + 1 + NAME)?), (v & 3) - 1, v & 4 != 0))
@@ -356,12 +363,12 @@ fn selected_row(d: &[i32], s: &Selected) -> Option<(usize, bool)> {
 }
 
 /// The block's own frequency in the menu data: name and mode.
-fn current(d: &[i32]) -> Option<(String, i32)> {
+pub fn current(d: &[i32]) -> Option<(String, i32)> {
     (d.len() >= DATA && d[0] != 0).then(|| (mb_screen::unpack_text(&d[D_NAME..D_NAME + NAME]), d[1] & 3))
 }
 
 /// `text` in lines of at most `max` characters.
-fn wrap(text: &str, max: usize) -> Vec<String> {
+pub fn wrap(text: &str, max: usize) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for word in text.split_whitespace() {
         match lines.last_mut() {
@@ -538,63 +545,6 @@ pub fn window_data(kind: &str, nbt: &Compound, viewer: u128, pos: [i32; 3]) -> V
     }
     d.extend(menu_data(kind, nbt, viewer));
     d
-}
-
-thread_local! {
-    static OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// A frequency tab on a screen's right edge (below the side configuration tab) that opens the
-/// frequency panel in a window right of the screen (`GuiQIOFrequencyTab`, which opens
-/// `GuiQIOFrequencySelect`; Horizon has no second screen, so it is a window).
-pub struct Window {
-    pub menu: &'static str,
-    pub width: f32,
-}
-
-impl Window {
-    fn tab(&self) -> [f32; 4] {
-        [self.width, 32.0, 24.0, 24.0]
-    }
-    fn frame(&self) -> [f32; 4] {
-        [self.width + 26.0, 0.0, 168.0, 88.0]
-    }
-    fn panel(&self) -> Panel {
-        Panel { at: [self.width + 30.0, 14.0] }
-    }
-
-    /// A click on the tab or in the open window (`d`: the window data).
-    pub fn click(&self, at: [f32; 2], d: &[i32]) -> Option<i32> {
-        if mb_screen::inside(at, self.tab()) {
-            OPEN.with(|o| o.set(!o.get()));
-            return Some(crate::sides::button::NOTHING);
-        }
-        if !OPEN.with(std::cell::Cell::get) || !mb_screen::inside(at, self.frame()) {
-            crate::text_input::set_focus(self.menu, false);
-            return None;
-        }
-        Some(self.panel().click(self.menu, at, d.get(6..).unwrap_or_default()).unwrap_or(crate::sides::button::NOTHING))
-    }
-
-    pub fn draw(&self, host: &dyn mod_api::ClientHost, draw: &mut dyn DrawContext, origin: [f32; 2], d: &[i32]) {
-        if d.len() < WINDOW_DATA {
-            return;
-        }
-        let [ox, oy] = origin;
-        let pos: [i32; 3] = std::array::from_fn(|i| (d[2 * i] << 16) | (d[2 * i + 1] & 0xFFFF));
-        crate::text_input::attach(self.menu, pos, 16, valid_char);
-        let t = self.tab();
-        mb_screen::panel(draw, [ox + t[0], oy + t[1], t[2], t[3]]);
-        draw.text("F", [ox + t[0] + 9.0, oy + t[1] + 8.0], if d[6] != 0 { 0xFF_20_80_20 } else { 0xFF_40_40_40 }, false);
-        if !OPEN.with(std::cell::Cell::get) {
-            return;
-        }
-        let f = self.frame();
-        mb_screen::panel(draw, [ox + f[0], oy + f[1], f[2], f[3]]);
-        let title = mb_screen::tr(host, "qio.mekanism.set_frequency", &[]);
-        draw.text_scaled(&title, [ox + f[0] + 4.0, oy + f[1] + 4.0], 0xFF_40_40_40, false, 0.8);
-        self.panel().draw(host, draw, origin, self.menu, &d[6..]);
-    }
 }
 
 /// `set_placed_by` for a block with a frequency: its placer owns it, so its screen lists their

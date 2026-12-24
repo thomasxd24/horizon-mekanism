@@ -39,6 +39,9 @@ pub const HUD_JITTER: &str = "hud_jitter";
 /// `ClientConfig.hudCompassEnabled`.
 pub const HUD_COMPASS: &str = "meka_suit_helmet_compass";
 
+/// `ClientConfig.qioAutoFocusSearchBar`, also switched by the QIO dashboards' tab.
+pub const QIO_AUTO_FOCUS: &str = "qio_auto_focus_search_bar";
+
 /// `ClientConfig.baseSoundVolume` (0 to 10): Mekanism's machine, gear and UI sounds scale by it.
 pub const BASE_VOLUME: &str = "base_sound_volume";
 /// `ClientConfig.enablePlayerSounds`: the jetpack, scuba mask, flamethrower and gravitational
@@ -117,6 +120,7 @@ pub fn register(r: &mut dyn Registrar) {
         SettingSpec::toggle(crate::machine_sound::SETTING, "Machine sounds", true),
         SettingSpec::toggle(PLAYER_SOUNDS, "Gear sounds (jetpack, scuba mask, flamethrower)", true),
         SettingSpec::range(BASE_VOLUME, "Mekanism sound volume", 0.0, 10.0, 0.1, 1.0),
+        SettingSpec::toggle(QIO_AUTO_FOCUS, "QIO dashboards focus their search bar when opened", true),
         SettingSpec::toggle(crate::holiday::SETTING, "Holiday greetings and Christmas machine tunes", true),
         SettingSpec::toggle(RADIATION, "Radiation (server)", true),
         SettingSpec::toggle(WORLD_DAMAGE, "Lasers break blocks (server)", true),

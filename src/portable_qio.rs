@@ -100,7 +100,7 @@ struct Open {
 
 /// The named frequency a link names (`named|<key>`), else none (an item-slot frequency).
 fn named(freq: &str) -> Option<crate::entangloporter::Key> {
-    crate::entangloporter::Key::decode(freq.strip_prefix("named|")?)
+    crate::entangloporter::Key::decode(freq.strip_prefix("named|")?).filter(|k| !crate::frequencies::deleted("qio", k))
 }
 
 /// The frequency list's data for `viewer`: the picked one from `freq`, the scroll from `nbt`.
@@ -114,7 +114,7 @@ fn freq_data(freq: &str, nbt: &Compound, viewer: u128) -> Vec<i32> {
             c.remove(&"frequency".into());
         }
     }
-    crate::frequencies::window_data("qio", &c, viewer, [0, 0, 0])
+    crate::qio_select::window_data(&c, viewer, [0, 0, 0])
 }
 
 thread_local! {
@@ -122,8 +122,8 @@ thread_local! {
     static SEARCHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-fn freq_window() -> crate::frequencies::Window {
-    crate::frequencies::Window { menu: ID, width: 176.0 }
+fn freq_window() -> crate::qio_select::Window {
+    crate::qio_select::Window { menu: ID, width: 176.0 }
 }
 
 struct Grids;
@@ -762,35 +762,37 @@ struct Screen;
 #[mod_api::horizon_part]
 impl mod_api::MenuPart for Screen {
     fn menu_screen(&self, _: &dyn mod_api::ClientHost, _: &mut mod_api::MenuScreenEvent<'_>) -> Option<mod_api::Screen> {
+        qio::screen_opened();
         let rows = qio::rows_now();
         ROWS.store(rows, Ordering::Relaxed);
         let up = qio::lift(rows);
         Some(mod_api::Screen { width: 176.0, height: H - up, slots: crate::machine::screen_slots(slot_positions(rows)), inventory_x: 8.0, inventory_y: INV_Y - up, own_background: true, own_labels: true, ..Default::default() })
     }
 
-    fn menu_screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::MenuScreenClickEvent<'_>) -> Option<i32> {
+    fn menu_screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::MenuScreenClickEvent<'_>) -> Option<i32> {
         SEARCHING.with(|s| s.set(false));
         let freq = SHOWN.lock().unwrap().as_ref().map(|i| i.freq.clone()).unwrap_or_default();
-        if let Some(b) = freq_window().click(event.at, &freq) {
+        if let Some(b) = freq_window().click(event.at, event.right, &freq) {
             return Some(b);
         }
         if crate::mb_screen::inside(event.at, SEARCH_FIELD) {
             SEARCHING.with(|s| s.set(true));
-            crate::text_input::set_prefix(ID, SEARCH_PREFIX);
-            crate::text_input::set_rules(ID, 2 * crate::filters::TEXT_SLOTS, crate::frequencies::valid_char);
-            crate::text_input::set_focus(ID, true);
+            qio::focus_search(ID);
             return Some(crate::sides::button::NOTHING);
         }
         crate::text_input::set_focus(ID, false);
         let rows = ROWS.load(Ordering::Relaxed);
-        qio::sort_and_window_click([event.at[0], event.at[1] + qio::lift(rows)])
+        qio::controls_click(host, event.at, rows)
             .or_else(|| BUTTONS.iter().find(|(_, r)| crate::mb_screen::inside(event.at, *r)).map(|(id, _)| *id + rows as i32))
     }
 
     fn menu_screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::MenuScreenTooltipEvent<'_>) {
         let guard = SHOWN.lock().unwrap();
         let (sort, descending) = guard.as_ref().map_or((0, false), |i| (i.sort, i.descending));
+        let freq = guard.as_ref().map(|i| i.freq.clone()).unwrap_or_default();
         drop(guard);
+        freq_window().tooltip(host, event.at, &freq, event.lines);
+        qio::auto_focus_tooltip(host, event.at, event.lines);
         let at = [event.at[0], event.at[1] + qio::lift(ROWS.load(Ordering::Relaxed))];
         qio::sort_and_window_tooltip(host, at, sort, descending, event.lines);
     }
@@ -804,6 +806,13 @@ impl mod_api::MenuPart for Screen {
         crate::gui::background(&mut *event.draw, event.origin, [176.0, H - up], &slots, |i| if i == RESULT { crate::gui::SlotKind::Output } else { crate::gui::SlotKind::Extra }, [8.0, INV_Y - up]);
         let draw = &mut *event.draw;
         crate::text_input::attach(ID, [0, 0, 0], 2 * crate::filters::TEXT_SLOTS, crate::frequencies::valid_char);
+        if let Some(focus) = qio::opening(host) {
+            SEARCHING.with(|s| s.set(focus));
+            if focus {
+                qio::focus_search(ID);
+            }
+        }
+        qio::auto_focus_tab(host, draw, event.origin);
         let guard = SHOWN.lock().unwrap();
         let info = guard.as_ref();
         let (typed, focused) = crate::text_input::shown(ID);
@@ -824,9 +833,6 @@ impl mod_api::MenuPart for Screen {
             crate::mb_screen::button(draw, [ox + r[0], oy + r[1], r[2], r[3]], if id == PREV { "<" } else { ">" }, true, 0xFF_55_55_55);
         }
         if let Some(i) = info {
-            qio::draw_sort_and_windows(host, draw, low, i.sort, i.descending, i.window);
-        }
-        if let Some(i) = info {
             draw.text_scaled(&qio::page_text(i.page, i.pages, rows), [ox + 146.0, low[1] + 116.0], 0xFF_40_40_40, false, 0.7);
             let items = host.translate("qio.mekanism.items").unwrap_or_else(|| "Items".into());
             let types = host.translate("qio.mekanism.types").unwrap_or_else(|| "Types".into());
@@ -836,6 +842,7 @@ impl mod_api::MenuPart for Screen {
         crate::gui::progress(draw, [ox + 66.0, low[1] + 154.0], 0.0);
         qio::dashboard_labels(host, draw, low);
         if let Some(i) = info {
+            qio::draw_sort_and_windows(host, draw, low, i.sort, i.descending, i.window);
             freq_window().draw(host, draw, event.origin, &i.freq);
         }
     }
@@ -843,19 +850,21 @@ impl mod_api::MenuPart for Screen {
     fn menu_button_click(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonClickEvent<'_>) {
         let uuid = event.context.player;
         let id = event.context.id;
-        if crate::frequencies::is_button(id) {
-            // The frequency list (`GuiQIOFrequencySelect`): mode, scroll, leave, pick or delete.
+        if crate::qio_select::is_button(id) {
+            // The frequency select window (`GuiQIOItemFrequencySelect`): mode, scroll, leave,
+            // pick, delete or colour.
             let Some((mut nbt, freq)) = with_open(uuid, |s| (s.freq_nbt.clone(), s.freq.clone())) else { return };
-            if let Some(k) = named(&freq) {
+            let before = named(&freq);
+            if let Some(k) = &before {
                 nbt.insert("frequency".into(), Tag::String(k.encode().as_str().into()));
             }
-            if crate::frequencies::press("qio", &mut nbt, id, uuid, uuid) {
-                let picked = crate::frequencies::of(&nbt).map(|k| crate::frequencies::link(&k));
+            if crate::qio_select::press(&mut nbt, id, uuid, uuid) {
+                let picked = crate::frequencies::of(&nbt);
                 nbt.remove(&"frequency".into());
                 with_open(uuid, |s| s.freq_nbt = nbt);
                 // Deleting another than the picked one keeps the link (or the item-slot one).
-                if (199..205).contains(&id) || (named(&freq).is_some() && picked.is_none()) {
-                    set_link(host, uuid, picked);
+                if id == 199 || picked != before {
+                    set_link(host, uuid, picked.map(|k| crate::frequencies::link(&k)));
                 } else {
                     refresh(host, uuid);
                 }
@@ -863,7 +872,7 @@ impl mod_api::MenuPart for Screen {
             return;
         }
         let done = with_open(uuid, |s| match event.context.id {
-            qio::SORT_BUTTON => s.sort = (s.sort + 1) % qio::SORTS.len(),
+            id if qio::picked_sort(id).is_some() => s.sort = qio::picked_sort(id).unwrap_or(0),
             qio::DIRECTION_BUTTON => s.descending = !s.descending,
             id if (qio::WINDOW_BUTTON..qio::WINDOW_BUTTON + qio::CRAFTING_WINDOWS as i32).contains(&id) => {
                 let to = (id - qio::WINDOW_BUTTON) as usize;
