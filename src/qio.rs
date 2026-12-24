@@ -2019,7 +2019,7 @@ const RA_FREQ: usize = 0;
 /// the screen. The target is a ghost (`TileEntityQIORedstoneAdapter.itemType`), saved under
 /// [`RA_ITEM`].
 const TARGET: usize = 1;
-const RA_ITEM: &str = "item_type";
+pub const RA_ITEM: &str = "item_type";
 /// Buttons: the ghost slot takes the type of the held item, or is cleared (shift, nothing held).
 const RA_SET: i32 = 750;
 const RA_CLEAR: i32 = 751;

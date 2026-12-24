@@ -19,8 +19,7 @@
 //!
 //! Adapted: the QIO importer's and exporter's item filters have real items in slots here, so a
 //! card carries the item's id: a pasted filter works by it, before what its slot held at the
-//! time, until another item goes in ([`crate::filters::item_of`]). The item a QIO redstone
-//! adapter watches isn't copied.
+//! time, until another item goes in ([`crate::filters::item_of`]).
 
 use mod_api::{Compound, Hand, HostSide, InteractionResult, ItemStack, ServerHost, Tag};
 
@@ -81,7 +80,7 @@ fn sustained(id: &str) -> &'static [&'static str] {
         crate::laser::AMPLIFIER => &["min", "max", "delay", "output_mode"],
         "mekanism:qio_importer" => &["without_filter"],
         "mekanism:qio_exporter" => &["without_filter", "round_robin"],
-        "mekanism:qio_redstone_adapter" => &["inverse", "fuzzy", "amount"],
+        "mekanism:qio_redstone_adapter" => &["inverse", "fuzzy", "amount", crate::qio::RA_ITEM],
         _ if id.ends_with("_factory") => &[crate::factory_sort::KEY],
         _ if id.ends_with("_chemical_tank") => &["dumping"],
         _ if id.ends_with("_fluid_tank") => &[crate::dynamic_tank::MODE_KEY],
