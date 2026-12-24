@@ -36,12 +36,13 @@
 //! dashboard is `portable_qio.rs`.
 
 use mod_api::{
-    BlockEntityEvent, BlockEntityTickEvent, Compound, Host, ItemResource, ItemStack, LevelRef, LevelSide, ModContainer, Registrar, Screen,
+    BlockEntityEvent, BlockEntityTickEvent, Compound, Flow, Host, ItemResource, ItemStack, LevelRef, LevelSide, ModContainer, Registrar, Screen,
     HostTransaction, ScreenDrawEvent, ScreenEvent, ServerHost, Tag,
 };
 use crate::machine::Stack;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 pub const DRIVE_ARRAY: &str = "mekanism:qio_drive_array";
 pub const DASHBOARD: &str = "mekanism:qio_dashboard";
@@ -171,16 +172,37 @@ pub fn sort_rows<T>(rows: &mut [(String, String, u64, T)], sort: usize, descendi
 
 /// What the dashboard sorts an item by: its custom name, else its id's path
 /// (`minecraft:iron_ingot` reads `iron ingot`).
-pub fn sort_name(host: &dyn Host, item: &Compound) -> String {
+pub fn sort_name(host: &dyn ServerHost, item: &Compound) -> String {
     let stack = ItemStack::from_nbt(host, item);
-    if let Some(name) = stack.as_ref().and_then(|s| s.display_name_plain(host)) {
-        return name;
-    }
+    let plain = !item.contains_key(&"components".into());
     let id = match item.get(&"id".into()) {
         Some(Tag::String(id)) => id.to_string_lossy(),
         _ => String::new(),
     };
+    if plain && let Some(name) = NAMES.with(|n| n.borrow().1.get(&id).cloned()) {
+        return name;
+    }
+    if let Some(name) = stack.as_ref().and_then(|s| host.text_string(&host.hover_name_text(s).ok()?).ok()).filter(|n| !n.is_empty()) {
+        if plain {
+            NAMES.with(|n| {
+                let mut n = n.borrow_mut();
+                if n.0.elapsed().as_secs() > 60 {
+                    *n = (std::time::Instant::now(), BTreeMap::new());
+                }
+                n.1.insert(id, name.clone());
+            });
+        }
+        return name;
+    }
     id.split(':').next_back().unwrap_or_default().replace('_', " ")
+}
+
+/// Names of items without components, and since when: dropped each minute as new ones come, so
+/// another language takes hold.
+type Names = (std::time::Instant, BTreeMap<String, String>);
+
+thread_local! {
+    static NAMES: std::cell::RefCell<Names> = std::cell::RefCell::new((std::time::Instant::now(), BTreeMap::new()));
 }
 
 struct Raw(&'static str);
@@ -356,7 +378,7 @@ fn set_search(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], query: &st
     let mut patch = Compound::new();
     patch.insert("search".into(), Tag::String(query.trim().to_lowercase().as_str().into()));
     // A new search starts on the first page.
-    patch.insert("page".into(), Tag::Int(0));
+    patch.insert("row".into(), Tag::Int(0));
     be.merge_data(host, patch).ok().map(|_| ())
 }
 
@@ -378,18 +400,110 @@ fn set_filter_text(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text:
 /// Whether an item matches a dashboard search (`SearchQueryParser`, simplified): each word must
 /// be in the item's id (underscores as spaces), `@word` in its namespace, `#word` in one of its
 /// tags.
-pub fn search_matches(query: &str, id: &str, tags: &[String]) -> bool {
-    let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
-    let words = path.replace('_', " ");
-    query.split_whitespace().all(|w| {
-        if let Some(m) = w.strip_prefix('@') {
-            ns.contains(m)
-        } else if let Some(t) = w.strip_prefix('#') {
-            tags.iter().any(|tag| tag.contains(t))
-        } else {
-            words.contains(w) || path.contains(w)
+pub fn search_matches(query: &Search, name: &str, id: &str, tags: &[String]) -> bool {
+    let ns = id.split_once(':').map_or("minecraft", |(ns, _)| ns);
+    let name = name.to_lowercase();
+    query.is_empty()
+        || query.iter().any(|parts| {
+            parts.iter().all(|(kind, keys)| {
+                keys.iter().any(|k| match kind {
+                    '@' => ns.contains(k.as_str()),
+                    '#' => tags.iter().any(|t| t.contains(k.as_str())),
+                    _ => name.contains(k.as_str()),
+                })
+            })
+        })
+}
+
+/// Queries of which one must match; each is a list of kinds (`~` a name, or a prefix) with the
+/// keys of which one must match. Empty: everything (`ISearchQuery.INVALID`).
+pub type Search = Vec<Vec<(char, Vec<String>)>>;
+
+const PREFIXES: [char; 4] = ['~', '@', '$', '#'];
+
+/// `SearchQueryParser.parse`: `|` between queries, `@mod`, `#tag`, `$tooltip`, else a name with
+/// its spaces; a key may be quoted, or a list in parentheses.
+pub fn parse_search(text: &str) -> Search {
+    parse_queries(&text.to_lowercase().chars().collect::<Vec<_>>()).unwrap_or_default()
+}
+
+fn parse_queries(q: &[char]) -> Option<Search> {
+    let mut all: Search = Vec::new();
+    let mut cur: Vec<(char, Vec<String>)> = Vec::new();
+    let mut i = 0;
+    while i < q.len() {
+        match q[i] {
+            '|' => {
+                if !cur.is_empty() {
+                    all.push(std::mem::take(&mut cur));
+                }
+                i += 1;
+                continue;
+            }
+            ' ' => {
+                i += 1;
+                continue;
+            }
+            _ => {}
         }
-    })
+        let kind = if PREFIXES.contains(&q[i]) { q[i] } else { '~' };
+        i += usize::from(PREFIXES.contains(&q[i]));
+        let Some(&c) = q.get(i) else { break };
+        let keys = match c {
+            '(' => read_list(q, &mut i)?,
+            '"' | '\'' => vec![read_quote(q, &mut i)?],
+            _ => {
+                let start = i;
+                while i < q.len() && !['|', '(', '"', '\''].contains(&q[i]) && !PREFIXES.contains(&q[i]) && !(kind != '~' && q[i] == ' ') {
+                    i += 1;
+                }
+                vec![q[start..i].iter().collect::<String>().trim().to_owned()]
+            }
+        };
+        if !keys.is_empty() {
+            // A later key list of the same kind replaces the earlier one.
+            cur.retain(|(k, _)| *k != kind);
+            cur.push((kind, keys));
+        }
+    }
+    if !cur.is_empty() {
+        all.push(cur);
+    }
+    Some(all)
+}
+
+/// The text in quotes from `i` on, `i` then past its end; none when never closed.
+fn read_quote(q: &[char], i: &mut usize) -> Option<String> {
+    let len = q[*i + 1..].iter().position(|c| *c == q[*i])?;
+    let text = q[*i + 1..*i + 1 + len].iter().collect();
+    *i += len + 2;
+    Some(text)
+}
+
+/// The keys between parentheses, apart by `|`; none when never closed.
+fn read_list(q: &[char], i: &mut usize) -> Option<Vec<String>> {
+    let mut keys = Vec::new();
+    let mut key = String::new();
+    *i += 1;
+    loop {
+        match *q.get(*i)? {
+            c @ (')' | '|') => {
+                if !key.trim().is_empty() {
+                    keys.push(key.trim().to_owned());
+                }
+                key.clear();
+                *i += 1;
+                if c == ')' {
+                    return Some(keys);
+                }
+            }
+            '"' | '\'' => keys.push(read_quote(q, i)?),
+            c => {
+                key.push(c);
+                *i += 1;
+            }
+        }
+    }
 }
 
 use crate::filters::item_tags;
@@ -452,6 +566,36 @@ pub(crate) fn grid(x: f32, y: f32, cols: usize, n: usize) -> Vec<Option<[f32; 2]
 
 struct DriveArray;
 
+/// `GuiQIODriveArray`: 40 taller than a plain screen, the drives from (34, 70), the frequency's
+/// inner screen at (15, 19). The port's frequency item slot hangs off the left edge, in the
+/// holder the redstone adapter also has.
+const ARRAY_SIZE: [f32; 2] = [176.0, 206.0];
+const ARRAY_SCREEN: [f32; 4] = [15.0, 19.0, ARRAY_SIZE[0] - 32.0, 46.0];
+/// The items and types bars (`GuiDigitalBar`, 50 wide), in `GuiQIOFrequencyDataScreen`.
+const ARRAY_BARS: [[f32; 4]; 2] = [
+    [ARRAY_SCREEN[0] + 11.0, ARRAY_SCREEN[1] + 20.0, 50.0, 8.0],
+    [ARRAY_SCREEN[0] + 83.0, ARRAY_SCREEN[1] + 20.0, 50.0, 8.0],
+];
+
+fn array_slots() -> Vec<Option<[f32; 2]>> {
+    let mut slots = grid(34.0, 70.0, 6, DRIVE_SLOTS);
+    slots.push(Some(RA_SLOTS[0]));
+    slots
+}
+
+/// `TextUtils.format`: thousands separated by commas.
+pub fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 #[mod_api::horizon_part]
 impl mod_api::BlockPart for DriveArray {
     fn set_placed_by(&self, host: &mut dyn ServerHost, event: &mut mod_api::SetPlacedByEvent<'_>) {
@@ -506,8 +650,7 @@ impl mod_api::BlockEntityPart for DriveArray {
                 all.entry(f.clone()).or_default().insert(here, now);
             }
         }
-        // What its own drives hold, for the screen.
-        let (mut items, mut cap, mut types, mut cap_types) = (0, 0, 0, 0);
+        let mut has_drive = false;
         let mut statuses = vec![0u8; DRIVE_SLOTS];
         for (slot, stack) in fields.items[..DRIVE_SLOTS].iter().enumerate() {
             let Some(stack) = stack else { continue };
@@ -515,28 +658,36 @@ impl mod_api::BlockEntityPart for DriveArray {
                 let held = contents(stack);
                 let (count, kinds) = (held.total(), held.0.len() as u64);
                 statuses[slot] = crate::visuals::drive_status(Some((count, c, kinds, t as u64)), freq.is_some());
-                items += count;
-                types += kinds;
-                cap += c;
-                cap_types += t as u64;
+                has_drive |= c > 0;
             }
         }
         // `DriveStatus` per slot, for the drives drawn on the face.
         fields.nbt.insert("drives".into(), Tag::ByteArray(statuses));
-        let [a, b] = split(items);
-        let [c, d] = split(cap);
-        let [e, f] = split(types);
-        let [g, h] = split(cap_types);
-        fields.data[..ARRAY_OWN].copy_from_slice(&[a, b, c, d, e, f, g, h]);
+        // What the whole frequency holds, for the screen (`GuiQIOFrequencyDataScreen`).
+        if crate::mb_screen::viewed(host.dimension(), event.pos) {
+            let (held, cap, cap_types) = freq.as_ref().map(|f| stored(&*host, f)).unwrap_or_default();
+            let [a, b] = split(held.iter().map(|(_, n)| n).sum());
+            let [c, d] = split(cap);
+            let [e, f] = split(held.len() as u64);
+            let [g, h] = split(cap_types as u64);
+            fields.data[..ARRAY_OWN].copy_from_slice(&[a, b, c, d, e, f, g, h]);
+        }
         window(&*host, &mut fields, event.pos, ARRAY_OWN);
-        set_active(host, level, event.pos, freq.is_some() && cap > 0);
+        set_active(host, level, event.pos, freq.is_some() && has_drive);
         finish(&before, fields, event);
     }
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
-        let mut slots = grid(44.0, 18.0, 6, DRIVE_SLOTS);
-        slots.push(Some([8.0, 27.0]));
-        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slots), inventory_y: 84.0, inventory_x: 8.0, own_background: true, own_labels: true, ..Default::default() })
+        Some(Screen {
+            width: ARRAY_SIZE[0],
+            height: ARRAY_SIZE[1],
+            slots: crate::machine::screen_slots(array_slots()),
+            inventory_y: 124.0,
+            inventory_x: 8.0,
+            own_background: true,
+            own_labels: true,
+            ..Default::default()
+        })
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
@@ -545,21 +696,43 @@ impl mod_api::BlockEntityPart for DriveArray {
             return;
         }
         let [ox, oy] = event.origin;
-        let mut slots = grid(44.0, 18.0, 6, DRIVE_SLOTS);
-        slots.push(Some([8.0, 27.0]));
-        crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &slots, |_| crate::gui::SlotKind::Extra, [8.0, 84.0]);
-        let items = format!("{} / {}", join(d, 0), join(d, 2));
-        let types = format!("{} / {}", join(d, 4), join(d, 6));
-        let label = host.translate("qio.mekanism.items").unwrap_or_else(|| "Items".into());
-        let label_t = host.translate("qio.mekanism.types").unwrap_or_else(|| "Types".into());
-        // Under the drives (which end at y 54) and clear of the inventory label at y 72.
-        event.draw.text_scaled(&format!("{label}: {items}"), [ox + 44.0, oy + 56.0], 0xFF_40_40_40, false, 0.75);
-        event.draw.text_scaled(&format!("{label_t}: {types}"), [ox + 44.0, oy + 63.0], 0xFF_40_40_40, false, 0.75);
-        // `GuiQIODriveArray`: the title at y 6, the inventory label at (8, 72).
+        let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+        crate::gui::slot_holder(&mut *event.draw, at(RA_FREQ_HOLDER), true);
+        crate::gui::background(&mut *event.draw, event.origin, ARRAY_SIZE, &array_slots(), |_| crate::gui::SlotKind::Normal, [8.0, 124.0]);
         let tr = |k: &str| host.translate(k).unwrap_or_else(|| k.to_owned());
+        // `GuiQIOFrequencyDataScreen`: the frequency's name (nothing without one), then a bar
+        // and its label for the items and for the types.
+        let own = &d[ARRAY_OWN..];
+        let line = if own[6] != 0 {
+            crate::mb_screen::tr(host, "frequency.mekanism.format", &[&crate::mb_screen::unpack_text(&own[8..8 + crate::frequencies::NAME])])
+        } else {
+            String::new()
+        };
+        crate::mb_screen::inner_screen(&mut *event.draw, at(ARRAY_SCREEN), &[line], 0.8);
+        for (i, (bar, key)) in ARRAY_BARS.into_iter().zip(["qio.mekanism.items", "qio.mekanism.types"]).enumerate() {
+            let (held, cap) = (join(d, 4 * i), join(d, 4 * i + 2));
+            crate::gui::digital_bar(&mut *event.draw, at(bar), if cap == 0 { 0.0 } else { (held as f64 / cap as f64) as f32 });
+            let label = tr(key);
+            let w = event.draw.text_width(&label) * 0.8;
+            event.draw.text_scaled(&label, [ox + bar[0] + (bar[2] - w) / 2.0, oy + bar[1] + 12.0], 0xFF_3C_FE_9A, false, 0.8);
+        }
+        // `GuiMekanismTile`: the title at y 6, the inventory label 94 above the bottom.
         crate::gui::title(&mut *event.draw, event.origin, &tr("block.mekanism.qio_drive_array"), [0.0, 176.0], 6.0);
-        crate::gui::inventory_label(&mut *event.draw, event.origin, &tr("container.inventory"), [8.0, 72.0]);
+        crate::gui::inventory_label(&mut *event.draw, event.origin, &tr("container.inventory"), [8.0, ARRAY_SIZE[1] - 94.0]);
         window_of(DRIVE_ARRAY).draw(host, &mut *event.draw, event.origin, &PUBLIC, &d[ARRAY_OWN..]);
+    }
+
+    fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        let d = event.data;
+        // The bars' tooltips, only with a frequency.
+        if d.len() < ARRAY_DATA || d[ARRAY_OWN + 6] == 0 && join(d, 2) == 0 {
+            return;
+        }
+        for (i, (bar, key)) in ARRAY_BARS.into_iter().zip(["qio.mekanism.items_detail", "qio.mekanism.types_detail"]).enumerate() {
+            if crate::mb_screen::inside(event.at, bar) {
+                event.lines.push(crate::mb_screen::tr(host, key, &[&grouped(join(d, 4 * i)), &grouped(join(d, 4 * i + 2))]));
+            }
+        }
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
@@ -594,7 +767,7 @@ const CRAFT_RESULT: usize = FIRST_VIEW + VIEW + 9;
 const STORED_GRIDS: std::ops::Range<usize> = CRAFT_RESULT + 1..CRAFT_RESULT + 1 + 18;
 pub const CRAFTING_WINDOWS: usize = 3;
 pub(crate) const DASH_SLOTS: usize = STORED_GRIDS.end;
-/// Page, pages, items (2), capacity (2), types, type capacity, then the search text.
+/// First row shown, rows, items (2), capacity (2), types, type capacity, then the search text.
 const DASH_SEARCH: usize = 8;
 const DASH_OWN: usize = DASH_SEARCH + crate::filters::TEXT_SLOTS;
 /// After the frequency window's data: the sort type, its direction and the crafting window shown.
@@ -604,6 +777,93 @@ const DASH_WINDOW: usize = DASH_SORT + 2;
 pub(crate) const DASH_DATA: usize = DASH_SORT + 3;
 const DASH_H: f32 = 280.0;
 const DASH_INV_Y: f32 = 198.0;
+
+pub const COLUMNS: usize = 9;
+/// The item rows a dashboard shows at most (its menu has a slot for each) and at least
+/// (`QIOItemViewerContainer.SLOTS_Y_MIN`).
+pub const MAX_ROWS: usize = VIEW / COLUMNS;
+pub const MIN_ROWS: usize = 2;
+/// Page buttons: back or forward by the rows this client shows, which the id carries, so
+/// players with different windows can turn the pages of one dashboard.
+pub const PAGE_BACK: i32 = 600;
+pub const PAGE_ON: i32 = 610;
+
+/// The GUI's height in GUI pixels, kept by [`client_tick`]; 0 where there is no window.
+static GUI_HEIGHT: AtomicU32 = AtomicU32::new(0);
+/// The rows the open block dashboard was laid out with (a screen is laid out once, on opening).
+static BLOCK_ROWS: AtomicUsize = AtomicUsize::new(MAX_ROWS);
+
+/// Keeps the GUI's height for the next dashboard: `BlockEntityPart::screen` has no client host.
+pub fn client_tick(host: &dyn mod_api::ClientHost) {
+    if let (Some([_, h]), Some(scale)) = (host.window_size(), host.gui_scale()) {
+        GUI_HEIGHT.store(h.div_ceil(scale.max(1)), Ordering::Relaxed);
+    }
+}
+
+/// The rows a dashboard opened now shows.
+pub fn rows_now() -> usize {
+    rows_for(GUI_HEIGHT.load(Ordering::Relaxed))
+}
+
+/// The rows that fit a GUI `height` high (0: unknown, all of them). Adapted:
+/// `QIOItemViewerContainer.getSlotsYMax` leaves room for Mekanism's lower part, where the
+/// crafting grid floats in a window; here the grid is part of the screen.
+pub fn rows_for(height: u32) -> usize {
+    if height == 0 {
+        return MAX_ROWS;
+    }
+    let over = (DASH_H - height as f32).max(0.0);
+    MAX_ROWS.saturating_sub((over / 18.0).ceil() as usize).max(MIN_ROWS)
+}
+
+/// How far up what lies under the item list moves with `rows` rows shown.
+pub fn lift(rows: usize) -> f32 {
+    (MAX_ROWS - rows.min(MAX_ROWS)) as f32 * 18.0
+}
+
+/// The item list's slots: `rows` rows, the others far off the screen.
+pub fn view_slots(rows: usize) -> Vec<Option<[f32; 2]>> {
+    let mut s = grid(8.0, 22.0, COLUMNS, VIEW);
+    s[(rows * COLUMNS).min(VIEW)..].fill(Some([-10_000.0, -10_000.0]));
+    s
+}
+
+/// The first row after a page button: `rows` on or back in a list of `total` rows, round at
+/// the ends. None when `id` is no page button.
+pub fn turn_page(id: i32, row: usize, total: usize) -> Option<usize> {
+    let sizes = MIN_ROWS as i32..MAX_ROWS as i32 + 1;
+    if sizes.contains(&(id - PAGE_ON)) {
+        let next = row + (id - PAGE_ON) as usize;
+        return Some(if next < total { next } else { 0 });
+    }
+    if sizes.contains(&(id - PAGE_BACK)) {
+        let rows = (id - PAGE_BACK) as usize;
+        return Some(if row > 0 { row.saturating_sub(rows) } else { (total.max(1) - 1) / rows * rows });
+    }
+    None
+}
+
+/// The first row shown of a list of `types` types, `row` asked for: past its end (the list
+/// shrank), its last full page.
+pub fn clamp_row(row: usize, types: usize) -> usize {
+    let total = types.div_ceil(COLUMNS).max(1);
+    if row < total { row } else { (total - 1) / MAX_ROWS * MAX_ROWS }
+}
+
+/// "page/pages" for a client that shows `rows` rows from `row` of `total`.
+pub fn page_text(row: i32, total: i32, rows: usize) -> String {
+    let (row, total) = (row.max(0) as usize, total.max(1) as usize);
+    let page = row.div_ceil(rows) + 1;
+    format!("{page}/{}", total.div_ceil(rows).max(page))
+}
+
+/// A block dashboard's saved first row; older worlds saved a page of five rows.
+fn saved_row(nbt: &Compound) -> usize {
+    match nbt.get(&"row".into()) {
+        Some(Tag::Int(r)) => (*r).max(0) as usize,
+        _ => nbt_int(nbt, "page").max(0) as usize * MAX_ROWS,
+    }
+}
 const SEARCH_FIELD: [f32; 4] = [30.0, 4.0, 66.0, 12.0];
 /// Buttons: the sort type (`GuiDropdown`, stepped here), its direction (`GuiDigitalIconToggle`),
 /// and a tab per crafting window (`GuiCraftingWindowTab`).
@@ -731,10 +991,57 @@ pub fn taken(shown: &[Option<(Compound, u32)>], now: &[Option<(Compound, u32)>])
     out
 }
 
+/// How often a shift-click crafts at most (`QIOCraftingWindow.calculateMaxCraftAmount`): as
+/// often as the grid holds ingredients, or, with a single one somewhere, up to a stack of the
+/// result, refilled from the frequency (`linked`).
+pub fn shift_crafts(grid: &[u32], out: u32, max: u32, linked: bool) -> u32 {
+    let least = grid.iter().copied().filter(|n| *n > 0).min().unwrap_or(1);
+    match least {
+        2.. => least,
+        _ if linked => (max / out.max(1)).max(1),
+        _ => 1,
+    }
+}
+
+/// How many of `stack` still fit the player's main inventory and hotbar.
+pub fn room_for(host: &dyn Host, player: mod_api::PlayerRef, stack: &ItemStack, max: u32) -> u32 {
+    let held: Vec<ItemStack> = player.inventory_slots(host).unwrap_or_default().into_iter().filter(|(i, _)| *i < 36).map(|(_, s)| s).collect();
+    let empty = 36 - held.len().min(36) as u32;
+    empty * max + held.iter().filter(|s| s.stacks_with(stack)).map(|s| max.saturating_sub(s.count())).sum::<u32>()
+}
+
+/// The dashboard's menu: a double click collects nothing from the crafting windows not shown.
+struct DashboardSlots;
+
+#[mod_api::horizon_part]
+impl mod_api::MenuPart for DashboardSlots {
+    fn menu_slot_pickup(&self, _: &dyn Host, event: &mut mod_api::MenuSlotPickupEvent<'_>) {
+        if event.container == mod_api::MenuContainer::Main && STORED_GRIDS.contains(&event.slot) {
+            event.may_pickup = false;
+        }
+    }
+}
+
+/// Who shift-clicked the crafting result of the dashboard at (dimension, position), for its
+/// next tick.
+static SHIFTED: Mutex<BTreeMap<(String, [i32; 3]), u128>> = Mutex::new(BTreeMap::new());
+
 #[mod_api::horizon_part]
 impl mod_api::BlockEntityPart for Dashboard {
     fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
         Some(Compound::new())
+    }
+
+    /// `VirtualCraftingOutputSlot.shiftClickSlot`: the game moves the result shown, and the next
+    /// tick crafts the rest of the batch. Adapted: a mod's `ItemStack` can't be empty, so this
+    /// hook has no way to say it took the whole stack.
+    fn menu_quick_move(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuQuickMoveEvent<'_>) -> Flow {
+        if event.slot == CRAFT_RESULT
+            && let Some(player) = host.players().acting_player()
+        {
+            SHIFTED.lock().unwrap().insert((host.dimension().to_owned(), event.pos), player.uuid());
+        }
+        Flow::Continue
     }
 
     fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
@@ -743,7 +1050,9 @@ impl mod_api::BlockEntityPart for Dashboard {
 
     fn can_place_item(&self, event: &mut mod_api::CanPlaceItemEvent<'_>) -> Option<bool> {
         let slot = event.slot as usize;
-        Some(slot == DEPOSIT || slot == DASH_FREQ || CRAFT_GRID.contains(&slot))
+        // With a named frequency the frequency item slot does nothing: a shift-click goes past it
+        // into the deposit slot, so into the frequency (`QIOItemViewerContainer.quickMoveStack`).
+        Some(slot == DEPOSIT || slot == DASH_FREQ && crate::frequencies::of(&event.entity.nbt).is_none() || CRAFT_GRID.contains(&slot))
     }
 
     fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
@@ -775,20 +1084,14 @@ impl mod_api::BlockEntityPart for Dashboard {
             *event.entity = fields;
             return;
         }
-        if !matches!(id, 0 | 1) {
-            press(event);
-            return;
-        }
         let mut fields = (*event.entity).clone();
         resize(&mut fields, DASH_SLOTS, DASH_DATA);
-        let page = fields.data[0];
-        let pages = fields.data[1].max(1);
-        let next = match event.context.id {
-            0 => (page - 1).rem_euclid(pages),
-            _ => (page + 1).rem_euclid(pages),
+        let Some(next) = turn_page(id, saved_row(&fields.nbt), fields.data[1].max(1) as usize) else {
+            press(event);
+            return;
         };
-        fields.data[0] = next;
-        fields.nbt.insert("page".into(), Tag::Int(next));
+        fields.data[0] = next as i32;
+        fields.nbt.insert("row".into(), Tag::Int(next as i32));
         *event.entity = fields;
     }
 
@@ -800,6 +1103,7 @@ impl mod_api::BlockEntityPart for Dashboard {
         let freq = freq_in(&*host, &fields.nbt, &fields.items, DASH_FREQ);
         window(&*host, &mut fields, event.pos, DASH_OWN);
         let shown = read_view(&fields.nbt);
+        let shifted = SHIFTED.lock().unwrap().remove(&(host.dimension().to_owned(), event.pos));
         let Some(freq) = freq else {
             for s in &mut fields.items[FIRST_VIEW..FIRST_VIEW + VIEW] {
                 *s = None;
@@ -838,16 +1142,35 @@ impl mod_api::BlockEntityPart for Dashboard {
         let result_now = fields.items[CRAFT_RESULT].as_ref().and_then(|s| Some((key_of(&*host, s)?, s.count())));
         if let Some(was) = shown_result
             && !result_now.as_ref().is_some_and(|(k, n)| *k == was && *n >= shown_count)
-            && let Some((_, remainders)) = craft_output(&*host, level, &fields.items[CRAFT_GRID])
+            && let Some((first, mut remainders)) = craft_output(&*host, level, &fields.items[CRAFT_GRID])
         {
-            let mut grid = fields.items[CRAFT_GRID].to_vec();
-            let spill = after_craft(&mut grid, &remainders, |held| key_of(&*host, held).is_some_and(|k| remove(host, &freq, &k, 1) == 1));
-            fields.items[CRAFT_GRID].clone_from_slice(&grid);
-            for r in spill {
-                if let Some(k) = key_of(&*host, &r) {
-                    add(host, &freq, &k, u64::from(r.count()));
-                }
+            // Part of a result taken (a double click collecting): the rest isn't lost.
+            if let Some((k, n)) = result_now.as_ref().filter(|(k, _)| *k == was) {
+                add(host, &freq, k, u64::from(*n));
             }
+            let mut grid = fields.items[CRAFT_GRID].to_vec();
+            let max = host.max_stack_size(first.item()).unwrap_or(64);
+            let counts: Vec<u32> = grid.iter().map(|s| s.as_ref().map_or(0, |s| s.count())).collect();
+            let player = shifted.and_then(|u| host.player(u));
+            // The craft just taken, then, for a shift-click, the others of its batch
+            // (`QIOCraftingWindow.performCraft`), while the result stays the same and fits.
+            let mut left = if player.is_some() { shift_crafts(&counts, first.count(), max, true) } else { 1 };
+            loop {
+                let spill = after_craft(&mut grid, &remainders, |held| key_of(&*host, held).is_some_and(|k| remove(host, &freq, &k, 1) == 1));
+                for r in spill {
+                    if let Some(k) = key_of(&*host, &r) {
+                        add(host, &freq, &k, u64::from(r.count()));
+                    }
+                }
+                left -= 1;
+                let Some(player) = player.filter(|_| left > 0) else { break };
+                let Some((out, rest)) = craft_output(&*host, level, &grid) else { break };
+                if !out.stacks_with(&first) || out.count() != first.count() || room_for(&*host, player, &out, max) < out.count() || player.give_stack(host, out).is_err() {
+                    break;
+                }
+                remainders = rest;
+            }
+            fields.items[CRAFT_GRID].clone_from_slice(&grid);
         }
         match craft_output(&*host, level, &fields.items[CRAFT_GRID]) {
             Some((out, _)) => {
@@ -868,36 +1191,35 @@ impl mod_api::BlockEntityPart for Dashboard {
             _ => String::new(),
         };
         let (sort, descending) = ((nbt_int(&fields.nbt, "sort").max(0) as usize).min(SORTS.len() - 1), nbt_int(&fields.nbt, "descending") != 0);
+        let search = parse_search(&query);
         let mut rows: Vec<(String, String, u64, Compound)> = all
             .into_iter()
             .filter_map(|(item, n)| {
                 let st = ItemStack::from_nbt(&*host, &item)?;
                 let id = st.item().id(&*host);
-                (query.is_empty() || search_matches(&query, &id, &item_tags(&*host, &st))).then(|| (sort_name(&*host, &item), id, n, item))
+                let name = sort_name(&*host, &item);
+                (search.is_empty() || search_matches(&search, &name, &id, &item_tags(&*host, &st))).then_some((name, id, n, item))
             })
             .collect();
         sort_rows(&mut rows, sort, descending);
         let list: Vec<(Compound, u64)> = rows.into_iter().map(|(_, _, n, item)| (item, n)).collect();
-        let pages = list.len().div_ceil(VIEW).max(1) as i32;
-        let saved_page = match fields.nbt.get(&"page".into()) {
-            Some(Tag::Int(p)) => *p,
-            _ => fields.data[0],
-        };
-        let page = saved_page.clamp(0, pages - 1);
+        let total_rows = list.len().div_ceil(COLUMNS).max(1);
+        let row = clamp_row(saved_row(&fields.nbt), list.len());
+        let first = row * COLUMNS;
         let mut view = vec![None; VIEW];
-        for (i, (item, n)) in list.iter().skip(page as usize * VIEW).take(VIEW).enumerate() {
+        for (i, (item, n)) in list.iter().skip(first).take(VIEW).enumerate() {
             let max = ItemStack::from_nbt(&*host, item).and_then(|s| host.max_stack_size(s.item())).unwrap_or(64);
             let shown_n = (*n).min(u64::from(max)) as u32;
             fields.items[FIRST_VIEW + i] = stack_of(&*host, item, shown_n);
             view[i] = Some((item.clone(), shown_n));
         }
-        for s in &mut fields.items[FIRST_VIEW + list.len().saturating_sub(page as usize * VIEW).min(VIEW)..FIRST_VIEW + VIEW] {
+        for s in &mut fields.items[FIRST_VIEW + list.len().saturating_sub(first).min(VIEW)..FIRST_VIEW + VIEW] {
             *s = None;
         }
         fields.nbt.insert("view".into(), view_tag(&view));
         let [a, b] = split(total);
         let [c, d] = split(cap);
-        fields.data[..DASH_SEARCH].copy_from_slice(&[page, pages, a, b, c, d, types as i32, cap_types as i32]);
+        fields.data[..DASH_SEARCH].copy_from_slice(&[row as i32, total_rows as i32, a, b, c, d, types as i32, cap_types as i32]);
         fields.data[DASH_SEARCH..DASH_OWN].copy_from_slice(&crate::mb_screen::pack_text(&query)[..crate::filters::TEXT_SLOTS]);
         fields.data[DASH_SORT] = sort as i32;
         fields.data[DASH_DESCENDING] = i32::from(descending);
@@ -907,7 +1229,10 @@ impl mod_api::BlockEntityPart for Dashboard {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
-        Some(Screen { width: 176.0, height: DASH_H, slots: crate::machine::screen_slots(dash_slots()), inventory_y: DASH_INV_Y, inventory_x: 8.0, own_background: true, own_labels: true, ..Default::default() })
+        let rows = rows_now();
+        BLOCK_ROWS.store(rows, Ordering::Relaxed);
+        let up = lift(rows);
+        Some(Screen { width: 176.0, height: DASH_H - up, slots: crate::machine::screen_slots(dash_slots(rows)), inventory_y: DASH_INV_Y - up, inventory_x: 8.0, own_background: true, own_labels: true, ..Default::default() })
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
@@ -925,23 +1250,25 @@ impl mod_api::BlockEntityPart for Dashboard {
             crate::text_input::set_focus(DASHBOARD, true);
             return Some(crate::sides::button::NOTHING);
         }
-        if let Some(b) = sort_and_window_click(event.at) {
+        let rows = BLOCK_ROWS.load(Ordering::Relaxed);
+        let [x, y] = event.at;
+        if let Some(b) = sort_and_window_click([x, y + lift(rows)]) {
             return Some(b);
         }
-        let [x, y] = event.at;
         if !(4.0..16.0).contains(&y) {
             return None;
         }
         if (128.0..144.0).contains(&x) {
-            return Some(0);
+            return Some(PAGE_BACK + rows as i32);
         }
-        (152.0..168.0).contains(&x).then_some(1)
+        (152.0..168.0).contains(&x).then_some(PAGE_ON + rows as i32)
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         let d = event.data;
         if d.len() >= DASH_DATA {
-            sort_and_window_tooltip(host, event.at, d[DASH_SORT], d[DASH_DESCENDING] != 0, event.lines);
+            let at = [event.at[0], event.at[1] + lift(BLOCK_ROWS.load(Ordering::Relaxed))];
+            sort_and_window_tooltip(host, at, d[DASH_SORT], d[DASH_DESCENDING] != 0, event.lines);
         }
     }
 
@@ -951,14 +1278,17 @@ impl mod_api::BlockEntityPart for Dashboard {
             return;
         }
         let [ox, oy] = event.origin;
-        let slots = dash_slots();
+        let rows = BLOCK_ROWS.load(Ordering::Relaxed);
+        let slots = dash_slots(rows);
+        // What lies under the item list is placed for five rows, then moved up as one.
+        let low = [ox, oy - lift(rows)];
         crate::gui::background(
             &mut *event.draw,
             event.origin,
-            [176.0, DASH_H],
+            [176.0, DASH_H - lift(rows)],
             &slots,
             |i| if i == CRAFT_RESULT { crate::gui::SlotKind::Output } else { crate::gui::SlotKind::Extra },
-            [8.0, DASH_INV_Y],
+            [8.0, DASH_INV_Y - lift(rows)],
         );
         let draw = &mut *event.draw;
         // The search field (`GuiQIOItemViewer`), then the crafting arrow.
@@ -977,18 +1307,18 @@ impl mod_api::BlockEntityPart for Dashboard {
             saved
         };
         draw.text_scaled(&text, [f[0] + 3.0, f[1] + 3.0], 0xFF_E0_E0_E0, false, 0.65);
-        crate::gui::progress(draw, [ox + 66.0, oy + 154.0], 0.0);
+        crate::gui::progress(draw, [ox + 66.0, low[1] + 154.0], 0.0);
         for (x, label) in [(128.0, "<"), (152.0, ">")] {
             draw.fill([ox + x, oy + 4.0, 16.0, 12.0], 0xFF_55_55_55);
             draw.text(label, [ox + x + 5.0, oy + 6.0], 0xFF_FF_FF_FF, false);
         }
-        draw.text_scaled(&format!("{}/{}", d[0] + 1, d[1].max(1)), [ox + 100.0, oy + 7.0], 0xFF_40_40_40, false, 0.75);
+        draw.text_scaled(&page_text(d[0], d[1], rows), [ox + 100.0, oy + 7.0], 0xFF_40_40_40, false, 0.75);
         let items = host.translate("qio.mekanism.items").unwrap_or_else(|| "Items".into());
         let types = host.translate("qio.mekanism.types").unwrap_or_else(|| "Types".into());
-        draw.text_scaled(&format!("{items}: {} / {}", join(d, 2), join(d, 4)), [ox + 8.0, oy + 116.0], 0xFF_40_40_40, false, 0.7);
-        draw.text_scaled(&format!("{types}: {} / {}", d[6], d[7]), [ox + 8.0, oy + 124.0], 0xFF_40_40_40, false, 0.7);
-        draw_sort_and_windows(host, draw, event.origin, d[DASH_SORT], d[DASH_DESCENDING] != 0, d[DASH_WINDOW]);
-        dashboard_labels(host, draw, event.origin);
+        draw.text_scaled(&format!("{items}: {} / {}", join(d, 2), join(d, 4)), [ox + 8.0, low[1] + 116.0], 0xFF_40_40_40, false, 0.7);
+        draw.text_scaled(&format!("{types}: {} / {}", d[6], d[7]), [ox + 8.0, low[1] + 124.0], 0xFF_40_40_40, false, 0.7);
+        draw_sort_and_windows(host, draw, low, d[DASH_SORT], d[DASH_DESCENDING] != 0, d[DASH_WINDOW]);
+        dashboard_labels(host, draw, low);
         window_of(DASHBOARD).draw(host, draw, event.origin, &PUBLIC, &d[DASH_OWN..]);
     }
 }
@@ -1053,11 +1383,12 @@ pub fn draw_sort_and_windows(host: &dyn mod_api::ClientHost, draw: &mut dyn mod_
     }
 }
 
-fn dash_slots() -> Vec<Option<[f32; 2]>> {
-    let mut s = vec![Some([8.0, 4.0]), Some([152.0, 118.0])];
-    s.extend(grid(8.0, 22.0, 9, VIEW));
-    s.extend(grid(8.0, 136.0, 3, 9));
-    s.push(Some([100.0, 154.0]));
+fn dash_slots(rows: usize) -> Vec<Option<[f32; 2]>> {
+    let up = lift(rows);
+    let mut s = vec![Some([8.0, 4.0]), Some([152.0, 118.0 - up])];
+    s.extend(view_slots(rows));
+    s.extend(grid(8.0, 136.0 - up, 3, 9));
+    s.push(Some([100.0, 154.0 - up]));
     s.extend(std::iter::repeat_n(Some([-10_000.0, -10_000.0]), STORED_GRIDS.len()));
     s
 }
@@ -1727,6 +2058,7 @@ pub fn register(r: &mut dyn Registrar) {
     let be = r.block_entity_type(&crate::mek_id(DASHBOARD)).blocks(&[DASHBOARD]).build();
     r.block_entity_part(&be, Dashboard).expect("mekanism qio dashboard type");
     crate::own_block_part(r, block, Dashboard);
+    r.menu_part(DASHBOARD, DashboardSlots);
     crate::use_prediction::open_menu(r, block);
     crate::security_tab::secured(&be);
 
@@ -1817,7 +2149,7 @@ mod tests {
 
     #[test]
     fn crafting_windows_swap_through_the_shown_grid() {
-        assert_eq!(dash_slots().len(), DASH_SLOTS);
+        assert_eq!(dash_slots(MAX_ROWS).len(), DASH_SLOTS);
         // Stand-ins: a window's grid is told apart by which slots hold something.
         let mark = |n: usize| -> Vec<Option<u8>> { (0..9).map(|i| (i == n).then_some(1)).collect() };
         let mut items: Vec<Option<u8>> = vec![None; DASH_SLOTS];
@@ -1830,7 +2162,7 @@ mod tests {
         assert_eq!(sort_and_window_click([window_tab(1)[0] + 1.0, window_tab(1)[1] + 1.0]), Some(WINDOW_BUTTON + 1));
         assert_eq!(sort_and_window_click([SORT_RECT[0] + 1.0, SORT_RECT[1] + 1.0]), Some(SORT_BUTTON));
         // The buttons stay clear of the slots the screen shows.
-        for p in dash_slots().into_iter().flatten().filter(|p| p[0] >= 0.0) {
+        for p in dash_slots(MAX_ROWS).into_iter().flatten().filter(|p| p[0] >= 0.0) {
             assert_eq!(sort_and_window_click([p[0] + 8.0, p[1] + 8.0]), None, "{p:?}");
         }
     }
@@ -1849,16 +2181,28 @@ mod tests {
     }
 
     #[test]
-    fn dashboard_search_reads_ids_mods_and_tags() {
+    fn dashboard_search_reads_names_mods_and_tags() {
         let tags = vec!["c:ingots/iron".to_owned(), "minecraft:beacon_payment_items".to_owned()];
-        assert!(search_matches("iron", "minecraft:iron_ingot", &tags));
-        assert!(search_matches("iron ingot", "minecraft:iron_ingot", &tags));
-        assert!(!search_matches("gold", "minecraft:iron_ingot", &tags));
-        assert!(search_matches("@mek", "mekanism:ingot_osmium", &[]));
-        assert!(!search_matches("@mek", "minecraft:iron_ingot", &tags));
-        assert!(search_matches("#ingots", "minecraft:iron_ingot", &tags));
-        assert!(!search_matches("#ores", "minecraft:iron_ingot", &tags));
-        assert!(search_matches("", "minecraft:stone", &[]));
+        // The name as the language has it, not the id.
+        let iron = |q: &str| search_matches(&parse_search(q), "Lingot de fer", "minecraft:iron_ingot", &tags);
+        assert!(iron("lingot de") && iron("FER") && iron(""));
+        assert!(!iron("iron") && !iron("fer lingot"));
+        assert!(iron("@mine") && !iron("@mek"));
+        assert!(iron("#ingots") && !iron("#ores"));
+        assert!(iron("@mine fer") && iron("fer @mine") && !iron("@mek fer"));
+        assert!(iron("or|fer") && iron("@mek | #ingots") && !iron("or|cuivre"));
+        assert!(iron("(or|fer)") && iron("@(mek|minecraft) 'de fer'") && !iron("'or'"));
+        // Unfinished queries: everything, as `ISearchQuery.INVALID`.
+        assert!(iron("(or") && iron("\"or") && iron("@"));
+    }
+
+    #[test]
+    fn shift_clicks_craft_as_a_crafting_table_or_up_to_a_stack() {
+        assert_eq!(shift_crafts(&[16, 0, 12], 4, 64, true), 12);
+        assert_eq!(shift_crafts(&[1, 0, 12], 4, 64, true), 16);
+        assert_eq!(shift_crafts(&[1], 3, 64, true), 21);
+        assert_eq!(shift_crafts(&[1], 1, 1, true), 1);
+        assert_eq!(shift_crafts(&[1], 4, 64, false), 1);
     }
 
     #[test]
@@ -1871,16 +2215,53 @@ mod tests {
     #[test]
     fn io_slots_and_data_fit() {
         assert_eq!(io_slots().len(), IO_SLOTS);
-        assert_eq!(dash_slots().len(), DASH_SLOTS);
+        assert_eq!(array_slots().len(), DRIVE_SLOTS + 1);
         const { assert!(IO_DATA <= 256 && DASH_DATA <= 256) };
-        // The stored crafting windows sit off the screen.
-        let all: Vec<[f32; 2]> = dash_slots().into_iter().flatten().filter(|p| p[0] >= 0.0).collect();
-        assert_eq!(all.len(), STORED_GRIDS.start);
-        for (i, a) in all.iter().enumerate() {
-            for b in &all[i + 1..] {
-                assert!((a[0] - b[0]).abs() >= 18.0 || (a[1] - b[1]).abs() >= 18.0, "{a:?} {b:?}");
+        for rows in MIN_ROWS..=MAX_ROWS {
+            assert_eq!(dash_slots(rows).len(), DASH_SLOTS);
+            // The stored crafting windows and the rows left out sit off the screen.
+            let all: Vec<[f32; 2]> = dash_slots(rows).into_iter().flatten().filter(|p| p[0] >= 0.0).collect();
+            assert_eq!(all.len(), STORED_GRIDS.start - (MAX_ROWS - rows) * COLUMNS);
+            for (i, a) in all.iter().enumerate() {
+                for b in &all[i + 1..] {
+                    assert!((a[0] - b[0]).abs() >= 18.0 || (a[1] - b[1]).abs() >= 18.0, "{a:?} {b:?}");
+                }
+                assert!(a[1] + 18.0 <= DASH_INV_Y - lift(rows), "{a:?} above the inventory");
             }
-            assert!(a[1] + 18.0 <= DASH_INV_Y, "{a:?} above the inventory");
         }
+    }
+
+    #[test]
+    fn short_windows_show_fewer_rows() {
+        assert_eq!(rows_for(0), 5);
+        assert_eq!(rows_for(280), 5);
+        assert_eq!(rows_for(279), 4);
+        // The smallest GUI vanilla scales to.
+        assert_eq!(rows_for(240), 2);
+        assert_eq!(rows_for(100), 2);
+        for h in 240..400 {
+            assert!(DASH_H - lift(rows_for(h)) <= h as f32, "{h}");
+        }
+    }
+
+    #[test]
+    fn pages_turn_by_the_rows_shown() {
+        assert_eq!(turn_page(PAGE_ON + 2, 0, 5), Some(2));
+        assert_eq!(turn_page(PAGE_ON + 2, 4, 5), Some(0));
+        assert_eq!(turn_page(PAGE_BACK + 2, 0, 5), Some(4));
+        assert_eq!(turn_page(PAGE_BACK + 5, 2, 5), Some(0));
+        assert_eq!(turn_page(PAGE_ON + 6, 0, 5), None);
+        assert_eq!(turn_page(SORT_BUTTON, 0, 5), None);
+        assert_eq!([page_text(0, 5, 2), page_text(4, 5, 2), page_text(0, 0, 5)], ["1/3", "3/3", "1/1"]);
+        assert_eq!((clamp_row(3, 0), clamp_row(4, 45), clamp_row(9, 46), clamp_row(5, 200)), (0, 4, 5, 5));
+        // Worlds saved with pages of five rows.
+        let mut nbt = Compound::new();
+        nbt.insert("page".into(), Tag::Int(2));
+        assert_eq!(saved_row(&nbt), 10);
+    }
+
+    #[test]
+    fn amounts_are_grouped_by_thousands() {
+        assert_eq!([0, 999, 16_000, 1_024_000].map(grouped), ["0", "999", "16,000", "1,024,000"]);
     }
 }
