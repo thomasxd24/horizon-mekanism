@@ -367,13 +367,13 @@ impl mod_api::BlockEntityPart for Factory {
 
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
-        if event.context.id == DUMP_ID {
+        if event.context.id == machines::DUMP_ID {
             // `IHasDumpButton.dump`: the shared chemical tank is emptied, radiating what was
             // radioactive in it (`dumpOrClearContents`).
             if self.0.machine.layout != Layout::ItemChemical {
                 return;
             }
-            crate::radiation::dump_chemicals(host, event.context.pos, &mut fields.nbt);
+            crate::radiation::dump_or_clear(host, event.context.pos, &mut fields.nbt);
             *event.entity = fields;
             return;
         }
@@ -394,7 +394,7 @@ impl mod_api::BlockEntityPart for Factory {
         crate::machine_screen::click(&spec(self.0), event.at, event.right)
             .or_else(|| crate::side_screen::screen_click(host, event, data::count(n), width(self.0)))
             .or_else(|| crate::factory_sort::click(event.at))
-            .or_else(|| dump_button(self.0).filter(|r| crate::mb_screen::inside(event.at, *r)).map(|_| DUMP_ID))
+            .or_else(|| dump_button(self.0).filter(|r| crate::mb_screen::inside(event.at, *r)).map(|_| machines::DUMP_ID))
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
@@ -424,18 +424,11 @@ impl mod_api::BlockEntityPart for Factory {
         let on = event.data.get(data::sorting(n)).is_some_and(|v| *v != 0);
         crate::factory_sort::draw(host, &mut *event.draw, event.origin, on);
         if let Some(r) = dump_button(self.0) {
-            let [ox, oy] = event.origin;
-            let at = [ox + r[0], oy + r[1], r[2], r[3]];
-            if !event.draw.sprite("mekanism:button/dump", [0.0, 0.0, 21.0, 10.0], at, None) {
-                crate::mb_screen::button(&mut *event.draw, at, "", true, 0xFF_40_40_40);
-            }
+            machines::draw_dump_button(&mut *event.draw, event.origin, r);
         }
         crate::side_screen::screen_draw(host, event, data::count(n), width(self.0));
     }
 }
-
-/// The dump button's id (clear of the sort and side configuration ids).
-const DUMP_ID: i32 = 70;
 
 /// `GuiDumpButton` (21 × 10) on the chemical factories, right of the chemical bar.
 fn dump_button(def: &FactoryDef) -> Option<[f32; 4]> {

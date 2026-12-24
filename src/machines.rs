@@ -483,6 +483,14 @@ impl mod_api::BlockEntityPart for Machine {
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
         let upgrades = self.0.layout.slots().upgrades;
+        if event.context.id == DUMP_ID {
+            // `TileEntityMetallurgicInfuser.dump`.
+            if dump_button(self.0).is_some() {
+                crate::radiation::dump_or_clear(host, event.context.pos, &mut fields.nbt);
+                *event.entity = fields;
+            }
+            return;
+        }
         if crate::machine_screen::press(host, &mut fields.items, &mut fields.nbt, upgrades, event.context) || crate::sides::press(&mut fields.nbt, &self.1, event.context.id) {
             *event.entity = fields;
         }
@@ -493,7 +501,9 @@ impl mod_api::BlockEntityPart for Machine {
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        crate::machine_screen::click(&crate::machine_screen::Spec::machine(self.0), event.at, event.right).or_else(|| crate::side_screen::screen_click(host, event, SIDE_DATA, 176.0))
+        crate::machine_screen::click(&crate::machine_screen::Spec::machine(self.0), event.at, event.right)
+            .or_else(|| crate::side_screen::screen_click(host, event, SIDE_DATA, 176.0))
+            .or_else(|| dump_button(self.0).filter(|r| crate::mb_screen::inside(event.at, *r)).map(|_| DUMP_ID))
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
@@ -513,6 +523,9 @@ impl mod_api::BlockEntityPart for Machine {
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
         draw(host, self.0, event);
+        if let Some(r) = dump_button(self.0) {
+            draw_dump_button(&mut *event.draw, event.origin, r);
+        }
         let redstone = crate::sides::shown_redstone(&event.data[SIDE_DATA.min(event.data.len())..]);
         crate::machine_screen::draw(host, crate::machine_screen::Spec::machine(self.0), &mut *event.draw, event.origin, redstone);
         crate::side_screen::screen_draw(host, event, SIDE_DATA, 176.0);
@@ -739,6 +752,23 @@ fn slot_positions(def: &MachineDef) -> Vec<Option<[f32; 2]>> {
 /// The metallurgic infuser has a screen of its own (`GuiMetallurgicInfuser`).
 fn is_infuser(def: &MachineDef) -> bool {
     def.id == "metallurgic_infuser"
+}
+
+/// The dump button's id (clear of the sort and side configuration ids).
+pub(crate) const DUMP_ID: i32 = 70;
+
+/// `dumpButton(16, 59)` of `GuiMetallurgicInfuser`, 21 × 10; the compressor, purification and
+/// injection chambers have none (`GuiAdvancedElectricMachine`).
+fn dump_button(def: &MachineDef) -> Option<[f32; 4]> {
+    is_infuser(def).then_some([16.0, 59.0, 21.0, 10.0])
+}
+
+/// `GuiMekanismTile.dumpButton`: the icon alone, at `r` of the screen.
+pub(crate) fn draw_dump_button(draw: &mut dyn mod_api::DrawContext, [ox, oy]: [f32; 2], r: [f32; 4]) {
+    let at = [ox + r[0], oy + r[1], r[2], r[3]];
+    if !draw.sprite("mekanism:button/dump", [0.0, 0.0, 21.0, 10.0], at, None) {
+        crate::mb_screen::button(draw, at, "", true, 0xFF_40_40_40);
+    }
 }
 
 /// The chemical bar with its frame: `GuiMetallurgicInfuser`'s 4 × 52 at (7, 15), else
@@ -988,9 +1018,13 @@ mod tests {
             // The chemical bar keeps clear of the title (y 6 to 14) and of every slot.
             if def.chemical_capacity > 0 {
                 let [x, y, w, h] = chemical_bar_rect(def);
+                let bars = [Some([x, y, w, h]), dump_button(def)];
+                assert_eq!(bars[1].is_some(), def.id == "metallurgic_infuser");
                 assert!(y >= 14.0, "{}: the chemical bar over the title", def.id);
-                for [sx, sy] in screen.slots.iter().flatten() {
-                    assert!(sx + 17.0 <= x || sx - 1.0 >= x + w || sy + 17.0 <= y || sy - 1.0 >= y + h, "{}: the chemical bar over a slot", def.id);
+                for [x, y, w, h] in bars.into_iter().flatten() {
+                    for [sx, sy] in screen.slots.iter().flatten() {
+                        assert!(sx + 17.0 <= x || sx - 1.0 >= x + w || sy + 17.0 <= y || sy - 1.0 >= y + h, "{}: the chemical bar or dump button over a slot", def.id);
+                    }
                 }
             }
         }
