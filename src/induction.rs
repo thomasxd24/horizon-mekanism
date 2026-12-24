@@ -15,7 +15,8 @@
 //! Mekanism keeps the energy in the cells, so it travels with them; here it is kept in the
 //! block entity of the cuboid's lowest corner, like the dynamic tank's contents, and cut to
 //! the matrix's capacity when the matrix shrinks. A click on a formed matrix opens its screen
-//! (`GuiInductionMatrix`, the stats tab, two charge slots).
+//! (`GuiInductionMatrix`, two charge slots); its stats tab opens a page of its own
+//! (`matrix_stats.rs`).
 
 use crate::cuboid::{Cell, Cuboid};
 use mod_api::{
@@ -252,8 +253,8 @@ impl mod_api::BlockPart for MatrixBlock {
     fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut mod_api::UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
         let player = host.player(event.click.player)?;
         let level = player.level(&*host)?;
-        if matrix_at(&*host, level, event.click.pos).is_some() {
-            return None;
+        if let Some(m) = matrix_at(&*host, level, event.click.pos) {
+            return crate::mb_slots::open(host, player, event.click.player, level, m.cuboid.min, event.click.pos);
         }
         Some(InteractionResult::Pass)
     }
@@ -270,13 +271,13 @@ impl mod_api::BlockEntityPart for MatrixBlock {
     }
 
     /// An output port pushes into the block outside its wall (`MatrixEnergyContainer.tick`,
-    /// `EnergyUtils.emit` over the output ports). A block with items in its slots or its
-    /// screen open charges and discharges them and fills its menu data.
+    /// `EnergyUtils.emit` over the output ports). The lowest corner keeps the matrix's slots
+    /// (`mb_slots.rs`), charges and discharges what is in them, and fills the menu data.
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         let pos = event.pos;
-        let has_items = event.entity.items.iter().any(Option::is_some);
         let viewed = crate::mb_screen::viewed(host.dimension(), pos);
+        let stats = crate::matrix_stats::viewed(host.dimension(), pos);
         let Some(level) = host.level(host.dimension()) else { return };
         if (crate::mb_cache::pending(host, "induction") || crate::mb_cache::holds("induction", &event.entity.nbt))
             && let Some(m) = matrix_at(&*host, level, pos)
@@ -292,10 +293,24 @@ impl mod_api::BlockEntityPart for MatrixBlock {
             let signal = matrix_at(&*host, level, pos).map_or(0, |m| crate::comparator::from_contents(u128::from(stored(&*host, level, &m)), u128::from(m.capacity)));
             crate::comparator::report(host, level, pos, signal);
         }
-        if !has_items && !viewed {
+        let formed = matrix_at(&*host, level, pos);
+        if viewed && formed.is_none_or(|m| m.cuboid.min != pos) {
+            crate::mb_slots::close(host, level, pos);
+        }
+        if stats && formed.is_none_or(|m| m.cuboid.min != pos) {
+            crate::matrix_stats::close(host, pos);
+        }
+        let Some(m) = formed else { return };
+        {
+            let entity = &mut *event.entity;
+            if crate::mb_slots::settle(host, "induction", m.cuboid.min, m.cuboid.max, pos, &mut entity.items, &mut entity.nbt) {
+                *event.reply = mod_api::BlockEntityTickReply::Changed;
+            }
+        }
+        let has_items = event.entity.items.iter().any(Option::is_some);
+        if pos != m.cuboid.min || (!has_items && !viewed && !stats) {
             return;
         }
-        let Some(m) = matrix_at(&*host, level, pos) else { return };
         let before = (*event.entity).clone();
         let mut fields = before.clone();
         if fields.items.len() < 2 {
@@ -305,8 +320,7 @@ impl mod_api::BlockEntityPart for MatrixBlock {
             fields.data.resize(DATA, 0);
         }
         let now = level.game_time(&*host).unwrap_or(0);
-        let corner = pos == m.cuboid.min;
-        let mut have = if corner { read_energy(&fields.nbt).min(m.capacity) } else { stored(&*host, level, &m) };
+        let mut have = read_energy(&fields.nbt).min(m.capacity);
         let start = have;
         if has_items {
             // `MatrixMultiblockData.tick`: the input slot gives energy to the matrix, the
@@ -333,11 +347,7 @@ impl mod_api::BlockEntityPart for MatrixBlock {
             }
         }
         if have != start {
-            if corner {
-                fields.nbt.insert(KEY.into(), Tag::Long(have.min(i64::MAX as u64) as i64));
-            } else {
-                set_stored(host, level, &m, have);
-            }
+            fields.nbt.insert(KEY.into(), Tag::Long(have.min(i64::MAX as u64) as i64));
         }
         let f = flow(level, &m, now);
         let mut values = Vec::with_capacity(DATA);
@@ -350,6 +360,7 @@ impl mod_api::BlockEntityPart for MatrixBlock {
         values.push(providers.min(0x7FFF) as i32);
         let size = m.cuboid.max.iter().zip(m.cuboid.min).map(|(a, b)| a - b + 1).collect::<Vec<_>>();
         values.extend([size[0], size[1], size[2]]);
+        crate::matrix_stats::update(host, pos, &values);
         fields.data[..DATA].copy_from_slice(&values);
         if fields != before {
             *event.entity = fields;
@@ -370,30 +381,27 @@ impl mod_api::BlockEntityPart for MatrixBlock {
         })
     }
 
-    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        if crate::mb_screen::inside(event.at, STAT_TAB) {
-            STATS.with(|s| s.set(!s.get()));
+    /// The stats tab (`GuiMatrixTab`, `MatrixTab.STAT`).
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        if event.context.id == STATS_BUTTON {
+            crate::matrix_stats::open(host, event.context.player, event.context.pos);
         }
-        None
+    }
+
+    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+        crate::mb_screen::inside(event.at, STAT_TAB).then_some(STATS_BUTTON)
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         let Some(v) = Shown::read(event.data) else { return };
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         let j = crate::mb_screen::joules;
-        let stats = STATS.with(|s| s.get());
-        if crate::mb_screen::inside(event.at, if stats { STATS_GAUGE } else { GAUGE }) {
+        if crate::mb_screen::inside(event.at, GAUGE) {
             event.lines.push(format!("{} / {}", j(v.energy), j(v.capacity)));
-        } else if stats && crate::mb_screen::inside(event.at, IN_BAR) {
-            event.lines.push(tr("matrix.mekanism.receiving_rate", &[&j(v.input)]));
-        } else if stats && crate::mb_screen::inside(event.at, OUT_BAR) {
-            event.lines.push(tr("matrix.mekanism.outputting_rate", &[&j(v.output)]));
         } else if crate::mb_screen::inside(event.at, STAT_TAB) {
-            event.lines.push(tr(if STATS.with(|s| s.get()) { "tab.mekanism.main" } else { "matrix.mekanism.stats" }, &[]));
+            event.lines.push(tr("matrix.mekanism.stats", &[]));
         } else if crate::mb_screen::inside(event.at, ENERGY_TAB) {
-            event.lines.push(tr("gui.mekanism.storing", &[&format!("{} / {}", j(v.energy), j(v.capacity))]));
-            event.lines.push(tr("matrix.mekanism.input_rate", &[&j(v.input)]));
-            event.lines.push(tr("matrix.mekanism.output_rate", &[&j(v.output)]));
+            event.lines.extend(energy_lines(host, &v));
         }
         crate::gui::screen_tooltip(host, event);
     }
@@ -409,61 +417,36 @@ impl mod_api::BlockEntityPart for MatrixBlock {
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         let j = crate::mb_screen::joules;
         let fill = if v.capacity == 0 { 0.0 } else { (v.energy as f64 / v.capacity as f64) as f32 };
-        let stats = STATS.with(|s| s.get());
-        crate::gui::gauge_of(draw, at(if stats { STATS_GAUGE } else { GAUGE }), fill, 0xFF_3C_FE_9A, crate::gui::Fill::Energy);
+        crate::gui::gauge_of(draw, at(GAUGE), fill, 0xFF_3C_FE_9A, crate::gui::Fill::Energy);
         // The page tab (`GuiTabElementType`, -26, 6) and `GuiEnergyTab` (-26, 137), both left.
-        let icon = if STATS.with(|s| s.get()) { "mekanism:transmission/energy" } else { "mekanism:button/stats" };
-        crate::gui::side_tab(draw, at(STAT_TAB), true, crate::gui::tab_color::PLAIN, icon);
+        crate::gui::side_tab(draw, at(STAT_TAB), true, crate::gui::tab_color::PLAIN, "mekanism:button/stats");
         crate::gui::energy_tab(draw, at(ENERGY_TAB));
-        let title = tr(if STATS.with(|s| s.get()) { "matrix.mekanism.stats" } else { "matrix.mekanism.induction_matrix" }, &[]);
-        if stats {
-            // `GuiMatrixStats`: the gauge at 6,13, input and output rate bars at 30,13 and 38,13
-            // (against the transfer cap), then the rates, the size and the make-up as text.
-            for (r, rate) in [(IN_BAR, v.input), (OUT_BAR, v.output)] {
-                let r = at(r);
-                draw.fill(r, 0xFF_37_37_37);
-                let level = if v.transfer == 0 { 0.0 } else { (rate as f64 / v.transfer as f64).min(1.0) };
-                let h = (level * f64::from(r[3] - 2.0)) as f32;
-                draw.fill([r[0] + 1.0, r[1] + r[3] - 1.0 - h, r[2] - 2.0, h], 0xFF_FF_6A_00);
-            }
-            let heading = 0xFF_20_20_80;
-            let size = tr("matrix.mekanism.dimensions.representation", &[&v.size[0].to_string(), &v.size[1].to_string(), &v.size[2].to_string()]);
-            // Adapted: this screen keeps the inventory at 84, so what Mekanism writes from 82 down
-            // is packed beside the bars, a little smaller.
-            let rows: [(f32, f32, String, u32); 7] = [
-                (51.0, 16.0, tr("boolean.mekanism.input", &[]), heading),
-                (55.0, 25.0, format!("{} / {}", j(v.input), j(v.transfer)), crate::gui::TEXT),
-                (51.0, 34.0, tr("boolean.mekanism.output", &[]), heading),
-                (55.0, 43.0, format!("{} / {}", j(v.output), j(v.transfer)), crate::gui::TEXT),
-                (51.0, 53.0, format!("{} {size}", tr("matrix.mekanism.dimensions", &[])), heading),
-                (51.0, 62.0, tr("matrix.mekanism.cells", &[&v.cells.to_string()]), crate::gui::TEXT),
-                (51.0, 71.0, tr("matrix.mekanism.providers", &[&v.providers.to_string()]), crate::gui::TEXT),
-            ];
-            for (x, y, text, colour) in rows {
-                draw.text_scaled(&text, [ox + x, oy + y], colour, false, 0.8);
-            }
-        } else {
-            let lines = vec![
-                tr("gui.mekanism.energy", &[&j(v.energy)]),
-                tr("capacity.mekanism.generic", &[&j(v.capacity)]),
-                tr("matrix.mekanism.input_amount", &[&tr("generic.mekanism.per_tick", &[&j(v.input)])]),
-                tr("matrix.mekanism.output_amount", &[&tr("generic.mekanism.per_tick", &[&j(v.output)])]),
-            ];
-            crate::mb_screen::inner_screen(draw, at([49.0, 21.0, 84.0, 46.0]), &lines, 0.65);
-        }
-        // `GuiInductionMatrix`: the title at y 6 and the inventory label at (8, 74); `GuiMatrixStats`:
-        // the title at y 5 only (its rows run where the label would be).
-        crate::gui::title(draw, [ox, oy], &title, [0.0, 176.0], if stats { 5.0 } else { 6.0 });
-        if !stats {
-            crate::gui::inventory_label(draw, [ox, oy], &tr("container.inventory", &[]), [8.0, 74.0]);
-        }
+        let lines = vec![
+            tr("gui.mekanism.energy", &[&j(v.energy)]),
+            tr("capacity.mekanism.generic", &[&j(v.capacity)]),
+            tr("matrix.mekanism.input_amount", &[&tr("generic.mekanism.per_tick", &[&j(v.input)])]),
+            tr("matrix.mekanism.output_amount", &[&tr("generic.mekanism.per_tick", &[&j(v.output)])]),
+        ];
+        crate::mb_screen::inner_screen(draw, at([49.0, 21.0, 84.0, 46.0]), &lines, 0.65);
+        // `GuiInductionMatrix`: the title at y 6 and the inventory label at (8, 74).
+        crate::gui::title(draw, [ox, oy], &tr("matrix.mekanism.induction_matrix", &[]), [0.0, 176.0], 6.0);
+        crate::gui::inventory_label(draw, [ox, oy], &tr("container.inventory", &[]), [8.0, 74.0]);
     }
 }
 
-thread_local! {
-    /// Whether this client shows the stats page (`GuiMatrixTab.STAT`).
-    static STATS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+/// The energy tab's tooltip (`GuiEnergyTab`), on both pages.
+pub fn energy_lines(host: &dyn mod_api::ClientHost, v: &Shown) -> [String; 3] {
+    let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+    let j = crate::mb_screen::joules;
+    [
+        tr("gui.mekanism.storing", &[&format!("{} / {}", j(v.energy), j(v.capacity))]),
+        tr("matrix.mekanism.input_rate", &[&j(v.input)]),
+        tr("matrix.mekanism.output_rate", &[&j(v.output)]),
+    ]
 }
+
+/// The stats tab's menu button.
+const STATS_BUTTON: i32 = 0;
 
 /// Menu data: energy, capacity, last input and output (four slots each), transfer (four),
 /// cells, providers, and the size.
@@ -472,13 +455,9 @@ const INPUT: usize = 0;
 const OUTPUT: usize = 1;
 /// The energy gauge (`GuiEnergyGauge`, medium).
 const GAUGE: [f32; 4] = [7.0, 16.0, 34.0, 56.0];
-/// The stats page's standard gauge and its two rate bars (`GuiVerticalRateBar`).
-const STATS_GAUGE: [f32; 4] = [6.0, 13.0, 18.0, 60.0];
-const IN_BAR: [f32; 4] = [30.0, 13.0, 8.0, 60.0];
-const OUT_BAR: [f32; 4] = [38.0, 13.0, 8.0, 60.0];
 /// The stats tab and the energy tab, right of and above the panel.
-const STAT_TAB: [f32; 4] = [-26.0, 6.0, 26.0, 26.0];
-const ENERGY_TAB: [f32; 4] = [-26.0, 137.0, 26.0, 26.0];
+pub(crate) const STAT_TAB: [f32; 4] = [-26.0, 6.0, 26.0, 26.0];
+pub(crate) const ENERGY_TAB: [f32; 4] = [-26.0, 137.0, 26.0, 26.0];
 
 /// What the screen shows, read back from menu data.
 #[derive(Debug, PartialEq, Eq)]
@@ -564,6 +543,8 @@ pub fn register(r: &mut dyn Registrar) {
     let cells = CELLS.iter().map(|(t, c)| (r.block_key(&format!("mekanism:{t}_induction_cell")), *c)).collect();
     let providers = PROVIDERS.iter().map(|(t, c)| (r.block_key(&format!("mekanism:{t}_induction_provider")), *c)).collect();
     crate::mb_cache::add_family("induction", vec![casing], &[KEY]);
+    crate::mb_slots::register(r, "mekanism:induction_matrix");
+    crate::matrix_stats::register(r);
     let _ = KEYS.set(Keys { casing, port, glass, air, cells, providers });
     crate::gui::ARMOR_MATRIX.declare(r, "mekanism:induction_matrix");
     for (name, block) in [("induction_casing", casing), ("induction_port", port)] {

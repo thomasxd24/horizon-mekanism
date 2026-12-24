@@ -274,6 +274,15 @@ STRUCTURES.update({
         ((2, 0, 0), "minecraft:chest", {"facing": "west"}, {"id": "minecraft:chest", "Items": []}),
     ],
     "dynamic_tank": shell((3, 3, 3), "mekanism:dynamic_tank"),
+    # Items in a casing that isn't the lowest corner, as worlds before 0.5.0 have them.
+    "dynamic_tank_slots": [
+        (p, b, s, be(b, [item(0, "minecraft:water_bucket", 1)]) if p == (2, 0, 0) else be(b) if p == (0, 0, 0) else d)
+        for p, b, s, d in shell((3, 3, 3), "mekanism:dynamic_tank")
+    ],
+    "induction_matrix_slots": [
+        (p, b, s, be(b, [item(0, "minecraft:cobblestone", 5)]) if p == (3, 0, 0) else be(b) if p == (0, 0, 0) else d)
+        for p, b, s, d in shell((4, 3, 3), "mekanism:induction_casing", {(1, 1, 1): "mekanism:basic_induction_cell", (2, 1, 1): "mekanism:basic_induction_provider"})
+    ],
     # A matrix forms only with a cell and a provider inside (`MatrixValidator.postcheck`).
     "induction_matrix": shell((4, 3, 3), "mekanism:induction_casing", {(1, 1, 1): "mekanism:basic_induction_cell", (2, 1, 1): "mekanism:basic_induction_provider"}),
     # 5 GJ (past 2^32 J) in an ultimate cell, kept in the lowest corner (`matrix_energy`), with

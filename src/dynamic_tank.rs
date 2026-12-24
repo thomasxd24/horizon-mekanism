@@ -20,8 +20,9 @@
 //! (`TileEntityDynamicTank.onActivate`); any other click on a formed tank opens its screen
 //! (`GuiDynamicTank`): the merged gauge, what it holds and its capacity, and an input and output
 //! slot that fill or empty fluid containers as the container edit mode tab says (both, fill,
-//! empty; `HybridInventorySlot.handleTank`). The slots and the mode belong to the block clicked
-//! (Mekanism: to the tank).
+//! empty; `HybridInventorySlot.handleTank`). The slots and the mode belong to the tank: its
+//! lowest corner keeps them, and every block of the shell opens that corner's menu
+//! (`mb_slots.rs`).
 //!
 //! The contents are drawn inside the tank (`RenderDynamicTank`) by the corner's block entity: a
 //! fluid at the height its fill reaches (in thousandths of a block per block of height, as
@@ -449,15 +450,13 @@ impl mod_api::BlockPart for TankBlock {
     fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut mod_api::UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
         let player = host.player(event.click.player)?;
         let level = player.level(&*host)?;
-        let formed = tank_at(&*host, level, event.click.pos).is_some();
+        let formed = tank_at(&*host, level, event.click.pos);
         let glass = KEYS.get().is_some_and(|k| level.block(&*host, event.click.pos) == Some(k.glass));
-        if formed && !glass {
-            return None;
+        match formed {
+            Some(tank) if glass => say(host, player, level, tank),
+            Some(tank) => crate::mb_slots::open(host, player, event.click.player, level, tank.min, event.click.pos),
+            None => Some(InteractionResult::Pass),
         }
-        if formed && let Some(tank) = tank_at(&*host, level, event.click.pos) {
-            return say(host, player, level, tank);
-        }
-        Some(InteractionResult::Pass)
     }
 }
 
@@ -547,12 +546,24 @@ impl mod_api::BlockEntityPart for TankBlock {
             };
             crate::comparator::report(host, level, pos, signal);
         }
+        let Some(level) = host.level(host.dimension()) else { return };
+        let viewed = crate::mb_screen::viewed(host.dimension(), pos);
+        let formed = tank_at(&*host, level, pos);
+        if viewed && formed.is_none_or(|t| t.min != pos) {
+            crate::mb_slots::close(host, level, pos);
+        }
+        let Some(tank) = formed else { return };
+        {
+            let entity = &mut *event.entity;
+            if crate::mb_slots::settle(host, "dynamic_tank", tank.min, tank.max, pos, &mut entity.items, &mut entity.nbt) {
+                *event.reply = mod_api::BlockEntityTickReply::Changed;
+            }
+        }
+        // The rest is the tank's own tick, its keeper's.
         let has_items = event.entity.items.iter().any(Option::is_some);
-        if !has_items && !crate::mb_screen::viewed(host.dimension(), pos) {
+        if pos != tank.min || (!has_items && !viewed) {
             return;
         }
-        let Some(level) = host.level(host.dimension()) else { return };
-        let Some(tank) = tank_at(&*host, level, pos) else { return };
         let before = (*event.entity).clone();
         let mut fields = before.clone();
         if fields.items.len() < 2 {
@@ -561,19 +572,12 @@ impl mod_api::BlockEntityPart for TankBlock {
         if fields.data.len() < DATA {
             fields.data.resize(DATA, 0);
         }
-        // The corner keeps the contents; this block may be the corner.
-        let corner = pos == tank.min;
-        let data = if corner { fields.nbt.clone() } else { host.block_entity(level, tank.min).and_then(|e| e.data(&*host)).unwrap_or_default() };
-        let mut c = Contents::read(&data);
+        let mut c = Contents::read(&fields.nbt);
         let cap = capacity(&tank);
         let mode = mode_of(&fields.nbt);
         if has_items && handle_container(host, &mut fields.items, &mut c, cap, mode) {
-            if corner {
-                // Every key of the contents' compound is written, so replacing it is the merge.
-                fields.nbt.extend(c.write());
-            } else if let Some(e) = host.block_entity(level, tank.min) {
-                let _ = e.merge_data(host, c.write());
-            }
+            // Every key of the contents' compound is written, so replacing it is the merge.
+            fields.nbt.extend(c.write());
         }
         let shown = crate::mb_screen::Tank {
             kind: if c.fluid.is_some() { 1 } else if c.chemical.is_some() { 2 } else { 0 },
@@ -723,6 +727,7 @@ pub fn register(r: &mut dyn Registrar) {
     let glass = r.block_key("mekanism:structural_glass");
     let air = [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")];
     crate::mb_cache::add_family("dynamic_tank", vec![casing], &["fluid", "chemical", "amount"]);
+    crate::mb_slots::register(r, "mekanism:dynamic_tank");
     let _ = KEYS.set(Keys { casing, valve, glass, air });
     crate::gui::ARMOR_TANK.declare(r, "mekanism:dynamic_tank");
     for (name, block) in [("dynamic_tank", casing), ("dynamic_valve", valve)] {

@@ -46,6 +46,9 @@ pub enum Check {
     Module { pos: [i32; 3], slot: u32, module: &'static str, min: u8 },
     /// The block entity's `slot` is empty.
     Empty { pos: [i32; 3], slot: u32 },
+    /// The multiblock's keeper at `pos` gives slot 0's stack of `count` to the cache when it is
+    /// broken, and gets it back once, no more.
+    KeeperCache { pos: [i32; 3], count: u32 },
     /// The block entity's first upgrade slot has `count` upgrades installed (`upgrade_install.rs`).
     Installed { pos: [i32; 3], count: u32 },
     /// The chest's first nine slots, as a 3×3 crafting grid, craft `result` through the game's
@@ -192,6 +195,23 @@ pub const TESTS: &[Test] = &[
     },
     Test { id: "multiblock/dynamic_tank", structure: "dynamic_tank", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::DynamicTank }], known_failure: None },
     Test { id: "multiblock/induction_matrix", structure: "induction_matrix", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::InductionMatrix }], known_failure: None },
+    // The slots belong to the tank: a water bucket in another casing (as worlds before 0.5.0
+    // have them) moves to the lowest corner, which empties it into the tank.
+    Test {
+        id: "multiblock/dynamic_tank_slots",
+        structure: "dynamic_tank_slots",
+        setup_ticks: 20,
+        checks: &[Check::Empty { pos: [2, 0, 0], slot: 0 }, Check::Empty { pos: [0, 0, 0], slot: 0 }, Check::Item { pos: [0, 0, 0], slot: 1, item: "minecraft:bucket", min: 1 }],
+        known_failure: None,
+    },
+    // An item in the matrix's slot survives its keeper: into the cache and back, once.
+    Test {
+        id: "multiblock/induction_matrix_slots",
+        structure: "induction_matrix_slots",
+        setup_ticks: 20,
+        checks: &[Check::Empty { pos: [3, 0, 0], slot: 0 }, Check::KeeperCache { pos: [0, 0, 0], count: 5 }],
+        known_failure: None,
+    },
     // 5 GJ in an ultimate cell's matrix, past 2³² J: its port answers the whole amount through
     // `ENERGY_LONG`, and `u32::MAX` through the 32-bit key.
     Test {
@@ -347,6 +367,9 @@ impl GameTestFunction for Run {
                 if let Check::EnergyLong { pos, min } = c {
                     return energy_long(host, context, *pos, *min).err();
                 }
+                if let Check::KeeperCache { pos, count } = c {
+                    return keeper_cache(host, context, *pos, *count).err();
+                }
                 let via_items = match c {
                     Check::AnyItem { pos, item, .. } | Check::NoItem { pos, item } => held(host, context, *pos, item),
                     _ => None,
@@ -369,6 +392,27 @@ impl GameTestFunction for Run {
 
 fn energy(nbt: &mod_api::Compound) -> i64 {
     crate::power::energy_of(nbt)
+}
+
+/// [`Check::KeeperCache`], on an induction matrix.
+fn keeper_cache(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], count: u32) -> Result<(), String> {
+    let pos = context.absolute_pos(rel);
+    let c = crate::induction::matrix_at(&*host, context.level, pos).ok_or("no matrix")?.cuboid;
+    let held = |host: &dyn Host| host.block_entity(context.level, pos).and_then(|e| e.item_slot(host, 0).ok().flatten()).map_or(0, |s| s.count());
+    let before = held(&*host);
+    crate::mb_slots::break_block(host, pos);
+    let after = held(&*host);
+    let mut back = Vec::new();
+    for _ in 0..2 {
+        let (mut items, mut nbt) = (vec![None, None], mod_api::Compound::new());
+        crate::mb_slots::settle(host, "induction", c.min, c.max, pos, &mut items, &mut nbt);
+        back.push(items[0].as_ref().map_or(0, |s| s.count()));
+    }
+    if (before, after, back.as_slice()) == (count, 0, &[count, 0]) {
+        Ok(())
+    } else {
+        Err(format!("the keeper held {before}, {after} once broken, and got back {back:?}; expected {count}, 0 and [{count}, 0]"))
+    }
 }
 
 /// [`Check::EnergyLong`].
@@ -428,6 +472,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::State { pos, .. }
         | Check::Module { pos, .. }
         | Check::Empty { pos, .. }
+        | Check::KeeperCache { pos, .. }
         | Check::Installed { pos, .. }
         | Check::Craft { pos, .. }
         | Check::CraftTyped { pos, .. } => *pos,
@@ -457,7 +502,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
             .unwrap_or_default()
     };
     match check {
-        Check::Formed { .. } | Check::State { .. } | Check::Craft { .. } | Check::CraftTyped { .. } | Check::EnergyLong { .. } => unreachable!(),
+        Check::Formed { .. } | Check::State { .. } | Check::Craft { .. } | Check::CraftTyped { .. } | Check::EnergyLong { .. } | Check::KeeperCache { .. } => unreachable!(),
         Check::AnyItem { item, min, .. } => {
             let slots: u32 = (0..27).map(slot_of).filter(|(id, _)| id == item).map(|(_, c)| c).sum();
             let count = slots.max(via_items.unwrap_or(0));
