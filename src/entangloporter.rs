@@ -47,16 +47,19 @@ pub const HEAT_SPEC: Spec = Spec { capacity: 1.0, inverse_conduction: 1.0, inver
 const LIST: usize = 5;
 const NAME: usize = 8;
 
-/// A frequency's name and owner (none for a public one).
+/// A frequency's name and owner (none for a public one), and whether the players its owner
+/// trusts may use it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Key {
     pub owner: Option<u128>,
+    pub trusted: bool,
     pub name: String,
 }
 
 impl Key {
     pub(crate) fn encode(&self) -> String {
         match self.owner {
+            Some(o) if self.trusted => format!("trusted-{o:032x}:{}", self.name),
             Some(o) => format!("{o:032x}:{}", self.name),
             None => format!("public:{}", self.name),
         }
@@ -64,8 +67,9 @@ impl Key {
 
     pub(crate) fn decode(s: &str) -> Option<Self> {
         let (owner, name) = s.split_once(':')?;
+        let (trusted, owner) = owner.strip_prefix("trusted-").map_or((false, owner), |o| (true, o));
         let owner = if owner == "public" { None } else { Some(u128::from_str_radix(owner, 16).ok()?) };
-        Some(Key { owner, name: name.to_owned() })
+        Some(Key { owner, trusted, name: name.to_owned() })
     }
 
     fn read(nbt: &Compound) -> Option<Self> {
@@ -75,9 +79,19 @@ impl Key {
         }
     }
 
-    /// Whether `player` may use it: anyone a public one, the owner a private one.
+    /// Whether `player` may use it: anyone a public one, the owner a private one, and those the
+    /// owner trusts a trusted one.
     pub fn usable_by(&self, player: u128) -> bool {
-        self.owner.is_none_or(|o| o == player)
+        self.owner.is_none_or(|o| o == player || (self.trusted && crate::security::trusts(o, player)))
+    }
+
+    /// Its mode in [`crate::frequencies`]' menu data.
+    pub fn mode(&self) -> i32 {
+        match self.owner {
+            None => crate::frequencies::PUBLIC,
+            Some(_) if self.trusted => crate::frequencies::TRUSTED,
+            Some(_) => crate::frequencies::PRIVATE,
+        }
     }
 }
 
@@ -330,9 +344,31 @@ fn change_now(key: &Key, change: &Change) {
     });
 }
 
-/// The frequencies `player` may pick: public ones and their own, by name.
-pub fn listed(player: u128) -> Vec<Key> {
-    with_store(|s| s.frequencies.keys().filter(|k| k.usable_by(player)).cloned().collect())
+/// The list's kind in [`crate::frequencies`].
+pub const KIND: &str = "entangloporter";
+
+/// Every frequency.
+pub fn keys() -> std::collections::BTreeSet<Key> {
+    with_store(|s| s.frequencies.keys().cloned().collect())
+}
+
+/// Makes `key` if new.
+pub fn ensure(key: &Key) {
+    with_store(|s| {
+        if !s.frequencies.contains_key(key) {
+            s.frequencies.insert(key.clone(), Contents::default());
+            s.dirty = true;
+        }
+    });
+}
+
+/// Deletes `key` with all it holds.
+pub fn forget(key: &Key) {
+    with_store(|s| {
+        s.frequencies.remove(key);
+        s.pending.retain(|p| p.key != *key);
+        s.dirty = true;
+    });
 }
 
 static SIDES: OnceLock<Arc<BlockSides>> = OnceLock::new();
@@ -343,6 +379,9 @@ fn open(host: &mut dyn ServerHost, at: BlockSide, t: Transmission) -> Option<(Ke
     let side = at.side?;
     let data = host.block_entity(at.level, at.pos)?.data(&*host)?;
     let key = Key::read(&data)?;
+    if crate::frequencies::deleted(KIND, &key) {
+        return None;
+    }
     let facing = sides::facing(&*host, at.level, at.pos);
     let kind = sides::read(&data, t, [DataType::None; 6])[sides::relative(facing, side) as usize];
     (kind != DataType::None).then_some((key, kind))
@@ -660,35 +699,13 @@ const D_POS: usize = D_TEMP + 2;
 const SIDE_DATA: usize = D_POS + 6;
 pub(crate) const DATA: usize = SIDE_DATA + sides::MENU_SLOTS;
 
-/// How far the frequency list is scrolled (`GuiFrequencySelector`'s scroll bar), and the
-/// buttons that move it a row.
-fn scroll(nbt: &Compound) -> usize {
-    match nbt.get(&"frequency_scroll".into()) {
-        Some(Tag::Int(v)) => (*v).max(0) as usize,
-        _ => 0,
-    }
-}
-const UP: [f32; 4] = [158.0, 15.0, 9.0, 10.0];
-const DOWN: [f32; 4] = [158.0, 55.0, 9.0, 10.0];
-
-fn pack_name(name: &str) -> Vec<i32> {
-    mb_screen::pack_text(name)[..NAME].to_vec()
-}
+const PANEL: crate::frequencies::Panel = crate::frequencies::Panel { at: [8.0, 14.0] };
 
 fn menu_data(host: &mut dyn ServerHost, pos: [i32; 3], nbt: &Compound, viewer: Option<u128>) -> Vec<i32> {
     let key = Key::read(nbt);
     let mut d = vec![0; DATA];
-    if let Some(k) = &key {
-        d[0] = 1;
-        d[1] = i32::from(k.owner.is_none());
-        d[D_NAME..D_NAME + NAME].copy_from_slice(&pack_name(&k.name));
-    }
     let owner = viewer.or_else(|| Security::read(nbt).owner).unwrap_or(0);
-    for (i, k) in listed(owner).iter().skip(scroll(nbt)).take(LIST).enumerate() {
-        let at = D_LIST + i * (NAME + 1);
-        d[at] = 1 + i32::from(k.owner.is_none());
-        d[at + 1..at + 1 + NAME].copy_from_slice(&pack_name(&k.name));
-    }
+    d[..D_ITEM].copy_from_slice(&crate::frequencies::menu_data(KIND, nbt, owner));
     let c = key.as_ref().map(|k| view(host, k)).unwrap_or_default();
     if let Some((item, n)) = &c.item {
         d[D_ITEM] = (*n).min(32_767) as i32;
@@ -755,6 +772,7 @@ impl mod_api::BlockEntityPart for Qe {
         crate::upgrade_install::send(host, pos, &mut fields.nbt);
         let want = if anchored { vec![[pos[0] >> 4, pos[2] >> 4]] } else { vec![] };
         crate::stabilizer::keep_forced(host, level, pos, &mut fields.nbt, &want);
+        crate::frequencies::prune(KIND, &mut fields.nbt, mb_screen::viewed(host.dimension(), pos));
         let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
         if let Some(key) = Key::read(&fields.nbt) {
             eject(host, level, pos, &fields.nbt, &key, can_function);
@@ -774,8 +792,7 @@ impl mod_api::BlockEntityPart for Qe {
         }
     }
 
-    /// 200 + i: pick listed frequency i (from where the list is scrolled); 199: leave the
-    /// frequency; 195 and 196 scroll; the side configuration's.
+    /// The frequency list's ([`crate::frequencies::press`]), then the side configuration's.
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
         let id = event.context.id;
@@ -783,28 +800,14 @@ impl mod_api::BlockEntityPart for Qe {
             *event.entity = fields;
             return;
         }
-        match id {
-            199 => {
-                fields.nbt.remove(&"frequency".into());
-            }
-            crate::frequencies::SCROLL_UP | crate::frequencies::SCROLL_DOWN => {
-                let n = listed(event.context.player).len();
-                let top = scroll(&fields.nbt).min(n.saturating_sub(LIST));
-                let next = if id == crate::frequencies::SCROLL_UP { top.saturating_sub(1) } else { (top + 1).min(n.saturating_sub(LIST)) };
-                fields.nbt.insert("frequency_scroll".into(), Tag::Int(next as i32));
-            }
-            200..210 => {
-                let n = listed(event.context.player).len();
-                let top = scroll(&fields.nbt).min(n.saturating_sub(LIST));
-                let Some(k) = listed(event.context.player).into_iter().nth(top + (id - 200) as usize) else { return };
-                fields.nbt.insert("frequency".into(), Tag::String(k.encode().as_str().into()));
-            }
-            _ => {
-                let Some(s) = SIDES.get() else { return };
-                if !sides::press(&mut fields.nbt, s, id) {
-                    return;
-                }
-            }
+        let owner = crate::frequencies::owner(&fields.nbt);
+        let done = if crate::frequencies::is_button(id) {
+            crate::frequencies::press(KIND, &mut fields.nbt, id, event.context.player, owner)
+        } else {
+            SIDES.get().is_some_and(|s| sides::press(&mut fields.nbt, s, id))
+        };
+        if !done {
+            return;
         }
         *event.entity = fields;
     }
@@ -822,27 +825,7 @@ impl mod_api::BlockEntityPart for Qe {
         if let Some(b) = crate::machine_screen::click(&spec(), event.at, event.right) {
             return Some(b);
         }
-        let focused = mb_screen::inside(event.at, FIELD);
-        crate::text_input::set_focus(ID, focused);
-        if focused {
-            return None;
-        }
-        if mb_screen::inside(event.at, MODE) {
-            let mut p = PUBLIC.lock().unwrap();
-            *p = !*p;
-            crate::text_input::set_prefix(ID, if *p { "public:" } else { "private:" });
-            return None;
-        }
-        if mb_screen::inside(event.at, LEAVE) {
-            return Some(199);
-        }
-        if mb_screen::inside(event.at, UP) {
-            return Some(crate::frequencies::SCROLL_UP);
-        }
-        if mb_screen::inside(event.at, DOWN) {
-            return Some(crate::frequencies::SCROLL_DOWN);
-        }
-        (0..LIST).find(|i| mb_screen::inside(event.at, row(*i))).filter(|i| event.data.get(D_LIST + i * (NAME + 1)).is_some_and(|v| *v > 0)).map(|i| 200 + i as i32)
+        PANEL.click(ID, event.at, event.data)
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
@@ -861,46 +844,16 @@ impl mod_api::BlockEntityPart for Qe {
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
         crate::gui::background(&mut *event.draw, event.origin, [176.0, 220.0], &[], |_| crate::gui::SlotKind::Normal, [8.0, 138.0]);
         let pos: [i32; 3] = std::array::from_fn(|i| (d[D_POS + 2 * i] << 16) | (d[D_POS + 2 * i + 1] & 0xFFFF));
-        crate::text_input::attach(ID, pos, 16, valid_char);
-        let public = *PUBLIC.lock().unwrap();
-        crate::text_input::set_prefix(ID, if public { "public:" } else { "private:" });
+        crate::text_input::attach(ID, pos, 16, crate::frequencies::valid_char);
         let draw = &mut *event.draw;
         let tr = |k: &str, a: &[&str]| mb_screen::tr(host, k, a);
         // `GuiQuantumEntangloporter`: the title at y 4, the inventory label 1 lower than vanilla's.
         crate::gui::title(draw, [ox, oy], &tr("block.mekanism.quantum_entangloporter", &[]), [0.0, 176.0], 4.0);
         crate::gui::inventory_label(draw, [ox, oy], &tr("container.inventory", &[]), [8.0, 220.0 - 94.0 + 1.0]);
-        // Frequency list.
-        let list = at([8.0, 14.0, 160.0, 52.0]);
-        draw.fill(list, 0xFF_00_00_00);
-        draw.fill([list[0] + 1.0, list[1] + 1.0, list[2] - 2.0, list[3] - 2.0], 0xFF_8B_8B_8B);
-        let current = (d[0] != 0).then(|| (mb_screen::unpack_text(&d[D_NAME..D_NAME + NAME]), d[1] != 0));
-        for i in 0..LIST {
-            let base = D_LIST + i * (NAME + 1);
-            if d[base] == 0 {
-                continue;
-            }
-            let name = mb_screen::unpack_text(&d[base + 1..base + 1 + NAME]);
-            let is_public = d[base] == 2;
-            let r = at(row(i));
-            if current.as_ref() == Some(&(name.clone(), is_public)) {
-                draw.fill(r, 0xFF_5A_5A_5A);
-            }
-            let mode = tr(if is_public { "security.mekanism.public" } else { "security.mekanism.private" }, &[]);
-            draw.text_scaled(&format!("{name} ({mode})"), [r[0] + 2.0, r[1] + 1.0], 0xFF_FF_FF_FF, false, 0.7);
-        }
-        mb_screen::button(draw, at(UP), "^", true, 0xFF_40_40_40);
-        mb_screen::button(draw, at(DOWN), "v", true, 0xFF_40_40_40);
-        // New frequency: name, public or private, Enter.
-        crate::security::field(draw, at(FIELD), ID);
-        let mode = tr(if public { "security.mekanism.public" } else { "security.mekanism.private" }, &[]);
-        mb_screen::button(draw, at(MODE), &mode, true, 0xFF_40_40_40);
-        mb_screen::button(draw, at(LEAVE), "X", current.is_some(), 0xFF_A0_00_00);
+        PANEL.draw(host, draw, event.origin, ID, d);
         // Readout.
         let none = tr("gui.mekanism.none", &[]);
-        let freq_line = match &current {
-            Some((n, p)) => format!("{n} ({})", tr(if *p { "security.mekanism.public" } else { "security.mekanism.private" }, &[])),
-            None => tr("frequency.mekanism.none", &[]),
-        };
+        let freq_line = crate::frequencies::current_line(host, d);
         let item = if d[D_ITEM] > 0 {
             let id = mb_screen::unpack_text(&d[D_ITEM + 1..D_ITEM + 1 + mb_screen::TEXT]);
             let key = id.replacen(':', ".", 1);
@@ -947,40 +900,11 @@ impl mod_api::MenuPart for QeSlots {
     }
 }
 
-const FIELD: [f32; 4] = [8.0, 69.0, 100.0, 12.0];
-const MODE: [f32; 4] = [110.0, 68.0, 42.0, 14.0];
-const LEAVE: [f32; 4] = [154.0, 68.0, 14.0, 14.0];
-static PUBLIC: Mutex<bool> = Mutex::new(true);
-
-fn row(i: usize) -> [f32; 4] {
-    [9.0, 15.0 + 10.0 * i as f32, 158.0, 10.0]
-}
-
-/// Characters of a frequency name.
-pub fn valid_char(c: char) -> bool {
-    c.is_ascii_graphic() || c == ' '
-}
-
 /// `PacketSetFrequency`: the player at the entangloporter at `pos` entered `text`
-/// (`public:<name>` or `private:<name>`): its frequency becomes that one, made if new.
+/// (`public:<name>`, `trusted:<name>` or `private:<name>`): its frequency becomes that one,
+/// made if new.
 pub fn set_frequency(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text: &str) {
-    let Some(level) = crate::text_input::near(host, player, pos, ID) else { return };
-    let Some((mode, name)) = text.split_once(':') else { return };
-    let name = name.trim();
-    if name.is_empty() || name.chars().count() > 16 {
-        return;
-    }
-    let key = Key { owner: (mode == "private").then_some(player), name: name.to_owned() };
-    with_store(|s| {
-        if !s.frequencies.contains_key(&key) {
-            s.frequencies.insert(key.clone(), Contents::default());
-            s.dirty = true;
-        }
-    });
-    let Some(be) = host.block_entity(level, pos) else { return };
-    let mut patch = Compound::new();
-    patch.insert("frequency".into(), Tag::String(key.encode().as_str().into()));
-    let _ = be.merge_data(host, patch);
+    crate::frequencies::set_typed(host, KIND, &[ID], player, pos, text);
 }
 
 pub fn register(r: &mut dyn Registrar) {
@@ -1008,8 +932,12 @@ mod tests {
 
     #[test]
     fn keys_round_trip_and_private_ones_are_the_owners() {
-        let public = Key { owner: None, name: "base: main".into() };
-        let private = Key { owner: Some(0xABC), name: "mine".into() };
+        let public = Key { owner: None, trusted: false, name: "base: main".into() };
+        let private = Key { owner: Some(0xABC), trusted: false, name: "mine".into() };
+        let trusted = Key { trusted: true, ..private.clone() };
+        assert_eq!(Key::decode(&trusted.encode()), Some(trusted.clone()));
+        assert_eq!(private.encode(), format!("{:032x}:mine", 0xABC), "the form old worlds have");
+        assert!(trusted.usable_by(0xABC) && !trusted.usable_by(7));
         assert_eq!(Key::decode(&public.encode()), Some(public.clone()));
         assert_eq!(Key::decode(&private.encode()), Some(private.clone()));
         assert!(public.usable_by(7) && private.usable_by(0xABC) && !private.usable_by(7));
@@ -1046,8 +974,8 @@ mod tests {
     #[test]
     fn the_screen_data_fits() {
         const { assert!(DATA < 250) };
-        assert_eq!(mb_screen::unpack_text(&pack_name("Base 1")), "Base 1");
-        let all: BTreeMap<Key, Contents> = [(Key { owner: None, name: "a".into() }, Contents::default())].into_iter().collect();
+        assert_eq!(mb_screen::unpack_text(&mb_screen::pack_text("Base 1")[..NAME]), "Base 1");
+        let all: BTreeMap<Key, Contents> = [(Key { owner: None, trusted: false, name: "a".into() }, Contents::default())].into_iter().collect();
         assert_eq!(decode_all(&encode_all(&all)), all);
     }
 }

@@ -117,8 +117,6 @@ fn freq_data(freq: &str, nbt: &Compound, viewer: u128) -> Vec<i32> {
     crate::frequencies::window_data("qio", &c, viewer, [0, 0, 0])
 }
 
-static PUBLIC: Mutex<bool> = Mutex::new(true);
-
 thread_local! {
     /// Whether the search field (not the frequency name) has the typing.
     static SEARCHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -659,12 +657,12 @@ fn drag(host: &mut dyn ServerHost, uuid: u128, player: PlayerRef, event: &mod_ap
 }
 
 /// A typed search (`mekanism:text_entry`, prefixed `search:`), or a new frequency name
-/// (`public:` or `private:`).
+/// (`public:`, `trusted:` or `private:`).
 pub fn set_search(host: &mut dyn ServerHost, player: u128, _: [i32; 3], text: &str) {
     if !text.starts_with(SEARCH_PREFIX)
         && let Some(key) = crate::frequencies::parse(text, player)
     {
-        crate::frequencies::add("qio", &key);
+        crate::frequencies::add("qio", &key, player);
         set_link(host, player, Some(crate::frequencies::link(&key)));
         return;
     }
@@ -773,7 +771,7 @@ impl mod_api::MenuPart for Screen {
     fn menu_screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::MenuScreenClickEvent<'_>) -> Option<i32> {
         SEARCHING.with(|s| s.set(false));
         let freq = SHOWN.lock().unwrap().as_ref().map(|i| i.freq.clone()).unwrap_or_default();
-        if let Some(b) = freq_window().click(&PUBLIC, event.at, &freq) {
+        if let Some(b) = freq_window().click(event.at, &freq) {
             return Some(b);
         }
         if crate::mb_screen::inside(event.at, SEARCH_FIELD) {
@@ -838,25 +836,25 @@ impl mod_api::MenuPart for Screen {
         crate::gui::progress(draw, [ox + 66.0, low[1] + 154.0], 0.0);
         qio::dashboard_labels(host, draw, low);
         if let Some(i) = info {
-            freq_window().draw(host, draw, event.origin, &PUBLIC, &i.freq);
+            freq_window().draw(host, draw, event.origin, &i.freq);
         }
     }
 
     fn menu_button_click(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonClickEvent<'_>) {
         let uuid = event.context.player;
         let id = event.context.id;
-        if matches!(id, crate::frequencies::SCROLL_UP | crate::frequencies::SCROLL_DOWN | 199..210) {
-            // The frequency list (`GuiQIOFrequencySelect`): scroll, leave or pick.
-            let list = crate::frequencies::listed("qio", uuid);
+        if crate::frequencies::is_button(id) {
+            // The frequency list (`GuiQIOFrequencySelect`): mode, scroll, leave, pick or delete.
             let Some((mut nbt, freq)) = with_open(uuid, |s| (s.freq_nbt.clone(), s.freq.clone())) else { return };
             if let Some(k) = named(&freq) {
                 nbt.insert("frequency".into(), Tag::String(k.encode().as_str().into()));
             }
-            if crate::frequencies::press_in(&list, &mut nbt, id) {
+            if crate::frequencies::press("qio", &mut nbt, id, uuid, uuid) {
                 let picked = crate::frequencies::of(&nbt).map(|k| crate::frequencies::link(&k));
                 nbt.remove(&"frequency".into());
                 with_open(uuid, |s| s.freq_nbt = nbt);
-                if (199..210).contains(&id) {
+                // Deleting another than the picked one keeps the link (or the item-slot one).
+                if (199..205).contains(&id) || (named(&freq).is_some() && picked.is_none()) {
                     set_link(host, uuid, picked);
                 } else {
                     refresh(host, uuid);
@@ -917,10 +915,9 @@ impl mod_api::ItemPart for Portable {
             crate::configurator::actionbar(host, player, "{\"translate\":\"qio.mekanism.set_frequency\",\"color\":\"green\"}");
             return Some(InteractionResult::SuccessServer);
         }
-        let Some(freq) = event.stack.get(&Link) else {
-            let _ = player.tell(host, Text::translate("frequency.mekanism.none", vec![]));
-            return Some(InteractionResult::Fail);
-        };
+        // Without one, or with one deleted or no longer theirs, it opens to pick one.
+        let usable = |f: &String| named(f).is_none_or(|k| k.usable_by(event.player) && crate::frequencies::all("qio").contains(&k));
+        let freq = event.stack.get(&Link).filter(usable).unwrap_or_default();
         let saved = event.stack.get(&Grids);
         open(host, player, freq, event.hand, saved);
         Some(InteractionResult::SuccessServer)

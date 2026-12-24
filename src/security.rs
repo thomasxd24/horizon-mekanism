@@ -231,6 +231,11 @@ pub fn can_access(host: &mut dyn ServerHost, security: &Security, player: u128) 
     allows(security, freq.as_ref(), player)
 }
 
+/// Whether `owner` trusts `player` (`SecurityFrequency.isTrusted`), whatever the desk's mode.
+pub fn trusts(owner: u128, player: u128) -> bool {
+    with_frequencies(|all| all.get(&owner).is_some_and(|f| f.is_trusted(player)))
+}
+
 /// Whether automation may reach a block secured as `security` (public in effect).
 pub fn public(host: &mut dyn ServerHost, security: &Security) -> bool {
     let Some(owner) = security.owner else { return true };
@@ -244,7 +249,7 @@ pub fn public(host: &mut dyn ServerHost, security: &Security) -> bool {
 static LOCKABLE: OnceLock<Vec<ItemKey>> = OnceLock::new();
 
 /// The owner and mode an item carries for the block it places (`keep.rs`'s saved data).
-fn item_security(stack: &ItemStack) -> Security {
+pub(crate) fn item_security(stack: &ItemStack) -> Security {
     let nbt = stack.components().map(|c| c.as_nbt().clone()).unwrap_or_default();
     match nbt.get(&crate::keep::COMPONENT.into()) {
         Some(Tag::Compound(saved)) => Security::read(saved),
@@ -252,7 +257,7 @@ fn item_security(stack: &ItemStack) -> Security {
     }
 }
 
-fn set_item_security(stack: &mut ItemStack, s: Option<Security>) {
+pub(crate) fn set_item_security(stack: &mut ItemStack, s: Option<Security>) {
     let mut patch = stack.components().map(|c| c.as_nbt().clone()).unwrap_or_default();
     let mut saved = match patch.get(&crate::keep::COMPONENT.into()) {
         Some(Tag::Compound(c)) => c.clone(),

@@ -60,7 +60,7 @@ static CYCLE_TOKEN: OnceLock<ToServer<Cycle>> = OnceLock::new();
 /// The open screen's security (client side).
 static SHOWN: Mutex<Option<Info>> = Mutex::new(None);
 /// A click waiting for the next client tick to go to the server.
-static PENDING: Mutex<Option<[i32; 3]>> = Mutex::new(None);
+static PENDING: Mutex<Option<Vec<i32>>> = Mutex::new(None);
 
 /// The tab, from the screen panel's top right corner (below the side and frequency tabs).
 pub const TAB: [f32; 4] = [0.0, 62.0, 26.0, 26.0];
@@ -252,11 +252,19 @@ pub fn may_use(host: &mut dyn ServerHost, level: mod_api::LevelRef, pos: [i32; 3
 
 /// Tells `player`'s screen the security of the machine at `pos`.
 pub fn send_info(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], nbt: &Compound) {
-    let security = Security::read(nbt);
+    send(host, player, pos.to_vec(), &Security::read(nbt));
+}
+
+/// [`send_info`] for the item whose screen `player` has open (`GuiSecurityTab` with a hand).
+pub fn send_item_info(host: &mut dyn ServerHost, player: u128, security: &Security) {
+    send(host, player, Vec::new(), security);
+}
+
+fn send(host: &mut dyn ServerHost, player: u128, pos: Vec<i32>, security: &Security) {
     // A machine without an owner still tells its position (gauge clicks need it); no tab shows.
     let name = security.owner.and_then(|o| host.profile_by_uuid(o)).map(|p| p.name).unwrap_or_default();
     let mode = if security.owner.is_some() { security.mode as i32 } else { -1 };
-    let info = Info { pos: pos.to_vec(), mode, owner: name, mine: security.owner == Some(player) };
+    let info = Info { pos, mode, owner: name, mine: security.owner == Some(player) };
     if let (Some(token), Some(p)) = (INFO_TOKEN.get(), host.player(player)) {
         let _ = token.send(host, p, &info);
     }
@@ -323,10 +331,8 @@ pub fn clicked(_: &dyn ClientHost, event: &mut mod_api::ScreenMouseButtonPressed
     if event.button != 0 || !crate::mb_screen::inside(event.screen.mouse, tab_rect(event.screen)) {
         return Flow::Continue;
     }
-    if info.mine
-        && let &[x, y, z] = &info.pos[..]
-    {
-        *PENDING.lock().unwrap() = Some([x, y, z]);
+    if info.mine {
+        *PENDING.lock().unwrap() = Some(info.pos);
     }
     Flow::Cancel
 }
@@ -335,7 +341,7 @@ pub fn clicked(_: &dyn ClientHost, event: &mut mod_api::ScreenMouseButtonPressed
 pub fn client_tick(host: &mut dyn ClientHost) {
     let pending = PENDING.lock().unwrap().take();
     if let (Some(pos), Some(token)) = (pending, CYCLE_TOKEN.get()) {
-        let _ = token.send(host, &Cycle { pos: pos.to_vec() });
+        let _ = token.send(host, &Cycle { pos });
     }
 }
 
@@ -367,8 +373,15 @@ pub fn register(r: &mut dyn Registrar) {
     let cycle_token = r.payload_handlers().registrar("1").play_to_server_typed::<Cycle>(PayloadId("mekanism:security_cycle".into()), |value, cx| {
         let player = cx.player().map_err(|e| format!("{e:?}"))?;
         let host = cx.server_host().map_err(|e| format!("{e:?}"))?;
-        if let &[x, y, z] = &value.pos[..] {
-            let _ = cycle(host, player.uuid(), [x, y, z]);
+        match value.pos[..] {
+            [x, y, z] => {
+                let _ = cycle(host, player.uuid(), [x, y, z]);
+            }
+            // No position: the item whose screen is open.
+            [] => {
+                let _ = crate::portable_teleporter::cycle_security(host, player.uuid());
+            }
+            _ => {}
         }
         Ok(())
     });
