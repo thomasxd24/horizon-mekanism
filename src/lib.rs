@@ -86,6 +86,7 @@ mod fission;
 mod fusion;
 mod gear;
 mod bounding;
+mod bounding_ports;
 mod miner;
 mod miner_config;
 mod teleporter;
@@ -209,6 +210,7 @@ impl Hooks for Mekanism {
         alloys::register(r);
         gear::register(r);
         bounding::register(r);
+        bounding_ports::register(r);
         miner::register(r);
         teleporter::register(r);
         radiation::register(r);
@@ -476,11 +478,9 @@ impl Hooks for Mekanism {
     fn break_block(&self, host: &mut dyn ServerHost, event: &mut BreakBlockEvent<'_>) -> Flow {
         mekatool::breaking(host, event.pos);
         cardboard::break_block(host, event.pos);
-        // A broken bounding block breaks its machine, which keeps its contents as if broken itself.
+        // A broken bounding block breaks its machine.
         if let Some(main) = bounding::broken_main(host, event.pos) {
-            bins::break_block(host, main);
-            keep::break_block(host, main);
-            bounding::destroy_main(host, main);
+            bounding::break_main(host, main);
         }
         mb_cache::break_block(host, event.pos);
         bins::break_block(host, event.pos);

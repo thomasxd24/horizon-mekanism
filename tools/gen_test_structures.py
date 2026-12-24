@@ -111,6 +111,23 @@ def arms(**modes):
     return [Byte(modes.get(s, 0)) for s in ("down", "up", "north", "south", "west", "east")]
 
 STRUCTURES = {
+    # A digital miner facing north with its bounding blocks (x 2-4, y 1-2, z 0-2), idle, in
+    # inverse mode with dirt as its replacement: a hopper on the top port, a pulling transporter
+    # and chest at the back port, a cube at the east power port, a comparator reading the west.
+    "miner_ports": [
+        ((3, 1, 1), "mekanism:digital_miner", {"facing": "north"}, be(
+            "mekanism:digital_miner", [item(0, "minecraft:cobblestone", 5)],
+            energy=Long(0), inverse=Int(1), inverse_replace="minecraft:dirt")),
+        *[((x, y, z), "mekanism:bounding_block", {}, None)
+          for x in (2, 3, 4) for y in (1, 2) for z in (0, 1, 2) if (x, y, z) != (3, 1, 1)],
+        ((3, 3, 1), "minecraft:hopper", {"facing": "down"}, {"id": "minecraft:hopper", "Items": [
+            item(0, "minecraft:gravel"), item(1, "minecraft:dirt", 2)]}),
+        ((3, 2, 3), "mekanism:basic_logistical_transporter", {}, be("mekanism:basic_logistical_transporter", connections=arms(north=2))),
+        ((3, 2, 4), "minecraft:chest", {"facing": "south"}, {"id": "minecraft:chest", "Items": []}),
+        ((5, 1, 1), "mekanism:creative_energy_cube", {"facing": "west"}, be("mekanism:creative_energy_cube")),
+        ((1, 0, 1), "minecraft:stone", {}, None),
+        ((1, 1, 1), "minecraft:comparator", {"facing": "east"}, {"id": "minecraft:comparator", "OutputSignal": Int(0)}),
+    ],
     # The nine basic machines, each with one recipe's input (src/machine.rs slot layouts).
     "enrichment_chamber": powered("enrichment_chamber", [item(0, "minecraft:iron_ore")]),
     "crusher": powered("crusher", [item(0, "mekanism:ingot_osmium")]),

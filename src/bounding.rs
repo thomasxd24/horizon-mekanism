@@ -12,8 +12,8 @@
 //! Adapted: Mekanism's bounding block keeps its machine's position in a block entity; here the
 //! machine is found by looking for one whose footprint covers the block, so a bounding block
 //! needs no data. Bounding blocks are full cubes (Mekanism gives each the machine's shape over it),
-//! don't pass on capabilities, redstone or comparator output to the machine, and an explosion
-//! that only hits one doesn't reach the machine.
+//! What the machine offers through them is in `bounding_ports.rs`. An explosion that breaks one
+//! breaks the machine (`onExplosionHit`), at the machine's own resistance.
 
 use mod_api::{BlockState, Flow, InteractionResult, LevelHost, LevelTicksHost, LevelWriteHost, OnPlaceEvent, Registrar, ServerHost, StateForPlacementEvent, UpdateShapeEvent, UseWithoutItemEvent};
 
@@ -170,7 +170,8 @@ impl mod_api::BlockPart for Machine {
     }
 }
 
-/// On the bounding block: gone with its machine, and a click opens the machine.
+/// On the bounding block: gone with its machine, a click opens the machine, and an explosion or a
+/// comparator goes through to it.
 struct Bounding;
 
 #[mod_api::horizon_part]
@@ -188,6 +189,26 @@ impl mod_api::BlockPart for Bounding {
         let level = player.level(&*host)?;
         let main = main_of(event.click.pos, |at| machine_in(&*host, level, at))?;
         crate::machines::open_machine_menu(host, main, event.click.player)
+    }
+
+    fn explosion_resistance(&self, level: &dyn LevelHost, event: &mut mod_api::ExplosionResistanceEvent<'_>) -> Option<f32> {
+        let main = main_in(level, [event.pos.x, event.pos.y, event.pos.z])?;
+        level.block_states().explosion_resistance(level.block_state(main)?)
+    }
+
+    fn on_block_exploded(&self, host: &mut dyn ServerHost, event: &mut mod_api::OnBlockExplodedEvent<'_>) {
+        if let Some(main) = broken_main(host, [event.pos.x, event.pos.y, event.pos.z]) {
+            break_main(host, main);
+        }
+    }
+
+    fn has_analog_output(&self, _: &dyn LevelHost, event: &mut mod_api::HasAnalogOutputEvent) {
+        event.output = true;
+    }
+
+    fn analog_output(&self, level: &dyn LevelHost, event: &mut mod_api::AnalogOutputEvent) {
+        let p = event.pos;
+        event.output = crate::bounding_ports::comparator_level(level, &event.dimension.key().to_string(), [p.x, p.y, p.z]);
     }
 }
 
@@ -207,8 +228,10 @@ fn machine_in(host: &dyn mod_api::Host, level: mod_api::LevelRef, pos: [i32; 3])
     Some((footprint, level.block_property(host, pos, "facing").unwrap_or_else(|| "north".to_owned())))
 }
 
-/// Breaks the machine at `main` with its drop.
-pub fn destroy_main(host: &mut dyn ServerHost, main: [i32; 3]) {
+/// Breaks the machine at `main` with its drop, which keeps its contents as if broken itself.
+pub fn break_main(host: &mut dyn ServerHost, main: [i32; 3]) {
+    crate::bins::break_block(host, main);
+    crate::keep::break_block(host, main);
     if let Some(level) = host.level(host.dimension()) {
         let _ = level.destroy_block(host, main, true, None, false);
     }
