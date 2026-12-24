@@ -1585,6 +1585,12 @@ class Converter:
                 "textures": {"shield": texture, "particle": texture},
                 "elements": [plate],
             }
+            # The same as an item model, for the layers of an enchanted shield (their glint).
+            self.extra_models[f"mekanismtools/items/shield_pattern/{pattern}.json"] = {"model": {
+                "type": "minecraft:model",
+                "model": f"mekanismtools:item/shield/pattern/{pattern}",
+                "tints": [{"type": "minecraft:custom_model_data", "index": 0, "default": -1}],
+            }}
 
     def teleporter_portal_model(self) -> None:
         """The teleporter's portal (`RenderTeleporter`: a cuboid of `teleporter_portal` on every
