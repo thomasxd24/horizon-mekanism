@@ -58,6 +58,12 @@ pub trait ChemicalHandler: Send + Sync {
     /// one is named): what came.
     fn extract(&self, host: &mut dyn ServerHost, tx: &Transaction, chemical: Option<&str>, amount: u64)
         -> Option<ChemicalStack>;
+    /// Tank `tank` itself, for the gauge dropper (`AutomationType.MANUAL`: a player may empty
+    /// an input tank, not fill an output one): lets `edit` change it, with whether it takes
+    /// `offer`, and saves. `None` when there is no such tank.
+    fn by_hand(&self, _: &mut dyn ServerHost, _tank: usize, _offer: Option<&str>, _: crate::dropper::Edit<'_>) -> Option<bool> {
+        None
+    }
 }
 
 /// Mekanism's chemical capability (`Capabilities.CHEMICAL`).
@@ -182,6 +188,16 @@ impl ChemicalHandler for SavedChemicals {
             return 0;
         }
         went
+    }
+
+    fn by_hand(&self, host: &mut dyn ServerHost, tank: usize, offer: Option<&str>, edit: crate::dropper::Edit<'_>) -> Option<bool> {
+        let (entity, mut list) = self.read(host)?;
+        let t = list.get_mut(tank)?;
+        let takes = offer.is_some_and(|c| self.ports.inputs.contains(&tank) && (self.ports.accepts)(tank, c));
+        let mut own = crate::dropper::Own { id: t.chemical.clone(), amount: t.amount, capacity: t.capacity, fluid: false, takes, creative: false };
+        let changed = edit(&mut own);
+        (t.chemical, t.amount) = (own.id, own.amount);
+        Some(changed && self.write(host, entity, &list))
     }
 
     fn extract(&self, host: &mut dyn ServerHost, _: &Transaction, chemical: Option<&str>, amount: u64) -> Option<ChemicalStack> {

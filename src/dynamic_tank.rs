@@ -269,6 +269,19 @@ impl ResourceHandler<FluidResource> for Fluids {
     }
 }
 
+/// The gauge dropper on the tank `at` (its one merged tank).
+pub fn gauge(host: &mut dyn ServerHost, at: (mod_api::LevelRef, [i32; 3]), _: u8, offer: Option<(&str, bool)>, edit: crate::dropper::Edit<'_>) -> Option<bool> {
+    let side = BlockSide { level: at.0, pos: at.1, side: None };
+    let (tank, corner, mut c) = open(host, &side)?;
+    let fluid = c.fluid.is_some();
+    let id = if fluid { c.fluid.clone() } else { c.chemical.clone() };
+    let mut own = crate::dropper::Own { id, amount: c.amount, capacity: capacity(&tank), fluid, takes: offer.is_some(), creative: false };
+    let changed = edit(&mut own);
+    c.amount = own.amount;
+    (c.fluid, c.chemical) = if own.fluid { (own.id, None) } else { (None, own.id) };
+    Some(changed && save(host, corner, &c))
+}
+
 /// The tank's chemical side as this mod's `mekanism:chemical` sees it.
 struct Chemicals {
     at: BlockSide,
@@ -709,6 +722,7 @@ impl mod_api::BlockEntityPart for TankBlock {
         let draw = &mut *event.draw;
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
         t.gauge(draw, at(GAUGE), t.tint);
+        crate::gui::tank(0);
         let mut lines = Vec::new();
         if t.kind == 0 {
             lines.push(crate::mb_screen::tr(host, "gui.mekanism.empty", &[]));

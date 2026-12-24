@@ -1584,8 +1584,9 @@ impl IoFilters {
         for (i, f) in config.into_iter().enumerate() {
             match f.mode {
                 crate::filters::Mode::Item => {
-                    if let Some(st) = items.get(IO_FILTERS.start + i).cloned().flatten() {
-                        filters.push((f, Some(st.item().id(host))));
+                    let slot = items.get(IO_FILTERS.start + i).and_then(Option::as_ref).map(|st| st.item().id(host));
+                    if let Some(id) = crate::filters::item_of(&f, slot) {
+                        filters.push((f, Some(id)));
                     }
                 }
                 _ if f.text.is_empty() => {}
@@ -1738,8 +1739,14 @@ impl mod_api::BlockEntityPart for Mover {
         let filters = IoFilters::read(&*host, &fields.nbt, &fields.items, !self.export);
         let speed = crate::upgrade_install::tick(&*host, "qio_importer", &mut fields.items, IO_UPGRADES, &mut fields.nbt).upgrades().speed;
         crate::upgrade_install::send(host, event.pos, &mut fields.nbt);
-        let config = crate::filters::read(&fields.nbt, FILTERS);
-        let ids: Vec<String> = IO_FILTERS.map(|i| fields.items[i].as_ref().map(|st| st.item().id(&*host)).unwrap_or_default()).collect();
+        let mut config = crate::filters::read(&fields.nbt, FILTERS);
+        if crate::filters::settle(&mut config, |i| fields.items[IO_FILTERS.start + i].is_none()) {
+            crate::filters::write(&mut fields.nbt, &config);
+        }
+        let ids: Vec<String> = IO_FILTERS
+            .zip(&config)
+            .map(|(i, f)| crate::filters::item_of(f, fields.items[i].as_ref().map(|st| st.item().id(&*host))).unwrap_or_default())
+            .collect();
         fields.data[IO_WITHOUT] = i32::from(filters.without);
         fields.data[IO_FILTER_DATA..IO_REDSTONE].copy_from_slice(&crate::filters::menu_data(&config, &ids));
         // `frequency != null && canFunction()`: else the delay waits too.

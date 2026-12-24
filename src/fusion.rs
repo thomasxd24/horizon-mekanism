@@ -385,6 +385,24 @@ fn save(host: &mut dyn ServerHost, be: mod_api::BlockEntityRef, state: &State) -
     be.merge_data(host, state.write()).is_ok()
 }
 
+/// The gauge dropper on tank `index` of the reactor at `pos`: deuterium, tritium, D-T fuel,
+/// water, steam.
+pub fn gauge(host: &mut dyn ServerHost, at: (LevelRef, [i32; 3]), index: u8, offer: Option<(&str, bool)>, edit: crate::dropper::Edit<'_>) -> Option<bool> {
+    let (_, be, mut s) = open(host, at.0, at.1)?;
+    let water = offer.is_some_and(|(id, fluid)| fluid && crate::chem_machines::fluid_in_tag(&*host, id, WATER));
+    let (water_capacity, steam_capacity) = (s.water_capacity(), s.steam_capacity());
+    let (id, amount, capacity, fluid, takes) = match index {
+        0 => (DEUTERIUM, &mut s.deuterium, FUEL_CAPACITY, false, offer == Some((DEUTERIUM, false))),
+        1 => (TRITIUM, &mut s.tritium, FUEL_CAPACITY, false, offer == Some((TRITIUM, false))),
+        2 => (FUEL, &mut s.fuel, FUEL_CAPACITY, false, offer == Some((FUEL, false))),
+        3 => (WATER, &mut s.water, water_capacity, true, water),
+        4 => (STEAM, &mut s.steam, steam_capacity, false, false),
+        _ => return None,
+    };
+    let changed = crate::dropper::on_fixed(id, amount, capacity, fluid, takes, edit);
+    Some(changed && save(host, be, &s))
+}
+
 fn ambient(host: &dyn Host, level: LevelRef, c: &Cuboid) -> f64 {
     let (a, b) = (c.min, c.max);
     let corners = [[a[0], a[1], a[2]], [b[0], a[1], a[2]], [a[0], b[1], a[2]], [a[0], a[1], b[2]], [b[0], b[1], a[2]], [b[0], a[1], b[2]], [a[0], b[1], b[2]], [b[0], b[1], b[2]]];
@@ -1501,14 +1519,19 @@ fn page_draw(host: &dyn mod_api::ClientHost, draw: &mut dyn mod_api::DrawContext
             let steam = &v.tanks[4];
             arrow(draw, 88.0, 91.0, v.case > 0.0 && v.tanks[3].amount > 0 && steam.amount < steam.capacity, false);
             gauge(draw, WATER_GAUGE, &v.tanks[3]);
+            crate::gui::tank(3);
             gauge(draw, STEAM_GAUGE, steam);
+            crate::gui::tank(4);
             crate::gui::gauge_of(draw, at(ENERGY_GAUGE), (v.energy as f64 / ENERGY_CAPACITY as f64) as f32, 0xFF_3C_FE_9A, crate::gui::Fill::Energy);
         }
         2 => {
             // `GuiFusionReactorFuel`.
             gauge(draw, DEUTERIUM_GAUGE, &v.tanks[0]);
+            crate::gui::tank(0);
             gauge(draw, FUEL_GAUGE, &v.tanks[2]);
+            crate::gui::tank(2);
             gauge(draw, TRITIUM_GAUGE, &v.tanks[1]);
+            crate::gui::tank(1);
             arrow(draw, 52.0, 76.0, v.burning, false);
             arrow(draw, 106.0, 76.0, v.burning, true);
             let rate = tr("reactor.mekanismgenerators.fuel.injection_rate", &[&v.rate.to_string()]);

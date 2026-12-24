@@ -17,8 +17,10 @@
 //! A machine and the factories of its type, of any tier, take each other's data
 //! (`isConfigurationDataCompatible`, [`compatible`]).
 //!
-//! Adapted: the QIO importer's and exporter's filters aren't copied (their items are in slots),
-//! nor the item a QIO redstone adapter watches.
+//! Adapted: the QIO importer's and exporter's item filters have real items in slots here, so a
+//! card carries the item's id: a pasted filter works by it, before what its slot held at the
+//! time, until another item goes in ([`crate::filters::item_of`]). The item a QIO redstone
+//! adapter watches isn't copied.
 
 use mod_api::{Compound, Hand, HostSide, InteractionResult, ItemStack, ServerHost, Tag};
 
@@ -82,8 +84,24 @@ fn sustained(id: &str) -> &'static [&'static str] {
         "mekanism:qio_redstone_adapter" => &["inverse", "fuzzy", "amount"],
         _ if id.ends_with("_factory") => &[crate::factory_sort::KEY],
         _ if id.ends_with("_chemical_tank") => &["dumping"],
+        _ if id.ends_with("_fluid_tank") => &[crate::dynamic_tank::MODE_KEY],
         _ => &[],
     }
+}
+
+/// Blocks whose filters are `crate::filters` with an item slot each, from slot 1.
+const SLOT_FILTERS: [&str; 2] = ["mekanism:qio_importer", "mekanism:qio_exporter"];
+const FILTER_COUNT: usize = 9;
+
+/// The item ids in the filter slots of block data `data`.
+fn filter_slots(data: &Compound) -> Vec<Option<String>> {
+    let mut out = vec![None; FILTER_COUNT];
+    for (slot, item) in crate::keep::saved_items(data) {
+        if let Some(o) = (slot as usize).checked_sub(1).and_then(|i| out.get_mut(i)) {
+            *o = string(&item, "id");
+        }
+    }
+    out
 }
 
 /// The factory type of a machine or factory (`AttributeFactoryType`), as an index into
@@ -108,6 +126,19 @@ pub fn paste(id: &str, data: &Compound, config: &Compound, player: u128) -> Comp
         if k.to_string_lossy() != FREQUENCY {
             out.insert(k.clone(), v.clone());
         }
+    }
+    if SLOT_FILTERS.contains(&id) && config.contains_key(&"filter_config".into()) {
+        let mut filters = crate::filters::read(config, FILTER_COUNT);
+        for (f, slot) in filters.iter_mut().zip(filter_slots(data)) {
+            if f.mode == crate::filters::Mode::Item && slot.is_some() {
+                f.text.insert(0, '=');
+            }
+        }
+        crate::filters::write(&mut out, &filters);
+    }
+    // `readSustainedData`: a card without the mode is one with the default (`BOTH`).
+    if id.ends_with("_fluid_tank") && !config.contains_key(&crate::dynamic_tank::MODE_KEY.into()) {
+        out.remove(&crate::dynamic_tank::MODE_KEY.into());
     }
     if FREQUENCY_HOLDERS.contains(&id) {
         match crate::frequencies::of(config) {
@@ -196,6 +227,15 @@ pub fn copy(id: &str, data: &Compound) -> Compound {
             out.insert(k.into(), v.clone());
         }
     }
+    if SLOT_FILTERS.contains(&id) {
+        let mut filters = crate::filters::read(data, FILTER_COUNT);
+        for (f, slot) in filters.iter_mut().zip(filter_slots(data)) {
+            if f.mode == crate::filters::Mode::Item {
+                f.text = crate::filters::item_of(f, slot).unwrap_or_default();
+            }
+        }
+        crate::filters::write(&mut out, &filters);
+    }
     out
 }
 
@@ -229,7 +269,7 @@ impl mod_api::ItemPart for ConfigurationCard {
         let level = player.level(&*host)?;
         let block = level.block(&*host, event.pos)?;
         let id = block.id(&*host);
-        if !crate::sides::configurable(block) && !EXTRA.contains(&id.as_str()) && !FREQUENCY_HOLDERS.contains(&id.as_str()) {
+        if !crate::sides::configurable(block) && !EXTRA.contains(&id.as_str()) && !FREQUENCY_HOLDERS.contains(&id.as_str()) && sustained(&id).is_empty() {
             return None;
         }
         // `ItemConfigurationCard.useOn`: only on blocks the player may access.
@@ -284,6 +324,36 @@ pub fn register(r: &mut dyn mod_api::Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_card_carries_filters_and_the_fluid_tanks_mode() {
+        let block = |slot_item: Option<&str>, f: crate::filters::Filter| {
+            let mut data = Compound::new();
+            crate::filters::write(&mut data, &[f]);
+            if let Some(id) = slot_item {
+                let mut c = Compound::new();
+                c.insert("Slot".into(), Tag::Byte(1));
+                c.insert("id".into(), Tag::String(id.into()));
+                c.insert("count".into(), Tag::Int(1));
+                data.insert("Items".into(), Tag::List(vec![Tag::Compound(c)]));
+            }
+            data
+        };
+        let id = "mekanism:qio_importer";
+        let card = copy(id, &block(Some("minecraft:stone"), Default::default()));
+        assert!(!card.contains_key(&"Items".into()), "no real items on a card");
+        let first = |data: &Compound| crate::filters::read(data, FILTER_COUNT).remove(0).text;
+        assert_eq!(first(&card), "minecraft:stone");
+        assert_eq!(first(&paste(id, &block(None, Default::default()), &card, 1)), "minecraft:stone");
+        assert_eq!(first(&paste(id, &block(Some("minecraft:dirt"), Default::default()), &card, 1)), "=minecraft:stone");
+
+        let mut tank = Compound::new();
+        tank.insert("edit_mode".into(), Tag::Byte(2));
+        let card = copy("mekanism:basic_fluid_tank", &tank);
+        assert_eq!(card, tank);
+        assert_eq!(paste("mekanism:basic_fluid_tank", &Compound::new(), &card, 1), tank);
+        assert!(paste("mekanism:basic_fluid_tank", &tank, &Compound::new(), 1).is_empty());
+    }
 
     #[test]
     fn a_card_copies_only_the_configuration() {

@@ -341,9 +341,6 @@ pub fn horizontal_bar_of(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f
     }
 }
 
-/// Gauge rectangles drawn this frame, and last frame's.
-type Drawn = (Vec<[f32; 4]>, Vec<[f32; 4]>);
-
 /// `GuiDigitalBar`: the QIO's green bar, `rect` with its frame.
 pub fn digital_bar(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32) {
     let [x, y, w, h] = rect;
@@ -376,10 +373,14 @@ pub enum Tip {
 
 /// Hover areas drawn this frame (absolute) and last frame's (from the screen's top left).
 type Hovers = (Vec<([f32; 4], Tip)>, Vec<([f32; 4], Tip)>);
+/// Tank gauges drawn this frame and last frame's (absolute), with the tank each shows.
+type Tanks = (Vec<([f32; 4], u8)>, Vec<([f32; 4], u8)>);
 
 thread_local! {
-    /// The gauges drawn this frame, and last frame's (what a click finds).
-    static GAUGES: std::cell::RefCell<Drawn> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+    /// The tank gauges of this frame and the last.
+    static TANKS: std::cell::RefCell<Tanks> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+    /// The gauge drawn last.
+    static GAUGE: std::cell::Cell<Option<[f32; 4]>> = const { std::cell::Cell::new(None) };
     /// What the gauges, bars and progress arrows drawn this frame say when hovered.
     static HOVERS: std::cell::RefCell<Hovers> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
 }
@@ -401,9 +402,9 @@ pub fn retip(tip: Tip) {
 /// The frame is drawn, on a screen whose top left is `origin`: its gauges are the ones clicks
 /// find, and its hover areas the ones tooltips find, until the next.
 pub fn frame_done(origin: [f32; 2]) {
-    GAUGES.with(|g| {
-        let mut g = g.borrow_mut();
-        g.1 = std::mem::take(&mut g.0);
+    TANKS.with(|t| {
+        let mut t = t.borrow_mut();
+        t.1 = std::mem::take(&mut t.0);
     });
     HOVERS.with(|h| {
         let mut h = h.borrow_mut();
@@ -449,9 +450,18 @@ pub fn screen_tooltip(host: &dyn mod_api::ClientHost, event: &mut mod_api::Scree
     }
 }
 
-/// Whether `at` is on a gauge the last frame drew.
-pub fn gauge_at(at: [f32; 2]) -> bool {
-    GAUGES.with(|g| g.borrow().1.iter().any(|r| at[0] >= r[0] && at[0] < r[0] + r[2] && at[1] >= r[1] && at[1] < r[1] + r[3]))
+/// Says which of the block's tanks the gauge drawn last shows (`GuiTankGauge`'s container
+/// index), as `dropper::act_on` counts them.
+pub fn tank(tank: u8) {
+    if let Some(r) = GAUGE.with(std::cell::Cell::get) {
+        TANKS.with(|t| t.borrow_mut().0.push((r, tank)));
+    }
+}
+
+/// The tank of the gauge at `at` on the last frame; `None` off the gauges and on those that
+/// show no tank (energy, heat).
+pub fn tank_at(at: [f32; 2]) -> Option<u8> {
+    TANKS.with(|t| t.borrow().1.iter().find(|(r, _)| at[0] >= r[0] && at[0] < r[0] + r[2] && at[1] >= r[1] && at[1] < r[1] + r[3]).map(|(_, n)| *n))
 }
 
 /// What a gauge holds, which picks the texture its fill is drawn with (`GuiGauge.getIcon`).
@@ -550,7 +560,7 @@ pub fn gauge_of(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32, argb:
 /// [`gauge_of`] with `GuiGauge`'s warning: the striped background behind the contents, and
 /// over them once the gauge is all but full.
 pub fn gauge_warned(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32, argb: u32, fill: Fill<'_>, warning: bool) {
-    GAUGES.with(|g| g.borrow_mut().0.push(rect));
+    GAUGE.with(|g| g.set(Some(rect)));
     hover(rect, Tip::Fill(fraction));
     let [x, y, w, h] = rect;
     if !sliced(draw, "mekanism:gauge/normal", [5.0, 5.0], 2.0, rect) {
@@ -682,14 +692,17 @@ mod tests {
 
     #[test]
     fn clicks_find_the_gauges_of_the_last_frame() {
-        GAUGES.with(|g| g.borrow_mut().0.push([100.0, 50.0, 16.0, 58.0]));
-        assert!(!gauge_at([105.0, 60.0]), "not until the frame is done");
+        GAUGE.with(|g| g.set(Some([100.0, 50.0, 16.0, 58.0])));
+        tank(3);
+        GAUGE.with(|g| g.set(Some([130.0, 50.0, 16.0, 58.0])));
+        assert_eq!(tank_at([105.0, 60.0]), None, "not until the frame is done");
         frame_done([0.0, 0.0]);
-        assert!(gauge_at([105.0, 60.0]));
-        assert!(!gauge_at([99.0, 60.0]));
-        assert!(!gauge_at([105.0, 108.0]));
+        assert_eq!(tank_at([105.0, 60.0]), Some(3));
+        assert_eq!(tank_at([135.0, 60.0]), None, "an energy gauge has no tank");
+        assert_eq!(tank_at([99.0, 60.0]), None);
+        assert_eq!(tank_at([105.0, 108.0]), None);
         frame_done([0.0, 0.0]);
-        assert!(!gauge_at([105.0, 60.0]), "a frame without it forgets it");
+        assert_eq!(tank_at([105.0, 60.0]), None, "a frame without it forgets it");
     }
 
     #[test]

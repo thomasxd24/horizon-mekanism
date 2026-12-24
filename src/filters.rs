@@ -87,7 +87,32 @@ fn byte(c: &Compound, k: &str) -> i32 {
     }
 }
 
-/// `n` filters saved under `filter_config`, missing ones as item filters.
+/// The item id an item filter matches, with `slot` the item in its filter slot: the slot's,
+/// else the one a configuration card pasted (the filter's text). A pasted one marked `=` goes
+/// before what the slot held when it was pasted (`=` alone: no item).
+pub fn item_of(f: &Filter, slot: Option<String>) -> Option<String> {
+    let id = match (f.text.strip_prefix('='), slot) {
+        (Some(id), _) => id.to_owned(),
+        (None, Some(id)) => id,
+        (None, None) => f.text.clone(),
+    };
+    Some(id).filter(|id| !id.is_empty())
+}
+
+/// Drops the `=` of item filters whose slot is empty by now, so that the next item put in
+/// counts; whether any had one.
+pub fn settle(filters: &mut [Filter], slot_empty: impl Fn(usize) -> bool) -> bool {
+    let mut any = false;
+    for (i, f) in filters.iter_mut().enumerate() {
+        if f.mode == Mode::Item && f.text.starts_with('=') && slot_empty(i) {
+            f.text.remove(0);
+            any = true;
+        }
+    }
+    any
+}
+
+/// The `n` filters saved under `filter_config`, missing ones as item filters.
 pub fn read(nbt: &Compound, n: usize) -> Vec<Filter> {
     let mut out = vec![Filter::default(); n];
     if let Some(Tag::List(list)) = nbt.get(&"filter_config".into()) {
@@ -375,6 +400,20 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pasted_item_filter_goes_before_the_slots_item_until_that_is_taken() {
+        let slot = || Some("minecraft:dirt".to_owned());
+        assert_eq!(item_of(&Filter::default(), slot()), slot());
+        assert_eq!(item_of(&Filter::default(), None), None);
+        let mut f = [Filter { text: "=minecraft:stone".into(), ..Default::default() }];
+        assert_eq!(item_of(&f[0], slot()).as_deref(), Some("minecraft:stone"));
+        assert!(!settle(&mut f, |_| false));
+        assert!(settle(&mut f, |_| true));
+        assert_eq!(item_of(&f[0], None).as_deref(), Some("minecraft:stone"));
+        assert_eq!(item_of(&f[0], slot()), slot(), "a new item sets the filter");
+        assert_eq!(item_of(&Filter { text: "=".into(), ..Default::default() }, slot()), None);
+    }
 
     #[test]
     fn wildcards_and_kinds_match() {

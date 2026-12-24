@@ -382,6 +382,13 @@ fn save(host: &mut dyn ServerHost, corner: mod_api::BlockEntityRef, state: &Stat
     corner.merge_data(host, state.write()).is_ok()
 }
 
+/// The gauge dropper on the steam tank of the turbine at `pos`.
+pub fn gauge(host: &mut dyn ServerHost, at: (LevelRef, [i32; 3]), _: u8, offer: Option<(&str, bool)>, edit: crate::dropper::Edit<'_>) -> Option<bool> {
+    let (turbine, corner, mut s) = open(host, at.0, at.1)?;
+    let changed = crate::dropper::on_fixed(STEAM, &mut s.steam, turbine.steam_capacity(), false, offer == Some((STEAM, false)), edit);
+    Some(changed && save(host, corner, &s))
+}
+
 /// Valves take steam.
 struct Steam {
     at: BlockSide,
@@ -613,6 +620,7 @@ impl mod_api::BlockEntityPart for TurbineBlock {
         crate::gui::side_tab(draw, at(STAT_TAB), true, crate::gui::tab_color::PLAIN, "mekanism:button/stats");
         crate::gui::energy_tab(draw, at(ENERGY_TAB));
         v.steam.gauge(draw, at(GAUGE), v.steam.tint);
+        crate::gui::tank(0);
         let fill = if v.energy_capacity == 0 { 0.0 } else { (v.energy as f64 / v.energy_capacity as f64) as f32 };
         crate::gui::power_bar(draw, at(POWER_BAR), fill);
         let r = at(RATE_BAR);

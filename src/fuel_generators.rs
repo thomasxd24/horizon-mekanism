@@ -463,6 +463,8 @@ impl mod_api::BlockEntityPart for Generator {
             _ => {
                 // `GuiFluidGauge` / `GuiChemicalGauge`, `GaugeType.WIDE` at 55,18.
                 v.tank.gauge(draw, at(WIDE_GAUGE), v.tank.tint | 0xFF_00_00_00);
+                // Its one tank, of whichever kind the generator burns.
+                crate::gui::tank(0);
             }
         }
         if self.0 == Kind::Gas {

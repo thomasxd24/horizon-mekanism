@@ -347,6 +347,22 @@ fn save(host: &mut dyn ServerHost, corner: mod_api::BlockEntityRef, state: &Stat
     corner.merge_data(host, state.write()).is_ok()
 }
 
+/// The gauge dropper on tank `index` of the boiler at `pos`, in the screen's order: heated
+/// coolant, water, steam, coolant.
+pub fn gauge(host: &mut dyn ServerHost, at: (LevelRef, [i32; 3]), index: u8, offer: Option<(&str, bool)>, edit: crate::dropper::Edit<'_>) -> Option<bool> {
+    let (boiler, corner, mut s) = open(host, at.0, at.1)?;
+    let water = offer.is_some_and(|(id, fluid)| fluid && crate::chem_machines::fluid_in_tag(&*host, id, "minecraft:water"));
+    let (id, amount, capacity, fluid, takes) = match index {
+        0 => (HOT_SODIUM, &mut s.hot, boiler.hot_capacity(), false, offer == Some((HOT_SODIUM, false))),
+        1 => ("minecraft:water", &mut s.water, boiler.water_capacity(), true, water),
+        2 => (STEAM, &mut s.steam, boiler.steam_capacity(), false, false),
+        3 => (SODIUM, &mut s.cooled, boiler.cooled_capacity(), false, false),
+        _ => return None,
+    };
+    let changed = crate::dropper::on_fixed(id, amount, capacity, fluid, takes, edit);
+    Some(changed && save(host, corner, &s))
+}
+
 /// The air's temperature around the boiler: the average over its corners.
 fn ambient(host: &dyn Host, level: LevelRef, boiler: &Boiler) -> f64 {
     let (a, b) = (boiler.cuboid.min, boiler.cuboid.max);
@@ -708,8 +724,9 @@ impl mod_api::BlockEntityPart for BoilerBlock {
             graph(draw, at(MAX_GRAPH), &max, Some((superheating() * v.elements as f64 / water_enthalpy()) as u64));
             return;
         }
-        for (r, t) in GAUGES.iter().zip(&v.tanks) {
+        for (i, (r, t)) in GAUGES.iter().zip(&v.tanks).enumerate() {
             t.gauge(draw, at(*r), t.tint);
+            crate::gui::tank(i as u8);
         }
         let bar = |draw: &mut dyn mod_api::DrawContext, r: [f32; 4], level: f64| {
             let r = at(r);

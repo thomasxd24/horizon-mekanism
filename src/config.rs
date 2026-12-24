@@ -64,6 +64,8 @@ pub struct Entry {
     pub comment: &'static str,
     /// The value's bits: an `i64`, an `f64`, or a small number.
     bits: AtomicU64,
+    /// A list's stored entries; `None` for its default and for every other kind.
+    list: std::sync::Mutex<Option<Vec<String>>>,
 }
 
 impl Entry {
@@ -76,7 +78,7 @@ impl Entry {
             Kind::Choice(at, _) => at as u64,
             Kind::List(_) => 0,
         };
-        Self { file, path, kind, comment, bits: AtomicU64::new(bits) }
+        Self { file, path, kind, comment, bits: AtomicU64::new(bits), list: std::sync::Mutex::new(None) }
     }
 
     /// The setting's key: the file and Mekanism's path in snake case (`usage.digital_miner`).
@@ -114,7 +116,11 @@ impl Entry {
             }
             Kind::Float { default, min, max } => number().unwrap_or(default).clamp(min, max).to_bits(),
             Kind::Choice(default, options) => number().map(|v| v as usize).filter(|at| *at < options.len()).unwrap_or(default) as u64,
-            Kind::Color(_) | Kind::List(_) => return,
+            Kind::List(_) => {
+                *self.list.lock().unwrap() = text.map(list_of);
+                return;
+            }
+            Kind::Color(_) => return,
         };
         self.bits.store(bits, Ordering::Relaxed);
     }
@@ -225,7 +231,25 @@ impl List {
     const fn new(file: File, path: &'static str, default: &'static [&'static str], comment: &'static str) -> Self {
         Self(Entry::new(file, path, Kind::List(default), comment))
     }
+    /// Whether the stored list names `value`, else the default one.
+    pub fn has(&self, value: &str) -> bool {
+        let Kind::List(default) = self.0.kind else { return false };
+        match &*self.0.list.lock().unwrap() {
+            Some(list) => list.iter().any(|v| v == value),
+            None => default.contains(&value),
+        }
+    }
 }
+
+/// A stored list's entries: Mekanism's own notation (`["a", "b"]`) or words between commas or
+/// spaces.
+fn list_of(text: &str) -> Vec<String> {
+    text.split([',', '[', ']', '"', '\'']).flat_map(str::split_whitespace).map(str::to_owned).collect()
+}
+
+/// The lists read here. A settings page has no kind of row for one, so a list is set in the
+/// setting's file (`horizon-mods/.horizon-mod-data/<mod>/general.cardboard_box.mod_blacklist`).
+static LISTS: [&List; 1] = [&general::CARDBOARD_MOD_BLACKLIST];
 
 /// `VerticalAnchor`'s kinds and `HeightShape`, as `WorldConfig` names them.
 const ANCHORS: [&str; 3] = ["ABSOLUTE", "ABOVE_BOTTOM", "BELOW_TOP"];
@@ -478,6 +502,10 @@ static TICKS: AtomicU32 = AtomicU32::new(0);
 pub fn refresh(host: &dyn Host) {
     if TICKS.fetch_add(1, Ordering::Relaxed).is_multiple_of(20) {
         each_wired(&mut |e| e.read(host.setting(crate::MOD_ID, &e.key()).as_deref()));
+        for list in LISTS {
+            let key = list.0.key();
+            list.0.read(host.setting(crate::MOD_ID, &key).or_else(|| stored(&key)).as_deref());
+        }
     }
 }
 
@@ -535,6 +563,18 @@ fn stored(key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stored_list_is_read() {
+        assert_eq!(list_of("[\"create\", \"ae2\"]"), ["create", "ae2"]);
+        assert_eq!(list_of("create ae2,botania"), ["create", "ae2", "botania"]);
+        let list = List::new(File::General, "test.list", &["minecraft"], "");
+        assert!(list.has("minecraft"));
+        list.0.read(Some("[\"create\"]"));
+        assert!(list.has("create") && !list.has("minecraft"));
+        list.0.read(None);
+        assert!(!list.has("create"));
+    }
 
     #[test]
     fn every_setting_is_accepted_once() {

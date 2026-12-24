@@ -1622,6 +1622,7 @@ fn draw(host: &dyn mod_api::ClientHost, def: &ChemDef, event: &mut ScreenDrawEve
         let tint = machine::join_data(d[at_k + 1], d[at_k + 2]) as u32;
         let warning = issues & ((1 << k) | (1 << (engine::ISSUE_FULL + k))) != 0;
         crate::gui::gauge_warned(draw, at([x, y, 18.0, h]), fill, tint, crate::gui::Fill::of_resource(d[at_k + 3], k < l.chems.len()), warning);
+        crate::gui::tank(if k < l.chems.len() { k as u8 } else { crate::dropper::FLUID_TANK + (k - l.chems.len()) as u8 });
         // `GuiChemicalGauge`/`GuiFluidGauge`: what it holds and how much.
         let amount = machine::join_data(d[at_k + 4], d[at_k + 5]).max(0) as u64;
         let name = crate::chemical::resource_name(host, d[at_k + 3], k < l.chems.len());

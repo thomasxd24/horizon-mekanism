@@ -467,6 +467,37 @@ fn save(host: &mut dyn ServerHost, corner: mod_api::BlockEntityRef, state: &Stat
     corner.merge_data(host, state.write()).is_ok()
 }
 
+/// The gauge dropper on tank `index` of the reactor at `pos`, in the screen's order: coolant
+/// (water or sodium), fuel, heated coolant, waste.
+pub fn gauge(host: &mut dyn ServerHost, at: (LevelRef, [i32; 3]), index: u8, offer: Option<(&str, bool)>, edit: crate::dropper::Edit<'_>) -> Option<bool> {
+    let (reactor, corner, mut s) = open(host, at.0, at.1)?;
+    let changed = match index {
+        0 => {
+            let takes = match offer {
+                Some((id, true)) => crate::chem_machines::fluid_in_tag(&*host, id, WATER),
+                Some((id, false)) => id == SODIUM,
+                None => false,
+            };
+            let fluid = s.coolant.as_deref() == Some(WATER);
+            let mut own = crate::dropper::Own { id: s.coolant.clone(), amount: s.coolant_amount, capacity: reactor.coolant_capacity(), fluid, takes, creative: false };
+            let changed = edit(&mut own);
+            s.coolant = if own.fluid { own.id.map(|_| WATER.to_owned()) } else { own.id };
+            s.coolant_amount = own.amount;
+            changed
+        }
+        1 => crate::dropper::on_fixed(FUEL, &mut s.fuel, reactor.fuel_capacity(), false, offer == Some((FUEL, false)), edit),
+        2 => {
+            let mut own = crate::dropper::Own { id: s.heated.clone(), amount: s.heated_amount, capacity: reactor.heated_capacity(), fluid: false, takes: false, creative: false };
+            let changed = edit(&mut own);
+            (s.heated, s.heated_amount) = (own.id, own.amount);
+            changed
+        }
+        3 => crate::dropper::on_fixed(WASTE, &mut s.waste, u64::MAX, false, false, edit),
+        _ => return None,
+    };
+    Some(changed && save(host, corner, &s))
+}
+
 fn ambient(host: &dyn Host, level: LevelRef, reactor: &Reactor) -> f64 {
     let (a, b) = (reactor.cuboid.min, reactor.cuboid.max);
     let corners = [[a[0], a[1], a[2]], [b[0], a[1], a[2]], [a[0], b[1], a[2]], [a[0], a[1], b[2]], [b[0], b[1], a[2]], [b[0], a[1], b[2]], [a[0], b[1], b[2]], [b[0], b[1], b[2]]];
@@ -926,8 +957,9 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         // `GuiFissionReactorTab` on the left edge, `GuiHeatTab` below it.
         crate::gui::side_tab(draw, at(STAT_TAB), true, crate::gui::tab_color::PLAIN, "mekanism:button/stats");
         crate::gui::heat_tab(draw, [ox, oy]);
-        for (r, t) in GAUGES.iter().zip(&v.tanks) {
+        for (i, (r, t)) in GAUGES.iter().zip(&v.tanks).enumerate() {
             t.gauge(draw, at(*r), t.tint);
+            crate::gui::tank(i as u8);
         }
         let status = tr(if v.active { "boolean.mekanism.active" } else { "boolean.mekanism.disabled" }, &[]);
         let lines = vec![
