@@ -719,7 +719,7 @@ pub(crate) fn portable_target(host: &dyn Host, player: mod_api::PlayerRef, freq:
         Some((scale(player.level(host)?), scale(host.level(&dest.0)?)))
     };
     let playing = !matches!(player.game_mode(host), Some(mod_api::GameMode::Creative | mod_api::GameMode::Spectator));
-    let cost = if playing { cost_with(PORTABLE_COSTS, at, dest.1, scales, 0) } else { 0 };
+    let cost = if playing { cost_with(portable_costs(), at, dest.1, scales, 0) } else { 0 };
     Some(Target { from, at, dest, cost })
 }
 
@@ -801,110 +801,8 @@ impl mod_api::ItemPart for Portable {
     fn use_item(&self, host: mod_api::HostSide<'_>, event: &mut mod_api::UseItemEvent<'_>) -> Option<mod_api::InteractionResult> {
         let mod_api::HostSide::Server(host) = host else { return Some(mod_api::InteractionResult::Consume) };
         let player = host.player(event.player)?;
-<<<<<<< ours
-        let freq = event.stack.get(&Link)?;
-        let entity = player.entity();
-        let dim = host.dimension().to_owned();
-        let at = entity.position(&*host)?;
-        let here: Place = (dim.clone(), at.map(|v| v.floor() as i32));
-        let dest = {
-            let all = FREQUENCIES.lock().unwrap();
-            closest(&here, all.get(&freq)?.keys())?
-        };
-        let level = player.level(&*host)?;
-        let dest_level = host.level(&dest.0)?;
-        let scales = (dest.0 != dim).then(|| {
-            let scale = |l: LevelRef| l.dimension_type(&*host).map_or(1.0, |t| t.coordinate_scale);
-            (scale(level), scale(dest_level))
-        });
-        let playing = !matches!(player.game_mode(&*host), Some(mod_api::GameMode::Creative | mod_api::GameMode::Spectator));
-        let cost = if playing { cost_with(portable_costs(), at, dest.1, scales, 0) } else { 0 };
-        let held = crate::energy_items::stored(event.stack).unwrap_or(0);
-        if held < cost {
-            return Some(mod_api::InteractionResult::Fail);
-        }
-        let dest_frame = frame_in(&*host, dest_level, dest.1);
-        let to = add(dest.1, target_offset(dest_frame), 1);
-        let target = [f64::from(to[0]) + 0.5, f64::from(to[1]), f64::from(to[2]) + 0.5];
-        let rotation = arrival_yaw(dest_frame).map(|yaw| [yaw, entity.rotation(&*host).map_or(0.0, |r| r[1])]);
-        if entity.is_passenger(&*host).unwrap_or(false) {
-            let _ = entity.stop_riding(host);
-        }
-        let left = at.map(|v| v.floor() as i32);
-        let moved = if dest.0 == dim { entity.teleport_to(host, target, rotation) } else { entity.teleport_to_level(host, &dest.0, target, rotation) };
-        if !moved {
-            return Some(mod_api::InteractionResult::Fail);
-        }
-        // `PacketPortalFX(player.blockPosition())`: where the player left.
-        crate::portal_fx::send(host, level, left, [0, 1, 0]);
-        {
-            let mut arrivals = ARRIVALS.lock().unwrap();
-            let theirs = arrivals.entry(dest.clone()).or_default();
-            theirs.entities.insert(entity.id());
-            theirs.delay = DELAY;
-        }
-        if cost > 0 {
-            set_held(host, player, event.hand, crate::energy_items::with_stored(event.stack, held - cost));
-        }
-        if dest.0 != dim || (0..3).map(|i| (at[i] - target[i]).powi(2)).sum::<f64>() >= 25.0 {
-            let _ = level.play_sound(host, "minecraft:entity.player.teleport", at, mod_api::SoundSource::Players, 1.0, 1.0);
-        }
-        let _ = dest_level.play_sound(host, "minecraft:entity.player.teleport", target, mod_api::SoundSource::Players, 1.0, 1.0);
-        Some(mod_api::InteractionResult::Success)
-||||||| base
-        let freq = event.stack.get(&Link)?;
-        let entity = player.entity();
-        let dim = host.dimension().to_owned();
-        let at = entity.position(&*host)?;
-        let here: Place = (dim.clone(), at.map(|v| v.floor() as i32));
-        let dest = {
-            let all = FREQUENCIES.lock().unwrap();
-            closest(&here, all.get(&freq)?.keys())?
-        };
-        let level = player.level(&*host)?;
-        let dest_level = host.level(&dest.0)?;
-        let scales = (dest.0 != dim).then(|| {
-            let scale = |l: LevelRef| l.dimension_type(&*host).map_or(1.0, |t| t.coordinate_scale);
-            (scale(level), scale(dest_level))
-        });
-        let playing = !matches!(player.game_mode(&*host), Some(mod_api::GameMode::Creative | mod_api::GameMode::Spectator));
-        let cost = if playing { cost_with(PORTABLE_COSTS, at, dest.1, scales, 0) } else { 0 };
-        let held = crate::energy_items::stored(event.stack).unwrap_or(0);
-        if held < cost {
-            return Some(mod_api::InteractionResult::Fail);
-        }
-        let dest_frame = frame_in(&*host, dest_level, dest.1);
-        let to = add(dest.1, target_offset(dest_frame), 1);
-        let target = [f64::from(to[0]) + 0.5, f64::from(to[1]), f64::from(to[2]) + 0.5];
-        let rotation = arrival_yaw(dest_frame).map(|yaw| [yaw, entity.rotation(&*host).map_or(0.0, |r| r[1])]);
-        if entity.is_passenger(&*host).unwrap_or(false) {
-            let _ = entity.stop_riding(host);
-        }
-        let left = at.map(|v| v.floor() as i32);
-        let moved = if dest.0 == dim { entity.teleport_to(host, target, rotation) } else { entity.teleport_to_level(host, &dest.0, target, rotation) };
-        if !moved {
-            return Some(mod_api::InteractionResult::Fail);
-        }
-        // `PacketPortalFX(player.blockPosition())`: where the player left.
-        crate::portal_fx::send(host, level, left, [0, 1, 0]);
-        {
-            let mut arrivals = ARRIVALS.lock().unwrap();
-            let theirs = arrivals.entry(dest.clone()).or_default();
-            theirs.entities.insert(entity.id());
-            theirs.delay = DELAY;
-        }
-        if cost > 0 {
-            set_held(host, player, event.hand, crate::energy_items::with_stored(event.stack, held - cost));
-        }
-        if dest.0 != dim || (0..3).map(|i| (at[i] - target[i]).powi(2)).sum::<f64>() >= 25.0 {
-            let _ = level.play_sound(host, "minecraft:entity.player.teleport", at, mod_api::SoundSource::Players, 1.0, 1.0);
-        }
-        let _ = dest_level.play_sound(host, "minecraft:entity.player.teleport", target, mod_api::SoundSource::Players, 1.0, 1.0);
-        Some(mod_api::InteractionResult::Success)
-=======
         crate::portable_teleporter::open(host, player, event.hand)?;
         Some(mod_api::InteractionResult::SuccessServer)
->>>>>>> theirs
     }
 }
 

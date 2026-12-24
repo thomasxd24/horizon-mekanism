@@ -341,11 +341,11 @@ pub fn clear() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transporters::{Heading, TRANSPORTERS};
+    use crate::transporters::{Heading, transporters};
     use std::time::Instant;
 
     fn basic() -> Node {
-        Node { cost: TRANSPORTERS[0].1.cost, sides: [Connection::Normal; 6], color: None }
+        Node { cost: transporters()[0].1.cost, sides: [Connection::Normal; 6], color: None }
     }
 
     /// The search every send did before the cache.

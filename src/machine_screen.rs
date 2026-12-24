@@ -202,7 +202,7 @@ fn effect(id: &str, kind: &str, n: u32, max: u32) -> String {
     } else if kind == "mekanism:speed" && EXPONENTIAL.contains(&id) {
         2f64.powi(n as i32)
     } else {
-        crate::energy::MAX_UPGRADE_MULTIPLIER.powf(f64::from(n) / f64::from(max.max(1)))
+        crate::energy::max_upgrade_multiplier().powf(f64::from(n) / f64::from(max.max(1)))
     };
     format!("{}", (times * 100.0).round() / 100.0)
 }

@@ -297,20 +297,12 @@ impl mod_api::BlockEntityPart for Sorter {
         let pos = event.pos;
         let before = (*event.entity).clone();
         let mut fields = before.clone();
-<<<<<<< ours
         fields.items.resize(fields.items.len().max(SLOT_COUNT), None);
-        fields.data.resize(fields.data.len().max(DATA), 0);
-        crate::upgrade_install::tick(&*host, ID, &mut fields.items, UPGRADES, &mut fields.nbt);
-        crate::upgrade_install::send(host, pos, &mut fields.nbt);
-||||||| base
-        fields.items.resize(fields.items.len().max(UPGRADE + 1), None);
-        fields.data.resize(fields.data.len().max(DATA), 0);
-=======
-        fields.items.resize(fields.items.len().max(UPGRADE + 1), None);
         // An older sorter had more menu data.
         fields.data.resize(DATA, 0);
         sorter_filters::migrate(host, level, pos, &mut fields.nbt, &mut fields.items);
->>>>>>> theirs
+        crate::upgrade_install::tick(&*host, ID, &mut fields.items, UPGRADES, &mut fields.nbt);
+        crate::upgrade_install::send(host, pos, &mut fields.nbt);
         let mut s = Settings::read(&fields.nbt);
         let mut delay = match fields.nbt.get(&"delay".into()) {
             Some(Tag::Int(v)) => *v,
@@ -417,33 +409,13 @@ impl mod_api::BlockEntityPart for Sorter {
     }
 }
 
-<<<<<<< ours
-/// The upgrade input and output after the filters (`AttributeUpgradeSupport.MUFFLING_ONLY`),
-/// shown in the upgrade window: their real slots sit off the screen.
+/// The upgrade input and output after the old filter slots (`AttributeUpgradeSupport.MUFFLING_ONLY`),
+/// shown in the upgrade window: their real slots sit off the screen, as do the old filters'.
 const UPGRADES: [usize; 2] = [FILTERS, FILTERS + 1];
 pub(crate) const SLOT_COUNT: usize = FILTERS + 2;
-||||||| base
-/// The upgrade slot after the filters (`AttributeUpgradeSupport.MUFFLING_ONLY`), shown in the
-/// upgrade window: its real slot sits off the screen.
-const UPGRADE: usize = FILTERS;
-=======
-/// The upgrade slot after the old filter slots (`AttributeUpgradeSupport.MUFFLING_ONLY`), shown
-/// in the upgrade window: its real slot sits off the screen, as do theirs.
-const UPGRADE: usize = FILTERS;
->>>>>>> theirs
 
 fn screen_slots() -> Vec<Option<[f32; 2]>> {
-<<<<<<< ours
-    let mut slots: Vec<Option<[f32; 2]>> = (0..FILTERS).map(|i| Some(slot_position(i))).collect();
-    slots.extend([Some([-10_000.0, -10_000.0]); 2]);
-    slots
-||||||| base
-    let mut slots: Vec<Option<[f32; 2]>> = (0..FILTERS).map(|i| Some(slot_position(i))).collect();
-    slots.push(Some([-10_000.0, -10_000.0]));
-    slots
-=======
-    vec![Some([-10_000.0, -10_000.0]); UPGRADE + 1]
->>>>>>> theirs
+    vec![Some([-10_000.0, -10_000.0]); SLOT_COUNT]
 }
 
 fn spec() -> crate::machine_screen::Spec {
@@ -457,22 +429,10 @@ struct UpgradeSlot;
 #[mod_api::horizon_part]
 impl mod_api::MenuPart for UpgradeSlot {
     fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
-<<<<<<< ours
         crate::upgrade_install::slot_rule(host, ID, UPGRADES, event);
-||||||| base
-        if event.container == mod_api::MenuContainer::Main && event.slot == UPGRADE {
-            event.may_place &= crate::machines::upgrade_fits(host, ID, event.stack);
-        }
-=======
-        if event.container != mod_api::MenuContainer::Main {
-            return;
-        }
-        if event.slot < FILTERS {
+        if event.container == mod_api::MenuContainer::Main && event.slot < FILTERS {
             event.may_place = false;
-        } else if event.slot == UPGRADE {
-            event.may_place &= crate::machines::upgrade_fits(host, ID, event.stack);
         }
->>>>>>> theirs
     }
 }
 
@@ -527,6 +487,6 @@ mod tests {
         d.push(0);
         let v = shown(&d).unwrap();
         assert_eq!((v.pos, v.hash, v.default, v.auto, v.single, v.round_robin), ([-70_000, 64, 3], -123_456_789, 5, true, false, true));
-        assert_eq!(screen_slots().len(), 13, "the upgrade slot stays at 12");
+        assert_eq!((UPGRADES[0], screen_slots().len()), (12, SLOT_COUNT), "the upgrade slot stays at 12");
     }
 }

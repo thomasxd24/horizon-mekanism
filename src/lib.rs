@@ -740,13 +740,13 @@ impl Hooks for Mekanism {
     }
 
     fn screen_mouse_scrolled_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> Flow {
-<<<<<<< ours
-        if machine_screen::scrolled(host, event) == Flow::Cancel || fission::scrolled(event) == Flow::Cancel || miner_config::scrolled(event) == Flow::Cancel || tweaker::scrolled(host, event) == Flow::Cancel || station::scrolled(event) == Flow::Cancel {
-||||||| base
-        if fission::scrolled(event) == Flow::Cancel || miner_config::scrolled(event) == Flow::Cancel {
-=======
-        if fission::scrolled(event) == Flow::Cancel || miner_config::scrolled(event) == Flow::Cancel || sorter_filters::scrolled(event) == Flow::Cancel {
->>>>>>> theirs
+        let taken = machine_screen::scrolled(host, event) == Flow::Cancel
+            || fission::scrolled(event) == Flow::Cancel
+            || miner_config::scrolled(event) == Flow::Cancel
+            || tweaker::scrolled(host, event) == Flow::Cancel
+            || station::scrolled(event) == Flow::Cancel
+            || sorter_filters::scrolled(event) == Flow::Cancel;
+        if taken {
             return Flow::Cancel;
         }
         seismic::scrolled(host, event)

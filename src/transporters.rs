@@ -1280,7 +1280,7 @@ mod tests {
 
     #[test]
     fn a_stack_nothing_takes_wanders_the_line() {
-        let basic = TRANSPORTERS[0].1;
+        let basic = transporters()[0].1;
         // A line of four going east, and one north of its second.
         let mut map: HashMap<[i32; 3], Node> = (0..4).map(|x| ([x, 0, 0], node(basic))).collect();
         map.insert([1, 0, -1], node(basic));

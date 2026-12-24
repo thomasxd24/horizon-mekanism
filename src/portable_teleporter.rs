@@ -11,7 +11,7 @@
 //! slot (from before named frequencies) is still linked by using the item on it.
 
 use crate::entangloporter::Key;
-use crate::teleporter::{self, COLORS, Link as LINK, PORTABLE_CAPACITY, Status};
+use crate::teleporter::{self, COLORS, Link as LINK, Status};
 use mod_api::{ClientHost, Compound, Hand, Host, ItemStack, MenuReplace, PayloadCodec, PayloadId, PlayerRef, Registrar, ServerHost, Tag, Text, ToClient};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -364,8 +364,9 @@ impl mod_api::MenuPart for Screen {
             let b = at(COLOR_BUTTON);
             draw.fill([b[0] + 3.0, b[1] + 3.0, b[2] - 6.0, b[3] - 6.0], 0xFF00_0000 | rgb);
         }
-        crate::gui::power_bar(draw, at(POWER), info.energy as f32 / PORTABLE_CAPACITY as f32);
-        crate::gui::retip(crate::gui::Tip::Energy(info.energy.max(0) as u64, PORTABLE_CAPACITY as u64));
+        let capacity = crate::config::gear::PORTABLE_TELEPORTER_MAX_ENERGY.get().max(1);
+        crate::gui::power_bar(draw, at(POWER), info.energy as f32 / capacity as f32);
+        crate::gui::retip(crate::gui::Tip::Energy(info.energy.max(0) as u64, capacity as u64));
         crate::mb_screen::button(draw, at(TELEPORT), &crate::mb_screen::tr(host, "button.mekanism.teleport", &[]), ready, 0xFF_40_40_40);
     }
 
