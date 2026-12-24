@@ -649,6 +649,28 @@ pub fn jetpack_nozzles(eye_height: f64, crouching: bool, body_yaw: f32, centre_x
     ]
 }
 
+/// [`jetpack_nozzles`] of a player lying in the air or water: gliding on an elytra (`Some` in
+/// `gliding`, true unless it is the local player in first person) or swimming (`None`, its
+/// `pitch` followed only `in_water`).
+///
+/// Adapted: once fully lying; Java eases in with `getSwimAmount` and the first ten fall-flying ticks.
+pub fn jetpack_nozzles_lying(eye_height: f64, pitch: f64, gliding: Option<bool>, in_water: bool, body_yaw: f32, centre_x: f64) -> [[f64; 3]; 4] {
+    let y_angle = -f64::from(body_yaw).to_radians();
+    let x_angle = if gliding.is_some() || in_water { -90.0 - pitch } else { -90.0 }.to_radians();
+    let (eye, lift, centre_z) = match gliding {
+        Some(true) => (1.62, 0.5, -0.3),
+        Some(false) => (eye_height, 0.0, -0.2),
+        None => (eye_height, 0.5, -0.2),
+    };
+    let base = rotate([0.0, eye, 0.0], x_angle, y_angle);
+    [
+        [base[0], base[1] + lift, base[2]],
+        rotate([-0.43, -0.55, -0.54], x_angle, y_angle),
+        rotate([0.43, -0.55, -0.54], x_angle, y_angle),
+        rotate([centre_x, -0.86, centre_z], x_angle, y_angle),
+    ]
+}
+
 /// The local player's jetpack exhaust: a flame and a smoke from each nozzle every tick.
 fn jetpack_particles(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> Option<()> {
     let [flame, smoke, _] = *PARTICLES.get()?;
@@ -659,7 +681,18 @@ fn jetpack_particles(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> O
     let eye = e.eye_height(&*host).map_or(1.62, f64::from);
     let yaw = e.body_yaw(&*host).unwrap_or(0.0);
     let random = (fx_random() - 0.5) * 0.1;
-    let [base, left, right, centre] = jetpack_nozzles(eye, crouching, yaw, (fx_random() - 0.5) * 0.4);
+    let centre_x = (fx_random() - 0.5) * 0.4;
+    let pitch = -e.view_vector(&*host).map_or(0.0, |v| v[1].clamp(-1.0, 1.0).asin().to_degrees());
+    let in_water = e.is_in_water(&*host) == Some(true);
+    // A client knows only its own player's pose: other players' exhaust is placed as standing.
+    let [base, left, right, centre] = match e.pose(&*host) {
+        Some("fall_flying") => {
+            let first_person = host.local_player() == Some(player) && host.camera_type() == mod_api::CameraType::FirstPerson;
+            jetpack_nozzles_lying(eye, pitch, Some(!first_person), in_water, yaw, centre_x)
+        }
+        Some("swimming") => jetpack_nozzles_lying(eye, pitch, None, in_water, yaw, centre_x),
+        _ => jetpack_nozzles(eye, crouching, yaw, centre_x),
+    };
     let at = |v: [f64; 3]| std::array::from_fn::<f64, 3, _>(|i| feet[i] + base[i] + v[i] + motion[i]);
     for (v, jitter) in [(left, random), (right, random), (centre, 0.0)] {
         let velocity = std::array::from_fn(|i| v[i] * 0.2 + motion[i] + v[i] * jitter);
@@ -982,6 +1015,17 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jetpack_exhaust_trails_a_lying_player() {
+        // Swimming level, facing south (+z): the eyes are ahead, the nozzles behind them.
+        let [base, left, ..] = jetpack_nozzles_lying(0.4, 0.0, None, true, 0.0, 0.0);
+        assert!((base[1] - 0.5).abs() < 1e-9 && (base[2].abs() - 0.4).abs() < 1e-9, "{base:?}");
+        assert!(left[2] * base[2] < 0.0, "{left:?}");
+        // Gliding straight down in third person: upside down from the standing eyes.
+        let [base, ..] = jetpack_nozzles_lying(0.4, 90.0, Some(true), false, 0.0, 0.0);
+        assert!((base[1] - (0.5 - 1.62)).abs() < 1e-9, "{base:?}");
+    }
 
     #[test]
     fn jetpack_exhaust_sits_behind_the_back() {
