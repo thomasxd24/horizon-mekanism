@@ -1,0 +1,39 @@
+{
+  "elements": [
+    {
+      "faces": {
+        "east": {
+          "texture": "#fluid",
+          "tintindex": 0
+        },
+        "north": {
+          "texture": "#fluid",
+          "tintindex": 0
+        },
+        "south": {
+          "texture": "#fluid",
+          "tintindex": 0
+        },
+        "west": {
+          "texture": "#fluid",
+          "tintindex": 0
+        }
+      },
+      "from": [
+        5.16,
+        2.7325,
+        5.16
+      ],
+      "shade": false,
+      "to": [
+        10.84,
+        14.02,
+        10.84
+      ]
+    }
+  ],
+  "textures": {
+    "fluid": "minecraft:block/lava_flow",
+    "particle": "minecraft:block/lava_flow"
+  }
+}

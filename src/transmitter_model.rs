@@ -105,6 +105,9 @@ fn all_model_ids() -> Vec<String> {
         for status in Status::ALL {
             out.push(contents_id(side, status));
             out.push(heat_contents_id(side, status));
+            for sprite in CONTENTS_SPRITES {
+                out.extend(look_contents_id(sprite, side, status));
+            }
         }
     }
     for (block, glass) in transmitters() {
@@ -270,8 +273,6 @@ pub fn submit(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>, col
 pub const STAGES: u32 = 100;
 const OFFSET: f32 = 0.02;
 const HEIGHT: f32 = 0.45;
-/// The fluid the game draws a chemical with, tinted (as the dynamic tank does).
-const CHEMICAL_LOOK: &str = "mekanism:hydrogen";
 
 /// The stage a pipe holding `amount` of `capacity` shows (`ModelRenderer.getStage`, at least 3),
 /// 0 when empty; a tube always shows full (`RenderPressurizedTube` draws the whole contents
@@ -290,8 +291,8 @@ pub fn stage(amount: u64, capacity: u64, chemical: bool) -> u32 {
 /// The boxes of a pipe's contents (`RenderMechanicalPipe.submit`), in block space, for the
 /// joined sides (in `Direction::ALL` order: down, up, north, south, west, east) at `stage`:
 /// the core, wide when any horizontal side or fewer than two vertical sides are joined, and an
-/// arm to each joined side.
-pub fn contents_boxes(joined: [bool; 6], stage: u32) -> Vec<[f32; 6]> {
+/// arm to each side joined plainly (`modelled` ones, pushing or pulling, have a contents model).
+pub fn contents_boxes(joined: [bool; 6], modelled: [bool; 6], stage: u32) -> Vec<[f32; 6]> {
     let r = stage as f32 / STAGES as f32 * HEIGHT;
     let (lo, hi) = (0.25 + OFFSET, 0.75 - OFFSET);
     let top = lo + r;
@@ -301,7 +302,7 @@ pub fn contents_boxes(joined: [bool; 6], stage: u32) -> Vec<[f32; 6]> {
     let mut out = vec![[min, lo, min, max, top, max]];
     let (c0, c1) = (0.5 - r / 2.0, 0.5 + r / 2.0);
     for (i, j) in joined.into_iter().enumerate() {
-        if !j {
+        if !j || modelled[i] {
             continue;
         }
         out.push(match i {
@@ -333,28 +334,40 @@ pub fn contents_tag(tag: &mut Compound, id: Option<&str>, amount: u64, capacity:
     }
 }
 
-/// Draws the contents [`contents_tag`] describes.
-fn submit_contents(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
+/// Draws the contents [`contents_tag`] describes: a tube's as the contents model in its
+/// chemical's texture (`RenderPressurizedTube`), a pipe's as boxes and, on pushing and pulling
+/// sides, the contents model in its fluid's (`RenderMechanicalPipe`). Returns whether all of it
+/// was drawn.
+fn submit_contents(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) -> bool {
     if !contents_drawn() {
-        return;
+        return true;
     }
     let nbt = &event.entity.nbt;
-    let (Some(mod_api::Tag::String(id)), Some(mod_api::Tag::Int(stage))) = (nbt.get(&"contents".into()), nbt.get(&"stage".into())) else { return };
+    let (Some(mod_api::Tag::String(id)), Some(mod_api::Tag::Int(stage))) = (nbt.get(&"contents".into()), nbt.get(&"stage".into())) else { return true };
+    let (id, stage) = (id.to_string_lossy(), (*stage).max(0) as u32);
     let argb = match nbt.get(&"argb".into()) {
         Some(mod_api::Tag::Int(v)) => Some(*v as u32),
         _ => None,
     };
-    let look = if argb.is_some() { CHEMICAL_LOOK.to_owned() } else { id.to_string_lossy() };
-    let Some(key) = host.fluid_key(&look) else { return };
+    if let Some(argb) = argb {
+        let sprite = crate::chemical::icon(&id);
+        return submit_contents_model(host, event, argb, 0, |side, status| look_contents_id(sprite, side, status));
+    }
+    let Some(key) = host.fluid_key(&id) else { return true };
+    let look = host.fluid_look(&mod_api::FluidStack::new(key, 1));
     let states = mod_api::HostBlockStates::block_states(host);
     let joined: [bool; 6] = std::array::from_fn(|i| event.state.property(&states, SIDE_NAMES[i]).ok().flatten() == Some("true"));
-    let mut options = mod_api::FluidBoxOptions::new(true, 0.0);
-    if let Some(argb) = argb {
-        options = options.with_argb(argb);
-    }
-    for b in contents_boxes(joined, (*stage).max(0) as u32) {
+    let modes = connections(nbt);
+    // Another mod's fluid has no contents model in its own texture: its sides stay boxes.
+    let has_model = look.as_ref().is_some_and(|l| look_contents_id(&l.sprite, 0, Status::Push).is_some());
+    let moves = |status: Status| matches!(status, Status::Push | Status::Pull);
+    let modelled: [bool; 6] = std::array::from_fn(|i| has_model && joined[i] && moves(side_look(host, event.pos, i, true, modes[i]).0));
+    let options = mod_api::FluidBoxOptions::new(true, 0.0);
+    for b in contents_boxes(joined, modelled, stage) {
         let _ = event.draw.fluid_box(&mod_api::FluidStack::new(key, 1), b, options);
     }
+    let Some(look) = look.filter(|_| modelled.contains(&true)) else { return true };
+    submit_contents_model(host, event, look.tint, look.light, |side, status| look_contents_id(&look.sprite, side, status).filter(|_| moves(status)))
 }
 
 /// Tells clients a transmitter's look changed when what they draw of it does (`before` and
@@ -408,6 +421,26 @@ pub fn contents_id(side: usize, status: Status) -> String {
     format!("mekanism:block/transmitter_gen/contents/{}_{}", SIDE_NAMES[side], status.name())
 }
 
+/// The textures the converter made contents models in: the fluids' still sprites, and every
+/// chemical's.
+const CONTENTS_SPRITES: [&str; 10] = {
+    let mut out = ["block/water_still"; 10];
+    out[1] = "block/lava_still";
+    let mut i = 0;
+    while i < crate::chemical::ICONS.len() {
+        out[i + 2] = crate::chemical::ICONS[i];
+        i += 1;
+    }
+    out
+};
+
+/// The contents model of `side` in `status` drawn in `sprite`, if the converter made one.
+pub fn look_contents_id(sprite: &str, side: usize, status: Status) -> Option<String> {
+    let sprite = CONTENTS_SPRITES.iter().find(|s| **s == sprite)?;
+    let folder = sprite.trim_start_matches("mekanism:").replace('/', "_");
+    Some(format!("mekanism:block/transmitter_gen/contents_look/{folder}/{}_{}", SIDE_NAMES[side], status.name()))
+}
+
 /// The heat contents model of `side` in `status` (the contents in `mek_liquid/heat`).
 pub fn heat_contents_id(side: usize, status: Status) -> String {
     format!("mekanism:block/transmitter_gen/contents_heat/{}_{}", SIDE_NAMES[side], status.name())
@@ -451,18 +484,32 @@ fn submit_energy(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) 
     if level == 0 {
         return true;
     }
-    submit_contents_model(host, event, energy_argb(level), contents_id)
+    submit_contents_model(host, event, energy_argb(level), 15, |side, status| Some(contents_id(side, status)))
 }
 
 /// Draws a conductor's heat (`RenderThermodynamicConductor`): the contents model in the heat
 /// texture, full bright, coloured by its temperature. Returns whether all of it was drawn.
 pub fn submit_heat(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) -> bool {
     let Some(mod_api::Tag::Double(bits)) = event.entity.nbt.get(&"temp".into()).cloned() else { return true };
-    submit_contents_model(host, event, heat_argb(f64::from_bits(bits)), heat_contents_id)
+    submit_contents_model(host, event, heat_argb(f64::from_bits(bits)), 15, |side, status| Some(heat_contents_id(side, status)))
 }
 
-/// Draws the contents model with each side's connection type, full bright, tinted `argb`.
-fn submit_contents_model(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>, argb: u32, id: fn(usize, Status) -> String) -> bool {
+/// The light of contents that `glow` (`LightCoordsUtil.lightCoordsWithEmission`): full bright at
+/// 15, else the block's with at least that much block light (sky light in bits 0..8, block light
+/// in 8..16).
+pub fn contents_light(light: u32, glow: u8) -> u32 {
+    if glow >= 15 { FULL_BRIGHT } else { (light & 0xFF) | (light & 0xFF00).max(u32::from(glow) << 12) }
+}
+
+/// Draws the contents model with each side's connection type, tinted `argb` and glowing `glow`.
+/// A side without an `id` draws nothing.
+fn submit_contents_model(
+    host: &dyn ClientHost,
+    event: &mut BlockEntitySubmitEvent<'_>,
+    argb: u32,
+    glow: u8,
+    id: impl Fn(usize, Status) -> Option<String>,
+) -> bool {
     let guard = MODELS.lock().unwrap_or_else(|e| e.into_inner());
     let Some(models) = guard.as_ref() else { return false };
     let states = mod_api::HostBlockStates::block_states(host);
@@ -473,7 +520,7 @@ fn submit_contents_model(host: &dyn ClientHost, event: &mut BlockEntitySubmitEve
         return true;
     }
     let light = event.draw.light();
-    event.draw.set_light(FULL_BRIGHT);
+    event.draw.set_light(contents_light(light, glow));
     event.draw.push();
     // The OBJ is centred on the origin.
     event.draw.translate([0.5; 3]);
@@ -481,7 +528,8 @@ fn submit_contents_model(host: &dyn ClientHost, event: &mut BlockEntitySubmitEve
         let joined = event.state.property(&states, SIDE_NAMES[i]).ok().flatten() == Some("true");
         let (shown, settled) = side_look(host, event.pos, i, joined, modes[i]);
         complete &= settled;
-        match models.get(&id(i, shown)) {
+        let Some(id) = id(i, shown) else { continue };
+        match models.get(&id) {
             Some(model) => complete &= event.draw.terrain_model_colored(*model, options, argb).is_ok(),
             None => complete = false,
         }
@@ -503,8 +551,7 @@ pub fn submit_cable(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_
 /// what it holds.
 pub fn submit_with_contents(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
     let complete = submit(host, event, None);
-    submit_contents(host, event);
-    if complete {
+    if submit_contents(host, event) && complete {
         event.draw.keep();
     }
 }
@@ -587,16 +634,25 @@ mod tests {
         assert_eq!(stage(1_000, 1_000, false), 99);
         assert_eq!(stage(1, 1_000, true), 99);
         // Alone: the wide core only.
-        let b = contents_boxes([false; 6], 50);
+        for sprite in CONTENTS_SPRITES {
+            let id = look_contents_id(sprite, 1, Status::Pull).unwrap();
+            let path = format!("{}/assets/mekanism/models/{}.json", env!("CARGO_MANIFEST_DIR"), id.trim_start_matches("mekanism:"));
+            assert!(std::path::Path::new(&path).is_file(), "{path}");
+        }
+        assert_eq!(look_contents_id("other:goo", 0, Status::Push), None);
+        assert_eq!([contents_light(0x30F0, 0), contents_light(0x30F0, 8), contents_light(0, 15)], [0x30F0, 0x80F0, FULL_BRIGHT]);
+        // A pushing side is the contents model's.
+        assert_eq!(contents_boxes([true; 6], [true, false, false, false, false, false], 50).len(), 6);
+        let b = contents_boxes([false; 6], [false; 6], 50);
         assert_eq!(b.len(), 1);
         assert!((b[0][0] - 0.27).abs() < 1e-6 && (b[0][4] - (0.27 + 0.225)).abs() < 1e-6);
         // A vertical run: a narrow core and two arms.
-        let b = contents_boxes([true, true, false, false, false, false], 50);
+        let b = contents_boxes([true, true, false, false, false, false], [false; 6], 50);
         assert_eq!(b.len(), 3);
         assert!((b[0][0] - (0.5 - 0.1125)).abs() < 1e-6);
         assert_eq!((b[1][1], b[2][4]), (0.0, 1.0));
         // East arm runs to the block's edge.
-        let b = contents_boxes([false, false, false, false, false, true], 99);
+        let b = contents_boxes([false, false, false, false, false, true], [false; 6], 99);
         assert_eq!(b[1][3], 1.0);
     }
 
@@ -637,8 +693,9 @@ mod tests {
         assert_eq!(all.len(), 22);
         assert_eq!(all.iter().filter(|(_, g)| *g).count(), 4);
         // 22 × 6 × 4 parts plus the glass of 4 × 6 × 4, and the contiguous caps of all but the
-        // diversion transporter (21 × 6, glass 4 × 6), and the contents' 6 × 4, energy and heat.
-        assert_eq!(all_model_ids().len(), 22 * 24 + 4 * 24 + 21 * 6 + 4 * 6 + 48);
+        // diversion transporter (21 × 6, glass 4 × 6), and the contents' 6 × 4: energy, heat and
+        // ten chemical and fluid textures.
+        assert_eq!(all_model_ids().len(), 22 * 24 + 4 * 24 + 21 * 6 + 4 * 6 + 24 * 12);
     }
 
     #[test]

@@ -446,7 +446,7 @@ pub fn provide_sided(r: &mut dyn Registrar, medium: Medium, kind: &mod_api::Bloc
 }
 
 /// The game's handler of a member's face, asked without this module's view.
-fn inner<T: ?Sized + 'static>(host: &mut dyn ServerHost, at: BlockSide, key: &mod_api::CapabilityKey<T>) -> Option<mod_api::Capability<T>> {
+pub(crate) fn inner<T: ?Sized + 'static>(host: &mut dyn ServerHost, at: BlockSide, key: &mod_api::CapabilityKey<T>) -> Option<mod_api::Capability<T>> {
     INNER.with(|c| c.set(true));
     let found = at.level.capability(host, key, at.pos, at.side);
     INNER.with(|c| c.set(false));
@@ -454,6 +454,11 @@ fn inner<T: ?Sized + 'static>(host: &mut dyn ServerHost, at: BlockSide, key: &mo
 }
 
 struct SidedEnergy(BlockSide);
+
+/// Whether [`inner`] is asking, so an offer before the game's must stay silent.
+pub(crate) fn asking_inner() -> bool {
+    INNER.with(Cell::get)
+}
 
 impl EnergyHandler for SidedEnergy {
     fn amount(&self, host: &mut dyn ServerHost) -> u32 {

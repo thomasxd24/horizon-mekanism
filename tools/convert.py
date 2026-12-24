@@ -251,6 +251,15 @@ NATIVE_TINT_SOURCES = {"mekanism:color_component", "mekanism:color_modulation_un
 CUBE_SIDES = ["front", "left", "right", "back", "top", "bottom"]
 # Fill levels of the fluid tank item's contents (`RenderFluidTankItem`), one model each.
 TANK_FILL_LEVELS = 16
+# Lengths of the fluid falling from the tank's valve (`RenderFluidTank`), one model each.
+VALVE_LEVELS = 16
+# Textures of the pipes' and tubes' contents models: the fluids' still sprites and every
+# chemical's (`ICONS` in src/chemical.rs), by their id as Horizon names sprites.
+CONTENTS_SPRITES = [
+    "block/water_still", "block/lava_still", "mekanism:mek_liquid/liquid", "mekanism:mek_liquid/steam",
+    "mekanism:mek_chemical/infuse_type/base", "mekanism:mek_chemical/infuse_type/bio", "mekanism:mek_chemical/infuse_type/fungi",
+    "mekanism:mek_chemical/pigment/base", "mekanism:mek_chemical/slurry/clean", "mekanism:mek_chemical/slurry/dirty",
+]
 # Blocks Mekanism gives an `active` state (`AttributeStateActive`: every `Machine` and
 # `Generator`, and the blocks `with(Attributes.ACTIVE...)`) whose blockstate files don't name it,
 # since their model doesn't change. The state is how a client knows the block runs: it lights,
@@ -1647,6 +1656,23 @@ class Converter:
                     }],
                 }
                 self.report.count("fluid_tank_fill_models")
+        # The valve (`VALVE_MIN_XZ` to `VALVE_MAX_XZ`, from the surface to `VALVE_MAX_Y`): four sides
+        # of the flowing sprite.
+        lo, hi, top = 0.3225 * 16, 0.6775 * 16, 0.87625 * 16
+        flows = {"water_still": "minecraft:block/water_flow", "lava_still": "minecraft:block/lava_flow",
+                 "liquid": "mekanism:mek_liquid/liquid_flow", "steam": "mekanism:mek_liquid/steam_flow"}
+        for name, sprite in flows.items():
+            for level in range(VALVE_LEVELS):
+                self.extra_models[f"mekanism/models/block/fluid_tank_valve/{name}_{level}.json"] = {
+                    "textures": {"fluid": sprite, "particle": sprite},
+                    "elements": [{
+                        "from": [lo, round(y0 + 0.7525 * 16 * level / VALVE_LEVELS, 4), lo],
+                        "to": [hi, top, hi],
+                        "shade": False,
+                        "faces": {f: {"texture": "#fluid", "tintindex": 0} for f in ("north", "south", "west", "east")},
+                    }],
+                }
+                self.report.count("fluid_tank_valve_models")
 
     def collect_components(self, node):
         if isinstance(node, dict):
@@ -2090,6 +2116,14 @@ class Converter:
                     "visibility": {g: g == shown for g in groups},
                 })
                 # A conductor's heat (`RenderThermodynamicConductor`: `mek_liquid/heat`).
+                for sprite in CONTENTS_SPRITES:
+                    texture = sprite if ":" in sprite else f"minecraft:{sprite}"
+                    folder = sprite.removeprefix("mekanism:").replace("/", "_")
+                    dump(self.out / "assets/mekanism/models/block/transmitter_gen/contents_look" / folder / f"{d}_{s}.json", {
+                        "parent": "mekanism:transmitter_contents",
+                        "textures": {"contents": texture, "particle": texture},
+                        "visibility": {g: g == shown for g in groups},
+                    })
                 dump(self.out / "assets/mekanism/models/block/transmitter_gen/contents_heat" / f"{d}_{s}.json", {
                     "parent": "mekanism:transmitter_contents",
                     "textures": {"contents": "mekanism:mek_liquid/heat", "particle": "mekanism:mek_liquid/heat"},

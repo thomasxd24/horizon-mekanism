@@ -64,6 +64,9 @@ fn client_tag(kind: Kind, nbt: &Compound) -> Option<Compound> {
                 let step = (u64::from(t.amount) * 100).div_ceil(u64::from(capacity.max(1)));
                 tag.insert("step".into(), mod_api::Tag::Long(step as i64));
             }
+            if let Some(valve) = crate::tank_valve::fluid(nbt) {
+                tag.insert(crate::tank_valve::FLUID.into(), mod_api::Tag::String(valve.as_str().into()));
+            }
             Some(tag)
         }
         Kind::ChemicalTank { .. } => None,
@@ -176,6 +179,7 @@ impl mod_api::BlockEntityPart for Holder {
             Kind::FluidTank { capacity, rate, creative } => {
                 let mut tank = tanks::read_fluids(&nbt, &[capacity]).remove(0);
                 let held = tank.clone();
+                crate::tank_valve::tick(level, pos, &mut nbt, held.amount);
                 // `inputSlot.handleTank(outputSlot, editMode)`: the input slot's container fills
                 // from or empties into the tank, as the edit mode says.
                 let mode = crate::dynamic_tank::mode_of(&nbt);
@@ -723,6 +727,9 @@ pub fn register(r: &mut dyn Registrar) {
                 }
                 if matches!(kind, Kind::Pipe { .. }) {
                     networks::provide_sided(r, Medium::Fluid, &be);
+                }
+                if matches!(kind, Kind::FluidTank { .. }) {
+                    crate::tank_valve::provide(r, &be);
                 }
                 let mut fluids = ModFluidTanks::default();
                 fluids.tanks = vec![capacity.min(i32::MAX as u32) as i32];
