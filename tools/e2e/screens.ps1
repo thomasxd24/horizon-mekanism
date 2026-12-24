@@ -34,8 +34,18 @@ if (-not (Test-Path $sock) -or -not ((C hello) -match '"ok"|protocol')) {
     Copy-Item -Recurse $World "$home_\saves\$name"
     Push-Location $home_
     $env:HORIZON_NO_AUDIO = "1"
-    & $ctl --socket $sock --timeout 900 launch --world $name --offscreen --wait --game "$Game\horizon-client.exe" --resources "$resources" 2>&1 | Out-String | Add-Content $log
+    & $ctl --socket $sock --timeout 900 launch --world $name --offscreen --game "$Game\horizon-client.exe" --resources "$resources" 2>&1 | Out-String | Add-Content $log
     Pop-Location
+}
+# A world saved with another version of the mod asks first; the copy can be opened as it is.
+for ($i = 0; $i -lt 90; $i++) {
+    $s = C screen
+    if ($s -match 'missing-mods') { C click-button "Open Without a Backup" | Add-Content $log }
+    elseif ($s -notmatch '"screen":"title"' -and $s -match '"screen"') { break }
+    Start-Sleep 5
+}
+C wait-ready | Add-Content $log
+if ($true) {
     C options-set tutorialStep none | Out-Null
     C render-distance 6 | Out-Null
 }
