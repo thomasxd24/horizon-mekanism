@@ -382,6 +382,7 @@ impl Hooks for Mekanism {
 
     fn level_tick_post(&self, host: mod_api::HostSide, event: &mut mod_api::LevelTickPostEvent) {
         if let mod_api::HostSide::Server(host) = host {
+            keep::tick(host);
             retrogen::tick(host, event.level);
             heat::tick_networks(host, event.level);
         }
@@ -475,6 +476,13 @@ impl Hooks for Mekanism {
         bins::loot_drops(event);
         keep::loot_drops(event);
         cardboard::loot_drops(event);
+    }
+
+    fn block_drops(&self, level: &dyn mod_api::LevelHost, event: &mut mod_api::BlockDropsEvent<'_>) -> Flow {
+        keep::level_drops(level, event);
+        bins::level_drops(level, event);
+        cardboard::level_drops(level, event);
+        Flow::Continue
     }
 
     fn finalize_spawn(&self, host: &dyn mod_api::Host, event: &mut mod_api::FinalizeSpawnEvent<'_>) -> Flow {

@@ -62,6 +62,9 @@ pub enum Check {
     /// and stations; an upgrade must also fit `fits`' upgrade slots, a module be one the
     /// modification station takes.
     CraftTyped { pos: [i32; 3], result: &'static str, component: &'static str, value: &'static str, fits: &'static str },
+    /// `/setblock ... air destroy` on the block drops it as `drop`, which kept at least `min` of
+    /// `item` in its saved slots and `energy` joules (`keep.rs` `level_drops`), and nothing else.
+    Destroyed { pos: [i32; 3], drop: &'static str, item: &'static str, min: u32, energy: i64 },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -209,6 +212,14 @@ pub const TESTS: &[Test] = &[
     Test { id: "system/cable_push_side", structure: "cable_push_side", setup_ticks: 20, checks: &[Check::EnergyBelow { pos: [2, 0, 0], max: 1 }], known_failure: None },
     Test { id: "system/fluid_tank_item", structure: "fluid_tank_item", setup_ticks: 20, checks: &[Check::Fluid { pos: [0, 0, 0], min: 1_000 }], known_failure: None },
     Test { id: "system/pipe_pull", structure: "pipe_pull", setup_ticks: 40, checks: &[Check::Fluid { pos: [3, 0, 0], min: 1 }], known_failure: None },
+    // A machine destroyed by a command drops one item holding its slots and energy.
+    Test {
+        id: "system/setblock_destroy",
+        structure: "setblock_destroy",
+        setup_ticks: 5,
+        checks: &[Check::Destroyed { pos: [0, 0, 0], drop: "mekanism:energized_smelter", item: "minecraft:dirt", min: 7, energy: 4_000 }],
+        known_failure: None,
+    },
     Test {
         id: "system/logistical_transporter",
         structure: "logistical_transporter",
@@ -356,6 +367,31 @@ fn craft_typed(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 
 /// [`Check::Craft`]: crafts the chest's grid and reads what the result kept.
 fn craft(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], result: &str, item: &str, min: u32, energy: i64) -> Result<(), String> {
     let out = craft_grid(host, context, rel, result)?;
+    kept(&out, result, item, min, energy)
+}
+
+/// [`Check::Destroyed`]: destroys the block by command and reads its drop off the ground.
+fn destroyed(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], drop: &str, item: &str, min: u32, energy: i64) -> Result<(), String> {
+    let pos = context.absolute_pos(rel);
+    let ran = host.commands().run_command_with_output(&format!("setblock {} {} {} minecraft:air destroy", pos[0], pos[1], pos[2]));
+    if !ran.success {
+        return Err(format!("setblock destroy failed: {:?}", ran.feedback));
+    }
+    let at = pos.map(f64::from);
+    let found = context
+        .level
+        .entities_in(&*host, at.map(|v| v - 1.0), at.map(|v| v + 2.0))
+        .ok_or("no entity lookup")?;
+    let stacks: Vec<mod_api::ItemStack> = found.into_iter().filter_map(|e| host.item_entity(e)).filter_map(|i| i.stack(&*host)).collect();
+    let ids: Vec<String> = stacks.iter().map(|s| s.item().id(&*host).to_string()).collect();
+    match stacks.as_slice() {
+        [one] if ids[0] == drop => kept(one, drop, item, min, energy),
+        _ => Err(format!("dropped {ids:?}, expected only {drop}")),
+    }
+}
+
+/// Whether a machine item kept `min` of `item` in its saved slots and `energy` joules.
+fn kept(out: &mod_api::ItemStack, result: &str, item: &str, min: u32, energy: i64) -> Result<(), String> {
     let comps = out.components().map(|c| c.as_nbt().clone()).unwrap_or_default();
     if !item.is_empty() {
         let saved = match comps.get(&crate::keep::COMPONENT.into()) {
@@ -382,7 +418,7 @@ fn craft(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], re
             return Err(format!("{result} kept {kept}x {item}, expected {min} (components {comps:?})"));
         }
     }
-    let joules = crate::energy_items::stored(&out).unwrap_or(0);
+    let joules = crate::energy_items::stored(out).unwrap_or(0);
     if joules < energy {
         return Err(format!("{result} kept {joules} J, expected at least {energy}"));
     }
@@ -403,6 +439,9 @@ impl GameTestFunction for Run {
                 }
                 if let Check::CraftTyped { pos, result, component, value, fits } = c {
                     return craft_typed(host, context, *pos, result, component, value, fits).err();
+                }
+                if let Check::Destroyed { pos, drop, item, min, energy } = c {
+                    return destroyed(host, context, *pos, drop, item, *min, *energy).err();
                 }
                 if let Check::EnergyLong { pos, min } = c {
                     return energy_long(host, context, *pos, *min).err();
@@ -516,7 +555,8 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::KeeperCache { pos, .. }
         | Check::Installed { pos, .. }
         | Check::Craft { pos, .. }
-        | Check::CraftTyped { pos, .. } => *pos,
+        | Check::CraftTyped { pos, .. }
+        | Check::Destroyed { pos, .. } => *pos,
     };
     let pos = context.absolute_pos(rel);
     if let Check::State { property, value, .. } = check {
@@ -550,7 +590,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
             .unwrap_or_default()
     };
     match check {
-        Check::Formed { .. } | Check::RotorTurns { .. } | Check::State { .. } | Check::Craft { .. } | Check::CraftTyped { .. } | Check::EnergyLong { .. } | Check::KeeperCache { .. } => unreachable!(),
+        Check::Formed { .. } | Check::RotorTurns { .. } | Check::State { .. } | Check::Craft { .. } | Check::CraftTyped { .. } | Check::Destroyed { .. } | Check::EnergyLong { .. } | Check::KeeperCache { .. } => unreachable!(),
         Check::AnyItem { item, min, .. } => {
             let slots: u32 = (0..27).map(slot_of).filter(|(id, _)| id == item).map(|(_, c)| c).sum();
             let count = slots.max(via_items.unwrap_or(0));

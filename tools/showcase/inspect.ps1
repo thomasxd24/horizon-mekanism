@@ -21,11 +21,27 @@ param(
 $ErrorActionPreference = "Continue"
 $versions = "$env:APPDATA\horizon-launcher\versions"
 if (-not $Game) { $Game = (Get-ChildItem $versions -Directory -Filter "native-*" | Sort-Object LastWriteTime | Select-Object -Last 1).FullName }
-if (-not $Resources) { $Resources = (Get-ChildItem $versions -Directory -Filter "nightly-*" | Sort-Object Name | Select-Object -Last 1 | ForEach-Object { "$($_.FullName)\.local\horizon-client\26.3" }) }
+if (-not $Resources) {
+    $Resources = Get-ChildItem $versions -Directory -Filter "nightly-*" | Sort-Object Name | Select-Object -Last 1 | ForEach-Object {
+        Get-ChildItem "$($_.FullName)\.local\horizon-client" -Directory | Where-Object { $_.Name -match '^\d+(\.\d+)+$' } | Sort-Object Name | Select-Object -Last 1 -ExpandProperty FullName
+    }
+}
 $ctl = "$Game\horizon-ctl.exe"
 $home_ = "C:\hz-e2e\showcase-client"
 $sock = "$home_\ctl.json"
 New-Item -ItemType Directory -Force $Out | Out-Null
+# A game inside the launcher's data folder refuses to start on its own (exit 78, see
+# tools/e2e/vm_e2e.ps1): use a copy outside it. A client still open keeps its copy.
+if ($Game -like "$env:APPDATA\horizon-launcher\*") {
+    $copy = "C:\hz-e2e\showcase-client-game"
+    $running = Get-Process horizon-client -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$copy\*" }
+    if (-not $running) {
+        robocopy $Game $copy /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "robocopy of $Game to $copy failed ($LASTEXITCODE)" }
+    }
+    $Game = $copy
+    $ctl = "$Game\horizon-ctl.exe"
+}
 function C { & $ctl --socket $sock --timeout 900 @args 2>&1 | Out-String -Width 100000 }
 
 if (-not (Test-Path $sock) -or -not ((C hello) -match '"ok"|protocol')) {

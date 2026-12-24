@@ -192,6 +192,9 @@ class Hall:
         self.entities = []
         # Server commands run after the halls are placed: (maker, hall-local positions).
         self.commands = []
+        # More templates in this hall's coordinates, by name: written beside the halls, placed
+        # only by the hall's own command blocks.
+        self.extra = {}
 
     # blocks
     def set(self, pos, block, props=None, nbt=None):
@@ -591,6 +594,8 @@ def commands(built):
         "gamerule mob_griefing false",
         "gamerule tnt_explodes false",
         "gamerule fire_spread_radius_around_player 0",
+        # The miner's command blocks (halls/logistics.py) would fill the chat.
+        "gamerule command_block_output false",
         "time set 6000",
         "weather clear",
         f"forceload add {lo} {lo} {hi} {hi}",
@@ -623,6 +628,8 @@ def main():
     os.makedirs(structures, exist_ok=True)
     for name, h in built.items():
         write_nbt(os.path.join(structures, f"{name}.nbt"), h.template())
+        for extra, part in h.extra.items():
+            write_nbt(os.path.join(structures, f"{extra}.nbt"), part.template())
     with open(os.path.join(a.out, "commands.txt"), "w") as f:
         f.write("\n".join(commands(built)) + "\n")
     with open(os.path.join(a.out, "halls.txt"), "w") as f:

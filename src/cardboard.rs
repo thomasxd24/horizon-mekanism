@@ -289,6 +289,21 @@ pub fn loot_drops(event: &mut mod_api::LootDropsEvent<'_>) {
     let _ = drop.set(&Raw, Tag::Compound(packed));
 }
 
+/// The drop of a packed box no player broke (`/setblock ... destroy`, a piston, another mod).
+pub fn level_drops(level: &dyn mod_api::LevelHost, event: &mut mod_api::BlockDropsEvent<'_>) {
+    if event.breaker.is_some() {
+        return;
+    }
+    let Some(k) = KEYS.get() else { return };
+    let Some(drop) = event.drops.iter_mut().find(|d| d.stack.item() == k.item) else { return };
+    let Some(data) = event.block_entity.and_then(|e| level.block_entity_data(e)) else { return };
+    if let Some(Tag::Compound(packed)) = data.get(&KEY.into())
+        && !packed.is_empty()
+    {
+        let _ = drop.stack.set(&Raw, Tag::Compound(packed.clone()));
+    }
+}
+
 pub fn register(r: &mut dyn mod_api::Registrar) {
     let keys = Keys { item: r.item_key(ID), block: r.block_key(ID) };
     r.item_part(keys.item, BoxItem);

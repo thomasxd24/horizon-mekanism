@@ -72,7 +72,17 @@ Launcher "instance list" $list | Out-Null
 $m = Select-String -Path $list -Pattern "\($Instance\).*(native-[0-9a-f]+-[0-9a-f]+)" | Select-Object -First 1
 if (-not $m) { Fail "build" "instance $Instance has no native build"; Finish 1 }
 $game = Join-Path $versions $m.Matches[0].Groups[1].Value
-$resources = Get-ChildItem $versions -Directory -Filter "nightly-*-$HorizonCommit" | Sort-Object Name | Select-Object -Last 1 | ForEach-Object { "$($_.FullName)\.local\horizon-client\26.3" }
+# A game started from inside the launcher's data folder refuses to run unless the launcher
+# registered it (exit 78, see tools/e2e/vm_e2e.ps1): run a copy outside that folder.
+$copy = "C:\hz-e2e\showcase-game"
+Get-CimInstance Win32_Process -Filter "Name='horizon-client.exe'" | Where-Object { $_.ExecutablePath -like "$copy\*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+robocopy $game $copy /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+if ($LASTEXITCODE -ge 8) { Fail "build" "robocopy of $game to $copy failed ($LASTEXITCODE)"; Finish 1 }
+$game = $copy
+# The Nightly keeps the game's resources under .local\horizon-client\<game version> (26.3, 26.4.1...).
+$resources = Get-ChildItem $versions -Directory -Filter "nightly-*-$HorizonCommit" | Sort-Object Name | Select-Object -Last 1 | ForEach-Object {
+    Get-ChildItem "$($_.FullName)\.local\horizon-client" -Directory | Where-Object { $_.Name -match '^\d+(\.\d+)+$' } | Sort-Object Name | Select-Object -Last 1 -ExpandProperty FullName
+}
 $result.game = $game
 
 # ---- 2. The world -------------------------------------------------------------------------
