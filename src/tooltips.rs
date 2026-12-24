@@ -417,6 +417,22 @@ pub fn lines(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Text> {
         let (key, rgb) = if on { ("boolean.mekanism.yes", color::BRIGHT_GREEN) } else { ("boolean.mekanism.no", color::RED) };
         out.push(line(host, "tooltip.mekanism.bucket_mode", color::INDIGO, &[Arg(tr(host, key), rgb)]));
     }
+    // BLOCK_DATA (`BlockData.addToTooltip`): whether a cardboard box holds a block, and which.
+    if id == crate::cardboard::ID {
+        let packed = crate::cardboard::held(stack);
+        let entity = packed.as_ref().and_then(crate::cardboard::entity_id);
+        let held = packed.and_then(|c| crate::cardboard::unpack(&c));
+        let (key, rgb) = if held.is_some() { ("boolean.mekanism.yes", color::BRIGHT_GREEN) } else { ("boolean.mekanism.no", color::RED) };
+        out.push(line(host, "cardboard_box.mekanism.block_data", color::INDIGO, &[Arg(tr(host, key), rgb)]));
+        if let Some((state, data, _)) = held {
+            let block = crate::cardboard::state_id(&state).unwrap_or_default();
+            out.push(line(host, "cardboard_box.mekanism.block", color::INDIGO, &[Arg(tr(host, &crate::config_card::name_key(&block)), color::GRAY)]));
+            if entity.is_some() || data.is_some() {
+                let kind = entity.unwrap_or_else(|| tr(host, "tooltip.mekanism.unknown"));
+                out.push(line(host, "cardboard_box.mekanism.block_entity", color::INDIGO, &[Arg(kind, color::GRAY)]));
+            }
+        }
+    }
     // CONFIGURATION_DATA (`ConfigurationData.addToTooltip`): the block the card copied, or none.
     if id == "mekanism:configuration_card" {
         let name = crate::config_card::Card::of(stack).map_or_else(|| tr(host, "gui.mekanism.none"), |c| tr(host, &crate::config_card::name_key(&c.block)));
