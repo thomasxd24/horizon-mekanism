@@ -2,23 +2,19 @@
   "feature": "mekanism:ore_uranium_small",
   "placement": [
     {
-      "count": 4,
-      "type": "minecraft:count"
+      "type": "mekanism:disableable",
+      "vein": "ore_uranium_small"
+    },
+    {
+      "type": "mekanism:configurable_count",
+      "vein": "ore_uranium_small"
     },
     {
       "type": "minecraft:in_square"
     },
     {
-      "height": {
-        "max_inclusive": {
-          "absolute": 8
-        },
-        "min_inclusive": {
-          "above_bottom": 0
-        },
-        "type": "minecraft:trapezoid"
-      },
-      "type": "minecraft:height_range"
+      "type": "mekanism:configurable_height",
+      "vein": "ore_uranium_small"
     }
   ]
 }

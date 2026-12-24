@@ -211,6 +211,10 @@ impl Color {
 }
 
 impl Choice {
+    /// The option's place in the choice's list.
+    pub fn get(&self) -> usize {
+        self.0.bits.load(Ordering::Relaxed) as usize
+    }
     const fn new(file: File, path: &'static str, default: usize, options: &'static [&'static str], comment: &'static str) -> Self {
         Self(Entry::new(file, path, Kind::Choice(default, options), comment))
     }
@@ -267,6 +271,11 @@ pub fn wired(e: &Entry) -> bool {
         File::Storage => true,
         File::General => GENERAL.contains(&e.path),
         File::Gear => GEAR.contains(&e.path),
+        // The features keep the sizes; `settings.rs` has retrogen's switch (`vein_placement.rs`).
+        File::World => {
+            const SIZES: [&str; 5] = [".maxVeinSize", ".discardChanceOnAirExposure", ".minRadius", ".maxRadius", ".halfHeight"];
+            e.path.contains('.') && !SIZES.iter().any(|s| e.path.ends_with(s))
+        }
         _ => false,
     }
 }
@@ -415,20 +424,22 @@ pub fn refresh(host: &dyn Host) {
     }
 }
 
-pub fn register(r: &mut dyn Registrar) {
+pub fn register(r: &mut dyn Registrar, context: &mod_api::RegistrationContext) {
     each_wired(&mut |e| {
-        e.read(stored(&e.key()).as_deref());
+        let key = e.key();
+        let value = context.setting(crate::MOD_ID, &key).unwrap_or_else(|_| stored(&key));
+        e.read(value.as_deref());
         if let Some(spec) = e.spec() {
             let _ = r.register_setting(spec);
         }
     });
 }
 
-/// A setting's stored text while the game starts, when no `Host` can be asked yet: Horizon keeps
-/// one file per key in the mod's data folder, under the game folder it runs in.
-///
-/// Adapted: `Registrar` has no `setting`; where the folder is elsewhere, buffers declared at
-/// start keep Mekanism's default size.
+/// A setting's stored text from its file, where the registration has no snapshot of them.
+/// Horizon keeps one file per key in `horizon-mods/.horizon-mod-data/<mod>/` of the working
+/// directory (`Game::game_dir`). A dedicated server is the same engine, started in the server's
+/// folder (`horizon-server-launch`: `--dedicated`, `current_dir`), so it is
+/// `<server>/horizon-mods/.horizon-mod-data/mekanism/<key>` there.
 fn stored(key: &str) -> Option<String> {
     std::fs::read_to_string(std::path::Path::new("horizon-mods/.horizon-mod-data").join(crate::MOD_ID).join(key)).ok()
 }

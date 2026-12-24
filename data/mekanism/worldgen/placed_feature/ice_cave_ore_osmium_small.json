@@ -2,23 +2,19 @@
   "feature": "mekanism:ice_cave_ore_osmium_small",
   "placement": [
     {
-      "count": 8,
-      "type": "minecraft:count"
+      "type": "mekanism:disableable",
+      "vein": "ore_osmium_small"
+    },
+    {
+      "type": "mekanism:configurable_count",
+      "vein": "ore_osmium_small"
     },
     {
       "type": "minecraft:in_square"
     },
     {
-      "height": {
-        "max_inclusive": {
-          "absolute": 64
-        },
-        "min_inclusive": {
-          "above_bottom": 0
-        },
-        "type": "minecraft:uniform"
-      },
-      "type": "minecraft:height_range"
+      "type": "mekanism:configurable_height",
+      "vein": "ore_osmium_small"
     },
     {
       "type": "minecraft:biome"

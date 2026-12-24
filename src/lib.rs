@@ -44,6 +44,7 @@ pub mod chem_engine;
 pub mod chem_recipe;
 pub mod chemical;
 pub mod config;
+pub mod vein_placement;
 pub mod energy;
 pub mod energy_items;
 mod boiler;
@@ -175,7 +176,8 @@ impl Hooks for Mekanism {
     fn register(&self, r: &mut dyn Registrar, ctx: &RegistrationContext) {
         game_tests::set_enabled(ctx.game_tests_enabled());
         // First: what's declared below is sized by the options.
-        config::register(r);
+        config::register(r, ctx);
+        vein_placement::register(r);
         // Mekanism's recipe types: registered so their recipes load; the machines read the
         // JSON themselves (`recipe.rs`). Each type is its own serializer, as in Mekanism.
         for kind in generated::RECIPE_TYPES {

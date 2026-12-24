@@ -2,23 +2,19 @@
   "feature": "mekanism:ore_osmium_middle",
   "placement": [
     {
-      "count": 6,
-      "type": "minecraft:count"
+      "type": "mekanism:disableable",
+      "vein": "ore_osmium_middle"
+    },
+    {
+      "type": "mekanism:configurable_count",
+      "vein": "ore_osmium_middle"
     },
     {
       "type": "minecraft:in_square"
     },
     {
-      "height": {
-        "max_inclusive": {
-          "absolute": 56
-        },
-        "min_inclusive": {
-          "absolute": -32
-        },
-        "type": "minecraft:trapezoid"
-      },
-      "type": "minecraft:height_range"
+      "type": "mekanism:configurable_height",
+      "vein": "ore_osmium_middle"
     },
     {
       "type": "minecraft:biome"
