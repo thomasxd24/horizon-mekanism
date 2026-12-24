@@ -195,12 +195,19 @@ fn hud(host: &dyn ClientHost, draw: &mut dyn DrawContext) {
     let scale = crate::settings::client_f64(host, crate::settings::HUD_SCALE, f64::from(SCALE)).clamp(0.25, 1.0) as f32;
     let reverse = crate::settings::client_bool(host, crate::settings::HUD_REVERSE, false);
     let top = if groups.is_empty() { draw.size()[1] } else { first_line(draw.size()[1], &sizes, scale) * scale };
-    crate::helmet_hud::draw(host, draw, top);
+    crate::helmet_hud::draw(host, draw, top, reverse);
     if groups.is_empty() {
         return;
     }
     let mut y = first_line(draw.size()[1], &sizes, scale);
     let width = (draw.size()[0] / scale).floor();
+    // `GuiUtils.drawBackdrop`: the accessibility option's text background, down past the screen.
+    let background = host.gui_options().background_color(0.0);
+    if background != 0 {
+        let widest = groups.iter().flatten().map(|line| draw.text_width(line)).fold(0.0, f32::max);
+        let x = if reverse { width - widest - 2.0 } else { 2.0 };
+        draw.fill([(x - 2.0) * scale, (y - 2.0) * scale, (widest + 4.0) * scale, draw.size()[1] - (y - 2.0) * scale], background);
+    }
     for group in &groups {
         for line in group {
             // Right-aligned when reversed; 2 pixels from the edge either way.
