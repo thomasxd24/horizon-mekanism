@@ -137,6 +137,7 @@ mod networks;
 mod portable_qio;
 mod portal_fx;
 mod balloons;
+mod flame;
 mod readers;
 mod redstone;
 mod weapons;
@@ -239,6 +240,7 @@ impl Hooks for Mekanism {
         readers::register(r);
         portable_qio::register(r);
         balloons::register(r);
+        flame::register(r);
         walkie::register(r);
         oredictionificator::register(r);
         plastic_road::register(r);
@@ -531,6 +533,7 @@ impl Hooks for Mekanism {
         settings::client_tick(host);
         tweaker::client_tick(host);
         gear::client_tick(host);
+        flame::client_tick(host);
         gear_sound::end_tick(&*host);
         text_input::client_tick(host);
         security_tab::client_tick(host);
@@ -615,6 +618,7 @@ impl Hooks for Mekanism {
 
     fn register_entity_renderers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterEntityRenderersEvent<'_>) {
         balloons::register_renderers(event);
+        flame::register_renderers(event);
     }
 
     fn entity_interact(&self, host: HostSide<'_>, event: &mut mod_api::EntityInteractEvent<'_>) -> Option<mod_api::InteractionResult> {

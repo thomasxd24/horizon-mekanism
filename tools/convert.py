@@ -2035,6 +2035,14 @@ class Converter:
                 "",
             ]
         # The launcher packs only Rust sources from src/, so data the crate reads is embedded here.
+        lines += [
+            "/// The top left 32 by 5 texels of `render/flame.png`, 0xRRGGBBAA: what `FlameModel` shows",
+            "/// (`flame.rs` makes its fading texture of them).",
+            "pub const FLAME_ROWS: [[u32; 32]; 5] = [",
+            *["    [" + ", ".join(f"0x{t:08X}" for t in row) + "]," for row in self.flame_texels()],
+            "];",
+            "",
+        ]
         chem_json = (gen / "chemicals.json").read_text(encoding="utf-8")
         assert '"#####' not in chem_json
         lines += [
@@ -2043,6 +2051,31 @@ class Converter:
             "",
         ]
         (gen / "tables.rs").write_text("\n".join(lines), encoding="utf-8")
+
+    def flame_texels(self) -> list[list[int]]:
+        """The first 5 rows of `render/flame.png` (32 wide, a 4-bit palette, no interlace)."""
+        data = Path(self.assets["mekanism/render/flame.png"]).read_bytes()
+        chunks, at = {}, 8
+        while at < len(data):
+            size, kind = struct.unpack(">I4s", data[at:at + 8])
+            chunks[kind] = chunks.get(kind, b"") + data[at + 8:at + 8 + size]
+            at += 12 + size
+        assert struct.unpack(">IIBBBBB", chunks[b"IHDR"]) == (32, 32, 4, 3, 0, 0, 0)
+        raw, stride = zlib.decompress(chunks[b"IDAT"]), 16
+        palette, alpha = chunks[b"PLTE"], chunks.get(b"tRNS", b"")
+        rows, above = [], bytes(stride)
+        for y in range(5):
+            line = raw[y * (stride + 1):(y + 1) * (stride + 1)]
+            row = bytearray(line[1:])
+            for x in range(stride):
+                left, up, corner = (row[x - 1] if x else 0), above[x], (above[x - 1] if x else 0)
+                near = left + up - corner
+                paeth = min((left, up, corner), key=lambda v: abs(near - v))
+                row[x] = (row[x] + (0, left, up, (left + up) // 2, paeth)[line[0]]) & 0xFF
+            above = bytes(row)
+            texels = [n for b in row for n in (b >> 4, b & 15)]
+            rows.append([int.from_bytes(palette[t * 3:t * 3 + 3], "big") << 8 | (alpha[t] if t < len(alpha) else 255) for t in texels])
+        return rows
 
     def blocks_keeping_contents(self) -> list[str]:
         """Blocks whose loot table copies what the block entity holds onto the drop."""
