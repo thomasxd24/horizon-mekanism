@@ -556,7 +556,7 @@ fn press(event: &mut mod_api::MenuButtonEvent<'_>) -> bool {
 }
 
 fn window_of(id: &'static str) -> crate::qio_select::Window {
-    crate::qio_select::Window { menu: id, width: 176.0 }
+    crate::qio_select::Window { menu: id, width: if id == DASHBOARD { WIDTH } else { 176.0 } }
 }
 
 fn resize(fields: &mut mod_api::item::containers::ModBlockEntityFields, slots: usize, data: usize) {
@@ -806,7 +806,9 @@ const DASH_SORT: usize = DASH_OWN + crate::frequencies::WINDOW_DATA;
 const DASH_DESCENDING: usize = DASH_SORT + 1;
 const DASH_WINDOW: usize = DASH_SORT + 2;
 pub(crate) const DASH_DATA: usize = DASH_SORT + 3;
-const DASH_H: f32 = 280.0;
+/// `16 + slotsX * 18 + 18`: the list and its scroll bar.
+pub const WIDTH: f32 = 16.0 + COLUMNS as f32 * 18.0 + 18.0;
+pub const DASH_H: f32 = 280.0;
 const DASH_INV_Y: f32 = 198.0;
 
 pub const COLUMNS: usize = 9;
@@ -814,11 +816,6 @@ pub const COLUMNS: usize = 9;
 /// (`QIOItemViewerContainer.SLOTS_Y_MIN`).
 pub const MAX_ROWS: usize = VIEW / COLUMNS;
 pub const MIN_ROWS: usize = 2;
-/// Page buttons: back or forward by the rows this client shows, which the id carries, so
-/// players with different windows can turn the pages of one dashboard.
-pub const PAGE_BACK: i32 = 600;
-pub const PAGE_ON: i32 = 610;
-
 /// The GUI's height in GUI pixels, kept by [`client_tick`]; 0 where there is no window.
 static GUI_HEIGHT: AtomicU32 = AtomicU32::new(0);
 /// The rows the open block dashboard was laid out with (a screen is laid out once, on opening).
@@ -829,11 +826,17 @@ pub fn client_tick(host: &dyn mod_api::ClientHost) {
     if let (Some([_, h]), Some(scale)) = (host.window_size(), host.gui_scale()) {
         GUI_HEIGHT.store(h.div_ceil(scale.max(1)), Ordering::Relaxed);
     }
+    crate::qio_scroll::client_tick(host);
 }
 
-/// The rows a dashboard opened now shows.
-pub fn rows_now() -> usize {
+/// The most rows the window has room for (`QIOItemViewerContainer.getSlotsYMax`).
+pub fn rows_max() -> usize {
     rows_for(GUI_HEIGHT.load(Ordering::Relaxed))
+}
+
+/// The rows a dashboard opened now shows: the player's setting, as far as the window allows.
+pub fn rows_now() -> usize {
+    crate::qio_scroll::tall().min(rows_max())
 }
 
 /// The rows that fit a GUI `height` high (0: unknown, all of them). Adapted:
@@ -859,33 +862,11 @@ pub fn view_slots(rows: usize) -> Vec<Option<[f32; 2]>> {
     s
 }
 
-/// The first row after a page button: `rows` on or back in a list of `total` rows, round at
-/// the ends. None when `id` is no page button.
-pub fn turn_page(id: i32, row: usize, total: usize) -> Option<usize> {
-    let sizes = MIN_ROWS as i32..MAX_ROWS as i32 + 1;
-    if sizes.contains(&(id - PAGE_ON)) {
-        let next = row + (id - PAGE_ON) as usize;
-        return Some(if next < total { next } else { 0 });
-    }
-    if sizes.contains(&(id - PAGE_BACK)) {
-        let rows = (id - PAGE_BACK) as usize;
-        return Some(if row > 0 { row.saturating_sub(rows) } else { (total.max(1) - 1) / rows * rows });
-    }
-    None
-}
-
 /// The first row shown of a list of `types` types, `row` asked for: past its end (the list
-/// shrank), its last full page.
+/// shrank), its last rows.
 pub fn clamp_row(row: usize, types: usize) -> usize {
     let total = types.div_ceil(COLUMNS).max(1);
-    if row < total { row } else { (total - 1) / MAX_ROWS * MAX_ROWS }
-}
-
-/// "page/pages" for a client that shows `rows` rows from `row` of `total`.
-pub fn page_text(row: i32, total: i32, rows: usize) -> String {
-    let (row, total) = (row.max(0) as usize, total.max(1) as usize);
-    let page = row.div_ceil(rows) + 1;
-    format!("{page}/{}", total.div_ceil(rows).max(page))
+    if row < total { row } else { total.saturating_sub(MAX_ROWS) }
 }
 
 /// A block dashboard's saved first row; older worlds saved a page of five rows.
@@ -1124,8 +1105,12 @@ impl mod_api::BlockEntityPart for Dashboard {
         Some(slot == DEPOSIT || slot == DASH_FREQ && crate::frequencies::of(&event.entity.nbt).is_none() || CRAFT_GRID.contains(&slot))
     }
 
-    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let id = event.context.id;
+        if id == crate::qio_scroll::REOPEN {
+            crate::machines::open_machine_menu(host, event.context.pos, event.context.player);
+            return;
+        }
         if id == TARGET_BUTTON || (WINDOW_BUTTON..WINDOW_BUTTON + CRAFTING_WINDOWS as i32).contains(&id) {
             let mut fields = (*event.entity).clone();
             resize(&mut fields, DASH_SLOTS, DASH_DATA);
@@ -1151,7 +1136,7 @@ impl mod_api::BlockEntityPart for Dashboard {
         }
         let mut fields = (*event.entity).clone();
         resize(&mut fields, DASH_SLOTS, DASH_DATA);
-        let Some(next) = turn_page(id, saved_row(&fields.nbt), fields.data[1].max(1) as usize) else {
+        let Some(next) = crate::qio_scroll::asked(id, fields.data[1].max(1) as usize) else {
             press(event);
             return;
         };
@@ -1301,7 +1286,7 @@ impl mod_api::BlockEntityPart for Dashboard {
         let rows = rows_now();
         BLOCK_ROWS.store(rows, Ordering::Relaxed);
         let up = lift(rows);
-        Some(Screen { width: 176.0, height: DASH_H - up, slots: crate::machine::screen_slots(dash_slots(rows)), inventory_y: DASH_INV_Y - up, inventory_x: 8.0, own_background: true, own_labels: true, ..Default::default() })
+        Some(Screen { width: WIDTH, height: DASH_H - up, slots: crate::machine::screen_slots(dash_slots(rows)), inventory_y: DASH_INV_Y - up, inventory_x: 8.0, own_background: true, own_labels: true, ..Default::default() })
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
@@ -1318,17 +1303,7 @@ impl mod_api::BlockEntityPart for Dashboard {
             return Some(crate::sides::button::NOTHING);
         }
         let rows = BLOCK_ROWS.load(Ordering::Relaxed);
-        let [x, y] = event.at;
-        if let Some(b) = controls_click(host, event.at, rows) {
-            return Some(b);
-        }
-        if !(4.0..16.0).contains(&y) {
-            return None;
-        }
-        if (128.0..144.0).contains(&x) {
-            return Some(PAGE_BACK + rows as i32);
-        }
-        (152.0..168.0).contains(&x).then_some(PAGE_ON + rows as i32)
+        controls_click(host, event.at, rows).or_else(|| crate::qio_scroll::click(host, event.at, rows))
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
@@ -1338,6 +1313,7 @@ impl mod_api::BlockEntityPart for Dashboard {
             auto_focus_tooltip(host, event.at, event.lines);
             let (descending, into_window) = flags(d[DASH_DESCENDING]);
             target_tooltip(host, event.at, into_window, event.lines);
+            crate::qio_scroll::tooltip(host, event.at, BLOCK_ROWS.load(Ordering::Relaxed), event.lines);
             let at = [event.at[0], event.at[1] + lift(BLOCK_ROWS.load(Ordering::Relaxed))];
             sort_and_window_tooltip(host, at, d[DASH_SORT], descending, event.lines);
         }
@@ -1356,7 +1332,7 @@ impl mod_api::BlockEntityPart for Dashboard {
         crate::gui::background(
             &mut *event.draw,
             event.origin,
-            [176.0, DASH_H - lift(rows)],
+            [WIDTH, DASH_H - lift(rows)],
             &slots,
             |i| if i == CRAFT_RESULT { crate::gui::SlotKind::Output } else { crate::gui::SlotKind::Extra },
             [8.0, DASH_INV_Y - lift(rows)],
@@ -1390,11 +1366,7 @@ impl mod_api::BlockEntityPart for Dashboard {
         };
         crate::text_input::draw_text(draw, &text, searching, f, [3.0, 3.0], 0.65, 0xFF_E0_E0_E0);
         crate::gui::progress(draw, [ox + 66.0, low[1] + 154.0], 0.0);
-        for (x, label) in [(128.0, "<"), (152.0, ">")] {
-            draw.fill([ox + x, oy + 4.0, 16.0, 12.0], 0xFF_55_55_55);
-            draw.text(label, [ox + x + 5.0, oy + 6.0], 0xFF_FF_FF_FF, false);
-        }
-        draw.text_scaled(&page_text(d[0], d[1], rows), [ox + 100.0, oy + 7.0], 0xFF_40_40_40, false, 0.75);
+        crate::qio_scroll::draw(host, draw, event.origin, DASHBOARD, d[0], d[1], rows);
         let items = host.translate("qio.mekanism.items").unwrap_or_else(|| "Items".into());
         let types = host.translate("qio.mekanism.types").unwrap_or_else(|| "Types".into());
         draw.text_scaled(&format!("{items}: {} / {}", join(d, 2), join(d, 4)), [ox + 8.0, low[1] + 116.0], 0xFF_40_40_40, false, 0.7);
@@ -1406,8 +1378,7 @@ impl mod_api::BlockEntityPart for Dashboard {
 }
 
 /// Both dashboards' labels. Their title row holds the frequency slot, the search field and the
-/// page buttons (this port pages the item list where `GuiQIOItemViewer` scrolls it), so there is
-/// no room for `renderTitleText`; the inventory label sits between the crafting grid and the
+/// deposit controls, so there is no room for `renderTitleText`; the inventory label sits between the crafting grid and the
 /// inventory (Mekanism's `imageHeight - 93` would cut the grid's last row here).
 pub fn dashboard_labels(host: &dyn mod_api::ClientHost, draw: &mut dyn mod_api::DrawContext, origin: [f32; 2]) {
     let label = host.translate("container.inventory").unwrap_or_else(|| "Inventory".into());
@@ -1416,7 +1387,7 @@ pub fn dashboard_labels(host: &dyn mod_api::ClientHost, draw: &mut dyn mod_api::
 }
 
 /// The dashboards' auto focus tab (`GuiToggleClientConfigTab` at y 6, on the right).
-const AUTO_FOCUS_TAB: [f32; 4] = [176.0, 6.0, 26.0, 18.0];
+const AUTO_FOCUS_TAB: [f32; 4] = [WIDTH, 6.0, 26.0, 18.0];
 /// A dashboard was opened (or resized) and not drawn since.
 static OPENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -2044,7 +2015,36 @@ impl mod_api::MenuPart for IoSlots {
 // ------------------------------------------------------------------ redstone adapter
 
 const RA_FREQ: usize = 0;
+/// Where the target was a real item: kept so the menu's slots keep their places, empty and off
+/// the screen. The target is a ghost (`TileEntityQIORedstoneAdapter.itemType`), saved under
+/// [`RA_ITEM`].
 const TARGET: usize = 1;
+const RA_ITEM: &str = "item_type";
+/// Buttons: the ghost slot takes the type of the held item, or is cleared (shift, nothing held).
+const RA_SET: i32 = 750;
+const RA_CLEAR: i32 = 751;
+/// The ghost slot's frame (`GuiSlot` at 7, 30).
+const RA_GHOST: [f32; 4] = [7.0, 30.0, 18.0, 18.0];
+
+/// The type the adapter watches, as a single item.
+fn watched(host: &dyn Host, nbt: &Compound) -> Option<ItemStack> {
+    match nbt.get(&RA_ITEM.into()) {
+        Some(Tag::Compound(c)) => stack_of(host, c, 1),
+        _ => None,
+    }
+}
+
+/// Nothing goes into the slot the target used to sit in.
+struct AdapterSlots;
+
+#[mod_api::horizon_part]
+impl mod_api::MenuPart for AdapterSlots {
+    fn menu_slot_rules(&self, _: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
+        if event.container == mod_api::MenuContainer::Main && event.slot == TARGET {
+            event.may_place = false;
+        }
+    }
+}
 
 /// The adapter's menu data after the frequency window's: inverted, fuzzy, trigger count (2),
 /// stored count (2), the target item's id (text).
@@ -2066,7 +2066,7 @@ const COUNT_PREFIX: &str = "count:";
 /// `GuiQIORedstoneAdapter`: 176 × 192.
 const RA_SIZE: [f32; 2] = [176.0, 192.0];
 /// The target slot (`GuiSlot` at 7, 30); the port's frequency item slot in a holder on the left.
-const RA_SLOTS: [[f32; 2]; 2] = [[-20.0, 31.0], [8.0, 31.0]];
+const RA_SLOTS: [[f32; 2]; 2] = [[-20.0, 31.0], [-10_000.0, -10_000.0]];
 const RA_FREQ_HOLDER: [f32; 4] = [-26.0, 26.0, 26.0, 26.0];
 const RA_TOGGLE: [f32; 4] = [9.0, 64.0, 14.0, 14.0];
 const RA_FUZZY_BUTTON: [f32; 4] = [9.0, 80.0, 14.0, 14.0];
@@ -2137,8 +2137,22 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
         let online = freq.is_some();
         window(&*host, &mut fields, event.pos, 0);
         let (inverted, fuzzy, count) = (flag(&fields.nbt, "inverse"), flag(&fields.nbt, "fuzzy"), long(&fields.nbt, "amount"));
+        // Older worlds hold the target itself: its type stays watched and the item is given back,
+        // beside the adapter.
+        if let Some(old) = fields.items[TARGET].clone() {
+            if !fields.nbt.contains_key(&RA_ITEM.into())
+                && let Some(key) = key_of(&*host, &old)
+            {
+                fields.nbt.insert(RA_ITEM.into(), Tag::Compound(key));
+            }
+            let [x, y, z] = event.pos.map(|v| f64::from(v) + 0.5);
+            if let Ok(Some(_)) = level.spawn_item(host, x, y, z, old, 0) {
+                fields.items[TARGET] = None;
+            }
+        }
+        let target = watched(&*host, &fields.nbt);
         // `getStored`: the item's exact type, or with fuzzy mode every type of its item.
-        let stored = match (&freq, fields.items[TARGET].as_ref()) {
+        let stored = match (&freq, target.as_ref()) {
             (Some(freq), Some(target)) => {
                 let (all, _, _) = stored(&*host, freq);
                 if fuzzy {
@@ -2158,7 +2172,7 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
             fields.data[ra::FUZZY] = i32::from(fuzzy);
             fields.data[ra::COUNT..ra::COUNT + 2].copy_from_slice(&crate::machine::split_data(count as i64));
             fields.data[ra::STORED..ra::STORED + 2].copy_from_slice(&crate::machine::split_data(stored.min(i64::MAX as u64) as i64));
-            let id = fields.items[TARGET].as_ref().map(|s| s.item().id(&*host)).unwrap_or_default();
+            let id = target.as_ref().map(|s| s.item().id(&*host)).unwrap_or_default();
             fields.data[ra::TARGET..ra::DATA].copy_from_slice(&crate::mb_screen::pack_text(&id));
         }
         // `TileEntityQIOComponent`: online with a frequency; `EMITTING` picks the lit model
@@ -2214,6 +2228,7 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
             let key = id.replacen(':', ".", 1);
             host.translate(&format!("item.{key}")).or_else(|| host.translate(&format!("block.{key}"))).unwrap_or(id.clone())
         });
+        crate::miner_config::ghost_slot(host, draw, at(RA_GHOST), &id);
         let mut lines = vec![target.clone().unwrap_or_else(|| tr("qio.mekanism.item_type_undefined", &[]))];
         let trigger = tr("qio.mekanism.trigger_count", &[]);
         lines.push(tr(if inverted { "generic.mekanism.less_than" } else { "generic.mekanism.greater_equal" }, &[&trigger, &count.to_string()]));
@@ -2252,6 +2267,13 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
             crate::text_input::set_rules(REDSTONE_ADAPTER, 10, |c| c.is_ascii_digit());
             return Some(crate::sides::button::NOTHING);
         }
+        if crate::mb_screen::inside(event.at, RA_GHOST) {
+            // `GuiQIORedstoneAdapter`: a held item sets the type, shift with nothing held clears
+            // it (the server knows what is held).
+            let shift = crate::side_screen::sneaking(host);
+            crate::gui::beep(host, !shift);
+            return Some(if shift { RA_CLEAR } else { RA_SET });
+        }
         if crate::mb_screen::inside(event.at, RA_TOGGLE) {
             crate::gui::beep(host, true);
             return Some(RA_INVERT);
@@ -2272,7 +2294,21 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
         }
     }
 
-    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        if [RA_SET, RA_CLEAR].contains(&event.context.id) {
+            let held = crate::portable_qio::cursor(host, event.context.player).and_then(|(_, held)| held);
+            let mut fields = (*event.entity).clone();
+            match (event.context.id, held) {
+                (RA_SET, Some(stack)) => match key_of(&*host, &stack) {
+                    Some(key) => fields.nbt.insert(RA_ITEM.into(), Tag::Compound(key)),
+                    None => return,
+                },
+                (RA_CLEAR, None) => fields.nbt.remove(&RA_ITEM.into()),
+                _ => return,
+            };
+            *event.entity = fields;
+            return;
+        }
         let key = match event.context.id {
             RA_INVERT => "inverse",
             RA_FUZZY => "fuzzy",
@@ -2332,6 +2368,7 @@ pub fn register(r: &mut dyn Registrar) {
     }
 
     let block = container(r, REDSTONE_ADAPTER, 2);
+    r.menu_part(REDSTONE_ADAPTER, AdapterSlots);
     let be = r.block_entity_type(&crate::mek_id(REDSTONE_ADAPTER)).blocks(&[REDSTONE_ADAPTER]).build();
     r.block_entity_part(&be, RedstoneAdapter).expect("mekanism qio redstone adapter type");
     crate::own_block_part(r, block, RedstoneAdapter);
@@ -2525,15 +2562,8 @@ mod tests {
     }
 
     #[test]
-    fn pages_turn_by_the_rows_shown() {
-        assert_eq!(turn_page(PAGE_ON + 2, 0, 5), Some(2));
-        assert_eq!(turn_page(PAGE_ON + 2, 4, 5), Some(0));
-        assert_eq!(turn_page(PAGE_BACK + 2, 0, 5), Some(4));
-        assert_eq!(turn_page(PAGE_BACK + 5, 2, 5), Some(0));
-        assert_eq!(turn_page(PAGE_ON + 6, 0, 5), None);
-        assert_eq!(turn_page(SORT_BUTTON, 0, 5), None);
-        assert_eq!([page_text(0, 5, 2), page_text(4, 5, 2), page_text(0, 0, 5)], ["1/3", "3/3", "1/1"]);
-        assert_eq!((clamp_row(3, 0), clamp_row(4, 45), clamp_row(9, 46), clamp_row(5, 200)), (0, 4, 5, 5));
+    fn saved_rows_stay_in_the_list() {
+        assert_eq!((clamp_row(3, 0), clamp_row(4, 45), clamp_row(9, 46), clamp_row(5, 200)), (0, 4, 1, 5));
         // Worlds saved with pages of five rows.
         let mut nbt = Compound::new();
         nbt.insert("page".into(), Tag::Int(2));

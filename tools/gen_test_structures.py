@@ -159,6 +159,10 @@ STRUCTURES = {
     + [((1, 1, 0), "minecraft:redstone_block", {}, None)],
     "redstone_low_powered": powered("enrichment_chamber", [item(0, "minecraft:iron_ore")], redstone_control="low")
     + [((1, 1, 0), "minecraft:redstone_block", {}, None)],
+    # A QIO redstone adapter of an older world, its target a real item.
+    "redstone_adapter_old": [((0, 0, 0), "mekanism:qio_redstone_adapter", {}, be("mekanism:qio_redstone_adapter", [item(1, "minecraft:dirt")]))],
+    # An experience containment upgrade: the smelter counts the recipe it finishes.
+    "xp_containment": powered("energized_smelter", [item(0, "minecraft:cobblestone"), item(3, "mekanism:upgrade", 1, {"mekanism:upgrade_type": "mekanism:xp_containment"})]),
     # Eight speed upgrades: 20 ticks an operation instead of 200.
     "speed_upgrade": powered("enrichment_chamber", [item(0, "minecraft:iron_ore", 8), item(3, "mekanism:upgrade", 8, SPEED)]),
     # Eight speed upgrades just put in (src/upgrade_install.rs: none installed yet): they count

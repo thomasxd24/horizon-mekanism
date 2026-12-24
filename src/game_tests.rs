@@ -57,6 +57,8 @@ pub enum Check {
     KeeperCache { pos: [i32; 3], count: u32 },
     /// The block entity has `count` speed upgrades installed (`upgrade_install.rs`).
     Installed { pos: [i32; 3], count: u32 },
+    /// The machine contains the experience of `count` crafts of `recipe` (`xp_containment.rs`).
+    Contains { pos: [i32; 3], recipe: &'static str, count: i32 },
     /// The chest's first nine slots, as a 3×3 crafting grid, craft `result` through the game's
     /// recipes (`minecraft:crafting`), and the result kept at least `min` of `item` in its saved
     /// slots (`mekanism:saved_data`; `item` "" for none) and `energy` joules.
@@ -242,6 +244,9 @@ pub const TESTS: &[Test] = &[
     // Upgrades put in count only after 20 ticks (`TileComponentUpgrade.UPGRADE_TICKS_REQUIRED`).
     Test { id: "upgrade/install_waits", structure: "upgrade_install", setup_ticks: 10, checks: &[Check::Installed { pos: M, count: 0 }], known_failure: None },
     Test { id: "upgrade/install_done", structure: "upgrade_install", setup_ticks: 30, checks: &[Check::Installed { pos: M, count: 8 }], known_failure: None },
+    // An adapter of an older world gives its target item back and keeps watching the type.
+    Test { id: "qio/redstone_adapter_ghost", structure: "redstone_adapter_old", setup_ticks: 5, checks: &[Check::Empty { pos: [0, 0, 0], slot: 1 }], known_failure: None },
+    Test { id: "upgrade/xp_containment", structure: "xp_containment", setup_ticks: OPERATION, checks: &[Check::Contains { pos: M, recipe: "minecraft:stone", count: 1 }], known_failure: None },
     // 8 energy upgrades: 1 J a tick instead of 5, so the 200 J the chamber starts with (and no
     // power) last one whole operation (an unupgraded chamber stops after 40 ticks).
     Test { id: "upgrade/energy", structure: "energy_upgrade", setup_ticks: OPERATION, checks: &[out(1, "mekanism:dust_iron", 2)], known_failure: None },
@@ -896,6 +901,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::Empty { pos, .. }
         | Check::KeeperCache { pos, .. }
         | Check::Installed { pos, .. }
+        | Check::Contains { pos, .. }
         | Check::Craft { pos, .. }
         | Check::CraftTyped { pos, .. }
         | Check::Valve { pos, .. }
@@ -1028,6 +1034,10 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
             let st = entity.data(host).and_then(|n| crate::upgrade_install::Component::read(&n));
             let n = st.as_ref().map_or(0, |s| s.count("mekanism:speed"));
             if n == *count { Ok(()) } else { Err(format!("{rel:?} has {n} installed ({st:?}), expected {count}")) }
+        }
+        Check::Contains { recipe, count, .. } => {
+            let n = entity.data(host).map_or(0, |n| crate::xp_containment::Store::read(&n).count(recipe));
+            if n == *count { Ok(()) } else { Err(format!("{rel:?} contains {n} of {recipe}, expected {count}")) }
         }
     }
 }

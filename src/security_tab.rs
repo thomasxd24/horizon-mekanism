@@ -101,6 +101,14 @@ pub fn with_security(nbt: &Compound, tag: Option<Compound>) -> Option<Compound> 
         }
         None => tag,
     };
+    let tag = match nbt.get(&crate::radiation::MOTES.into()) {
+        Some(n) => {
+            let mut tag = tag.unwrap_or_default();
+            tag.insert(crate::radiation::MOTES.into(), n.clone());
+            Some(tag)
+        }
+        None => tag,
+    };
     if !nbt.contains_key(&"owner".into()) && !nbt.contains_key(&crate::upgrade_install::KEY.into()) {
         return tag;
     }

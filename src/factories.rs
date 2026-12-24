@@ -192,7 +192,7 @@ type Recipe = crate::recipe::MachineRecipe<mod_api::Ingredient, mod_api::ItemSta
 /// match, and the process's output slots are empty or hold what the recipe makes.
 struct SortLookup<'a> {
     def: &'static FactoryDef,
-    recipes: &'a std::collections::HashMap<&'a str, Vec<Recipe>>,
+    recipes: &'a std::collections::HashMap<&'static str, Vec<Recipe>>,
     host: &'a dyn Host,
     tank: &'a ChemicalTank,
 }
@@ -243,6 +243,11 @@ impl mod_api::BlockPart for Factory {}
 
 #[mod_api::horizon_part]
 impl mod_api::BlockEntityPart for Factory {
+    /// `TileEntityFactory.preRemoveSideEffects`: the contained experience drops.
+    fn pre_remove_side_effects(&self, _: &mut dyn mod_api::LevelRandomHost, event: &mut mod_api::PreRemoveSideEffectsEvent<'_>) {
+        crate::xp_containment::pre_remove(&event.entity.nbt, [event.pos.x, event.pos.y, event.pos.z]);
+    }
+
     fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
         let mut nbt = Compound::new();
         let n = self.0.layout.processes;
@@ -269,7 +274,9 @@ impl mod_api::BlockEntityPart for Factory {
             fields.data.resize(data::total(l.processes), 0);
         }
         let mut state = State::read(&fields.nbt, def);
-        let upgrades = crate::upgrade_install::tick(&*server, m.id, &mut fields.items, l.upgrades, &mut fields.nbt).upgrades();
+        let installed = crate::upgrade_install::tick(&*server, m.id, &mut fields.items, l.upgrades, &mut fields.nbt);
+        let upgrades = installed.upgrades();
+        crate::xp_containment::tick(server, event.pos, &mut fields.nbt, installed.has(crate::xp_containment::UPGRADE));
         crate::upgrade_install::send(server, event.pos, &mut fields.nbt);
         let host: &dyn Host = &*server;
         let ticks_required = m.ticks_required(&upgrades);
@@ -314,7 +321,7 @@ impl mod_api::BlockEntityPart for Factory {
                 }
                 match (step, found) {
                     (Step::Finished, Some(recipe)) => {
-                        machines::finish(recipe, &mut fields.items, &mut state.tank, proc);
+                        machines::finish(recipe, &mut fields.items, &mut state.tank, proc, recipes, &mut fields.nbt, p);
                         state.used_so_far[p] = 0;
                     }
                     (Step::Idle, _) => state.used_so_far[p] = 0,

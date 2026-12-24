@@ -554,6 +554,63 @@ fn client_random() -> u64 {
     *x
 }
 
+/// A block's most radiation motes a tick, saved and sent to clients while it isn't 0
+/// (`TileEntityMekanism.radiationScale` in the reduced update tag).
+pub const MOTES: &str = "radiation_motes";
+
+/// `ITileRadioactive.calculateRadiationScale` × 10 (`getRadiationParticleCount`): how full the
+/// tanks are of radioactive chemicals, averaged over all of them. A tank without room counts as
+/// full.
+fn motes(tanks: &[crate::chemical::ChemicalTank]) -> i32 {
+    if tanks.is_empty() {
+        return 0;
+    }
+    let full = |t: &crate::chemical::ChemicalTank| match &t.chemical {
+        Some(id) if t.amount > 0 && radioactivity(id) > 0.0 => {
+            if t.capacity == 0 { 1.0 } else { t.amount as f32 / t.capacity as f32 }
+        }
+        _ => 0.0,
+    };
+    (10.0 * tanks.iter().map(full).sum::<f32>() / tanks.len() as f32) as i32
+}
+
+/// Every tick of a block with chemical tanks: keeps [`MOTES`] and tells clients when it changes.
+pub fn track(host: &mut dyn ServerHost, pos: [i32; 3], nbt: &mut Compound, tanks: &[crate::chemical::ChemicalTank]) {
+    let mut now = motes(tanks);
+    if now > 0 && !crate::settings::server_bool(&*host, crate::settings::RADIATION, true) {
+        now = 0;
+    }
+    let was = match nbt.get(&MOTES.into()) {
+        Some(Tag::Int(n)) => *n,
+        _ => 0,
+    };
+    if now != was {
+        // 0 stays for the update that tells clients, as they merge what they get.
+        nbt.insert(MOTES.into(), Tag::Int(now));
+        host.block_entity_sync(pos);
+    }
+}
+
+/// `BlockMekanism.animateTick`: motes around a block that holds radioactive chemicals.
+pub fn animate_tick(host: &mut dyn mod_api::ClientHost, event: &mut mod_api::BlockAnimateTickEvent<'_>) {
+    use mod_api::RandomSource;
+    let Some(&key) = PARTICLE.get() else { return };
+    let count = || {
+        let level = host.local_player()?.entity().level(&*host)?;
+        let data = host.block_entity(level, event.pos)?.data(&*host)?;
+        match data.get(&MOTES.into()) {
+            Some(Tag::Int(n)) if *n > 0 => Some(*n as u64),
+            _ => None,
+        }
+    };
+    let Some(most) = count() else { return };
+    let pos = event.pos;
+    for _ in 0..client_random() % most {
+        let at = std::array::from_fn(|i| f64::from(pos[i]) - 0.1 + f64::from(event.random.next_double() as f32) * 1.2);
+        let _ = host.add_particle(&mod_api::ParticleOptions::simple(key), at, [0.0; 3]);
+    }
+}
+
 /// `ClientRadiation.tickClient`: every other tick, up to the dose rate's scale × 100 green
 /// motes drift around the player, within 30 blocks (`radiationParticleCount`, `...Radius`).
 pub fn client_tick(host: &mut dyn mod_api::ClientHost) {
@@ -636,6 +693,19 @@ mod tests {
     use super::*;
 
     /// The dump button empties a tank whatever it holds, not only a radioactive one.
+    #[test]
+    fn motes_follow_how_full_the_tanks_are() {
+        let tank = |id: &str, amount| {
+            let mut t = crate::chemical::ChemicalTank::new(100);
+            t.insert(id, amount, false);
+            t
+        };
+        assert_eq!(motes(&[tank("mekanism:nuclear_waste", 100)]), 10);
+        assert_eq!(motes(&[tank("mekanism:nuclear_waste", 50), tank("mekanism:oxygen", 100)]), 2);
+        assert_eq!(motes(&[tank("mekanism:oxygen", 100)]), 0);
+        assert_eq!(motes(&[]), 0);
+    }
+
     #[test]
     fn dumping_empties_every_chemical() {
         let tank = |id: &str| crate::chemical::ChemicalTank { chemical: Some(id.into()), amount: 100, capacity: 1_000 };

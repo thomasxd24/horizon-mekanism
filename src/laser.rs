@@ -49,7 +49,7 @@ pub(crate) const TRACTOR_DATA: usize = 7;
 /// 26 × 18.
 const XP_TAB: [f32; 4] = [176.0, 62.0, 26.0, 18.0];
 /// `SpecialColors.TAB_XP_CONTAINMENT`.
-const XP_TAB_COLOR: u32 = 0xFF_80_FF_20;
+pub(crate) const XP_TAB_COLOR: u32 = 0xFF_80_FF_20;
 /// The menu button that collects the stored experience (`GuiInteraction.COLLECT_XP`).
 const XP_COLLECT: i32 = 0;
 
@@ -526,10 +526,7 @@ impl mod_api::BlockEntityPart for Laser {
     /// A removed tractor beam's stored experience drops as orbs (`preRemoveSideEffects`), on the
     /// next server tick.
     fn pre_remove_side_effects(&self, _: &mut dyn mod_api::LevelRandomHost, event: &mut mod_api::PreRemoveSideEffectsEvent<'_>) {
-        let xp = experience_of(&event.entity.nbt);
-        if xp > 0 {
-            DROP_XP.lock().unwrap().push(([event.pos.x, event.pos.y, event.pos.z], xp));
-        }
+        drop_experience_later([event.pos.x, event.pos.y, event.pos.z], experience_of(&event.entity.nbt));
     }
 
     fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
@@ -935,12 +932,18 @@ pub fn set_amp_text(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text
 }
 
 /// Experience of removed tractor beams to drop: where, and how much.
-static DROP_XP: std::sync::Mutex<Vec<([i32; 3], i64)>> = std::sync::Mutex::new(Vec::new());
+static DROP_XP: std::sync::Mutex<Vec<(String, [i32; 3], i64)>> = std::sync::Mutex::new(Vec::new());
 
 /// Drops `xp` at `pos` as orbs on the next server tick (a removed block's stored experience).
 pub fn drop_experience_later(pos: [i32; 3], xp: i64) {
+    drop_experience_in("", pos, xp);
+}
+
+/// [`drop_experience_later`] in a known `dimension` ("" for the overworld).
+pub fn drop_experience_in(dimension: &str, pos: [i32; 3], xp: i64) {
     if xp > 0 {
-        DROP_XP.lock().unwrap().push((pos, xp));
+        let dimension = if dimension.is_empty() { "minecraft:overworld" } else { dimension };
+        DROP_XP.lock().unwrap().push((dimension.to_owned(), pos, xp));
     }
 }
 
@@ -948,12 +951,12 @@ pub fn drop_experience_later(pos: [i32; 3], xp: i64) {
 /// in the overworld: the removal names no dimension.
 pub fn tick(host: &mut dyn ServerHost) {
     let pending = std::mem::take(&mut *DROP_XP.lock().unwrap());
-    for (pos, xp) in pending {
+    for (dimension, pos, xp) in pending {
         let mut left = xp;
         while left > 0 {
             let orb = left.min(32_767);
             left -= orb;
-            let _ = host.commands().run_command(&format!("summon minecraft:experience_orb {}.5 {}.5 {}.5 {{Value:{orb}s}}", pos[0], pos[1], pos[2]));
+            let _ = host.commands().run_command(&format!("execute in {dimension} run summon minecraft:experience_orb {}.5 {}.5 {}.5 {{Value:{orb}s}}", pos[0], pos[1], pos[2]));
         }
     }
 }
