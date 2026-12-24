@@ -544,7 +544,7 @@ impl mod_api::BlockEntityPart for ChemMachine {
 
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
-        if crate::machine_screen::press(host, &mut fields.items, self.0.layout.upgrades, event.context) {
+        if crate::machine_screen::press(host, &mut fields.items, &mut fields.nbt, self.0.layout.upgrades, event.context) {
             *event.entity = fields;
             return;
         }
@@ -618,7 +618,6 @@ impl mod_api::BlockEntityPart for ChemMachine {
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
         draw(host, self.0, event);
         let redstone = crate::sides::shown_redstone(event.data.get(data_count(self.0)..).unwrap_or(&[]));
-        crate::machine_screen::installing(crate::sides::shown_install(event.data.get(data_count(self.0)..).unwrap_or(&[])));
         crate::machine_screen::draw(host, spec(self.0), &mut *event.draw, event.origin, redstone);
         let at = data_count(self.0) + crate::sides::MENU_SLOTS;
         if is_rotary(self.0) {
@@ -687,8 +686,10 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
     };
     let pos = event.pos;
     let level = server.level(server.dimension());
+    let installed = crate::upgrade_install::tick(&*server, def.id, &mut inv.items, l.upgrades, &mut fields.nbt);
+    crate::upgrade_install::send(server, pos, &mut fields.nbt);
     let host: &dyn Host = &*server;
-    let upgrades = if def.power == Power::Electric { machines::installed_upgrades(&inv.items, l.upgrades, &mut fields.nbt, host) } else { Upgrades::default() };
+    let upgrades = if def.power == Power::Electric { installed.upgrades() } else { Upgrades::default() };
     // `AttributeEnergy`: usage × max(ticks, 4); the reaction chamber also needs room for its
     // recipes' own energy, which Mekanism adds to the usage.
     let cap = if def.recipe_types.contains(&"mekanism:reaction") {
@@ -1271,9 +1272,7 @@ impl mod_api::MenuPart for ChemSlots {
         if event.container != MenuContainer::Main {
             return;
         }
-        if self.0.layout.upgrades.contains(&event.slot) {
-            event.may_place &= machines::upgrade_fits(host, self.0.id, event.stack);
-        }
+        crate::upgrade_install::slot_rule(host, self.0.id, self.0.layout.upgrades, event);
         if self.0.layout.item_out == Some(event.slot) {
             event.may_place = false;
         }

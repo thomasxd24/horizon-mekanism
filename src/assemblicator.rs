@@ -277,8 +277,7 @@ impl mod_api::MenuPart for AsmSlots {
         match event.slot {
             FORMULA => event.may_place &= id == FORMULA_ITEM,
             i if UPGRADES.contains(&i) => {
-                let kind = crate::machines::upgrade_type(host, event.stack);
-                event.may_place &= matches!(kind.as_deref(), Some("mekanism:speed" | "mekanism:energy"));
+                crate::upgrade_install::slot_rule(host, "formulaic_assemblicator", UPGRADES, event);
             }
             i if INPUTS.contains(&i) => {
                 if let Some(pos) = event.context.pos {
@@ -463,8 +462,8 @@ impl mod_api::BlockEntityPart for Assemblicator {
         let mut fields = before.clone();
         fields.items.resize(fields.items.len().max(SLOTS), None);
         fields.data.resize(fields.data.len().max(DATA), 0);
-        let upgrades = crate::machines::installed_upgrades(&fields.items, UPGRADES, &mut fields.nbt, &*host);
-        let upgrades = crate::energy::Upgrades { chemical: 0, muffling: 0, ..upgrades };
+        let upgrades = crate::upgrade_install::tick(&*host, "formulaic_assemblicator", &mut fields.items, UPGRADES, &mut fields.nbt).upgrades();
+        crate::upgrade_install::send(host, pos, &mut fields.nbt);
         let ticks_required = crate::energy::ticks_required(TICKS as u32, &upgrades) as i32;
         let usage = crate::energy::energy_per_tick(USAGE as u32, &upgrades);
         let capacity = crate::energy::max_energy(USAGE as u32, TICKS as u32, 1, &upgrades);
@@ -543,7 +542,7 @@ impl mod_api::BlockEntityPart for Assemblicator {
         let Some(level) = host.level(host.dimension()) else { return };
         let mut fields = (*event.entity).clone();
         fields.items.resize(fields.items.len().max(SLOTS), None);
-        if crate::machine_screen::press(host, &mut fields.items, UPGRADES, event.context) {
+        if crate::machine_screen::press(host, &mut fields.items, &mut fields.nbt, UPGRADES, event.context) {
             *event.entity = fields;
             return;
         }
@@ -704,7 +703,6 @@ impl mod_api::BlockEntityPart for Assemblicator {
             };
             crate::gui::image_button(draw, at(r), icon, enabled);
         }
-        crate::machine_screen::installing(crate::sides::shown_install(&d[SIDE_DATA..]));
         crate::machine_screen::draw(host, spec(), draw, event.origin, sides::shown_redstone(&d[SIDE_DATA..]));
         crate::side_screen::screen_draw(host, event, SIDE_DATA, 176.0);
     }

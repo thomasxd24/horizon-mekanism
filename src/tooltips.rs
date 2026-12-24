@@ -66,8 +66,12 @@ fn module_name(host: &dyn ClientHost, d: &crate::modules::Def) -> String {
     tr(host, &format!("module.{}.{}", d.namespace(), d.path()))
 }
 
-/// The upgrades in a broken machine's saved items, by kind (`speed`) in Mekanism's order.
+/// A broken machine's installed upgrades, by kind (`speed`) in Mekanism's order: the saved counts,
+/// or for an item from before 0.5.0 (which has none) the upgrades in its saved slots.
 pub fn saved_upgrades(saved: &Compound) -> Vec<(&'static str, u32)> {
+    if let Some(c) = crate::upgrade_install::Component::read(saved) {
+        return UPGRADES.iter().map(|(k, ..)| (*k, c.count(&format!("mekanism:{k}")))).filter(|(_, n)| *n > 0).collect();
+    }
     let Some(Tag::List(items)) = saved.get(&"items".into()) else { return Vec::new() };
     let mut counts = [0u32; UPGRADES.len()];
     for entry in items {

@@ -41,8 +41,9 @@ const DELAY: i32 = 5;
 pub mod slot {
     pub const ENERGY: usize = 0;
     pub const FREQUENCY: usize = 1;
-    pub const UPGRADE: usize = 2;
-    pub const COUNT: usize = 3;
+    /// The upgrade input and output.
+    pub const UPGRADES: [usize; 2] = [2, 3];
+    pub const COUNT: usize = 4;
 }
 
 /// `EnumColor`: lang name and RGB, in Mekanism's order (purple, 5, is a frequency's first).
@@ -470,7 +471,8 @@ impl mod_api::BlockEntityPart for Teleporter {
             };
         }
         // An anchor upgrade keeps its chunk loaded.
-        let anchored = fields.items[slot::UPGRADE].as_ref().is_some_and(|s| crate::machines::upgrade_type(&*host, s).as_deref() == Some("mekanism:anchor"));
+        let anchored = crate::upgrade_install::tick(&*host, "teleporter", &mut fields.items, slot::UPGRADES, &mut fields.nbt).has("mekanism:anchor");
+        crate::upgrade_install::send(host, event.pos, &mut fields.nbt);
         let want = if anchored { vec![[event.pos[0] >> 4, event.pos[2] >> 4]] } else { vec![] };
         crate::stabilizer::keep_forced(host, level, event.pos, &mut fields.nbt, &want);
         let [e0, e1] = crate::machine::split_data(energy);
@@ -561,8 +563,7 @@ impl mod_api::BlockEntityPart for Teleporter {
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         {
             let mut fields = (*event.entity).clone();
-            fields.items.resize(fields.items.len().max(slot::COUNT), None);
-            if crate::machine_screen::press(host, &mut fields.items, [slot::UPGRADE; 2], event.context) {
+            if crate::machine_screen::press(host, &mut fields.items, &mut fields.nbt, slot::UPGRADES, event.context) {
                 *event.entity = fields;
                 return;
             }
@@ -650,7 +651,7 @@ impl mod_api::BlockEntityPart for Teleporter {
 
 /// The machine frame; the anchor upgrade lives in the upgrade window.
 fn spec() -> crate::machine_screen::Spec {
-    crate::machine_screen::Spec { title_y: 4.0, inventory_label: [8.0, 127.0], ..crate::machine_screen::Spec::single("teleporter", 0, slot::UPGRADE, false) }
+    crate::machine_screen::Spec { title_y: 4.0, inventory_label: [8.0, 127.0], ..crate::machine_screen::Spec::with("teleporter", 0, slot::UPGRADES, false) }
 }
 
 /// The frequency a portable teleporter was linked to.
@@ -764,7 +765,7 @@ impl mod_api::ItemPart for Portable {
 }
 
 /// The upgrade slot sits off the screen (it is in the upgrade window).
-const SCREEN_SLOTS: [Option<[f32; 2]>; 3] = [Some([8.0, 116.0]), Some([8.0, 86.0]), Some([-10_000.0, -10_000.0])];
+const SCREEN_SLOTS: [Option<[f32; 2]>; 4] = [Some([8.0, 116.0]), Some([8.0, 86.0]), Some([-10_000.0, -10_000.0]), Some([-10_000.0, -10_000.0])];
 
 /// Only an anchor upgrade goes in the upgrade slot.
 struct TeleporterSlots;
@@ -772,9 +773,7 @@ struct TeleporterSlots;
 #[mod_api::horizon_part]
 impl mod_api::MenuPart for TeleporterSlots {
     fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
-        if event.container == mod_api::MenuContainer::Main && event.slot == slot::UPGRADE {
-            event.may_place &= crate::machines::upgrade_type(host, event.stack).as_deref() == Some("mekanism:anchor");
-        }
+        crate::upgrade_install::slot_rule(host, "teleporter", slot::UPGRADES, event);
     }
 }
 

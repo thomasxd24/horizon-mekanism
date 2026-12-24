@@ -3,12 +3,11 @@
 //! `chemical.rs` and `recipe.rs`.
 
 use crate::chemical::ChemicalTank;
-use crate::energy::Upgrades;
 use crate::machine::{self, data, Layout, MachineDef, Stack, Step, MACHINES};
 use crate::recipe::{self, ItemCodec, MachineRecipe};
 use mod_api::serde_json::Value;
 use mod_api::{
-    BlockEntityEvent, BlockEntityTickEvent, Compound, Host, InteractionResult, ItemStack, LevelSide, MenuContainer,
+    BlockEntityEvent, BlockEntityTickEvent, Compound, Host, InteractionResult, ItemStack, LevelSide,
     MenuSlotRulesEvent, ModContainer, ModEnergyBuffer, Registrar, Screen, ScreenDrawEvent, ScreenEvent, ServerHost, Tag,
     UseWithoutItemEvent,
 };
@@ -295,62 +294,6 @@ impl State {
     }
 }
 
-/// The upgrades in a machine's upgrade slots: `mekanism:upgrade` items with their
-/// `mekanism:upgrade_type` component, a stack's count being how many are installed.
-pub(crate) fn upgrades_in(items: &[Option<ItemStack>], slots: [usize; 2], host: &dyn Host) -> Upgrades {
-    let mut up = Upgrades::default();
-    for i in slots {
-        let Some(stack) = items.get(i).and_then(Option::as_ref) else { continue };
-        let Some(kind) = upgrade_type(host, stack) else { continue };
-        add_upgrade(&mut up, &kind, stack.count());
-    }
-    clamp_upgrades(up)
-}
-
-/// What the upgrade slots hold, kind and count (`None`: empty, not an upgrade, or the same slot
-/// twice for a block with one).
-pub(crate) fn upgrade_slots(items: &[Option<ItemStack>], slots: [usize; 2], host: &dyn Host) -> [Option<(String, u32)>; 2] {
-    let one = |i: usize| items.get(i).and_then(Option::as_ref).and_then(|s| Some((upgrade_type(host, s)?, s.count())));
-    [one(slots[0]), if slots[1] == slots[0] { None } else { one(slots[1]) }]
-}
-
-/// [`upgrades_in`] counting only what is installed (`upgrade_install.rs`), after this tick's
-/// install step, which `nbt` keeps (and [`crate::sides::menu_data`] shows the install arrow
-/// from).
-pub(crate) fn installed_upgrades(items: &[Option<ItemStack>], slots: [usize; 2], nbt: &mut Compound, host: &dyn Host) -> Upgrades {
-    let now = upgrade_slots(items, slots, host);
-    let prev = crate::upgrade_install::Install::read(nbt);
-    let st = crate::upgrade_install::step(prev.clone(), &now, upgrade_max);
-    if prev.as_ref() != Some(&st) {
-        st.write(nbt);
-    }
-    let mut up = Upgrades::default();
-    for (i, slot) in now.iter().enumerate() {
-        let Some((kind, count)) = slot else { continue };
-        add_upgrade(&mut up, kind, st.installed(i, kind, *count));
-    }
-    clamp_upgrades(up)
-}
-
-fn add_upgrade(up: &mut Upgrades, kind: &str, n: u32) {
-    let n = n.min(upgrade_max(kind));
-    match kind {
-        "mekanism:speed" => up.speed += n,
-        "mekanism:energy" => up.energy += n,
-        "mekanism:chemical" => up.chemical += n,
-        "mekanism:muffling" => up.muffling += n,
-        _ => {}
-    }
-}
-
-fn clamp_upgrades(mut up: Upgrades) -> Upgrades {
-    up.speed = up.speed.min(upgrade_max("speed"));
-    up.energy = up.energy.min(upgrade_max("energy"));
-    up.chemical = up.chemical.min(upgrade_max("chemical"));
-    up.muffling = up.muffling.min(upgrade_max("muffling"));
-    up
-}
-
 /// Whether `block` (a path or `mekanism:` id; a factory takes its machine's) takes upgrade kind
 /// `kind`: Mekanism's `AttributeUpgradeSupport` per block and the `upgrade_support` upgrade tags
 /// (`default_machine`: speed, energy, muffling, experience containment; `default_advanced_machine`
@@ -436,7 +379,6 @@ impl mod_api::BlockEntityPart for Machine {
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
         let def = self.0;
         let server = host;
-        let host: &dyn Host = &*server;
         let before = (*event.entity).clone();
         let mut fields = before.clone();
         let slots = def.layout.slots();
@@ -447,7 +389,9 @@ impl mod_api::BlockEntityPart for Machine {
             fields.data.resize(DATA_SLOTS, 0);
         }
         let mut state = State::read(&fields.nbt, def.chemical_capacity);
-        let upgrades = installed_upgrades(&fields.items, slots.upgrades, &mut fields.nbt, host);
+        let upgrades = crate::upgrade_install::tick(&*server, def.id, &mut fields.items, slots.upgrades, &mut fields.nbt).upgrades();
+        crate::upgrade_install::send(server, event.pos, &mut fields.nbt);
+        let host: &dyn Host = &*server;
         let ticks_required = def.ticks_required(&upgrades);
         let per_tick = def.energy_per_tick(&upgrades);
         // The buffer Horizon fills holds the most any upgrades need; Mekanism's own capacity
@@ -536,7 +480,7 @@ impl mod_api::BlockEntityPart for Machine {
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
         let upgrades = self.0.layout.slots().upgrades;
-        if crate::machine_screen::press(host, &mut fields.items, upgrades, event.context) || crate::sides::press(&mut fields.nbt, &self.1, event.context.id) {
+        if crate::machine_screen::press(host, &mut fields.items, &mut fields.nbt, upgrades, event.context) || crate::sides::press(&mut fields.nbt, &self.1, event.context.id) {
             *event.entity = fields;
         }
     }
@@ -566,7 +510,6 @@ impl mod_api::BlockEntityPart for Machine {
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
         draw(host, self.0, event);
         let redstone = crate::sides::shown_redstone(&event.data[SIDE_DATA.min(event.data.len())..]);
-        crate::machine_screen::installing(crate::sides::shown_install(&event.data[SIDE_DATA.min(event.data.len())..]));
         crate::machine_screen::draw(host, crate::machine_screen::Spec::machine(self.0), &mut *event.draw, event.origin, redstone);
         crate::side_screen::screen_draw(host, event, SIDE_DATA, 176.0);
     }
@@ -757,13 +700,7 @@ struct MachineSlots(&'static MachineDef);
 #[mod_api::horizon_part]
 impl mod_api::MenuPart for MachineSlots {
     fn menu_slot_rules(&self, host: &dyn Host, event: &mut MenuSlotRulesEvent<'_>) {
-        if event.container != MenuContainer::Main {
-            return;
-        }
-        let slots = self.0.layout.slots();
-        if slots.upgrades.contains(&event.slot) {
-            event.may_place &= upgrade_fits(host, self.0.id, event.stack);
-        }
+        crate::upgrade_install::slot_rule(host, self.0.id, self.0.layout.slots().upgrades, event);
     }
 }
 

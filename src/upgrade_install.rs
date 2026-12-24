@@ -1,150 +1,370 @@
-//! The time an upgrade takes to install (`TileComponentUpgrade.tickServer`): an upgrade put into
-//! a block counts only after `UPGRADE_TICKS_REQUIRED` (20) ticks, when as many as the kind's max
-//! allows go in at once; the upgrade window's install arrow (`ProgressType.INSTALLING`) fills over
-//! those ticks.
+//! A block's upgrades (`TileComponentUpgrade`): how many of each kind are installed, saved under
+//! [`KEY`], with one input slot and one output slot. An upgrade the block supports, put in the
+//! input slot, installs after `UPGRADE_TICKS_REQUIRED` (20) ticks, as many at once as the kind's
+//! max allows; the rest stays in the slot. Uninstall ([`uninstall`]) moves one, or with shift all,
+//! of a kind to the output slot, as far as they fit. A sneaking click with an upgrade in hand
+//! installs it at once ([`UpgradeItem`], `ItemUpgrade.useOn`).
 //!
-//! Adapted: the port keeps the installed upgrades in the block's two upgrade slots, so what is
-//! installed is a count per slot, saved under [`KEY`]: a stack added to (or swapped into) a slot
-//! waits the 20 ticks, a stack taken out stops counting at once (Mekanism's uninstall is
-//! immediate too). A block seen for the first time counts what it already holds as installed, so
-//! worlds from before and blocks placed from an item that kept its upgrades lose nothing. The
-//! screen reads the ticks from the side menu data (`sides::shown_install`).
+//! Clients get the counts and the install's ticks in the block entity's update tag
+//! ([`tag_into`]), for the upgrade window (`machine_screen.rs`) and the muffled machine sounds.
+//!
+//! Before 0.5.0 the block's two upgrade slots held the installed upgrades themselves. A block
+//! without [`KEY`] is such a block (or a new, empty one): its first tick installs what the slots
+//! hold ([`Component::migrate`]).
 
-use mod_api::{Compound, Tag};
+use crate::energy::Upgrades;
+use crate::machine::Stack;
+use mod_api::{Compound, Host, HostSide, InteractionResult, ItemStack, Registrar, ServerHost, Tag};
+use std::collections::BTreeMap;
 
 /// `UPGRADE_TICKS_REQUIRED` (`SharedConstants.TICKS_PER_SECOND`).
 pub const TICKS: i32 = 20;
-/// The saved state.
-pub const KEY: &str = "upgrade_install";
+/// The saved upgrades.
+pub const KEY: &str = "upgrades";
+/// What versions before 0.5.0 saved the install in.
+pub const OLD_KEY: &str = "upgrade_install";
+/// How many ticks in a row a change is sent to clients: the block entity's own tick sends what
+/// was saved before it, so the second one has the change.
+const SENDS: i32 = 2;
 
-/// Each upgrade slot's kind and how many of its stack are installed, and how far the install
-/// in progress has run.
+/// The installed upgrades by kind (`mekanism:speed`), and the install in progress.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Install {
-    pub slots: [(String, u32); 2],
+pub struct Component {
+    pub counts: BTreeMap<String, u32>,
     pub ticks: i32,
+    /// Ticks left that send this to clients.
+    sends: i32,
 }
 
-impl Install {
+impl Component {
     pub fn read(nbt: &Compound) -> Option<Self> {
         let Some(Tag::Compound(c)) = nbt.get(&KEY.into()) else { return None };
-        let slot = |k: &str, n: &str| {
-            let kind = match c.get(&k.into()) {
-                Some(Tag::String(s)) => s.to_string_lossy(),
-                _ => String::new(),
-            };
-            let count = match c.get(&n.into()) {
-                Some(Tag::Int(v)) => (*v).max(0) as u32,
-                _ => 0,
-            };
-            (kind, count)
-        };
-        let ticks = match c.get(&"ticks".into()) {
-            Some(Tag::Int(v)) => (*v).clamp(0, TICKS),
+        let int = |c: &Compound, k: &str| match c.get(&k.into()) {
+            Some(Tag::Int(v)) => *v,
             _ => 0,
         };
-        Some(Install { slots: [slot("kind0", "count0"), slot("kind1", "count1")], ticks })
+        let mut counts = BTreeMap::new();
+        if let Some(Tag::Compound(installed)) = c.get(&"installed".into()) {
+            for (kind, n) in installed.iter() {
+                let kind = kind.to_string_lossy().to_string();
+                if let Tag::Int(n) = n
+                    && *n > 0
+                {
+                    let n = (*n as u32).min(crate::machines::upgrade_max(&kind));
+                    counts.insert(kind, n);
+                }
+            }
+        }
+        Some(Component { counts, ticks: int(c, "ticks").clamp(0, TICKS), sends: int(c, "sends").max(0) })
     }
 
     pub fn write(&self, nbt: &mut Compound) {
-        let mut c = Compound::new();
-        for (i, (kind, count)) in self.slots.iter().enumerate() {
-            c.insert(format!("kind{i}").as_str().into(), Tag::String(kind.as_str().into()));
-            c.insert(format!("count{i}").as_str().into(), Tag::Int(*count as i32));
+        nbt.insert(KEY.into(), Tag::Compound(self.tag()));
+    }
+
+    fn tag(&self) -> Compound {
+        let mut installed = Compound::new();
+        for (kind, n) in self.counts.iter().filter(|(_, n)| **n > 0) {
+            installed.insert(kind.as_str().into(), Tag::Int(*n as i32));
         }
+        let mut c = Compound::new();
+        c.insert("installed".into(), Tag::Compound(installed));
         c.insert("ticks".into(), Tag::Int(self.ticks));
-        nbt.insert(KEY.into(), Tag::Compound(c));
+        c.insert("sends".into(), Tag::Int(self.sends));
+        c
     }
 
-    /// How many of `count` upgrades of `kind` in slot `i` are installed.
-    pub fn installed(&self, i: usize, kind: &str, count: u32) -> u32 {
-        let (k, n) = &self.slots[i.min(1)];
-        if k == kind { (*n).min(count) } else { 0 }
+    pub fn count(&self, kind: &str) -> u32 {
+        self.counts.get(kind).copied().unwrap_or(0)
     }
 
+    pub fn has(&self, kind: &str) -> bool {
+        self.count(kind) > 0
+    }
+
+    /// The upgrades the machine formulas use.
+    pub fn upgrades(&self) -> Upgrades {
+        Upgrades {
+            speed: self.count("mekanism:speed"),
+            energy: self.count("mekanism:energy"),
+            chemical: self.count("mekanism:chemical"),
+            muffling: self.count("mekanism:muffling"),
+        }
+    }
+
+    /// `addUpgrades`: how many of `available` go in, up to the kind's max.
+    pub fn add(&mut self, kind: &str, available: u32) -> u32 {
+        let have = self.count(kind);
+        let n = crate::machines::upgrade_max(kind).saturating_sub(have).min(available);
+        if n > 0 {
+            self.counts.insert(kind.to_owned(), have + n);
+        }
+        n
+    }
+
+    /// Takes `n` of `kind` out (they are known to be installed).
+    fn remove(&mut self, kind: &str, n: u32) {
+        let left = self.count(kind).saturating_sub(n);
+        if left == 0 {
+            self.counts.remove(kind);
+        } else {
+            self.counts.insert(kind.to_owned(), left);
+        }
+    }
+
+    /// One `tickServer`: `input` is the supported upgrade in the input slot. Returns how many
+    /// leave the slot.
+    fn step(&mut self, input: Option<(&str, u32)>) -> u32 {
+        let waiting = input.filter(|(kind, n)| *n > 0 && self.count(kind) < crate::machines::upgrade_max(kind));
+        let Some((kind, n)) = waiting else {
+            self.ticks = 0;
+            return 0;
+        };
+        if self.ticks < TICKS {
+            self.ticks += 1;
+            return 0;
+        }
+        self.ticks = 0;
+        self.add(kind, n)
+    }
+
+    /// A block from before the counts: what its slots hold is installed. Returns how many leave
+    /// each slot.
+    fn migrate(held: &[Option<(String, u32)>; 2]) -> (Self, [u32; 2]) {
+        let mut c = Component::default();
+        let took = [0, 1].map(|i| held[i].as_ref().map_or(0, |(kind, n)| c.add(kind, *n)));
+        (c, took)
+    }
 }
 
-/// One tick of `TileComponentUpgrade`: `now` is what each slot holds (kind and count; `None`
-/// when empty or not an upgrade), `max` a kind's most (`Upgrade.max`). `prev` is the saved state,
-/// `None` for a block seen the first time.
-pub fn step(prev: Option<Install>, now: &[Option<(String, u32)>; 2], max: impl Fn(&str) -> u32) -> Install {
-    let Some(mut st) = prev else {
-        let slots = [0, 1].map(|i| now[i].as_ref().map(|(k, n)| (k.clone(), (*n).min(max(k)))).unwrap_or_default());
-        return Install { slots, ticks: 0 };
+/// `block`'s upgrades after this tick's install step on its `slots` (input, output) in `items`,
+/// saved in `nbt`. Follow with [`send`].
+pub fn tick(host: &dyn Host, block: &str, items: &mut [Option<ItemStack>], slots: [usize; 2], nbt: &mut Compound) -> Component {
+    let held = |items: &[Option<ItemStack>], i: usize| {
+        let stack = items.get(i)?.as_ref()?;
+        let kind = crate::machines::upgrade_type(host, stack)?;
+        crate::machines::supports_upgrade(block, &kind).then(|| (kind, stack.count()))
     };
-    let mut waiting = false;
-    for (i, slot) in now.iter().enumerate() {
-        match slot {
-            None => st.slots[i] = Default::default(),
-            Some((k, n)) => {
-                if st.slots[i].0 != *k {
-                    st.slots[i] = (k.clone(), 0);
-                }
-                let target = (*n).min(max(k));
-                st.slots[i].1 = st.slots[i].1.min(target);
-                waiting |= st.slots[i].1 < target;
+    let Some(before) = Component::read(nbt) else {
+        let (mut c, took) = Component::migrate(&slots.map(|i| held(items, i)));
+        for (i, n) in slots.into_iter().zip(took) {
+            if n > 0 {
+                crate::machine::take(&mut items[i], n);
+            }
+        }
+        c.sends = if c.counts.is_empty() { 0 } else { SENDS };
+        nbt.remove(&OLD_KEY.into());
+        c.write(nbt);
+        return c;
+    };
+    let mut c = before.clone();
+    let input = held(items, slots[0]);
+    let n = c.step(input.as_ref().map(|(k, n)| (k.as_str(), *n)));
+    if n > 0 {
+        crate::machine::take(&mut items[slots[0]], n);
+    }
+    if c != before {
+        c.sends = SENDS;
+        c.write(nbt);
+    }
+    c
+}
+
+/// Sends a change of the block's upgrades at `pos` to clients.
+pub fn send(host: &mut dyn ServerHost, pos: [i32; 3], nbt: &mut Compound) {
+    let Some(mut c) = Component::read(nbt).filter(|c| c.sends > 0) else { return };
+    c.sends -= 1;
+    c.write(nbt);
+    host.block_entity_sync(pos);
+}
+
+/// `removeUpgrade`: one (or `all`) of `kind` leaves the block for the output slot, as many as fit
+/// there. True when the block changed.
+pub fn uninstall(host: &dyn Host, items: &mut [Option<ItemStack>], output: usize, nbt: &mut Compound, kind: &str, all: bool) -> bool {
+    let Some(mut c) = Component::read(nbt) else { return false };
+    let installed = c.count(kind);
+    let Some(stack) = crate::creative::upgrade_stack(kind, installed.max(1)).filter(|_| installed > 0) else { return false };
+    let Some(slot) = items.get_mut(output) else { return false };
+    let max = host.max_stack_size(stack.item()).unwrap_or(64);
+    let have = match slot {
+        None => 0,
+        Some(s) if s.stacks_with(&stack) => s.count(),
+        Some(_) => return false,
+    };
+    let n = (if all { installed } else { 1 }).min(max.saturating_sub(have));
+    if n == 0 {
+        return false;
+    }
+    *slot = Some(stack.with_count(have + n));
+    c.remove(kind, n);
+    c.sends = SENDS;
+    c.write(nbt);
+    true
+}
+
+/// A slot rule for a block's upgrade slots: supported upgrades in the input, nothing by hand in
+/// the output (`UpgradeInventorySlot.output`).
+pub fn slot_rule(host: &dyn Host, block: &str, slots: [usize; 2], event: &mut mod_api::MenuSlotRulesEvent<'_>) {
+    if event.container != mod_api::MenuContainer::Main {
+        return;
+    }
+    if event.slot == slots[0] {
+        event.may_place &= crate::machines::upgrade_fits(host, block, event.stack);
+    } else if event.slot == slots[1] {
+        event.may_place = false;
+    }
+}
+
+/// Copies the upgrades into a block entity's update tag.
+pub fn tag_into(nbt: &Compound, tag: &mut Compound) {
+    if let Some(c) = Component::read(nbt).filter(|c| !c.counts.is_empty() || c.ticks > 0 || c.sends > 0) {
+        c.write(tag);
+    }
+}
+
+/// The upgrades a broken block's drop keeps: none when nothing is installed (so an empty block's
+/// drop stays plain), and to be sent again where it is placed.
+pub fn kept(nbt: &Compound) -> Option<Tag> {
+    let c = Component::read(nbt).filter(|c| !c.counts.is_empty())?;
+    Some(Tag::Compound(Component { ticks: 0, sends: SENDS, ..c }.tag()))
+}
+
+/// `UpgradesRecipeData.merge` over every ingredient's saved data, for `block`: `None` when a kind
+/// passes its max or the block doesn't support it; `Some(None)` when nothing is installed.
+pub fn merged<'a>(saved: impl Iterator<Item = &'a Compound>, block: &str) -> Option<Option<Tag>> {
+    let mut out = Component { sends: SENDS, ..Default::default() };
+    for c in saved.filter_map(Component::read) {
+        for (kind, n) in c.counts {
+            if !crate::machines::supports_upgrade(block, &kind) || out.add(&kind, n) < n {
+                return None;
             }
         }
     }
-    if !waiting {
-        st.ticks = 0;
-    } else if st.ticks < TICKS {
-        st.ticks += 1;
-    } else {
-        for (i, slot) in now.iter().enumerate() {
-            if let Some((k, n)) = slot {
-                st.slots[i].1 = (*n).min(max(k));
+    Some((!out.counts.is_empty()).then(|| Tag::Compound(out.tag())))
+}
+
+/// `ItemUpgrade.useOn`: sneaking with an upgrade on a block that takes it installs as many as fit.
+struct UpgradeItem;
+
+#[mod_api::horizon_part]
+impl mod_api::ItemPart for UpgradeItem {
+    fn use_on(&self, host: HostSide<'_>, event: &mut mod_api::UseOnEvent<'_>) -> Option<InteractionResult> {
+        let HostSide::Server(host) = host else { return None };
+        let player = host.player(event.player)?;
+        if player.entity().is_shift_key_down(&*host) != Some(true) {
+            return None;
+        }
+        let level = player.level(&*host)?;
+        // A block entity that has never ticked has no upgrades yet, nor has one that takes none.
+        let entity = host.block_entity(level, event.pos)?;
+        let mut c = Component::read(&entity.data(&*host)?)?;
+        let kind = crate::machines::upgrade_type(&*host, event.stack)?;
+        let block = level.block(&*host, event.pos)?.id(&*host);
+        if !crate::machines::supports_upgrade(&block, &kind) {
+            return None;
+        }
+        let n = c.add(&kind, event.stack.count());
+        if n > 0 {
+            c.sends = SENDS;
+            let mut patch = Compound::new();
+            c.write(&mut patch);
+            let _ = entity.merge_data(host, patch);
+            if player.is_creative(&*host) != Some(true) {
+                let stack: &ItemStack = event.stack;
+                let left = stack.count().saturating_sub(n);
+                let slot = match event.hand {
+                    mod_api::Hand::Main => player.selected_slot(&*host)? as u32,
+                    _ => 40,
+                };
+                let _ = player.set_inventory_slot(host, slot, (left > 0).then(|| stack.with_count(left)));
             }
         }
-        st.ticks = 0;
+        Some(InteractionResult::Success)
     }
-    st
+}
+
+pub fn register(r: &mut dyn Registrar) {
+    let key = r.item_key("mekanism:upgrade");
+    r.item_part(key, UpgradeItem);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn max(k: &str) -> u32 {
-        if k == "mekanism:muffling" { 1 } else { 8 }
-    }
-
-    fn speed(n: u32) -> Option<(String, u32)> {
-        Some(("mekanism:speed".into(), n))
-    }
+    const SPEED: &str = "mekanism:speed";
+    const MUFFLING: &str = "mekanism:muffling";
 
     #[test]
-    fn an_upgrade_put_in_counts_after_twenty_ticks() {
-        let mut st = step(None, &[None, None], max);
-        assert_eq!(st.installed(0, "mekanism:speed", 4), 0);
+    fn an_upgrade_installs_after_twenty_ticks_and_extras_stay() {
+        let mut c = Component::default();
         for t in 1..=TICKS {
-            st = step(Some(st), &[speed(4), None], max);
-            assert_eq!(st.installed(0, "mekanism:speed", 4), 0, "tick {t}");
-            assert_eq!(st.ticks, t);
+            assert_eq!(c.step(Some((SPEED, 5))), 0, "tick {t}");
+            assert_eq!(c.ticks, t);
         }
-        st = step(Some(st), &[speed(4), None], max);
-        assert_eq!(st.installed(0, "mekanism:speed", 4), 4);
-        assert_eq!(st.ticks, 0);
-        // Taking two out counts at once; putting them back waits again.
-        st = step(Some(st), &[speed(2), None], max);
-        assert_eq!(st.installed(0, "mekanism:speed", 2), 2);
-        st = step(Some(st), &[speed(4), None], max);
-        assert_eq!((st.installed(0, "mekanism:speed", 4), st.ticks), (2, 1));
+        assert_eq!(c.step(Some((SPEED, 5))), 5);
+        assert_eq!((c.count(SPEED), c.ticks), (5, 0));
+        // Three more fit of the next five; then the slot waits for nothing.
+        for _ in 0..TICKS {
+            assert_eq!(c.step(Some((SPEED, 5))), 0);
+        }
+        assert_eq!(c.step(Some((SPEED, 5))), 3);
+        assert_eq!(c.step(Some((SPEED, 2))), 0);
+        assert_eq!((c.count(SPEED), c.ticks), (8, 0));
+        // Taking the stack out midway starts the wait over; another kind installs beside it.
+        c.step(Some((MUFFLING, 1)));
+        assert_eq!(c.step(None), 0);
+        assert_eq!(c.ticks, 0);
+        for _ in 0..=TICKS {
+            c.step(Some((MUFFLING, 4)));
+        }
+        assert_eq!(c.upgrades(), Upgrades { speed: 8, muffling: 1, ..Default::default() });
     }
 
     #[test]
-    fn a_block_seen_first_keeps_what_it_holds_and_extras_never_wait() {
-        let st = step(None, &[speed(5), Some(("mekanism:muffling".into(), 3))], max);
-        assert_eq!(st.installed(0, "mekanism:speed", 5), 5);
-        assert_eq!(st.installed(1, "mekanism:muffling", 3), 1);
-        // A stack over the max installs only the max, and nothing waits after.
-        let st = step(Some(st), &[speed(5), Some(("mekanism:muffling".into(), 3))], max);
-        assert_eq!(st.ticks, 0);
-        // A swapped kind starts from none.
-        let st = step(Some(st), &[Some(("mekanism:energy".into(), 5)), None], max);
-        assert_eq!((st.installed(0, "mekanism:energy", 5), st.ticks), (0, 1));
+    fn an_old_block_keeps_what_its_slots_held() {
+        let (c, took) = Component::migrate(&[Some((SPEED.into(), 5)), Some((SPEED.into(), 5))]);
+        assert_eq!((c.count(SPEED), took), (8, [5, 3]));
+        let (c, took) = Component::migrate(&[Some((MUFFLING.into(), 3)), None]);
+        assert_eq!((c.count(MUFFLING), took), (1, [1, 0]));
         let mut nbt = Compound::new();
-        st.write(&mut nbt);
-        assert_eq!(Install::read(&nbt), Some(st));
+        c.write(&mut nbt);
+        assert_eq!(Component::read(&nbt), Some(c));
+        assert_eq!(Component::read(&Compound::new()), None);
+    }
+
+    #[test]
+    fn drops_keep_upgrades_only_when_there_are_some() {
+        let mut nbt = Compound::new();
+        Component { ticks: 7, ..Default::default() }.write(&mut nbt);
+        assert_eq!(kept(&nbt), None);
+        let mut c = Component::default();
+        c.add(SPEED, 4);
+        c.write(&mut nbt);
+        let mut placed = Compound::new();
+        placed.insert(KEY.into(), kept(&nbt).unwrap());
+        let read = Component::read(&placed).unwrap();
+        assert_eq!((read.count(SPEED), read.ticks, read.sends), (4, 0, SENDS));
+    }
+
+    #[test]
+    fn crafting_merges_counts_up_to_the_max() {
+        let with = |kind: &str, n: u32| {
+            let mut c = Component::default();
+            c.add(kind, n);
+            let mut nbt = Compound::new();
+            c.write(&mut nbt);
+            nbt
+        };
+        let block = "mekanism:enrichment_chamber";
+        let (a, b, m) = (with(SPEED, 5), with(SPEED, 3), with(MUFFLING, 1));
+        let Some(Some(tag)) = merged([&a, &b, &m].into_iter(), block) else { panic!("fits") };
+        let mut nbt = Compound::new();
+        nbt.insert(KEY.into(), tag);
+        let c = Component::read(&nbt).unwrap();
+        assert_eq!((c.count(SPEED), c.count(MUFFLING)), (8, 1));
+        assert_eq!(merged([&a, &a].into_iter(), block), None, "ten speed upgrades");
+        assert_eq!(merged([&with("mekanism:anchor", 1)].into_iter(), block), None, "not supported");
+        assert_eq!(merged([&Compound::new()].into_iter(), block), Some(None));
     }
 }

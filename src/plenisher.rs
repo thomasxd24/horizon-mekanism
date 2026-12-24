@@ -247,7 +247,8 @@ impl mod_api::BlockEntityPart for Plenisher {
         fields.data.resize(fields.data.len().max(DATA), 0);
         let mut state = State::read(&fields.nbt);
         let mut tank = tanks::read_fluids(&fields.nbt, &[TANK]).remove(0);
-        let upgrades: Upgrades = crate::machines::upgrades_in(&fields.items, slot::UPGRADES, &*host);
+        let upgrades = crate::upgrade_install::tick(&*host, "fluidic_plenisher", &mut fields.items, slot::UPGRADES, &mut fields.nbt).upgrades();
+        crate::upgrade_install::send(host, pos, &mut fields.nbt);
         let per_tick = energy::energy_per_tick(BASE_USAGE, &upgrades);
         let ticks = energy::ticks_required(BASE_TICKS, &upgrades);
         let cap = energy::max_energy(BASE_USAGE, BASE_TICKS, 1, &upgrades);
@@ -316,7 +317,7 @@ impl mod_api::BlockEntityPart for Plenisher {
 
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
-        if crate::machine_screen::press(host, &mut fields.items, slot::UPGRADES, event.context) || crate::redstone::press(&mut fields.nbt, event.context.id) {
+        if crate::machine_screen::press(host, &mut fields.items, &mut fields.nbt, slot::UPGRADES, event.context) || crate::redstone::press(&mut fields.nbt, event.context.id) {
             *event.entity = fields;
         }
     }

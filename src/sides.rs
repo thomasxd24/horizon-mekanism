@@ -908,8 +908,7 @@ pub fn menu_data(data: &Compound, sides: &BlockSides) -> [i32; MENU_SLOTS] {
         }
     }
     let e = ejector(data);
-    out[EJECTOR_DATA] = i32::from(e.strict) | (i32::from(color_byte(e.output)) << 1) | (crate::redstone::data(data) << 6)
-        | (crate::upgrade_install::Install::read(data).map_or(0, |i| i.ticks) << INSTALL_SHIFT);
+    out[EJECTOR_DATA] = i32::from(e.strict) | (i32::from(color_byte(e.output)) << 1) | (crate::redstone::data(data) << 6);
     for (i, c) in e.inputs.iter().enumerate() {
         out[EJECTOR_DATA + 1 + i / 3] |= i32::from(color_byte(*c)) << (5 * (i % 3));
     }
@@ -919,16 +918,6 @@ pub fn menu_data(data: &Compound, sides: &BlockSides) -> [i32; MENU_SLOTS] {
 /// The redstone control mode in side data `d` (the slots [`menu_data`] wrote).
 pub fn shown_redstone(d: &[i32]) -> usize {
     crate::redstone::shown(d.get(EJECTOR_DATA).copied().unwrap_or(0) >> 6)
-}
-
-/// Where the upgrade install's ticks sit in the slot at [`EJECTOR_DATA`] (5 bits, above the
-/// redstone control's; menu data slots carry 16 bits).
-const INSTALL_SHIFT: i32 = 10;
-
-/// The upgrade install arrow's fill, 0 to 1, in side data `d` (`upgrade_install.rs`).
-pub fn shown_install(d: &[i32]) -> f32 {
-    let ticks = (d.get(EJECTOR_DATA).copied().unwrap_or(0) >> INSTALL_SHIFT) & 0x1F;
-    (ticks as f32 / crate::upgrade_install::TICKS as f32).clamp(0.0, 1.0)
 }
 
 /// The transporter configuration in side data `d`.

@@ -25,7 +25,8 @@ pub const RADIUS: i32 = 2;
 pub const DIAMETER: usize = 5;
 pub const CENTRE: usize = 12;
 const ENERGY_SLOT: usize = 0;
-const UPGRADE_SLOT: usize = 1;
+/// The upgrade input and output slots.
+const UPGRADES: [usize; 2] = [1, 2];
 /// Menu data: the 25 chunks (x * 5 + z), energy (4), chunk x and z (two halves each), capacity (4),
 /// the block's x (two halves), y and z (two halves), the redstone control
 /// ([`crate::redstone::data`]), what it used last tick (two halves).
@@ -43,7 +44,7 @@ const VISUALS_TAB: [f32; 4] = [-26.0, 6.0, 26.0, 26.0];
 /// and security tabs; the energy tab is drawn here (it uses per chunk, not per process).
 fn spec() -> crate::machine_screen::Spec {
     // `GuiDimensionalStabilizer`: the inventory label 2 lower than vanilla's.
-    crate::machine_screen::Spec { inventory_label: [8.0, 74.0], ..crate::machine_screen::Spec::single("dimensional_stabilizer", USAGE as u32, UPGRADE_SLOT, false) }
+    crate::machine_screen::Spec { inventory_label: [8.0, 74.0], ..crate::machine_screen::Spec::with("dimensional_stabilizer", USAGE as u32, UPGRADES, false) }
 }
 
 static CONTROLLER: OnceLock<TicketController> = OnceLock::new();
@@ -133,14 +134,6 @@ pub fn capacity(chunks: &Chunks, energy_upgrades: u32) -> i64 {
     let fraction = f64::from(energy_upgrades.min(energy::MAX_UPGRADES)) / f64::from(energy::MAX_UPGRADES);
     let most = (energy::STORAGE_MULTIPLIER * USAGE * (DIAMETER * DIAMETER) as i64) as f64;
     (most * energy::MAX_UPGRADE_MULTIPLIER.powf(fraction - 1.0)) as i64
-}
-
-/// The energy upgrades in the upgrade slot.
-fn energy_upgrades(host: &dyn Host, items: &[Option<mod_api::ItemStack>]) -> u32 {
-    match items.get(UPGRADE_SLOT).and_then(Option::as_ref) {
-        Some(s) if crate::machines::upgrade_type(host, s).as_deref() == Some("mekanism:energy") => s.count(),
-        _ => 0,
-    }
 }
 
 thread_local! {
@@ -351,10 +344,12 @@ impl mod_api::BlockEntityPart for Stabilizer {
         let pos = event.pos;
         let before = (*event.entity).clone();
         let mut fields = before.clone();
-        fields.items.resize(fields.items.len().max(2), None);
+        fields.items.resize(fields.items.len().max(3), None);
         fields.data.resize(fields.data.len().max(DATA), 0);
         let chunks = Chunks::read(&fields.nbt);
-        let cap = capacity(&chunks, energy_upgrades(&*host, &fields.items));
+        let upgrades = crate::upgrade_install::tick(&*host, "dimensional_stabilizer", &mut fields.items, UPGRADES, &mut fields.nbt).upgrades();
+        crate::upgrade_install::send(host, pos, &mut fields.nbt);
+        let cap = capacity(&chunks, upgrades.energy);
         let mut stored = crate::power::energy_of(&fields.nbt).clamp(0, cap);
         crate::machines::charge_from_slot(&*host, &mut fields.items, ENERGY_SLOT, &mut stored, cap);
         let per_tick = USAGE * chunks.count();
@@ -395,7 +390,7 @@ impl mod_api::BlockEntityPart for Stabilizer {
     /// tab's buttons.
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
-        if crate::machine_screen::press(host, &mut fields.items, [UPGRADE_SLOT; 2], event.context) || crate::redstone::press(&mut fields.nbt, event.context.id) {
+        if crate::machine_screen::press(host, &mut fields.items, &mut fields.nbt, UPGRADES, event.context) || crate::redstone::press(&mut fields.nbt, event.context.id) {
             *event.entity = fields;
             return;
         }
@@ -414,7 +409,7 @@ impl mod_api::BlockEntityPart for Stabilizer {
         Some(mod_api::Screen {
             width: 176.0,
             height: 166.0,
-            slots: crate::machine::screen_slots(vec![Some([143.0, 35.0]), Some(UPGRADE_AT)]),
+            slots: crate::machine::screen_slots(vec![Some([143.0, 35.0]), Some(UPGRADE_AT), Some(UPGRADE_AT)]),
             inventory_x: 8.0,
             inventory_y: 84.0,
             own_background: true,
@@ -551,9 +546,7 @@ struct StabilizerSlots;
 #[mod_api::horizon_part]
 impl mod_api::MenuPart for StabilizerSlots {
     fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
-        if event.container == mod_api::MenuContainer::Main && event.slot == UPGRADE_SLOT {
-            event.may_place &= crate::machines::upgrade_type(host, event.stack).as_deref() == Some("mekanism:energy");
-        }
+        crate::upgrade_install::slot_rule(host, "dimensional_stabilizer", UPGRADES, event);
     }
 }
 
@@ -562,7 +555,7 @@ pub fn register(r: &mut dyn Registrar) {
     let block = r.block_key(ID);
     r.block_container(
         &block,
-        ModContainer { slots: 2, faces: std::array::from_fn(|_| vec![ENERGY_SLOT]), inputs: vec![ENERGY_SLOT], menu: Some(ID.to_owned()), ..Default::default() },
+        ModContainer { slots: 3, faces: std::array::from_fn(|_| vec![ENERGY_SLOT]), inputs: vec![ENERGY_SLOT], menu: Some(ID.to_owned()), ..Default::default() },
     );
     let most = energy::clamp_i32(capacity(&Chunks([true; 25]), energy::MAX_UPGRADES));
     r.block_energy(&block, ModEnergyBuffer { capacity: most, max_insert: most, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });

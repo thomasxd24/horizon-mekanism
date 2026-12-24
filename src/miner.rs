@@ -820,7 +820,9 @@ impl mod_api::BlockEntityPart for Miner {
         fields.data.resize(fields.data.len().max(data::COUNT), 0);
         migrate(host, level, pos, &mut fields.nbt, &mut fields.items);
         let mut s = State::read(&fields.nbt);
-        let upgrades: Upgrades = crate::machines::upgrades_in(&fields.items, slot::UPGRADES, &*host);
+        let installed = crate::upgrade_install::tick(&*host, "digital_miner", &mut fields.items, slot::UPGRADES, &mut fields.nbt);
+        crate::upgrade_install::send(host, pos, &mut fields.nbt);
+        let upgrades = installed.upgrades();
         let (bottom, top) = world_range(&*host, level);
         let per_tick = energy_per_tick(energy::energy_per_tick(BASE_USAGE, &upgrades), &s, top - bottom + 1);
         let ticks = energy::ticks_required(BASE_TICKS, &upgrades);
@@ -828,9 +830,8 @@ impl mod_api::BlockEntityPart for Miner {
         s.energy = s.energy.clamp(0, cap);
         crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut s.energy, cap);
         let enabled = active(&*host, &crate::miner_config::read(&fields.nbt));
-        let kinds: Vec<String> = slot::UPGRADES.iter().filter_map(|&i| fields.items[i].as_ref().and_then(|st| crate::machines::upgrade_type(&*host, st))).collect();
-        let contain = kinds.iter().any(|k| k == "mekanism:xp_containment");
-        let how = Mining { stone_generator: kinds.iter().any(|k| k == "mekanism:stone_generator"), pull: s.pull, contain };
+        let contain = installed.has("mekanism:xp_containment");
+        let how = Mining { stone_generator: installed.has("mekanism:stone_generator"), pull: s.pull, contain };
         // `isPowered`: its own signal or any bounding block's (`numPowering`).
         let powered = std::iter::once([0, 0, 0])
             .chain(crate::bounding::offsets(crate::bounding::Footprint::Miner, "north"))
@@ -856,7 +857,7 @@ impl mod_api::BlockEntityPart for Miner {
             s.eject_delay -= 1;
         }
         let mining = (s.running && s.search == Search::Finished && s.mine_cursor >= 0).then(|| s.position(pos, s.mine_cursor));
-        let want = if kinds.iter().any(|k| k == "mekanism:anchor") { anchored_chunks(pos, mining) } else { Vec::new() };
+        let want = if installed.has("mekanism:anchor") { anchored_chunks(pos, mining) } else { Vec::new() };
         crate::stabilizer::keep_forced(host, level, pos, &mut fields.nbt, &want);
         let active_text = if active { "true" } else { "false" };
         if level.block_property(&*host, pos, "active").is_some_and(|v| v != active_text) {
@@ -906,7 +907,7 @@ impl mod_api::BlockEntityPart for Miner {
             *event.entity = fields;
             return;
         }
-        if crate::machine_screen::press(host, &mut fields.items, slot::UPGRADES, event.context) {
+        if crate::machine_screen::press(host, &mut fields.items, &mut fields.nbt, slot::UPGRADES, event.context) {
             *event.entity = fields;
             return;
         }
@@ -1127,9 +1128,8 @@ impl mod_api::MenuPart for MinerSlots {
         if event.container != mod_api::MenuContainer::Main {
             return;
         }
-        if slot::UPGRADES.contains(&event.slot) {
-            event.may_place &= crate::machines::upgrade_fits(host, "digital_miner", event.stack);
-        } else if slot::LEGACY.contains(&event.slot) {
+        crate::upgrade_install::slot_rule(host, "digital_miner", slot::UPGRADES, event);
+        if slot::LEGACY.contains(&event.slot) {
             event.may_place = false;
         }
     }

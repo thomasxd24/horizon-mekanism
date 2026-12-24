@@ -87,11 +87,12 @@ pub fn tag_into(nbt: &Compound, tag: &mut Compound) {
             tag.insert(key.into(), v.clone());
         }
     }
+    crate::upgrade_install::tag_into(nbt, tag);
 }
 
 /// [`tag_into`] for a Part's update tag that may be `None`.
 pub fn with_security(nbt: &Compound, tag: Option<Compound>) -> Option<Compound> {
-    if !nbt.contains_key(&"owner".into()) {
+    if !nbt.contains_key(&"owner".into()) && !nbt.contains_key(&crate::upgrade_install::KEY.into()) {
         return tag;
     }
     let mut tag = tag.unwrap_or_default();

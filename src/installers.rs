@@ -223,6 +223,8 @@ pub fn carried_data(nbt: &Compound) -> Compound {
         }
         let tag = match (name.as_str(), tag) {
             ("progress" | "used_so_far", Tag::Int(v)) => Tag::IntArray(vec![*v]),
+            // Clients hear of the new block's upgrades again.
+            (crate::upgrade_install::KEY, t) => crate::upgrade_install::kept(nbt).unwrap_or_else(|| t.clone()),
             _ => tag.clone(),
         };
         data.insert(key.clone(), tag);

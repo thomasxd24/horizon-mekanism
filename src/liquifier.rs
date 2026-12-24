@@ -190,7 +190,8 @@ impl mod_api::BlockEntityPart for Liquifier {
         fields.data.resize(fields.data.len().max(DATA), 0);
         let mut state = State::read(&fields.nbt);
         let mut tank = tanks::read_fluids(&fields.nbt, &[TANK]).remove(0);
-        let upgrades = crate::machines::installed_upgrades(&fields.items, slot::UPGRADES, &mut fields.nbt, &*host);
+        let upgrades = crate::upgrade_install::tick(&*host, "nutritional_liquifier", &mut fields.items, slot::UPGRADES, &mut fields.nbt).upgrades();
+        crate::upgrade_install::send(host, pos, &mut fields.nbt);
         let per_tick = energy::energy_per_tick(BASE_USAGE, &upgrades);
         let ticks = energy::ticks_required(BASE_TICKS, &upgrades);
         let cap = energy::max_energy(BASE_USAGE, BASE_TICKS, 1, &upgrades);
@@ -280,7 +281,7 @@ impl mod_api::BlockEntityPart for Liquifier {
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let Some(sides) = SIDES.get() else { return };
         let mut fields = (*event.entity).clone();
-        if crate::machine_screen::press(host, &mut fields.items, slot::UPGRADES, event.context) || crate::sides::press(&mut fields.nbt, sides, event.context.id) {
+        if crate::machine_screen::press(host, &mut fields.items, &mut fields.nbt, slot::UPGRADES, event.context) || crate::sides::press(&mut fields.nbt, sides, event.context.id) {
             *event.entity = fields;
         }
     }
@@ -355,7 +356,6 @@ impl mod_api::BlockEntityPart for Liquifier {
         }
         draw.sprite("mekanism:arrow/down", [0.0, 0.0, 8.0, 9.0], [ox + 159.0, oy + 44.0, 8.0, 9.0], None);
         crate::gui::warning_tab(draw, event.origin, 176.0, &warnings(flags));
-        crate::machine_screen::installing(crate::sides::shown_install(&d[SIDE_DATA..]));
         crate::machine_screen::draw(host, spec(), draw, event.origin, crate::sides::shown_redstone(&d[SIDE_DATA..]));
         crate::side_screen::screen_draw(host, event, SIDE_DATA, 176.0);
     }
@@ -367,9 +367,7 @@ struct LiquifierSlots;
 #[mod_api::horizon_part]
 impl mod_api::MenuPart for LiquifierSlots {
     fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
-        if event.container == mod_api::MenuContainer::Main && slot::UPGRADES.contains(&event.slot) {
-            event.may_place &= crate::machines::upgrade_fits(host, "nutritional_liquifier", event.stack);
-        }
+        crate::upgrade_install::slot_rule(host, "nutritional_liquifier", slot::UPGRADES, event);
     }
 }
 

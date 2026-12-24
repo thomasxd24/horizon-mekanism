@@ -46,7 +46,7 @@ pub enum Check {
     Module { pos: [i32; 3], slot: u32, module: &'static str, min: u8 },
     /// The block entity's `slot` is empty.
     Empty { pos: [i32; 3], slot: u32 },
-    /// The block entity's first upgrade slot has `count` upgrades installed (`upgrade_install.rs`).
+    /// The block entity has `count` speed upgrades installed (`upgrade_install.rs`).
     Installed { pos: [i32; 3], count: u32 },
     /// The chest's first nine slots, as a 3×3 crafting grid, craft `result` through the game's
     /// recipes (`minecraft:crafting`), and the result kept at least `min` of `item` in its saved
@@ -520,8 +520,8 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
             if count == 0 { Ok(()) } else { Err(format!("slot {slot} at {rel:?} still holds {count}x {id}")) }
         }
         Check::Installed { count, .. } => {
-            let st = entity.data(host).and_then(|n| crate::upgrade_install::Install::read(&n));
-            let n = st.as_ref().map_or(0, |s| s.slots[0].1);
+            let st = entity.data(host).and_then(|n| crate::upgrade_install::Component::read(&n));
+            let n = st.as_ref().map_or(0, |s| s.count("mekanism:speed"));
             if n == *count { Ok(()) } else { Err(format!("{rel:?} has {n} installed ({st:?}), expected {count}")) }
         }
     }

@@ -1068,7 +1068,9 @@ const IO_FREQ: usize = 0;
 const IO_FILTERS: std::ops::Range<usize> = 1..1 + FILTERS;
 /// Speed upgrades (`AttributeUpgradeSupport.QIO_FILTER_HANDLER`).
 const IO_UPGRADE: usize = 1 + FILTERS;
-pub(crate) const IO_SLOTS: usize = IO_UPGRADE + 1;
+/// The upgrade output; the input is [`IO_UPGRADE`].
+const IO_UPGRADES: [usize; 2] = [IO_UPGRADE, IO_UPGRADE + 1];
+pub(crate) const IO_SLOTS: usize = IO_UPGRADE + 2;
 /// Menu data: the frequency window's, then "without filter", then the filters', then the
 /// redstone control, then the exporter's round robin.
 const IO_WITHOUT: usize = crate::frequencies::WINDOW_DATA;
@@ -1286,10 +1288,8 @@ impl mod_api::BlockEntityPart for Mover {
         set_active(host, level, event.pos, freq.is_some());
         // Importers take everything without a filter by default, exporters nothing.
         let filters = IoFilters::read(&*host, &fields.nbt, &fields.items, !self.export);
-        let speed = fields.items[IO_UPGRADE]
-            .as_ref()
-            .filter(|st| crate::machines::upgrade_type(&*host, st).as_deref() == Some("mekanism:speed"))
-            .map_or(0, |st| st.count().min(crate::energy::MAX_UPGRADES));
+        let speed = crate::upgrade_install::tick(&*host, "qio_importer", &mut fields.items, IO_UPGRADES, &mut fields.nbt).upgrades().speed;
+        crate::upgrade_install::send(host, event.pos, &mut fields.nbt);
         let config = crate::filters::read(&fields.nbt, FILTERS);
         let ids: Vec<String> = IO_FILTERS.map(|i| fields.items[i].as_ref().map(|st| st.item().id(&*host)).unwrap_or_default()).collect();
         fields.data[IO_WITHOUT] = i32::from(filters.without);
@@ -1357,11 +1357,12 @@ impl mod_api::BlockEntityPart for Mover {
         if let Some(&v) = d.get(IO_REDSTONE) {
             crate::redstone::draw_tab(&mut *event.draw, event.origin, 176.0, crate::redstone::shown(v));
         }
+        crate::machine_screen::draw_tab(io_spec(self.export), &mut *event.draw, event.origin);
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
         let id = if self.export { EXPORTER } else { IMPORTER };
-        if let Some(b) = crate::redstone::click(176.0, event.at, event.right) {
+        if let Some(b) = crate::machine_screen::click(&io_spec(self.export), event.at, event.right) {
             return Some(b);
         }
         if let Some(b) = io_window(id).click(event.data.get(IO_FILTER_DATA..).unwrap_or_default(), event.at, None) {
@@ -1383,14 +1384,14 @@ impl mod_api::BlockEntityPart for Mover {
         }
         io_window(id).tooltip(host, event.data.get(IO_FILTER_DATA..).unwrap_or_default(), event.at, event.lines);
         if let Some(&v) = event.data.get(IO_REDSTONE) {
-            event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, crate::redstone::shown(v)));
+            event.lines.extend(crate::machine_screen::tooltip(host, &io_spec(self.export), 0, 0, 0, event.at, crate::redstone::shown(v)));
         }
     }
 
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let id = event.context.id;
         let mut fields = (*event.entity).clone();
-        if crate::redstone::press(&mut fields.nbt, id) {
+        if crate::redstone::press(&mut fields.nbt, id) || crate::machine_screen::press(host, &mut fields.items, &mut fields.nbt, IO_UPGRADES, event.context) {
             *event.entity = fields;
             return;
         }
@@ -1432,9 +1433,23 @@ impl mod_api::BlockEntityPart for Mover {
 fn io_slots() -> Vec<Option<[f32; 2]>> {
     let mut s = vec![Some([8.0, 27.0])];
     s.extend(grid(44.0, 30.0, 9, FILTERS).into_iter().map(|p| p.map(|[x, y]| [x - 8.0, y])));
-    // The speed upgrade slot.
-    s.push(Some([152.0, 54.0]));
+    // The speed upgrades live in the upgrade window: their real slots sit off the screen.
+    s.extend([Some([-10_000.0, -10_000.0]); 2]);
     s
+}
+
+fn io_spec(export: bool) -> crate::machine_screen::Spec {
+    crate::machine_screen::Spec::with(if export { "qio_exporter" } else { "qio_importer" }, 0, IO_UPGRADES, false)
+}
+
+/// Only speed upgrades go in an importer's or exporter's upgrade input.
+struct IoSlots;
+
+#[mod_api::horizon_part]
+impl mod_api::MenuPart for IoSlots {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
+        crate::upgrade_install::slot_rule(host, "qio_importer", IO_UPGRADES, event);
+    }
 }
 
 // ------------------------------------------------------------------ redstone adapter
@@ -1717,6 +1732,7 @@ pub fn register(r: &mut dyn Registrar) {
 
     for (id, export) in [(IMPORTER, false), (EXPORTER, true)] {
         let block = container(r, id, IO_SLOTS);
+        r.menu_part(id, IoSlots);
         let be = r.block_entity_type(&crate::mek_id(id)).blocks(&[id]).build();
         r.block_entity_part(&be, Mover { export }).expect("mekanism qio importer/exporter type");
         crate::own_block_part(r, block, Mover { export });

@@ -245,7 +245,6 @@ impl mod_api::BlockEntityPart for Factory {
         let def = self.0;
         let m = def.machine;
         let l = def.layout;
-        let host: &dyn Host = &*server;
         let before = (*event.entity).clone();
         let mut fields = before.clone();
         if fields.items.len() < l.count {
@@ -256,7 +255,9 @@ impl mod_api::BlockEntityPart for Factory {
             fields.data.resize(data::total(l.processes), 0);
         }
         let mut state = State::read(&fields.nbt, def);
-        let upgrades = machines::installed_upgrades(&fields.items, l.upgrades, &mut fields.nbt, host);
+        let upgrades = crate::upgrade_install::tick(&*server, m.id, &mut fields.items, l.upgrades, &mut fields.nbt).upgrades();
+        crate::upgrade_install::send(server, event.pos, &mut fields.nbt);
+        let host: &dyn Host = &*server;
         let ticks_required = m.ticks_required(&upgrades);
         let per_tick = m.energy_per_tick(&upgrades);
         let max = def.max_energy(&upgrades);
@@ -359,7 +360,7 @@ impl mod_api::BlockEntityPart for Factory {
             *event.entity = fields;
             return;
         }
-        if crate::machine_screen::press(host, &mut fields.items, self.0.layout.upgrades, event.context)
+        if crate::machine_screen::press(host, &mut fields.items, &mut fields.nbt, self.0.layout.upgrades, event.context)
             || crate::factory_sort::press(&mut fields.nbt, event.context.id)
             || crate::sides::press(&mut fields.nbt, &self.1, event.context.id)
         {
@@ -401,7 +402,6 @@ impl mod_api::BlockEntityPart for Factory {
         draw(host, self.0, event);
         let n = self.0.layout.processes;
         let redstone = crate::sides::shown_redstone(event.data.get(data::count(n)..).unwrap_or(&[]));
-        crate::machine_screen::installing(crate::sides::shown_install(event.data.get(data::count(n)..).unwrap_or(&[])));
         crate::machine_screen::draw(host, spec(self.0), &mut *event.draw, event.origin, redstone);
         let on = event.data.get(data::sorting(n)).is_some_and(|v| *v != 0);
         crate::factory_sort::draw(host, &mut *event.draw, event.origin, on);
@@ -576,9 +576,7 @@ impl mod_api::MenuPart for FactorySlots {
             return;
         }
         let l = &self.0.layout;
-        if l.upgrades.contains(&event.slot) {
-            event.may_place &= machines::upgrade_fits(host, self.0.machine.id, event.stack);
-        }
+        crate::upgrade_install::slot_rule(host, self.0.machine.id, l.upgrades, event);
         if l.outputs().contains(&event.slot) {
             event.may_place = false;
         }

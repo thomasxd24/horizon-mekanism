@@ -454,7 +454,9 @@ impl mod_api::BlockEntityPart for Holder {
                 let usage = usage(&fields.nbt);
                 let cap = buffer_of(usage);
                 let mut energy = int(&fields.nbt, "energy").clamp(0, cap);
-                fields.items.resize(fields.items.len().max(1), None);
+                fields.items.resize(fields.items.len().max(R_UPGRADES[1] + 1), None);
+                crate::upgrade_install::tick(&*host, RESISTIVE_ID, &mut fields.items, R_UPGRADES, &mut fields.nbt);
+                crate::upgrade_install::send(host, pos, &mut fields.nbt);
                 crate::machines::charge_from_slot(&*host, &mut fields.items, 0, &mut energy, cap);
                 // `if (canFunction())`: held by redstone, it uses nothing.
                 let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
@@ -561,8 +563,8 @@ impl mod_api::BlockEntityPart for Holder {
         };
         let mut slots = vec![Some(slot)];
         if matches!(self.0, Kind::Resistive) {
-            // The muffling upgrade lives in the upgrade window: its real slot sits off the screen.
-            slots.push(Some([-10_000.0, -10_000.0]));
+            // The upgrades live in the upgrade window: their real slots sit off the screen.
+            slots.extend([Some([-10_000.0, -10_000.0]); 2]);
         }
         Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(slots), inventory_y: 84.0, inventory_x: 8.0, own_background: true, own_labels: true, ..Default::default() })
     }
@@ -572,8 +574,7 @@ impl mod_api::BlockEntityPart for Holder {
             return;
         }
         let mut fields = (*event.entity).clone();
-        fields.items.resize(fields.items.len().max(R_UPGRADE + 1), None);
-        if crate::machine_screen::press(host, &mut fields.items, [R_UPGRADE; 2], event.context) || crate::redstone::press(&mut fields.nbt, event.context.id) {
+        if crate::machine_screen::press(host, &mut fields.items, &mut fields.nbt, R_UPGRADES, event.context) || crate::redstone::press(&mut fields.nbt, event.context.id) {
             *event.entity = fields;
         }
     }
@@ -680,12 +681,12 @@ fn draw_resistive(host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_
     crate::gui::warning_tab(draw, event.origin, 176.0, &resistive_warnings(d));
 }
 
-/// The resistive heater's upgrade slot (`AttributeUpgradeSupport.MUFFLING_ONLY`).
-const R_UPGRADE: usize = 1;
+/// The resistive heater's upgrade input and output (`AttributeUpgradeSupport.MUFFLING_ONLY`).
+const R_UPGRADES: [usize; 2] = [1, 2];
 
 fn resistive_spec() -> crate::machine_screen::Spec {
     // `GuiResistiveHeater`: the inventory label 2 lower than vanilla's.
-    crate::machine_screen::Spec { inventory_label: [8.0, 74.0], ..crate::machine_screen::Spec::single("resistive_heater", 0, R_UPGRADE, false) }
+    crate::machine_screen::Spec { inventory_label: [8.0, 74.0], ..crate::machine_screen::Spec::with("resistive_heater", 0, R_UPGRADES, false) }
 }
 
 /// Only a muffling upgrade goes in the resistive heater's upgrade slot.
@@ -694,9 +695,7 @@ struct HeaterUpgradeSlot;
 #[mod_api::horizon_part]
 impl mod_api::MenuPart for HeaterUpgradeSlot {
     fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
-        if event.container == mod_api::MenuContainer::Main && event.slot == R_UPGRADE {
-            event.may_place &= crate::machines::upgrade_fits(host, RESISTIVE_ID, event.stack);
-        }
+        crate::upgrade_install::slot_rule(host, RESISTIVE_ID, R_UPGRADES, event);
     }
 }
 
@@ -746,7 +745,7 @@ pub fn register(r: &mut dyn Registrar) {
                 // upgrade (out of automation's reach).
                 r.block_container(
                     &block,
-                    ModContainer { slots: 2, faces: std::array::from_fn(|_| vec![0]), inputs: vec![0], outputs: vec![], menu: Some(id.clone()), ..Default::default() },
+                    ModContainer { slots: 3, faces: std::array::from_fn(|_| vec![0]), inputs: vec![0], outputs: vec![], menu: Some(id.clone()), ..Default::default() },
                 );
                 r.menu_part(&id, HeaterUpgradeSlot);
                 crate::use_prediction::open_menu(r, block);

@@ -743,6 +743,12 @@ impl mod_api::BlockEntityPart for Qe {
         let mut fields = before.clone();
         settle(host, Some((pos, &fields.nbt)));
         fields.nbt.remove(&"qe_ops".into());
+        // An anchor upgrade keeps its chunk loaded.
+        fields.items.resize(fields.items.len().max(SLOTS), None);
+        let anchored = crate::upgrade_install::tick(&*host, "quantum_entangloporter", &mut fields.items, UPGRADES, &mut fields.nbt).has("mekanism:anchor");
+        crate::upgrade_install::send(host, pos, &mut fields.nbt);
+        let want = if anchored { vec![[pos[0] >> 4, pos[2] >> 4]] } else { vec![] };
+        crate::stabilizer::keep_forced(host, level, pos, &mut fields.nbt, &want);
         let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
         if let Some(key) = Key::read(&fields.nbt) {
             eject(host, level, pos, &fields.nbt, &key, can_function);
@@ -764,9 +770,13 @@ impl mod_api::BlockEntityPart for Qe {
 
     /// 200 + i: pick listed frequency i (from where the list is scrolled); 199: leave the
     /// frequency; 195 and 196 scroll; the side configuration's.
-    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
         let id = event.context.id;
+        if crate::machine_screen::press(host, &mut fields.items, &mut fields.nbt, UPGRADES, event.context) {
+            *event.entity = fields;
+            return;
+        }
         match id {
             199 => {
                 fields.nbt.remove(&"frequency".into());
@@ -794,14 +804,16 @@ impl mod_api::BlockEntityPart for Qe {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
-        Some(mod_api::Screen { width: 176.0, height: 220.0, slots: vec![None], inventory_x: 8.0, inventory_y: 138.0, own_background: true, own_labels: true, ..Default::default() })
+        // The upgrades live in the upgrade window: their real slots sit off the screen.
+        let slots = vec![None, Some([-10_000.0, -10_000.0]), Some([-10_000.0, -10_000.0])];
+        Some(mod_api::Screen { width: 176.0, height: 220.0, slots, inventory_x: 8.0, inventory_y: 138.0, own_background: true, own_labels: true, ..Default::default() })
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
         if let Some(b) = crate::side_screen::screen_click(host, event, SIDE_DATA, 176.0) {
             return Some(b);
         }
-        if let Some(b) = crate::redstone::click(176.0, event.at, event.right) {
+        if let Some(b) = crate::machine_screen::click(&spec(), event.at, event.right) {
             return Some(b);
         }
         let focused = mb_screen::inside(event.at, FIELD);
@@ -830,7 +842,7 @@ impl mod_api::BlockEntityPart for Qe {
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         crate::side_screen::screen_tooltip(host, event, SIDE_DATA, 176.0);
         if event.data.len() >= DATA {
-            event.lines.extend(crate::redstone::tooltip(host, 176.0, event.at, sides::shown_redstone(&event.data[SIDE_DATA..])));
+            event.lines.extend(crate::machine_screen::tooltip(host, &spec(), 0, 0, 0, event.at, sides::shown_redstone(&event.data[SIDE_DATA..])));
         }
     }
 
@@ -906,7 +918,26 @@ impl mod_api::BlockEntityPart for Qe {
         ];
         mb_screen::inner_screen(draw, at([8.0, 84.0, 160.0, 50.0]), &lines, 0.7);
         crate::redstone::draw_tab(draw, event.origin, 176.0, sides::shown_redstone(&d[SIDE_DATA..]));
+        crate::machine_screen::draw_tab(spec(), draw, event.origin);
         crate::side_screen::screen_draw(host, event, SIDE_DATA, 176.0);
+    }
+}
+
+/// The upgrade input and output (`AttributeUpgradeSupport.ANCHOR_ONLY`), after the unused slot.
+const UPGRADES: [usize; 2] = [1, 2];
+pub(crate) const SLOTS: usize = 3;
+
+fn spec() -> crate::machine_screen::Spec {
+    crate::machine_screen::Spec::with("quantum_entangloporter", 0, UPGRADES, false)
+}
+
+/// Which upgrades go in the upgrade input.
+struct QeSlots;
+
+#[mod_api::horizon_part]
+impl mod_api::MenuPart for QeSlots {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
+        crate::upgrade_install::slot_rule(host, "quantum_entangloporter", UPGRADES, event);
     }
 }
 
@@ -948,8 +979,9 @@ pub fn set_frequency(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], tex
 
 pub fn register(r: &mut dyn Registrar) {
     let block = r.block_key(ID);
-    // One unused, hidden slot: a menu type has at least one (`data/.../menu/*.json`).
-    r.block_container(&block, ModContainer { slots: 1, faces: std::array::from_fn(|_| vec![]), menu: Some(ID.to_owned()), ..Default::default() });
+    // One unused, hidden slot (all there was before 0.5.0), then the upgrades'.
+    r.block_container(&block, ModContainer { slots: SLOTS, faces: std::array::from_fn(|_| vec![]), menu: Some(ID.to_owned()), ..Default::default() });
+    r.menu_part(ID, QeSlots);
     let be = r.block_entity_type(&crate::mek_id("quantum_entangloporter")).blocks(&[ID]).build();
     r.block_entity_part(&be, Qe).expect("mekanism quantum entangloporter type");
     crate::own_block_part(r, block, Qe);

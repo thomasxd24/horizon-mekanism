@@ -53,6 +53,12 @@ impl Kept {
             if LEFT_OUT.contains(&name.as_ref()) {
                 continue;
             }
+            if name == crate::upgrade_install::KEY {
+                if let Some(upgrades) = crate::upgrade_install::kept(data) {
+                    saved.insert(key.clone(), upgrades);
+                }
+                continue;
+            }
             if name == "energy" {
                 energy = match tag {
                     Tag::Int(v) => Some(i64::from(*v)),
@@ -83,6 +89,7 @@ impl Kept {
     pub fn is_empty(&self) -> bool {
         self.energy.unwrap_or(0) <= 0
             && !self.saved.contains_key(&"items".into())
+            && !self.saved.contains_key(&crate::upgrade_install::KEY.into())
             && !holds_something(&self.saved)
             && !crate::factory_sort::is_on(&self.saved)
             && !settings_changed(&self.saved)

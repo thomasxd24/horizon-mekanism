@@ -11,7 +11,7 @@
 //! a multiblock's sound (`sound` in its update tag: the fission reactor's corners while it burns,
 //! two SPS casings while it processes, `handlesSound`).
 
-use mod_api::{ClientHost, ItemStack, SoundPlay, SoundRef, SoundState};
+use mod_api::{ClientHost, SoundPlay, SoundRef, SoundState};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -132,13 +132,9 @@ pub fn volume(id: &str, muffling: u32, heater_usage: Option<i64>) -> Option<f32>
     Some(own * factor)
 }
 
-fn muffling_in(host: &dyn ClientHost, items: &[Option<ItemStack>]) -> u32 {
-    items
-        .iter()
-        .flatten()
-        .filter(|s| crate::machines::upgrade_type(host, s).as_deref() == Some("mekanism:muffling"))
-        .map(ItemStack::count)
-        .sum()
+/// The muffling upgrades the server says are installed (the update tag's `upgrades`).
+fn muffling_in(nbt: &mod_api::Compound) -> u32 {
+    crate::upgrade_install::Component::read(nbt).map_or(0, |c| c.count("mekanism:muffling"))
 }
 
 struct Loop;
@@ -161,7 +157,7 @@ impl mod_api::BlockEntityPart for Loop {
             Some(mod_api::Tag::Int(u)) => Some(i64::from(*u)),
             _ => None,
         };
-        let level = if active { volume(&id, muffling_in(&*host, &event.entity.items), heater) } else { None };
+        let level = if active { volume(&id, muffling_in(&event.entity.nbt), heater) } else { None };
         let mut guard = PLAYING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let playing = guard.get_or_insert_with(HashMap::new);
         let Some(level) = level else {

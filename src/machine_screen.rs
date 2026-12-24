@@ -7,21 +7,20 @@
 //!
 //! The upgrade slots are not on the screen, as in Mekanism: the upgrade tab opens the upgrade
 //! window (`GuiUpgradeWindow`) over the screen, with the installed upgrades, the selected one's
-//! amount, the supported ones, and the two upgrade slots as virtual slots (`GuiVirtualSlot`): a
+//! amount, the supported ones, and the upgrade input and output as virtual slots (`GuiVirtualSlot`): a
 //! click there is a click on the real menu slot, sent from the next client tick. Horizon lays a
 //! block's screen out once when it opens, so the real slots sit far off the screen (not hidden:
 //! Horizon refuses clicks on hidden slots) and the window draws over everything from
 //! `screen_render_post`, swallowing the clicks that land on it.
 //!
-//! An upgrade put into a slot counts after 20 ticks, the install arrow filling meanwhile
-//! (`TileComponentUpgrade`, `upgrade_install.rs`; the machines, factories, chemical machines,
-//! liquifier and assemblicator).
+//! An upgrade put into the input slot installs after 20 ticks, the install arrow filling
+//! meanwhile, and Uninstall moves one of the selected kind, with shift all, to the output slot
+//! (`TileComponentUpgrade`, `upgrade_install.rs`). The counts and the arrow come from the block
+//! entity's update tag.
 //!
-//! Adapted: Mekanism installs from its one input slot and uninstalls into an output slot; here
-//! both slots hold installed upgrades, and Uninstall gives one of the selected kind back to the
-//! inventory, with shift its whole stack (a shift-click). The redstone tab is `redstone.rs`'s: it shows
-//! the saved mode (from the side data) and steps it. "Using" is the machine's energy per tick while
-//! it runs (`lastEnergyUsed`), worked out from its upgrades.
+//! The redstone tab is `redstone.rs`'s: it shows the saved mode (from the side data) and steps it.
+//! "Using" is the machine's energy per tick while it runs (`lastEnergyUsed`), worked out from its
+//! upgrades.
 
 use crate::machine::MachineDef;
 use mod_api::{ClientHost, DrawContext, Flow, ItemStack, MenuClick, MouseButton};
@@ -44,6 +43,8 @@ const SLOTS: [[f32; 2]; 2] = [[176.0, 19.0], [176.0, 73.0]];
 const INSTALLING: [f32; 4] = [176.0, 37.0, 10.0, 14.0];
 const UNINSTALLING: [f32; 4] = [176.0, 58.0, 12.0, 12.0];
 const ROW: f32 = 12.0;
+/// The installed list's rows in view.
+const ROWS: usize = 4;
 
 /// Upgrade kinds, their lang key and most installable (`Upgrade.getMax`).
 const KINDS: [(&str, &str, u32); 8] = [
@@ -64,7 +65,7 @@ pub struct Spec {
     pub id: &'static str,
     /// Joules a tick of one process at base (the factory's machine's), for the energy tab.
     pub base_usage: u32,
-    /// Its two upgrade menu slots; the same one twice for a block with one ([`Spec::single`]).
+    /// Its upgrade input and output menu slots.
     pub upgrades: [usize; 2],
     pub width: f32,
     /// `titleLabelY` (6; a factory's 4).
@@ -90,13 +91,9 @@ impl Spec {
         let id = def.id.rsplit(':').next().unwrap_or(def.id);
         Spec { id, base_usage: def.base_usage, upgrades: def.layout.upgrades, width, title_y: 6.0, inventory_label: [8.0, height - 94.0], energy_tab: def.power == crate::chem_engine::Power::Electric, redstone: true, title_span: None }
     }
-    /// A block with one upgrade slot, shown as the window's first.
-    pub fn single(id: &'static str, base_usage: u32, slot: usize, energy_tab: bool) -> Self {
-        Spec { id, base_usage, upgrades: [slot, slot], width: 176.0, title_y: 6.0, inventory_label: [8.0, 72.0], energy_tab, redstone: true, title_span: None }
-    }
-    /// How many of the window's slots it uses.
-    fn slot_count(&self) -> usize {
-        if self.upgrades[0] == self.upgrades[1] { 1 } else { 2 }
+    /// Any other block with an upgrade input and output (`GuiMekanismTile`, 176 × 166).
+    pub fn with(id: &'static str, base_usage: u32, upgrades: [usize; 2], energy_tab: bool) -> Self {
+        Spec { id, base_usage, upgrades, width: 176.0, title_y: 6.0, inventory_label: [8.0, 72.0], energy_tab, redstone: true, title_span: None }
     }
     fn upgrade_tab(&self) -> [f32; 4] {
         [self.width, 6.0, 26.0, 26.0]
@@ -115,8 +112,8 @@ type Frame = Spec;
 thread_local! {
     static OPEN: Cell<bool> = const { Cell::new(false) };
     static SELECTED: Cell<usize> = const { Cell::new(0) };
-    /// The install arrow's fill this frame, set by the screen's draw ([`installing`]).
-    static INSTALLING_FILL: Cell<f32> = const { Cell::new(0.0) };
+    /// The first installed row in view.
+    static TOP: Cell<usize> = const { Cell::new(0) };
     /// Set by the machine's draw, taken by the overlay in the same frame.
     static THIS_FRAME: Cell<Option<Frame>> = const { Cell::new(None) };
     /// The machine screen the last frame showed (what clicks find).
@@ -130,34 +127,27 @@ enum Pending {
     Button(i32),
 }
 
-/// Menu buttons that uninstall one upgrade from the first or second upgrade slot
-/// (`PacketRemoveUpgrade` without shift).
-pub const UNINSTALL_ONE: [i32; 2] = [9980, 9981];
+/// Menu buttons that uninstall (`PacketRemoveUpgrade`): one of kind `k` of [`KINDS`] is this plus
+/// `k`, all of it [`ALL`] more.
+const UNINSTALL_BUTTON: i32 = 9960;
+const ALL: i32 = 10;
 
-/// A press of [`UNINSTALL_ONE`] on the server: one upgrade leaves `items[upgrades[i]]` for the
-/// player's inventory (back if it is full). True when the block changed.
-pub fn press(host: &mut dyn mod_api::ServerHost, items: &mut [Option<ItemStack>], upgrades: [usize; 2], context: &mod_api::item::menu::MenuButtonContext) -> bool {
-    let Some(i) = UNINSTALL_ONE.iter().position(|&b| b == context.id) else { return false };
-    if i == 1 && upgrades[0] == upgrades[1] {
-        return false;
-    }
-    let Some(Some(stack)) = items.get(upgrades[i]) else { return false };
-    let Some(player) = host.player(context.player) else { return false };
-    let mut one = stack.clone();
-    if one.set_count(1).is_err() {
-        return false;
-    }
-    if player.give_stack(host, one).is_err() {
-        return false;
-    }
-    let slot = &mut items[upgrades[i]];
-    let left = slot.as_ref().map_or(0, ItemStack::count).saturating_sub(1);
-    if left == 0 {
-        *slot = None;
-    } else if let Some(s) = slot.as_mut() {
-        let _ = s.set_count(left);
-    }
-    true
+/// The kind and whether all of it an uninstall button takes out.
+fn uninstalls(id: i32) -> Option<(usize, bool)> {
+    let i = usize::try_from(id - UNINSTALL_BUTTON).ok()?;
+    let (k, all) = (i % ALL as usize, i / ALL as usize);
+    (k < KINDS.len() && all < 2).then_some((k, all == 1))
+}
+
+/// A press of an uninstall button on the server: the upgrades go to the output slot. True when
+/// the block changed.
+pub fn press(
+    host: &mut dyn mod_api::ServerHost, items: &mut Vec<Option<ItemStack>>, nbt: &mut mod_api::Compound, upgrades: [usize; 2],
+    context: &mod_api::item::menu::MenuButtonContext,
+) -> bool {
+    let Some((k, all)) = uninstalls(context.id) else { return false };
+    items.resize(items.len().max(upgrades[1] + 1), None);
+    crate::upgrade_install::uninstall(&*host, items, upgrades[1], nbt, KINDS[k].0, all)
 }
 
 fn inside(at: [f32; 2], r: [f32; 4]) -> bool {
@@ -174,46 +164,47 @@ fn supported(id: &str) -> Vec<(&'static str, &'static str, u32)> {
     KINDS.into_iter().filter(|(k, _, _)| crate::machines::supports_upgrade(id, k)).collect()
 }
 
-/// The upgrade stacks in the machine's two upgrade slots, read from the open menu.
+/// The stacks in the upgrade input and output, read from the open menu.
 fn upgrade_stacks(host: &dyn ClientHost, spec: &Spec) -> [Option<ItemStack>; 2] {
-    let slots = spec.upgrades;
     let menu = host.local_player().and_then(|p| p.container_menu(host));
-    let n = spec.slot_count();
-    let mut k = 0;
-    slots.map(|i| {
-        k += 1;
-        if k > n { None } else { menu.and_then(|m| m.slot(host, i)).flatten() }
-    })
+    spec.upgrades.map(|i| menu.and_then(|m| m.slot(host, i)).flatten())
 }
 
-/// Installed upgrades as (kind, count, menu slot), in Mekanism's order.
-fn installed(host: &dyn ClientHost, spec: &Spec) -> Vec<(usize, u32, usize)> {
-    let stacks = upgrade_stacks(host, spec);
-    let slots = spec.upgrades;
-    let mut out: Vec<(usize, u32, usize)> = Vec::new();
-    for (stack, slot) in stacks.iter().zip(slots) {
-        let Some(stack) = stack else { continue };
-        let Some(kind) = crate::machines::upgrade_type(host, stack) else { continue };
-        let Some(k) = KINDS.iter().position(|(id, _, _)| *id == kind) else { continue };
-        match out.iter_mut().find(|e| e.0 == k) {
-            Some(e) => e.1 += stack.count(),
-            None => out.push((k, stack.count(), slot)),
-        }
-    }
-    out.sort_by_key(|e| e.0);
-    out
+/// The open machine's upgrades, from its synced block entity.
+fn component(host: &dyn ClientHost) -> crate::upgrade_install::Component {
+    let read = || {
+        let level = host.local_player()?.entity().level(host)?;
+        crate::upgrade_install::Component::read(&host.block_entity(level, crate::security_tab::shown_pos()?)?.data(host)?)
+    };
+    read().unwrap_or_default()
+}
+
+/// Installed upgrades as (kind, count), in Mekanism's order.
+fn installed(c: &crate::upgrade_install::Component) -> Vec<(usize, u32)> {
+    KINDS.iter().enumerate().map(|(k, (id, _, _))| (k, c.count(id))).filter(|(_, n)| *n > 0).collect()
 }
 
 /// The energy one process uses a tick while it runs, with the installed upgrades.
 fn usage(host: &dyn ClientHost, spec: &Spec) -> i64 {
-    let [a, b] = upgrade_stacks(host, spec);
-    crate::energy::energy_per_tick(spec.base_usage, &crate::machines::upgrades_in(&[a, b], [0, 1], host))
+    crate::energy::energy_per_tick(spec.base_usage, &component(host).upgrades())
 }
 
-/// The upgrade install arrow's fill (0 to 1) for this frame's window, from the screen's data
-/// (`sides::shown_install`); call before [`draw`].
-pub fn installing(fill: f32) {
-    INSTALLING_FILL.with(|f| f.set(fill));
+/// What `n` upgrades of a kind that stacks do (`IUpgradeTile.getUpgradeWindowInfo`,
+/// `UPGRADES_EFFECT`): the multiplier, to two decimals.
+/// A QIO importer or exporter moves half as much more per speed upgrade
+/// (`TileEntityQIOFilterHandler.getUpgradeEffectRaw`); a machine that works on more at once
+/// doubles per speed upgrade (`TileEntityExponentialMachine`).
+fn effect(id: &str, kind: &str, n: u32, max: u32) -> String {
+    const EXPONENTIAL: [&str; 6] =
+        ["electrolytic_separator", "pigment_mixer", "isotopic_centrifuge", "chemical_infuser", "chemical_washer", "rotary_condensentrator"];
+    let times = if id.starts_with("qio_") {
+        1.0 + f64::from(n) / 2.0
+    } else if kind == "mekanism:speed" && EXPONENTIAL.contains(&id) {
+        2f64.powi(n as i32)
+    } else {
+        crate::energy::MAX_UPGRADE_MULTIPLIER.powf(f64::from(n) / f64::from(max.max(1)))
+    };
+    format!("{}", (times * 100.0).round() / 100.0)
 }
 
 /// Draws the labels and the tabs (`screen_draw`, under the slots' items); `redstone` is the
@@ -244,6 +235,13 @@ pub fn draw(host: &dyn ClientHost, spec: Spec, draw: &mut dyn DrawContext, origi
         crate::redstone::draw_tab(draw, origin, spec.width, redstone);
     }
     crate::security_tab::machine_screen();
+    THIS_FRAME.with(|f| f.set(Some(spec)));
+}
+
+/// Only the upgrade tab and its window, for a screen that draws its own title and other tabs.
+pub fn draw_tab(spec: Spec, draw: &mut dyn DrawContext, origin: [f32; 2]) {
+    let [x, y, w, h] = spec.upgrade_tab();
+    crate::gui::side_tab(draw, [origin[0] + x, origin[1] + y, w, h], false, crate::gui::tab_color::PLAIN, "mekanism:button/upgrade");
     THIS_FRAME.with(|f| f.set(Some(spec)));
 }
 
@@ -316,25 +314,27 @@ pub fn render(host: &dyn ClientHost, event: &mut mod_api::ScreenRenderPostEvent<
     // The installed list: an icon and the name a row.
     let list = at(frame.in_window(LIST));
     crate::gui::holder(draw, list);
-    let installed = installed(host, &frame);
+    let component = component(host);
+    let installed = installed(&component);
     let selected = SELECTED.with(Cell::get).min(installed.len().saturating_sub(1));
     let stacks = upgrade_stacks(host, &frame);
-    for (row, (k, _, slot)) in installed.iter().enumerate().take(4) {
+    let hidden = installed.len().saturating_sub(ROWS);
+    let top = TOP.with(Cell::get).min(hidden);
+    for (row, (i, (k, _))) in installed.iter().enumerate().skip(top).take(ROWS).enumerate() {
         let r = [list[0] + 1.0, list[1] + 1.0 + ROW * row as f32, list[2] - 2.0, ROW];
-        if row == selected {
+        if i == selected {
             draw.fill(r, 0xFF_89_89_89);
         }
-        let index = frame.upgrades.iter().position(|s| s == slot).unwrap_or(0);
-        if let Some(stack) = &stacks[index] {
-            draw.item_stack(stack, [r[0] + 1.0, r[1] + 1.0], 10.0);
+        if let Some(stack) = crate::creative::upgrade_stack(KINDS[*k].0, 1) {
+            draw.item_stack(&stack, [r[0] + 1.0, r[1] + 1.0], 10.0);
         }
         draw.text_scaled(&tr(host, KINDS[*k].1), [r[0] + 13.0, r[1] + 2.5], crate::gui::TEXT, false, 0.8);
     }
-    // `GuiScrollList`'s bar, at its right edge (every kind fits, so it stays at the top).
-    crate::gui::scroll_bar(draw, [list[0] + list[2] - 6.0, list[1] + 2.0, 4.0, list[3] - 4.0], 0.0);
+    // `GuiScrollList`'s bar, at its right edge.
+    crate::gui::scroll_bar(draw, [list[0] + list[2] - 6.0, list[1] + 2.0, 4.0, list[3] - 4.0], top as f32 / hidden.max(1) as f32);
     // The arrows: the install one fills over an install (`getScaledUpgradeProgress`, top to
     // bottom); the uninstall one stays empty, as Mekanism's does.
-    let fill = INSTALLING_FILL.with(|f| f.replace(0.0));
+    let fill = component.ticks as f32 / crate::upgrade_install::TICKS as f32;
     for (r, name) in [(INSTALLING, "installing"), (UNINSTALLING, "uninstalling")] {
         let p = at(frame.in_window(r));
         let _ = draw.sprite(&format!("mekanism:progress/{name}/empty"), [0.0, 0.0, r[2], r[3]], p, None);
@@ -345,9 +345,13 @@ pub fn render(host: &dyn ClientHost, event: &mut mod_api::ScreenRenderPostEvent<
     }
     // The readout: the selected upgrade's name and amount, and the uninstall button.
     let lines = match installed.get(selected) {
-        Some((k, n, _)) => {
+        Some((k, n)) => {
             let amount = tr(host, "gui.mekanism.upgrades.amount").replace("%1$s", &n.to_string()).replace("%2$s", &KINDS[*k].2.to_string());
-            vec![tr(host, KINDS[*k].1), amount]
+            let mut lines = vec![tr(host, KINDS[*k].1), amount];
+            if KINDS[*k].2 > 1 {
+                lines.push(tr(host, "gui.mekanism.upgrades.effect").replace("%1$s", &effect(frame.id, KINDS[*k].0, *n, KINDS[*k].2)));
+            }
+            lines
         }
         None => vec![tr(host, "gui.mekanism.upgrades.no_selection")],
     };
@@ -358,7 +362,7 @@ pub fn render(host: &dyn ClientHost, event: &mut mod_api::ScreenRenderPostEvent<
     let supported_at = at(frame.in_window([6.0, 70.0, 0.0, 0.0]));
     draw.text_scaled(&tr(host, "gui.mekanism.upgrades.supported"), [supported_at[0], supported_at[1]], crate::gui::TEXT, false, 0.7);
     draw.text_scaled(&names.join(", "), [supported_at[0], supported_at[1] + 9.0], crate::gui::TEXT, false, 0.6);
-    for (i, pos) in SLOTS.iter().enumerate().take(frame.slot_count()) {
+    for (i, pos) in SLOTS.iter().enumerate() {
         let p = at(frame.in_window([pos[0], pos[1], 16.0, 16.0]));
         crate::gui::slot_frame(draw, [p[0], p[1]], crate::gui::SlotKind::Normal);
         if let Some(stack) = &stacks[i] {
@@ -371,7 +375,7 @@ pub fn render(host: &dyn ClientHost, event: &mut mod_api::ScreenRenderPostEvent<
 }
 
 /// A press while the window is open: on a virtual slot it is that slot's click, on the list it
-/// selects, on Uninstall it moves the stack out; the window takes every press on it.
+/// selects, on Uninstall it moves the upgrades out; the window takes every press on it.
 pub fn clicked(host: &dyn ClientHost, event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
     let Some(frame) = SHOWN.with(Cell::get) else { return Flow::Continue };
     if !OPEN.with(Cell::get) {
@@ -389,7 +393,7 @@ pub fn clicked(host: &dyn ClientHost, event: &mut mod_api::ScreenMouseButtonPres
     }
     let slots = frame.upgrades;
     let sneak = crate::side_screen::sneaking(host);
-    for (i, pos) in SLOTS.iter().enumerate().take(frame.slot_count()) {
+    for (i, pos) in SLOTS.iter().enumerate() {
         if inside(at, frame.in_window([pos[0], pos[1], 16.0, 16.0])) {
             let click = if sneak {
                 MenuClick::QuickMove { slot: slots[i] }
@@ -400,22 +404,36 @@ pub fn clicked(host: &dyn ClientHost, event: &mut mod_api::ScreenMouseButtonPres
             return Flow::Cancel;
         }
     }
-    let installed = installed(host, &frame);
+    let installed = installed(&component(host));
     let list = frame.in_window(LIST);
     if inside(at, list) {
-        let row = ((at[1] - list[1] - 1.0) / ROW).floor().max(0.0) as usize;
+        let top = TOP.with(Cell::get).min(installed.len().saturating_sub(ROWS));
+        let row = top + ((at[1] - list[1] - 1.0) / ROW).floor().max(0.0) as usize;
         if row < installed.len() {
             SELECTED.with(|s| s.set(row));
         }
     } else if inside(at, frame.in_window(UNINSTALL)) {
         let selected = SELECTED.with(Cell::get).min(installed.len().saturating_sub(1));
         // `PacketRemoveUpgrade`: one, or with shift every one of the kind.
-        if let Some((_, _, slot)) = installed.get(selected) {
-            let index = frame.upgrades.iter().position(|s| s == slot).unwrap_or(0);
-            let pending = if sneak { Pending::Click(MenuClick::QuickMove { slot: *slot }) } else { Pending::Button(UNINSTALL_ONE[index]) };
-            PENDING.with(|p| p.borrow_mut().push(pending));
+        if let Some((k, _)) = installed.get(selected) {
+            let button = UNINSTALL_BUTTON + *k as i32 + if sneak { ALL } else { 0 };
+            PENDING.with(|p| p.borrow_mut().push(Pending::Button(button)));
         }
     }
+    Flow::Cancel
+}
+
+/// The mouse wheel over the open window scrolls the installed list.
+pub fn scrolled(host: &dyn ClientHost, event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> Flow {
+    let Some(frame) = SHOWN.with(Cell::get).filter(|_| OPEN.with(Cell::get)) else { return Flow::Continue };
+    let [ox, oy, _, _] = event.screen.rect;
+    let [mx, my] = event.screen.mouse;
+    if !inside([mx - ox, my - oy], frame.window()) {
+        return Flow::Continue;
+    }
+    let hidden = installed(&component(host)).len().saturating_sub(ROWS);
+    let by: isize = if event.scroll[1] > 0.0 { -1 } else if event.scroll[1] < 0.0 { 1 } else { 0 };
+    TOP.with(|t| t.set(t.get().min(hidden).saturating_add_signed(by).min(hidden)));
     Flow::Cancel
 }
 
@@ -423,6 +441,7 @@ pub fn clicked(host: &dyn ClientHost, event: &mut mod_api::ScreenMouseButtonPres
 pub fn closed() {
     OPEN.with(|o| o.set(false));
     SELECTED.with(|s| s.set(0));
+    TOP.with(|t| t.set(0));
     SHOWN.with(|s| s.set(None));
 }
 
@@ -493,7 +512,17 @@ mod tests {
         assert!(names("purification_chamber").contains(&"mekanism:chemical"));
         assert_eq!(names("teleporter"), ["mekanism:anchor"]);
         assert_eq!(names("laser_tractor_beam"), ["mekanism:xp_containment"]);
-        assert_eq!(Spec::single("dimensional_stabilizer", 0, 1, true).slot_count(), 1);
-        assert_eq!(chamber().slot_count(), 2);
+    }
+
+    #[test]
+    fn uninstall_buttons_name_a_kind_and_how_many() {
+        assert_eq!(uninstalls(UNINSTALL_BUTTON), Some((0, false)));
+        assert_eq!(uninstalls(UNINSTALL_BUTTON + ALL + 4), Some((4, true)));
+        for id in [UNINSTALL_BUTTON - 1, UNINSTALL_BUTTON + 8, UNINSTALL_BUTTON + 2 * ALL, crate::redstone::button::NEXT] {
+            assert_eq!(uninstalls(id), None, "{id}");
+        }
+        let speed = |id: &str, n: u32| effect(id, "mekanism:speed", n, 8);
+        assert_eq!([speed("crusher", 8), speed("crusher", 4), speed("qio_importer", 3), speed("chemical_washer", 3)], ["10", "3.16", "2.5", "8"]);
+        assert_eq!(effect("chemical_washer", "mekanism:energy", 8, 8), "10");
     }
 }

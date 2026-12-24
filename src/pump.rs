@@ -201,12 +201,6 @@ impl World for Level<'_> {
     }
 }
 
-fn filter_in(host: &dyn Host, items: &[Option<mod_api::ItemStack>]) -> bool {
-    slot::UPGRADES.iter().any(|&i| {
-        items.get(i).and_then(Option::as_ref).is_some_and(|s| crate::machines::upgrade_type(host, s).as_deref() == Some("mekanism:filter"))
-    })
-}
-
 /// Fills an empty bucket in the input slot from the tank into the output slot.
 fn fill_container(host: &dyn Host, items: &mut [Option<mod_api::ItemStack>], tank: &mut FluidTank) {
     let Some(input) = items[slot::INPUT].clone() else { return };
@@ -268,8 +262,10 @@ impl mod_api::BlockEntityPart for Pump {
             state.active = None;
         }
         let mut tank = tanks::read_fluids(&fields.nbt, &[TANK]).remove(0);
-        let upgrades: Upgrades = crate::machines::upgrades_in(&fields.items, slot::UPGRADES, &*host);
-        let filter = filter_in(&*host, &fields.items);
+        let installed = crate::upgrade_install::tick(&*host, "electric_pump", &mut fields.items, slot::UPGRADES, &mut fields.nbt);
+        crate::upgrade_install::send(host, pos, &mut fields.nbt);
+        let upgrades = installed.upgrades();
+        let filter = installed.has("mekanism:filter");
         let per_tick = energy::energy_per_tick(BASE_USAGE, &upgrades);
         let ticks = energy::ticks_required(BASE_TICKS, &upgrades);
         let cap = energy::max_energy(BASE_USAGE, BASE_TICKS, 1, &upgrades);
@@ -336,7 +332,7 @@ impl mod_api::BlockEntityPart for Pump {
 
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
-        if crate::machine_screen::press(host, &mut fields.items, slot::UPGRADES, event.context) || crate::redstone::press(&mut fields.nbt, event.context.id) {
+        if crate::machine_screen::press(host, &mut fields.items, &mut fields.nbt, slot::UPGRADES, event.context) || crate::redstone::press(&mut fields.nbt, event.context.id) {
             *event.entity = fields;
         }
     }

@@ -217,6 +217,7 @@ impl Hooks for Mekanism {
         qio::register(r);
         modules::register(r);
         creative::register(r);
+        upgrade_install::register(r);
         mekatool::register(r);
         paxel::register(r);
         mekasuit::register(r);
@@ -658,7 +659,7 @@ impl Hooks for Mekanism {
     }
 
     fn screen_mouse_scrolled_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> Flow {
-        if fission::scrolled(event) == Flow::Cancel || miner_config::scrolled(event) == Flow::Cancel {
+        if machine_screen::scrolled(host, event) == Flow::Cancel || fission::scrolled(event) == Flow::Cancel || miner_config::scrolled(event) == Flow::Cancel {
             return Flow::Cancel;
         }
         seismic::scrolled(host, event)

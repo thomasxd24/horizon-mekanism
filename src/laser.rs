@@ -31,8 +31,8 @@ pub const AMPLIFIER_STORAGE: i64 = 5_000_000;
 pub const TRACTOR_STORAGE: i64 = 5_000_000;
 /// The tractor beam's slots: three rows of nine from 8,16.
 pub(crate) const TRACTOR_SLOTS: usize = 27;
-/// The tractor beam's upgrade slot (`AttributeUpgradeSupport.XP_CONTAINMENT_ONLY`).
-pub const UPGRADE_SLOT: usize = TRACTOR_SLOTS;
+/// The tractor beam's upgrade input and output (`AttributeUpgradeSupport.XP_CONTAINMENT_ONLY`).
+const UPGRADES: [usize; 2] = [TRACTOR_SLOTS, TRACTOR_SLOTS + 1];
 const XP_UPGRADE: &str = "mekanism:xp_containment";
 /// The tractor beam's menu data: energy (4), whether the upgrade is in, stored experience (2).
 pub(crate) const TRACTOR_DATA: usize = 7;
@@ -46,7 +46,7 @@ const XP_TAB_COLOR: u32 = 0xFF_80_FF_20;
 const XP_COLLECT: i32 = 0;
 
 fn tractor_spec() -> crate::machine_screen::Spec {
-    crate::machine_screen::Spec { redstone: false, ..crate::machine_screen::Spec::single("laser_tractor_beam", 0, UPGRADE_SLOT, false) }
+    crate::machine_screen::Spec { redstone: false, ..crate::machine_screen::Spec::with("laser_tractor_beam", 0, UPGRADES, false) }
 }
 /// `general.laserRange`.
 pub const RANGE: i32 = 64;
@@ -537,6 +537,17 @@ impl mod_api::BlockEntityPart for Laser {
         let amplifier = block == Some(keys.amplifier);
         let tractor = block == Some(keys.tractor);
         let mut saw_entity = false;
+        if tractor {
+            let was = (*event.entity).clone();
+            let mut fields = was.clone();
+            fields.items.resize(fields.items.len().max(UPGRADES[1] + 1), None);
+            crate::upgrade_install::tick(&*host, "laser_tractor_beam", &mut fields.items, UPGRADES, &mut fields.nbt);
+            crate::upgrade_install::send(host, pos, &mut fields.nbt);
+            if fields != was {
+                *event.entity = fields;
+                *event.reply = mod_api::BlockEntityTickReply::Changed;
+            }
+        }
         let firing = if tractor {
             stored.clamp(0, TRACTOR_STORAGE)
         } else if amplifier {
@@ -574,7 +585,7 @@ impl mod_api::BlockEntityPart for Laser {
                 let n = facing.normal();
                 let mut fields = (*event.entity).clone();
                 let mut data = std::mem::take(&mut fields.nbt);
-                let contain = has_upgrade(&*host, &fields.items);
+                let contain = has_upgrade(&data);
                 let experience = experience_of(&data);
                 let mut catch = Catch { items: &mut fields.items, drop_at: [pos[0] + 2 * n[0], pos[1] + 2 * n[1], pos[2] + 2 * n[2]], contain, experience };
                 fire(host, level, pos, facing, firing, &mut data, Some(&mut catch));
@@ -623,7 +634,7 @@ impl mod_api::BlockEntityPart for Laser {
             crate::comparator::report(host, level, pos, signal);
             let e = crate::mb_screen::split64(crate::power::energy_of(&event.entity.nbt).max(0) as u64);
             let [x0, x1] = crate::machine::split_data(experience_of(&event.entity.nbt));
-            let shown = [e[0], e[1], e[2], e[3], i32::from(has_upgrade(&*host, &event.entity.items)), x0, x1];
+            let shown = [e[0], e[1], e[2], e[3], i32::from(has_upgrade(&event.entity.nbt)), x0, x1];
             if event.entity.data.len() < TRACTOR_DATA || event.entity.data[..TRACTOR_DATA] != shown {
                 let mut fields = (*event.entity).clone();
                 fields.data.resize(fields.data.len().max(TRACTOR_DATA), 0);
@@ -674,13 +685,10 @@ impl mod_api::BlockEntityPart for Laser {
             }
             return;
         }
-        if crate::machine_screen::UNINSTALL_ONE.contains(&id) {
-            let mut fields = (*event.entity).clone();
-            fields.items.resize(fields.items.len().max(UPGRADE_SLOT + 1), None);
-            if crate::machine_screen::press(host, &mut fields.items, [UPGRADE_SLOT; 2], event.context) {
-                *event.entity = fields;
-                return;
-            }
+        let mut fields = (*event.entity).clone();
+        if crate::machine_screen::press(host, &mut fields.items, &mut fields.nbt, UPGRADES, event.context) {
+            *event.entity = fields;
+            return;
         }
         if event.context.id != XP_COLLECT {
             return;
@@ -940,14 +948,14 @@ const TRACTOR_SCREEN: [f32; 2] = [176.0, 166.0];
 
 fn tractor_slots() -> Vec<Option<[f32; 2]>> {
     let mut slots: Vec<Option<[f32; 2]>> = (0..TRACTOR_SLOTS).map(|i| Some([8.0 + (i % 9) as f32 * 18.0, 16.0 + (i / 9) as f32 * 18.0])).collect();
-    // The upgrade lives in the upgrade window, so its real slot sits off the screen.
-    slots.push(Some([-10_000.0, -10_000.0]));
+    // The upgrades live in the upgrade window, so their real slots sit off the screen.
+    slots.extend([Some([-10_000.0, -10_000.0]); 2]);
     slots
 }
 
-/// Whether an experience containment upgrade is in the tractor beam's upgrade slot.
-fn has_upgrade(host: &dyn Host, items: &[Option<mod_api::ItemStack>]) -> bool {
-    items.get(UPGRADE_SLOT).and_then(Option::as_ref).and_then(|s| crate::machines::upgrade_type(host, s)).is_some_and(|k| k == XP_UPGRADE)
+/// Whether the tractor beam has an experience containment upgrade installed.
+fn has_upgrade(nbt: &Compound) -> bool {
+    crate::upgrade_install::Component::read(nbt).is_some_and(|c| c.has(XP_UPGRADE))
 }
 
 /// Only the experience containment upgrade goes in the upgrade slot, nothing else in the catch.
@@ -956,9 +964,7 @@ struct TractorSlots;
 #[mod_api::horizon_part]
 impl mod_api::MenuPart for TractorSlots {
     fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
-        if event.container == mod_api::MenuContainer::Main && event.slot == UPGRADE_SLOT {
-            event.may_place &= crate::machines::upgrade_type(host, event.stack).is_some_and(|k| k == XP_UPGRADE);
-        }
+        crate::upgrade_install::slot_rule(host, "laser_tractor_beam", UPGRADES, event);
     }
 }
 
@@ -1017,7 +1023,7 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_container(
         &keys.tractor,
         mod_api::ModContainer {
-            slots: TRACTOR_SLOTS + 1,
+            slots: TRACTOR_SLOTS + 2,
             faces: std::array::from_fn(|_| all.clone()),
             inputs: vec![],
             outputs: all.clone(),

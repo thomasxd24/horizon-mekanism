@@ -142,7 +142,7 @@ STRUCTURES = {
     # Eight speed upgrades just put in (src/upgrade_install.rs: none installed yet): they count
     # after 20 ticks (`TileComponentUpgrade`).
     "upgrade_install": powered("enrichment_chamber", [item(3, "mekanism:upgrade", 8, SPEED)],
-                               upgrade_install={"kind0": "mekanism:speed", "count0": Int(0), "kind1": "", "count1": Int(0), "ticks": Int(0)}),
+                               upgrades={"installed": {}, "ticks": Int(0), "sends": Int(0)}),
     # Eight energy upgrades (1 J a tick instead of 5) and 200 J, no power: one whole operation.
     "energy_upgrade": [((1, 0, 0), "mekanism:enrichment_chamber", {"facing": "north"}, be("mekanism:enrichment_chamber", [
         item(0, "minecraft:iron_ore"), item(3, "mekanism:upgrade", 8, {"mekanism:upgrade_type": "mekanism:energy"}),

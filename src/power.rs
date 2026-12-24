@@ -173,11 +173,24 @@ impl mod_api::BlockEntityPart for Holder {
         }
         let before = energy_of(&event.entity.nbt);
         let mut stored = before;
+        // The muffling upgrade (`AttributeUpgradeSupport.MUFFLING_ONLY`).
+        let mut upgrading = false;
+        if let Some(id) = level.block(&*host, pos).map(|b| b.id(&*host)) {
+            let was = (*event.entity).clone();
+            let mut fields = was.clone();
+            fields.items.resize(fields.items.len().max(GEN_SLOTS.len()), None);
+            crate::upgrade_install::tick(&*host, &id, &mut fields.items, GEN_UPGRADES, &mut fields.nbt);
+            crate::upgrade_install::send(host, pos, &mut fields.nbt);
+            if fields != was {
+                *event.entity = fields;
+                upgrading = true;
+            }
+        }
         // Generators' `canFunction` (`TileEntityGenerator`, `TileEntitySolarGenerator`,
         // `TileEntityWindGenerator`): held by redstone, they make and give out nothing.
         let was = crate::redstone::powered(&event.entity.nbt);
         let can = crate::redstone::check(&*host, level, pos, &mut event.entity.nbt);
-        let mut touched = crate::redstone::powered(&event.entity.nbt) != was;
+        let mut touched = upgrading || crate::redstone::powered(&event.entity.nbt) != was;
         if !can {
             show_active(host, level, pos, false);
             touched |= generator_screen(host, level, pos, event, stored, self.capacity, 0, 0);
@@ -283,8 +296,7 @@ impl mod_api::BlockEntityPart for Holder {
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         if matches!(self.kind, HolderKind::Solar { .. } | HolderKind::Wind) {
             let mut fields = (*event.entity).clone();
-            fields.items.resize(fields.items.len().max(2), None);
-            if crate::machine_screen::press(host, &mut fields.items, [GEN_UPGRADE; 2], event.context) {
+            if crate::machine_screen::press(host, &mut fields.items, &mut fields.nbt, GEN_UPGRADES, event.context) {
                 *event.entity = fields;
                 return;
             }
@@ -516,8 +528,9 @@ impl mod_api::MenuPart for CubeSlots {
 /// 143, 35).
 /// Then the upgrade slot (`MUFFLING_ONLY`), in the upgrade window: its real slot sits off the
 /// screen.
-const GEN_SLOTS: [Option<[f32; 2]>; 2] = [Some([143.0, 35.0]), Some([-10_000.0, -10_000.0])];
-const GEN_UPGRADE: usize = 1;
+pub(crate) const GEN_SLOTS: [Option<[f32; 2]>; 3] = [Some([143.0, 35.0]), Some([-10_000.0, -10_000.0]), Some([-10_000.0, -10_000.0])];
+/// The upgrade input and output slots.
+const GEN_UPGRADES: [usize; 2] = [1, 2];
 
 /// The machine frame of a solar or wind generator's screen: title, inventory label, the upgrade
 /// window (muffling), redstone and security tabs (the energy tab is its own).
@@ -526,7 +539,7 @@ fn gen_spec(block: &str) -> crate::machine_screen::Spec {
         .into_iter()
         .find(|b| *b == block)
         .unwrap_or("mekanismgenerators:solar_generator");
-    crate::machine_screen::Spec::single(id, 0, GEN_UPGRADE, false)
+    crate::machine_screen::Spec::with(id, 0, GEN_UPGRADES, false)
 }
 /// Menu data: energy (4), capacity (4), production a tick (4), flags (1: sees the sun or the
 /// wind blows), the redstone control.
@@ -635,9 +648,7 @@ impl mod_api::MenuPart for GeneratorSlot {
         if event.container == mod_api::MenuContainer::Main && event.slot == 0 {
             event.may_place &= crate::energy_items::capacity(host, event.stack).is_some();
         }
-        if event.container == mod_api::MenuContainer::Main && event.slot == GEN_UPGRADE {
-            event.may_place &= crate::machines::upgrade_fits(host, &self.0, event.stack);
-        }
+        crate::upgrade_install::slot_rule(host, &self.0, GEN_UPGRADES, event);
     }
 }
 
@@ -864,7 +875,7 @@ pub fn register(r: &mut dyn Registrar) {
         if matches!(kind, HolderKind::Solar { .. } | HolderKind::Wind) {
             r.block_container(
                 &block,
-                mod_api::ModContainer { slots: 2, faces: std::array::from_fn(|_| vec![0]), inputs: vec![0], outputs: vec![0], menu: Some(id.clone()), ..Default::default() },
+                mod_api::ModContainer { slots: GEN_SLOTS.len(), faces: std::array::from_fn(|_| vec![0]), inputs: vec![0], outputs: vec![0], menu: Some(id.clone()), ..Default::default() },
             );
             crate::use_prediction::open_menu(r, block);
             crate::security_tab::secured(&be);

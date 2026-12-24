@@ -353,8 +353,10 @@ impl mod_api::BlockEntityPart for Sorter {
         let pos = event.pos;
         let before = (*event.entity).clone();
         let mut fields = before.clone();
-        fields.items.resize(fields.items.len().max(UPGRADE + 1), None);
+        fields.items.resize(fields.items.len().max(SLOT_COUNT), None);
         fields.data.resize(fields.data.len().max(DATA), 0);
+        crate::upgrade_install::tick(&*host, ID, &mut fields.items, UPGRADES, &mut fields.nbt);
+        crate::upgrade_install::send(host, pos, &mut fields.nbt);
         let mut s = Settings::read(&fields.nbt);
         let mut delay = match fields.nbt.get(&"delay".into()) {
             Some(Tag::Int(v)) => *v,
@@ -405,8 +407,8 @@ impl mod_api::BlockEntityPart for Sorter {
     /// min, 220.. its max (300.., 320.. down).
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
-        fields.items.resize(fields.items.len().max(UPGRADE + 1), None);
-        if crate::machine_screen::press(host, &mut fields.items, [UPGRADE; 2], event.context) || crate::redstone::press(&mut fields.nbt, event.context.id) {
+        fields.items.resize(fields.items.len().max(SLOT_COUNT), None);
+        if crate::machine_screen::press(host, &mut fields.items, &mut fields.nbt, UPGRADES, event.context) || crate::redstone::press(&mut fields.nbt, event.context.id) {
             *event.entity = fields;
             return;
         }
@@ -589,18 +591,19 @@ impl mod_api::BlockEntityPart for Sorter {
     }
 }
 
-/// The upgrade slot after the filters (`AttributeUpgradeSupport.MUFFLING_ONLY`), shown in the
-/// upgrade window: its real slot sits off the screen.
-const UPGRADE: usize = FILTERS;
+/// The upgrade input and output after the filters (`AttributeUpgradeSupport.MUFFLING_ONLY`),
+/// shown in the upgrade window: their real slots sit off the screen.
+const UPGRADES: [usize; 2] = [FILTERS, FILTERS + 1];
+pub(crate) const SLOT_COUNT: usize = FILTERS + 2;
 
 fn screen_slots() -> Vec<Option<[f32; 2]>> {
     let mut slots: Vec<Option<[f32; 2]>> = (0..FILTERS).map(|i| Some(slot_position(i))).collect();
-    slots.push(Some([-10_000.0, -10_000.0]));
+    slots.extend([Some([-10_000.0, -10_000.0]); 2]);
     slots
 }
 
 fn spec() -> crate::machine_screen::Spec {
-    crate::machine_screen::Spec { inventory_label: [8.0, 102.0], ..crate::machine_screen::Spec::single("logistical_sorter", 0, UPGRADE, false) }
+    crate::machine_screen::Spec { inventory_label: [8.0, 102.0], ..crate::machine_screen::Spec::with("logistical_sorter", 0, UPGRADES, false) }
 }
 
 /// Only a muffling upgrade goes in the upgrade slot.
@@ -609,9 +612,7 @@ struct UpgradeSlot;
 #[mod_api::horizon_part]
 impl mod_api::MenuPart for UpgradeSlot {
     fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
-        if event.container == mod_api::MenuContainer::Main && event.slot == UPGRADE {
-            event.may_place &= crate::machines::upgrade_fits(host, ID, event.stack);
-        }
+        crate::upgrade_install::slot_rule(host, ID, UPGRADES, event);
     }
 }
 
@@ -633,7 +634,7 @@ pub fn set_filter_text(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], t
 
 pub fn register(r: &mut dyn Registrar) {
     let block = r.block_key(ID);
-    r.block_container(&block, ModContainer { slots: UPGRADE + 1, faces: std::array::from_fn(|_| vec![]), menu: Some(ID.to_owned()), ..Default::default() });
+    r.block_container(&block, ModContainer { slots: SLOT_COUNT, faces: std::array::from_fn(|_| vec![]), menu: Some(ID.to_owned()), ..Default::default() });
     r.menu_part(ID, UpgradeSlot);
     let be = r.block_entity_type(&crate::mek_id("logistical_sorter")).blocks(&[ID]).build();
     crate::machine_sound::attach(r, &be, ID);

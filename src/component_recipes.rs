@@ -249,6 +249,15 @@ fn merge_data(result: &mut ItemStack, inputs: &[&ItemStack], info: Option<&ItemI
         if let Some((_, first)) = saved.first() {
             let mut out = first.clone();
             out.remove(&"items".into());
+            // `UpgradesRecipeData`: installed upgrades add up; too many of a kind and the craft fails.
+            out.remove(&crate::upgrade_install::KEY.into());
+            match crate::upgrade_install::merged(saved.iter().map(|(_, c)| c), &id_of(result)) {
+                None => return false,
+                Some(Some(upgrades)) => {
+                    out.insert(crate::upgrade_install::KEY.into(), upgrades);
+                }
+                Some(None) => {}
+            }
             let held: Vec<(String, Vec<(u32, Compound)>)> = saved.iter().map(|(id, c)| (id.clone(), saved_items(c))).collect();
             if held.iter().any(|(_, items)| !items.is_empty()) {
                 let max_stack = |item: &Compound| {

@@ -9,11 +9,11 @@ mod tests {
     /// Menus declared before with room to spare: id, slots, the least menu data.
     fn roomy() -> Vec<(String, usize, usize)> {
         vec![
-            (crate::stabilizer::ID.into(), 2, crate::stabilizer::DATA),
+            (crate::stabilizer::ID.into(), 3, crate::stabilizer::DATA),
             (crate::pump::ID.into(), crate::pump::slot::COUNT, crate::pump::DATA),
             (crate::plenisher::ID.into(), crate::plenisher::slot::COUNT, crate::plenisher::DATA),
             (crate::liquifier::ID.into(), crate::liquifier::slot::COUNT, crate::liquifier::DATA),
-            ("mekanism:laser_tractor_beam".into(), crate::laser::TRACTOR_SLOTS + 1, crate::laser::TRACTOR_DATA),
+            ("mekanism:laser_tractor_beam".into(), crate::laser::TRACTOR_SLOTS + 2, crate::laser::TRACTOR_DATA),
             ("mekanism:induction_matrix".into(), 2, crate::induction::DATA),
             ("mekanism:thermoelectric_boiler".into(), 1, crate::boiler::DATA),
             ("mekanism:dynamic_tank".into(), 2, crate::dynamic_tank::DATA),
@@ -30,11 +30,11 @@ mod tests {
     fn menus() -> Vec<(String, usize, usize)> {
         let mut out: Vec<(String, usize, usize)> = vec![
             (crate::assemblicator::ID.into(), crate::assemblicator::SLOTS, crate::assemblicator::DATA),
-            (crate::entangloporter::ID.into(), 1, crate::entangloporter::DATA),
+            (crate::entangloporter::ID.into(), crate::entangloporter::SLOTS, crate::entangloporter::DATA),
             ("mekanism:fuelwood_heater".into(), 1, crate::heat::DATA),
-            ("mekanismgenerators:heat_generator".into(), 3, crate::fuel_generators::DATA),
-            ("mekanismgenerators:gas_burning_generator".into(), 3, crate::fuel_generators::DATA),
-            ("mekanismgenerators:bio_generator".into(), 3, crate::fuel_generators::DATA),
+            ("mekanismgenerators:heat_generator".into(), crate::fuel_generators::SLOT_COUNT, crate::fuel_generators::DATA),
+            ("mekanismgenerators:gas_burning_generator".into(), crate::fuel_generators::SLOT_COUNT, crate::fuel_generators::DATA),
+            ("mekanismgenerators:bio_generator".into(), crate::fuel_generators::SLOT_COUNT, crate::fuel_generators::DATA),
             (crate::miner::ID.into(), crate::miner::slot::COUNT, crate::miner::data::COUNT),
             (crate::oredictionificator::ID.into(), crate::oredictionificator::SLOTS, crate::oredictionificator::DATA),
             (crate::qio::DRIVE_ARRAY.into(), crate::qio::DRIVE_SLOTS + 1, crate::qio::ARRAY_DATA),
@@ -44,7 +44,7 @@ mod tests {
             (crate::qio::REDSTONE_ADAPTER.into(), 2, crate::qio::ra::DATA),
             (crate::security::ID.into(), 2, crate::security::DATA),
             (crate::seismic::VIBRATOR.into(), 1, crate::seismic::DATA),
-            (crate::sorter::ID.into(), crate::sorter::FILTERS + 1, crate::sorter::DATA),
+            (crate::sorter::ID.into(), crate::sorter::SLOT_COUNT, crate::sorter::DATA),
             (crate::station::ID.into(), crate::station::slot::COUNT, crate::station::data::COUNT),
             (crate::teleporter::ID.into(), crate::teleporter::slot::COUNT, crate::teleporter::DATA),
             (crate::portable_qio::ID.into(), crate::portable_qio::SLOTS, 0),
@@ -54,7 +54,7 @@ mod tests {
             out.push((format!("mekanism:{}_energy_cube", cube.name), crate::power::cube_slot::COUNT, crate::power::CUBE_DATA));
         }
         for g in ["solar_generator", "advanced_solar_generator", "wind_generator"] {
-            out.push((format!("mekanismgenerators:{g}"), 2, crate::power::GEN_DATA));
+            out.push((format!("mekanismgenerators:{g}"), crate::power::GEN_SLOTS.len(), crate::power::GEN_DATA));
         }
         for (tier, _, _) in crate::logistics::CHEMICAL_TANKS {
             out.push((format!("mekanism:{tier}_chemical_tank"), crate::logistics::tank_slot::COUNT, crate::logistics::TANK_DATA));

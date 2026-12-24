@@ -189,12 +189,14 @@ impl mod_api::BlockEntityPart for Generator {
         let before = (*event.entity).clone();
         let mut fields = before.clone();
         let kind = self.0;
-        if fields.items.len() < UPGRADE + 1 {
-            fields.items.resize(UPGRADE + 1, None);
+        if fields.items.len() < SLOT_COUNT {
+            fields.items.resize(SLOT_COUNT, None);
         }
         if fields.data.len() < DATA {
             fields.data.resize(DATA, 0);
         }
+        crate::upgrade_install::tick(&*host, kind.id(), &mut fields.items, UPGRADES, &mut fields.nbt);
+        crate::upgrade_install::send(host, pos, &mut fields.nbt);
         let cap = kind.capacity();
         let mut energy = int(&fields.nbt, "energy").clamp(0, cap);
         let mut active = false;
@@ -394,8 +396,7 @@ impl mod_api::BlockEntityPart for Generator {
 
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
-        fields.items.resize(fields.items.len().max(UPGRADE + 1), None);
-        if crate::machine_screen::press(host, &mut fields.items, [UPGRADE; 2], event.context) || crate::redstone::press(&mut fields.nbt, event.context.id) {
+        if crate::machine_screen::press(host, &mut fields.items, &mut fields.nbt, UPGRADES, event.context) || crate::redstone::press(&mut fields.nbt, event.context.id) {
             *event.entity = fields;
         }
     }
@@ -486,11 +487,13 @@ impl mod_api::BlockEntityPart for Generator {
     }
 }
 
-/// The upgrade slot (`AttributeUpgradeSupport.MUFFLING_ONLY`), shown in the upgrade window.
-const UPGRADE: usize = 2;
+/// The upgrade input and output slots (`AttributeUpgradeSupport.MUFFLING_ONLY`), shown in the
+/// upgrade window.
+const UPGRADES: [usize; 2] = [2, 3];
+pub(crate) const SLOT_COUNT: usize = 4;
 
 fn spec(kind: Kind) -> crate::machine_screen::Spec {
-    crate::machine_screen::Spec::single(kind.id(), 0, UPGRADE, false)
+    crate::machine_screen::Spec::with(kind.id(), 0, UPGRADES, false)
 }
 
 /// Only a muffling upgrade goes in the upgrade slot.
@@ -499,9 +502,7 @@ struct UpgradeSlot(&'static str);
 #[mod_api::horizon_part]
 impl mod_api::MenuPart for UpgradeSlot {
     fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
-        if event.container == mod_api::MenuContainer::Main && event.slot == UPGRADE {
-            event.may_place &= crate::machines::upgrade_fits(host, self.0, event.stack);
-        }
+        crate::upgrade_install::slot_rule(host, self.0, UPGRADES, event);
     }
 }
 
@@ -512,8 +513,8 @@ fn slot_positions(kind: Kind) -> Vec<Option<[f32; 2]>> {
     if kind.slots() > 1 {
         slots.push(Some([143.0, 35.0]));
     }
-    // The upgrade lives in the upgrade window, so its real slot sits off the screen.
-    slots.push(Some([-10_000.0, -10_000.0]));
+    // The upgrades live in the upgrade window, so their real slots sit off the screen.
+    slots.resize(SLOT_COUNT, Some([-10_000.0, -10_000.0]));
     slots
 }
 
@@ -592,7 +593,7 @@ pub fn register(r: &mut dyn Registrar) {
         crate::gui::ARMOR_GENERATOR.declare(r, id);
         r.block_container(
             &block,
-            ModContainer { slots: UPGRADE + 1, faces: std::array::from_fn(|_| all.clone()), inputs: all.clone(), outputs: vec![], menu: Some(id.to_owned()), ..Default::default() },
+            ModContainer { slots: SLOT_COUNT, faces: std::array::from_fn(|_| all.clone()), inputs: all.clone(), outputs: vec![], menu: Some(id.to_owned()), ..Default::default() },
         );
         let cap = crate::energy::clamp_i32(kind.capacity());
         // Generators take no energy in; they push it out themselves.
