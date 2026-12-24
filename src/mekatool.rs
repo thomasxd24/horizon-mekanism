@@ -565,6 +565,7 @@ fn farm(host: &mut dyn ServerHost, event: &mod_api::UseOnEvent<'_>, c: &Containe
             }
             if level.set_block(host, p, next.state, flags) == Ok(true) {
                 held -= cost;
+                let _ = level.play_sound(host, &next.sound, at(p), mod_api::SoundSource::Blocks, 1.0, 1.0);
                 links.push((at(event.pos), at(p)));
             }
         }
