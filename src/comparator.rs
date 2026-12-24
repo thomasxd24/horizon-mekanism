@@ -1,13 +1,14 @@
 //! Comparator output (`IComparatorSupport`, `Attributes.COMPARATOR`): how full a block is, 0 to
 //! 15, read by a comparator beside it.
 //!
-//! Horizon asks a block's comparator output from a `LevelHost`, which can't read a mod block
-//! entity's data by position. So each block's server tick works out its level
-//! (`getRedstoneLevel`) and reports it here; when it changes, the comparators beside it are
-//! told to read again (`notifyComparatorChange`), and `analog_output` answers from what was
-//! reported. A block not yet ticked since the world loaded reads 0 for that first tick.
+//! Each block's server tick works out its level (`getRedstoneLevel`) and reports it here; when it
+//! changes, the comparators beside it are told to read again (`notifyComparatorChange`) and
+//! `analog_output` answers from what was reported, in the same tick. The level is also saved in
+//! the block entity (`comparator_level`, written by [`Stash`] on its next tick), which
+//! `analog_output` reads through `LevelHost::block_entity_data_at` for a block not yet ticked
+//! since the world loaded, so a comparator keeps its signal across a reload.
 
-use mod_api::{AnalogOutputEvent, HasAnalogOutputEvent, LevelHost, LevelRef, NeighbourUpdate, Registrar, ServerHost};
+use mod_api::{AnalogOutputEvent, BlockEntityTickEvent, HasAnalogOutputEvent, LevelHost, LevelRef, NeighbourUpdate, Registrar, ServerHost, Tag};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -15,6 +16,9 @@ use std::sync::Mutex;
 type Levels = HashMap<&'static str, HashMap<[i32; 3], u8>>;
 
 static LEVELS: Mutex<Option<Levels>> = Mutex::new(None);
+
+/// Where the block entity keeps its last level.
+pub const KEY: &str = "comparator_level";
 
 /// `Mth.lerpDiscrete(fraction, 0, 15)`: 0 when empty, else 1 to 15.
 pub fn lerp_discrete(fraction: f64) -> u8 {
@@ -79,9 +83,17 @@ pub fn is_block(host: &dyn mod_api::Host, level: LevelRef, pos: [i32; 3], id: &s
     level.block(host, pos).is_some_and(|b| b.id(host) == id)
 }
 
-/// The level last reported for `pos`.
-pub fn level_at(dimension: &str, pos: [i32; 3]) -> u8 {
-    LEVELS.lock().unwrap().as_ref().and_then(|m| m.get(dimension)?.get(&pos).copied()).unwrap_or(0)
+/// The level last reported for `pos` since the world loaded.
+pub fn reported(dimension: &str, pos: [i32; 3]) -> Option<u8> {
+    LEVELS.lock().unwrap().as_ref().and_then(|m| m.get(dimension)?.get(&pos).copied())
+}
+
+/// The level a block entity saved (`KEY`).
+pub fn saved(data: &mod_api::Compound) -> Option<u8> {
+    match data.get(&KEY.into()) {
+        Some(Tag::Byte(v)) => Some((*v).clamp(0, 15) as u8),
+        _ => None,
+    }
 }
 
 struct Comparator;
@@ -92,9 +104,29 @@ impl mod_api::BlockPart for Comparator {
         event.output = true;
     }
 
-    fn analog_output(&self, _: &dyn LevelHost, event: &mut AnalogOutputEvent) {
+    fn analog_output(&self, host: &dyn LevelHost, event: &mut AnalogOutputEvent) {
         let p = event.pos;
-        event.output = i32::from(level_at(&event.dimension.key().to_string(), [p.x, p.y, p.z]));
+        let pos = [p.x, p.y, p.z];
+        let level = reported(&event.dimension.key().to_string(), pos).or_else(|| host.block_entity_data_at(pos).as_ref().and_then(saved));
+        event.output = i32::from(level.unwrap_or(0));
+    }
+}
+
+/// Saves the level reported for its block entity in the entity (`KEY`), so it outlives a reload.
+struct Stash;
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for Stash {}
+
+#[mod_api::horizon_part]
+impl mod_api::BlockEntityPart for Stash {
+    fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        *event.reply = mod_api::BlockEntityTickReply::Unchanged;
+        let Some(level) = reported(host.dimension(), event.pos) else { return };
+        if saved(&event.entity.nbt) != Some(level) {
+            event.entity.nbt.insert(KEY.into(), Tag::Byte(level as i8));
+            *event.reply = mod_api::BlockEntityTickReply::Changed;
+        }
     }
 }
 
@@ -140,11 +172,23 @@ pub fn ids() -> Vec<String> {
     out
 }
 
-/// Gives [`ids`] comparator output from what their ticks report.
+/// Gives [`ids`] comparator output from what their ticks report, and their block entity types
+/// the [`Stash`].
 pub fn register(r: &mut dyn Registrar) {
     for id in ids() {
         let key = r.block_key(&id);
         r.block_part(key, Comparator);
+        let kind = r.block_entity_type_key(&block_entity_type(&id));
+        let _ = r.block_entity_part(&kind, Stash);
+    }
+}
+
+/// The block entity type block `id` holds: its own id, but the turbine's types are declared in
+/// `mekanism:` (`turbine.rs`).
+pub fn block_entity_type(id: &str) -> String {
+    match id.strip_prefix("mekanismgenerators:") {
+        Some(path) if path.starts_with("turbine_") => format!("mekanism:{path}"),
+        _ => id.to_owned(),
     }
 }
 
