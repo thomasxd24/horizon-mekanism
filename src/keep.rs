@@ -9,7 +9,13 @@
 //! cube charges machines from a slot); everything else in `mekanism:saved_data`, a component of
 //! this port: Mekanism's own components have Java codecs this port doesn't reproduce.
 //! Bins keep their contents their own way (`bins.rs`). Destroyed by a command, a piston or
-//! another mod, a block drops without its contents (API gap 2).
+//! another mod, a block drops without its contents (Horizon asks a block entity for its drop's
+//! components only on a loot roll that names it, as a player's break or an explosion rolls).
+//!
+//! The block entities also answer `block_entity_collect_components`
+//! (`BlockEntity.collectImplicitComponents`, [`Collect`]) with their joules and saved data, so a
+//! creative player's Ctrl pick-block gives an item holding the block's state, as Mekanism's.
+//! Item slots aren't in it: the hook gets no host to write stacks with.
 
 use crate::energy_items;
 use crate::generated::KEEPS_CONTENTS;
@@ -258,6 +264,38 @@ pub fn register(r: &mut dyn Registrar) {
         r.item_part(*item, KeptItem);
     }
     let _ = ITEMS.set(items);
+    for id in KEEPS_CONTENTS {
+        let kind = r.block_entity_type_key(&crate::comparator::block_entity_type(id));
+        let _ = r.block_entity_part(&kind, Collect);
+    }
+}
+
+/// What a block's item takes from its block entity (`collectImplicitComponents`): the joules in
+/// `mekanism:energy`, the rest of its saved data in `mekanism:saved_data`, nothing for a block
+/// that holds nothing (so a picked block stacks).
+pub fn collected(data: &Compound) -> Option<Compound> {
+    let kept = Kept::of(data, Vec::new());
+    if kept.is_empty() {
+        return None;
+    }
+    let mut out = Compound::new();
+    if let Some(energy) = kept.energy.filter(|e| *e > 0) {
+        out.insert(energy_items::COMPONENT.into(), Tag::Long(energy));
+    }
+    out.insert(COMPONENT.into(), Tag::Compound(kept.saved));
+    Some(out)
+}
+
+struct Collect;
+
+#[mod_api::horizon_part]
+impl mod_api::BlockPart for Collect {}
+
+#[mod_api::horizon_part]
+impl mod_api::BlockEntityPart for Collect {
+    fn block_entity_collect_components(&self, event: &mut mod_api::BlockEntityCollectComponentsEvent<'_>) -> Option<Compound> {
+        collected(&event.entity.nbt)
+    }
 }
 
 /// Whether items of this kind carry their block's contents (`mekanism:saved_data`, energy).
@@ -301,6 +339,16 @@ mod tests {
         assert!(!data.contains_key(&"items".into()));
         assert_eq!(items.iter().map(|(s, _)| *s).collect::<Vec<_>>(), vec![0, 4]);
         assert_eq!(items[1].1, item("mekanism:speed_upgrade"));
+    }
+
+    #[test]
+    fn a_picked_block_carries_its_energy_and_state() {
+        let out = collected(&machine_data()).expect("a charged machine has components");
+        assert_eq!(out.get(&energy_items::COMPONENT.into()), Some(&Tag::Long(4_000)));
+        let Some(Tag::Compound(saved)) = out.get(&COMPONENT.into()) else { panic!("no saved data") };
+        assert_eq!(saved.get(&"progress".into()), Some(&Tag::Int(17)));
+        assert!(!saved.contains_key(&"x".into()));
+        assert_eq!(collected(&Compound::new()), None);
     }
 
     #[test]
