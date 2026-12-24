@@ -11,13 +11,30 @@
 //!
 //! Adapted: Mekanism's bounding block keeps its machine's position in a block entity; here the
 //! machine is found by looking for one whose footprint covers the block, so a bounding block
-//! needs no data. Bounding blocks are full cubes (Mekanism gives each the machine's shape over it),
+//! needs no data. Its `shape` state is the part of the machine's shape over it (`proxyShape`),
+//! cut from the machine's model by tools/convert.py; a spot the model leaves empty is a full cube.
 //! What the machine offers through them is in `bounding_ports.rs`. An explosion that breaks one
 //! breaks the machine (`onExplosionHit`), at the machine's own resistance.
 
 use mod_api::{BlockState, Flow, InteractionResult, LevelHost, LevelTicksHost, LevelWriteHost, OnPlaceEvent, Registrar, ServerHost, StateForPlacementEvent, UpdateShapeEvent, UseWithoutItemEvent};
 
 pub const BOUNDING: &str = "mekanism:bounding_block";
+
+#[path = "generated/bounding_shapes.rs"]
+mod shapes;
+
+/// The `shape` state of the bounding block at `offset` from `machine` facing `facing`.
+fn shape_of(machine: &str, facing: &str, offset: [i32; 3]) -> &'static str {
+    shapes::SHAPES.iter().find(|(m, f, o, _)| *m == machine && *f == facing && *o == offset).map_or("full", |s| s.3)
+}
+
+/// `state`, a bounding block's at `pos`, shaped by its machine at `main`.
+fn shaped(level: &dyn LevelHost, state: BlockState, main: [i32; 3], pos: [i32; 3]) -> Option<BlockState> {
+    let machine = level.block_state(main)?;
+    let facing = level.state_property(machine, "facing").unwrap_or("north");
+    let shape = shape_of(level.state_block(machine)?, facing, [pos[0] - main[0], pos[1] - main[1], pos[2] - main[2]]);
+    level.state_with_property(state, "shape", shape)
+}
 
 /// The shapes Mekanism gives `AttributeHasBounding` (`MekanismBlockTypes`, `GeneratorsBlockTypes`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,6 +180,7 @@ impl mod_api::BlockPart for Machine {
         let (Some(spots), Some(bounding)) = (bounding_spots(&*level, pos, event.state), level.block_state_id(BOUNDING)) else { return Flow::Continue };
         for spot in spots {
             if replaceable(&*level, spot) {
+                let bounding = shaped(&*level, bounding, pos, spot).unwrap_or(bounding);
                 level.set_block(spot, bounding, mod_api::BlockUpdateFlags::NEIGHBORS | mod_api::BlockUpdateFlags::CLIENTS);
             }
         }
@@ -178,8 +196,10 @@ struct Bounding;
 impl mod_api::BlockPart for Bounding {
     fn update_shape(&self, level: &mut dyn LevelTicksHost, event: &mut UpdateShapeEvent) -> Option<BlockState> {
         let p = event.pos;
-        if main_in(&*level, [p.x, p.y, p.z]).is_some() {
-            return None;
+        let pos = [p.x, p.y, p.z];
+        if let Some(main) = main_in(&*level, pos) {
+            // Also gives bounding blocks saved before they had shapes theirs.
+            return shaped(&*level, event.state, main, pos).filter(|s| *s != event.state);
         }
         level.block_state_id("minecraft:air")
     }
@@ -255,6 +275,12 @@ mod tests {
 
     #[test]
     fn footprints_match_mekanism() {
+        // Every shape is one of a spot the machine fills, whatever way it faces.
+        for (machine, facing, offset, _) in shapes::SHAPES {
+            assert!(offsets(footprint_of(machine).unwrap(), facing).contains(&offset), "{machine} {facing} {offset:?}");
+        }
+        assert_ne!(shape_of("mekanism:digital_miner", "north", [0, 1, 1]), "full");
+        assert_eq!(shape_of("minecraft:stone", "north", [0, 1, 0]), "full");
         assert_eq!(offsets(Footprint::Above, "north"), vec![[0, 1, 0]]);
         assert_eq!(offsets(Footprint::Miner, "east").len(), 17);
         assert!(!offsets(Footprint::Miner, "east").contains(&[0, 0, 0]));
