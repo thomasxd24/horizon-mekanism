@@ -3,8 +3,10 @@
 //! A multiblock's blocks don't tick in this port unless someone has its screen open: Horizon
 //! says when the number of players with a mod container open changes
 //! (`mod_container_viewers`), and the blocks' ticks fill their menu data only while a player
-//! is looking. What a screen shows goes in menu data slots, 16 bits each (API gap 4): amounts
-//! split over two slots, and a fluid's or chemical's id spelled out two characters a slot.
+//! is looking. What a screen shows goes in menu data slots, each an `i32` a Horizon client gets
+//! whole: amounts split over two slots (low and high 32 bits, `machine::split_data`). Two older
+//! layouts from when slots crossed as shorts still work and stay: [`split64`]'s four 16-bit
+//! slots and a fluid's or chemical's id spelled out two characters a slot.
 
 use mod_api::{ClientHost, DrawContext, ServerHost};
 use std::collections::{HashMap, HashSet};
@@ -74,7 +76,7 @@ pub const TANK: usize = 7 + TEXT;
 
 impl Tank {
     pub fn write(&self) -> Vec<i32> {
-        let split = |v: u64| crate::machine::split_data(v.min(u64::from(u32::MAX)) as i64);
+        let split = |v: u64| crate::machine::split_data(v.min(i64::MAX as u64) as i64);
         let mut out = vec![self.kind];
         out.extend(split(self.amount));
         out.extend(split(self.capacity));
@@ -351,11 +353,10 @@ mod tests {
         let packed = pack_text("minecraft:water");
         assert!(packed.iter().all(|v| (0..0x8000).contains(v)));
         assert_eq!(unpack_text(&packed), "minecraft:water");
-        let tank = Tank { kind: 2, amount: 93_312_000, capacity: 93_312_000, tint: 0xFF_AA_BB_CC, id: "mekanism:hydrogen".into() };
+        let tank = Tank { kind: 2, amount: 93_312_000, capacity: 9_331_200_000_000, tint: 0xFF_AA_BB_CC, id: "mekanism:hydrogen".into() };
         let data = tank.write();
         assert_eq!(data.len(), TANK);
-        // Amounts are split into 16-bit halves (`machine::split_data`), joined back masked.
-        assert!(data.iter().all(|v| (0..0x1_0000).contains(v)));
+        // Amounts are split into 32-bit halves (`machine::split_data`), each slot sent whole.
         assert_eq!(Tank::read(&data), Some(tank));
         assert_eq!(format(1_234_567), "1,234,567");
         assert_eq!(format(999), "999");

@@ -157,20 +157,21 @@ pub fn take<S: Stack>(slot: &mut Option<S>, count: u32) {
     }
 }
 
-/// Splits a value over two 16-bit menu data slots (the network carries data slots as shorts).
 /// Screen slots at these top-left positions, with no empty-slot icon (`None` hides a slot).
 pub fn screen_slots(positions: Vec<Option<[f32; 2]>>) -> Vec<Option<[f32; 2]>> {
     positions
 }
 
+/// Splits a value over two menu data slots, its low and high 32 bits: a Horizon client gets each
+/// slot's `i32` whole (`horizon:menu_data`), and a 64-bit amount takes two. Negative values read 0.
 pub fn split_data(value: i64) -> [i32; 2] {
-    let v = value.clamp(0, i64::from(u32::MAX)) as u32;
-    [(v & 0xFFFF) as i32, (v >> 16) as i32]
+    let v = value.max(0) as u64;
+    [v as u32 as i32, (v >> 32) as u32 as i32]
 }
 
 /// Joins two menu data slots back into a value.
 pub fn join_data(lo: i32, hi: i32) -> i64 {
-    i64::from((lo as u32) & 0xFFFF) | (i64::from((hi as u32) & 0xFFFF) << 16)
+    (i64::from(lo as u32) | (i64::from(hi as u32) << 32)).max(0)
 }
 
 /// Menu data slots every machine syncs.
@@ -264,12 +265,13 @@ mod tests {
     }
 
     #[test]
-    fn data_round_trips_through_shorts() {
-        for v in [0, 1, 65_535, 65_536, 1_000_000, i64::from(u32::MAX)] {
+    fn data_round_trips_through_two_slots() {
+        // Whole `i32` slots (`horizon:menu_data`): no cap at 2³² − 1.
+        for v in [0, 1, 65_535, 65_536, 1_000_000, i64::from(u32::MAX), 8_000_000_000_000, i64::MAX] {
             let [lo, hi] = split_data(v);
-            assert!((0..=0xFFFF).contains(&lo) && (0..=0xFFFF).contains(&hi));
             assert_eq!(join_data(lo, hi), v);
         }
+        assert_eq!(join_data(split_data(-5)[0], split_data(-5)[1]), 0);
     }
 
     #[test]

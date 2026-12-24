@@ -853,7 +853,7 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
     for t in &inv.chems {
         let id = t.chemical.as_deref().filter(|_| t.amount > 0);
         let [t0, t1] = machine::split_data(i64::from(id.map_or(0, crate::chemical::tint)));
-        let [a0, a1] = machine::split_data(t.amount.min(u64::from(u32::MAX)) as i64);
+        let [a0, a1] = machine::split_data(t.amount.min(i64::MAX as u64) as i64);
         values.extend([permille(t.amount, t.capacity), t0, t1, crate::chemical::resource_index(id), a0, a1]);
     }
     for t in &inv.fluids {
