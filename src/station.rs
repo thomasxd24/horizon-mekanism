@@ -374,6 +374,11 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_slots_lie_in_the_panel() {
+        crate::gui::assert_slots_inside("modification_station", [SCREEN_W, SCREEN_H], INVENTORY_Y, &SCREEN_SLOTS);
+    }
     use modules::Kind;
 
     #[test]

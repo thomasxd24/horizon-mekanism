@@ -454,6 +454,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_slots_lie_in_the_panel() {
+        crate::gui::assert_slots_inside("logistical_sorter", sorter_filters::SIZE, sorter_filters::INV[1], &screen_slots());
+    }
+
+    #[test]
     fn strict_default_keeps_the_filters_items() {
         assert!(default_may_send([]));
         assert!(default_may_send([(false, false), (true, true)]), "allow default");

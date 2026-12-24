@@ -808,7 +808,9 @@ impl mod_api::ItemPart for Portable {
 }
 
 /// The upgrade slot sits off the screen (it is in the upgrade window).
-const SCREEN_SLOTS: [Option<[f32; 2]>; 4] = [Some([8.0, 116.0]), Some([8.0, 86.0]), Some([-10_000.0, -10_000.0]), Some([-10_000.0, -10_000.0])];
+// Adapted: Mekanism's energy slot is at (153, 7), where this panel has its Private button; here
+// it stands under the frequency item's slot, above the inventory label at y 127.
+const SCREEN_SLOTS: [Option<[f32; 2]>; 4] = [Some([8.0, 105.0]), Some([8.0, 86.0]), Some([-10_000.0, -10_000.0]), Some([-10_000.0, -10_000.0])];
 
 /// Only an anchor upgrade goes in the upgrade slot.
 struct TeleporterSlots;
@@ -854,6 +856,12 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_slots_stand_clear_of_the_inventory_label() {
+        crate::gui::assert_slots_inside("teleporter", [176.0, 220.0], 138.0, &SCREEN_SLOTS);
+        assert!(SCREEN_SLOTS.iter().flatten().all(|p| p[1] + 17.0 <= 127.0));
+    }
 
     #[test]
     fn the_portal_fills_the_frame_and_colours_cycle() {
