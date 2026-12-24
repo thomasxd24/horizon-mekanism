@@ -786,7 +786,7 @@ impl Hooks for Mekanism {
         if matches!(tweaker::key_pressed(host, event), Flow::Cancel) {
             return Flow::Cancel;
         }
-        text_input::key_pressed(event)
+        text_input::key_pressed(host, event)
     }
 
     fn screen_char_typed_pre(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenCharTypedPreEvent<'_>) -> Flow {
