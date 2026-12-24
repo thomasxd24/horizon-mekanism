@@ -212,6 +212,72 @@ pub fn possible<I, S: Stack, O: Clone + Into<S>>(
     n.min(limit)
 }
 
+/// Bits of [`issues`]: `NOT_ENOUGH_INPUT` for tank `k` (chemical tanks, then fluid tanks) is bit
+/// `k`, for the item input bit 3; `NOT_ENOUGH_OUTPUT_SPACE` the same from bit 4.
+pub const ISSUE_ITEM: usize = 3;
+pub const ISSUE_FULL: usize = 4;
+/// `NOT_ENOUGH_ENERGY`.
+pub const ISSUE_ENERGY: i32 = 1 << 8;
+
+/// Why no recipe runs (`CachedRecipe`'s errors): the recipe whose inputs are all there in kind
+/// says which of them are too few, or else which outputs have no room. No such recipe, no errors.
+pub fn issues<'a, I: 'a, S: Stack, O: Clone + Into<S> + 'a>(
+    def: &ChemDef,
+    recipes: impl Iterator<Item = &'a ChemRecipe<I, O>>,
+    inv: &Inv<S>,
+    world: &dyn World<I, S>,
+    rotary: Rotary,
+) -> i32 {
+    let l = &def.layout;
+    let n = l.chems.len();
+    let is_rotary = l.fluid_in.is_some() && l.fluid_in == l.fluid_out;
+    let (gas_in, gas_out) = if is_rotary { (rotary == Rotary::Condensentrate, rotary == Rotary::Decondensentrate) } else { (true, true) };
+    let inputs: Vec<usize> = l.chem_in.iter().copied().filter(|_| gas_in).chain(l.fluid_in.filter(|_| !is_rotary || gas_out).map(|i| n + i)).collect();
+    let outputs: Vec<usize> = l.chem_out.iter().copied().filter(|_| gas_out).chain(l.fluid_out.filter(|_| !is_rotary || gas_in).map(|i| n + i)).collect();
+    // The machine with plenty of what each input holds and its outputs empty.
+    let mut ideal = Inv { items: inv.items.clone(), chems: inv.chems.clone(), fluids: inv.fluids.clone() };
+    for (tanks, plenty) in [(&inputs, true), (&outputs, false)] {
+        for &k in tanks {
+            if k < n {
+                let t = &mut ideal.chems[k];
+                t.amount = if plenty && t.amount > 0 { 1 << 40 } else { 0 };
+            } else {
+                let t = &mut ideal.fluids[k - n];
+                t.amount = if plenty && t.amount > 0 { 1 << 30 } else { 0 };
+            }
+        }
+    }
+    if let Some(i) = l.item_in {
+        ideal.items[i] = inv.items[i].as_ref().map(|s| s.with_count(1 << 20));
+    }
+    if let Some(i) = l.item_out {
+        ideal.items[i] = None;
+    }
+    let works = |r: &ChemRecipe<I, O>, inv: &Inv<S>| possible(def, r, inv, world, rotary, 1) > 0;
+    let Some(recipe) = recipes.into_iter().find(|r| works(r, &ideal)) else { return 0 };
+    // Whether the recipe fails with only this part as it really is.
+    let fails = |tank: Option<usize>, item: Option<usize>| {
+        let mut one = ideal.clone();
+        match tank {
+            Some(k) if k < n => one.chems[k] = inv.chems[k].clone(),
+            Some(k) => one.fluids[k - n] = inv.fluids[k - n].clone(),
+            None => {}
+        }
+        if let Some(i) = item {
+            one.items[i] = inv.items[i].clone();
+        }
+        !works(recipe, &one)
+    };
+    let side = |tanks: &[usize], item: Option<usize>, shift: usize| {
+        let bits: i32 = tanks.iter().filter(|&&k| fails(Some(k), None)).map(|&k| 1 << (shift + k)).sum();
+        bits | if item.is_some() && fails(None, item) { 1 << (shift + ISSUE_ITEM) } else { 0 }
+    };
+    match side(&inputs, l.item_in, 0) {
+        0 => side(&outputs, l.item_out, ISSUE_FULL),
+        short => short,
+    }
+}
+
 fn take_chem(tank: Option<&mut ChemicalTank>, amount: u64) {
     if let Some(t) = tank {
         t.extract(amount, false);
@@ -441,6 +507,17 @@ mod tests {
         i.chems[0].insert("mekanism:dirty_iron", 10, false);
         i.chems[1].insert("mekanism:oxygen", 1, false);
         assert_eq!(possible(&WASHER, &wash, &i, &W, Rotary::Condensentrate, 256), 0);
+        // The issues it shows: the output's gauge (tank 1) has no room.
+        let issues = |i: &Inv<S>| issues(&WASHER, [&wash].into_iter(), i, &W, Rotary::Condensentrate);
+        assert_eq!(issues(&i), 1 << (ISSUE_FULL + 1));
+        // Too little water (the fluid gauge, after the two chemical tanks) comes first.
+        i.fluids[0].amount = 3;
+        assert_eq!(issues(&i), 1 << 2);
+        // Without any water, or with the wrong fluid, there is no recipe to complain about.
+        i.fluids[0].amount = 0;
+        assert_eq!(issues(&i), 0);
+        i.fluids[0].insert("minecraft:lava", 100, false);
+        assert_eq!(issues(&i), 0);
     }
 
     const CRYSTALLIZER: ChemDef = ChemDef {
