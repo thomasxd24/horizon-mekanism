@@ -94,6 +94,7 @@ mod miner;
 mod miner_config;
 mod teleporter;
 mod obsidian_tnt;
+mod shield_look;
 mod radiation;
 mod disassembler;
 mod qio;
@@ -645,6 +646,7 @@ impl Hooks for Mekanism {
     fn register_special_model_renderer(&self, _: &RegistrationContext, event: &mut mod_api::RegisterSpecialModelRendererEvent<'_>) {
         visuals::register_special(event);
         looks::register_special(event);
+        shield_look::register_special(event);
     }
 
     fn register_block_tint_sources(&self, _: &RegistrationContext, event: &mut mod_api::RegisterBlockTintSourcesEvent<'_>) {
