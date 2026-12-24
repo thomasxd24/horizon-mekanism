@@ -125,20 +125,15 @@ upgrades, generators, energy cubes, cables, pipes, tubes, transporters, tanks, r
 redstone control and the dynamic tank, induction matrix and fission reactor forming). The last run
 (main at 094859e) passed 36/36.
 
-**Blocked by Horizon** ([docs/API_GAPS.md](docs/API_GAPS.md)): what Horizon's mod API lacked at
-Nightly 2026-12-20. The first eight are fixed in Nightly 2026-12-23 (4d72ee1), which the mod now
-builds on; the port still uses its workarounds until it adopts the new APIs.
+**Blocked by Horizon** ([docs/API_GAPS.md](docs/API_GAPS.md)): what Horizon's mod API still lacks.
+Eight earlier gaps were fixed in Nightly 2026-12-23 (4d72ee1); 0.4.0 uses seven of those fixes (64-bit
+energy, pick-block components, cuboid multiblocks, wide menu data, comparator data after a reload,
+lightning on one entity, entity type tags). The baby mobs' fix isn't used yet.
 
 | Gap | Effect here | Upstream |
 | --- | --- | --- |
-| 64-bit energy | Energy buffers stop at 2,147,483,647 J (induction matrix, creative cube) | [#25222](https://github.com/horizon-rust/horizon/issues/25222), fixed |
-| Block entity data on its drop | Contents kept only when a player or an explosion breaks the block | [#25223](https://github.com/horizon-rust/horizon/issues/25223), fixed |
-| Variable-size multiblocks | The port walks multiblock walls itself | [#25224](https://github.com/horizon-rust/horizon/issues/25224), fixed |
-| Menu data wider than 16 bits | Gauges split over two data slots | [#25226](https://github.com/horizon-rust/horizon/issues/25226), fixed |
-| Baby and custom living entities | No baby mobs, no Robit | [#25810](https://github.com/horizon-rust/horizon/issues/25810), fixed |
-| Block entity data in comparator output | Comparators read 0 until a block's first tick | [#25811](https://github.com/horizon-rust/horizon/issues/25811), fixed |
-| Lightning on one entity | SPS experiments strike a real bolt | [#25812](https://github.com/horizon-rust/horizon/issues/25812), fixed |
-| Entity and block entity type tags | The dictionary shows vanilla and Mekanism entity tags only | [#25813](https://github.com/horizon-rust/horizon/issues/25813), fixed |
+| Baby and custom living entities | No baby mobs yet (fixed upstream, not adopted); no Robit (no template) | [#25810](https://github.com/horizon-rust/horizon/issues/25810), partly fixed |
+| Block entity data on every drop | Contents kept when a player or an explosion breaks the block, not on `/setblock`, pistons or `/loot mine` | [#25223](https://github.com/horizon-rust/horizon/issues/25223), partly fixed |
 | Motion in `block_step_on` | Plastic roads don't speed you up | [draft](docs/issues/block-step-on-entity.md), not filed |
 | Swim speed attribute | MekaSuit hydrostatic repulsor gives no swim boost | [draft](docs/issues/swim-speed-attribute.md), not filed |
 | Block tints from block entities | Placed QIO blocks aren't tinted | [draft](docs/issues/block-tint-block-entity.md), not filed |
