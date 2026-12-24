@@ -829,11 +829,7 @@ fn server_player_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()
                 if e.duration <= 0 {
                     continue;
                 }
-                let left = (e.duration - 9).max(0);
-                let _ = living.remove_effect(host, e.id);
-                if left > 0 {
-                    let _ = living.add_effect(host, &mod_api::ActiveEffect::new(e.id, left, e.amplifier, e.ambient, e.visible, e.show_icon));
-                }
+                crate::mekasuit::speed_up(host, living, &e);
             }
         }
     }

@@ -328,6 +328,10 @@ impl Hooks for Mekanism {
         mekasuit::incoming_damage(&*level, event)
     }
 
+    fn living_damage_pre(&self, level: &mut dyn mod_api::LevelRandomHost, event: &mut mod_api::LivingDamagePreEvent<'_>) {
+        mekasuit::damage_pre(&*level, event);
+    }
+
     fn get_enchantment_level(&self, event: &mut mod_api::GetEnchantmentLevelEvent<'_>) {
         modules::get_enchantment_level(event);
     }

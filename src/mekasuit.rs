@@ -348,36 +348,57 @@ static WORN: Mutex<BTreeMap<i32, [Worn; 4]>> = Mutex::new(BTreeMap::new());
 /// Joules each piece owes for hits it took, by entity id.
 static BILLS: Mutex<BTreeMap<i32, [i64; 4]>> = Mutex::new(BTreeMap::new());
 
-/// `onEntityAttacked`: the worn suit takes its share of the hit; the joules are billed on the
-/// wearer's next tick.
+/// `onEntityAttacked`, first half: a suit that takes a hit whole stops it here, without the
+/// knock and the flash (`setShouldCauseSideEffects(false)`, which Horizon doesn't act on).
+/// Adapted: such a hit is billed as it came in, before armour. The joules are billed on the
+/// wearer's next tick. Any other hit is left to [`damage_pre`].
 pub fn incoming_damage(level: &dyn mod_api::LevelRandomHost, event: &mut mod_api::LivingIncomingDamageEvent<'_>) -> mod_api::Flow {
     if crate::gear::masked(event.entity) && classify(event.source.damage_type, Some(level.tags())).preventable_magic {
         return mod_api::Flow::Cancel;
     }
-    let worn = WORN.lock().unwrap();
-    let Some(suit) = worn.get(&event.entity) else { return mod_api::Flow::Continue };
-    let amount = event.container.new_damage();
-    if amount <= 0.0 {
-        return mod_api::Flow::Continue;
+    match absorb(&classify(event.source.damage_type, Some(level.tags())), event.entity, event.container.new_damage(), true) {
+        ratio if ratio >= 1.0 => mod_api::Flow::Cancel,
+        _ => mod_api::Flow::Continue,
     }
-    let tags = classify(event.source.damage_type, Some(level.tags()));
+}
+
+/// `onEntityAttacked`'s armour reduction: the suit takes its share of what the armour left of
+/// the hit. Here the enchantments and effects have had theirs too; each takes a part of what
+/// it is given, so the order doesn't change what is left, and what they took is put back for
+/// the joules.
+pub fn damage_pre(level: &dyn mod_api::LevelRandomHost, event: &mut mod_api::LivingDamagePreEvent<'_>) {
+    use mod_api::Reduction::{Enchantments, InnateResistance, MobEffects};
+    let c = &mut *event.container;
+    let left = c.new_damage();
+    let after_armor = left + [Enchantments, MobEffects, InnateResistance].map(|r| c.reduction(r).max(0.0)).iter().sum::<f32>();
+    let ratio = absorb(&classify(event.source.damage_type, Some(level.tags())), event.entity, after_armor, false);
+    if ratio > 0.0 {
+        c.set_new_damage((left * (1.0 - ratio)).max(0.0));
+    }
+}
+
+/// The share of `amount` the entity's worn suit takes, its joules billed; with `whole`, nothing
+/// unless it takes it all.
+fn absorb(tags: &DamageTags, entity: i32, amount: f32, whole: bool) -> f32 {
+    if amount <= 0.0 {
+        return 0.0;
+    }
+    let worn = WORN.lock().unwrap();
+    let Some(suit) = worn.get(&entity) else { return 0.0 };
     let mut bills = BILLS.lock().unwrap();
-    let owed = bills.entry(event.entity).or_insert([0; 4]);
+    let owed = bills.entry(entity).or_insert([0; 4]);
     let pieces: [Piece; 4] = std::array::from_fn(|i| {
         let (kind, energy, c) = &suit[i];
-        Piece { kind: *kind, energy: (energy - owed[i]).max(0), modules: module_absorbs(c, &tags) }
+        Piece { kind: *kind, energy: (energy - owed[i]).max(0), modules: module_absorbs(c, tags) }
     });
-    let (ratio, used) = damage_absorbed(&pieces, amount, armor_ratio(&tags));
+    let (ratio, used) = damage_absorbed(&pieces, amount, armor_ratio(tags));
+    if whole && ratio < 1.0 {
+        return 0.0;
+    }
     for i in 0..4 {
         owed[i] += used[i];
     }
-    if ratio >= 1.0 {
-        return mod_api::Flow::Cancel;
-    }
-    if ratio > 0.0 {
-        event.container.set_new_damage(amount * (1.0 - ratio));
-    }
-    mod_api::Flow::Continue
+    ratio
 }
 
 fn energy(stack: &ItemStack) -> i64 {
@@ -499,6 +520,25 @@ fn leg_fluids(host: &dyn mod_api::Host, entity: mod_api::EntityRef, legs: f64) -
     })
 }
 
+/// `speedUpEffectSafely`, nine times: the effect runs out nine ticks sooner.
+/// Adapted: the API can't shorten an effect, so it is taken away and given again; the hearts
+/// that would go or come with that (absorption, health boost) are put back.
+pub fn speed_up(host: &mut dyn ServerHost, living: mod_api::LivingRef, e: &mod_api::ActiveEffect) {
+    let left = e.duration - 9;
+    let hearts = (living.health(&*host), living.absorption(&*host));
+    let _ = living.remove_effect(host, e.id);
+    if left <= 0 {
+        return;
+    }
+    let _ = living.add_effect(host, &mod_api::ActiveEffect::new(e.id, left, e.amplifier, e.ambient, e.visible, e.show_icon));
+    if let Some(health) = hearts.0.filter(|h| *h > 0.0 && living.health(&*host) != Some(*h)) {
+        let _ = living.set_health(host, health);
+    }
+    if let Some(absorption) = hearts.1.filter(|a| living.absorption(&*host) != Some(*a)) {
+        let _ = living.set_absorption(host, absorption);
+    }
+}
+
 /// `#mekanism:mekasuit_reduced_visibility`: the mobs the suit hides its wearer from.
 const REDUCED_VISIBILITY: &str = "mekanism:mekasuit_reduced_visibility";
 
@@ -603,11 +643,7 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
                 if !use_energy(&mut energies[0], POTION_USAGE) {
                     break;
                 }
-                let left = e.duration - 9;
-                let _ = living.remove_effect(host, e.id);
-                if left > 0 {
-                    let _ = living.add_effect(host, &mod_api::ActiveEffect::new(e.id, left, e.amplifier, e.ambient, e.visible, e.show_icon));
-                }
+                speed_up(host, living, &e);
             }
         }
         if let Some(m) = helmet.enabled("mekanismgenerators:solar_recharging_unit")
@@ -1144,6 +1180,22 @@ mod tests {
     fn a_full_suit_hides_about_a_third() {
         assert_eq!(hidden(0), 1.0);
         assert!((hidden(4) - 0.6561).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_hit_is_billed_once() {
+        let id = -4_242;
+        let tags = classify("minecraft:mob_attack", None);
+        // A lone charged chestplate can't stop a hit whole: nothing is taken before the armour.
+        let worn = |e: i64| std::array::from_fn(|i| if i == 1 { (Some(Kind::Chest), e, Container::default()) } else { (None, 0, Container::default()) });
+        WORN.lock().unwrap().insert(id, worn(1_000_000_000));
+        assert_eq!(absorb(&tags, id, 10.0, true), 0.0);
+        assert_eq!(BILLS.lock().unwrap().get(&id).copied(), Some([0; 4]));
+        let ratio = absorb(&tags, id, 4.0, false);
+        assert!((ratio - absorption(Kind::Chest)).abs() < 1e-6);
+        let billed = BILLS.lock().unwrap().remove(&id).unwrap();
+        assert_eq!(billed[1], (DAMAGE_USAGE * 4.0 * ratio).ceil() as i64);
+        WORN.lock().unwrap().remove(&id);
     }
 
     #[test]
