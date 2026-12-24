@@ -1,6 +1,6 @@
 //! The flamethrower's flame (`EntityFlame`, `RenderFlame`, `FlameModel`).
 //!
-//! A general entity type of the port's (`mekanism:flame`, 0.5 by 0.5 blocks): each tick of use
+//! A general entity type of the port's (`mekanism:flame`): each tick of use
 //! shoots one from beside the hand, flying 0.5 blocks a tick (plus the shooter's own motion)
 //! straight on for 80 ticks. It ends on the first entity or block in its way:
 //!
@@ -14,7 +14,10 @@
 //!
 //! Adapted: the client gets every move from the server instead of flying the flame itself; a
 //! block doesn't react to it as to a projectile (`BlockState.onProjectileHit`: targets, bells,
-//! chorus flowers).
+//! chorus flowers). Horizon places a general entity only through a colliding move (its
+//! `teleport_to` answers true and does nothing for one), where Mekanism's flies through whatever
+//! its middle clears: so the entity's own box is all but a point, and Mekanism's 0.5 by 0.5
+//! blocks (`SIZE`) count only where its tick measures them.
 
 // The tick's helpers serve the native build's entity part only.
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -34,8 +37,10 @@ const DAMAGE: f32 = 10.0;
 /// `shootFromRotation`'s power (blocks a tick) and inaccuracy.
 const POWER: f64 = 0.5;
 const INACCURACY: f64 = 0.0172275;
-/// The entity's width and height.
+/// `EntityFlame`'s width and height, for its tick.
 const SIZE: f64 = 0.5;
+/// The width and height the entity is declared with: it must not catch on blocks beside its path.
+const BODY: f64 = 0.01;
 /// `gear.flamethrower.destroyItems`.
 const DESTROYS_ITEMS: bool = true;
 /// How old a dropped stack must be to smelt or burn in Heat mode.
@@ -239,7 +244,7 @@ pub fn tick(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef, age: i32) 
         let _ = e.discard(host);
         return;
     }
-    if e.teleport_to(host, to, None) {
+    if e.move_self(host, std::array::from_fn(|i| to[i] - at[i])) {
         let _ = e.set_velocity(host, flame.motion);
     } else {
         let _ = e.discard(host);
@@ -546,12 +551,6 @@ impl mod_api::EntityRenderer for Renderer {
         // The model's box, -12 to 4 by -2 to 2 texels, at its 0.9 scale.
         let [x0, x1, y] = [-12.0, 4.0, 2.0].map(|t: f32| t * 0.9 / 16.0);
         draw.push();
-        // The server's step reads as a teleport where both run in one game: slide it between.
-        if entity.age >= 1.0 && draw.entity_transform().is_some_and(|t| t.position == t.previous_position) {
-            let (yaw, pitch) = (entity.yaw.to_radians(), entity.pitch.to_radians());
-            let back = (entity.partial - 1.0) * POWER as f32;
-            draw.translate([yaw.sin() * pitch.cos() * back, pitch.sin() * back, yaw.cos() * pitch.cos() * back]);
-        }
         draw.rotate_about([0.0, 1.0, 0.0], entity.yaw - 90.0, [0.0; 3]);
         draw.rotate_about([0.0, 0.0, 1.0], entity.pitch, [0.0; 3]);
         for turn in [45.0, 135.0] {
@@ -576,7 +575,7 @@ pub fn register_renderers(event: &mut mod_api::RegisterEntityRenderersEvent<'_>)
 pub fn register(r: &mut dyn Registrar) {
     let _ = SMOKE.set(r.particle_key("minecraft:smoke"));
     // Mekanism sends its place once a second and lets the client fly it; here each tick.
-    let _ = r.declare_general_entity(ENTITY, mod_api::GeneralEntityCategory::Misc, SIZE, SIZE, mod_api::GeneralSavePolicy::Save, true, 4, 1, 1, &[]);
+    let _ = r.declare_general_entity(ENTITY, mod_api::GeneralEntityCategory::Misc, BODY, BODY, mod_api::GeneralSavePolicy::Save, true, 4, 1, 1, &[]);
     #[cfg(not(target_arch = "wasm32"))]
     r.entity_part(ENTITY, Part);
 }
