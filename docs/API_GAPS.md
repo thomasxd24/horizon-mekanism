@@ -25,6 +25,8 @@ Each file in [issues/](issues/) starts with the title to use (`mod API: ...`, as
 
 ## Resolved upstream
 
+All eight fixes below are in Nightly 2026-12-23 · 4d72ee1 (checked 2026-12-24), which targets Minecraft 26.4.1. No 26.3 Nightly has them, so adopting them comes with the port's move to 26.4.1 (Mekanism's 26.4 branch, vanilla 26.4.1 ids); until then the workarounds stay. "Not in a Nightly yet" below means not in a 26.3 one.
+
 | Gap | Horizon fix | In this port |
 | --- | --- | --- |
 | Block entity data in the testing host (`BlockEntityRef::data`, `merge_data` on `mod_api::testing::FakeHost`); blocked end-to-end tests of tanks, tubes, bins and the pump | [horizon#25233](https://github.com/horizon-rust/horizon/pull/25233), closing [#25227](https://github.com/horizon-rust/horizon/issues/25227); in Nightly 2026-12-20 (c666da0) | Pin moved to c666da0. Fake-host tests now fill and drain a chemical tank through its saved data (`transfer::host_tests`), run in CI by `tools/host_tests.py`. The fake's own slots, tanks and energy are still kept apart from `data` (the PR's stated limit). |
