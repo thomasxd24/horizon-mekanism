@@ -41,7 +41,7 @@ from pathlib import Path
 OWN = {"mekanism", "mekanismgenerators", "mekanismadditions", "mekanismtools"}
 # The client look modules that register item model properties, tint sources and special renderers.
 _SRC = Path(__file__).resolve().parent.parent / "src"
-VISUALS_SOURCE = "".join((_SRC / f).read_text(encoding="utf-8") for f in ("visuals.rs", "looks.rs") if (_SRC / f).exists())
+VISUALS_SOURCE = "".join((_SRC / f).read_text(encoding="utf-8") for f in ("visuals.rs", "looks.rs", "shield_look.rs") if (_SRC / f).exists())
 # The component types vanilla 26.4.1's items carry (its `items.json`): the only ones Horizon takes on
 # a mod's item (`mod_content::known_components`); one other and it loads none of the mod's content.
 ITEM_COMPONENTS = {f"minecraft:{c}" for c in (
@@ -69,7 +69,7 @@ SPECIAL_TYPES = {
 }
 # Special model types the mod registers itself (`register_special_model_renderer` in
 # `src/visuals.rs` and `src/looks.rs`); each must appear there.
-NATIVE_SPECIAL_TYPES = {"mekanism:energy_cube", "mekanism:qio_drive_item", "mekanism:fluid_tank", "mekanismgenerators:wind_generator_model"}
+NATIVE_SPECIAL_TYPES = {"mekanism:energy_cube", "mekanism:qio_drive_item", "mekanism:fluid_tank", "mekanismgenerators:wind_generator_model", "mekanismtools:shield"}
 BIOME_MODIFIER_TYPES = {
     "neoforge:add_features", "neoforge:remove_features", "neoforge:add_spawns", "neoforge:remove_spawns",
     "neoforge:add_carvers", "neoforge:remove_carvers", "neoforge:add_spawn_costs", "neoforge:remove_spawn_costs",
