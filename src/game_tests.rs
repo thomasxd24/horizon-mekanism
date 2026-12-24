@@ -26,6 +26,9 @@ pub enum Check {
     EnergyAtLeast { pos: [i32; 3], min: i64 },
     /// The block entity's `energy` is below `max` (it gave energy away).
     EnergyBelow { pos: [i32; 3], max: i64 },
+    /// The block's 64-bit energy (`ENERGY_LONG`, unsided) holds at least `min`, and its 32-bit
+    /// `ENERGY` view the same clamped to `u32::MAX`.
+    EnergyLong { pos: [i32; 3], min: u64 },
     /// Some slot of the first 27 holds at least `min` of `item` (a chest).
     AnyItem { pos: [i32; 3], item: &'static str, min: u32 },
     /// No slot of the first 27 holds `item`, and nothing is in transit there (a transporter):
@@ -189,6 +192,15 @@ pub const TESTS: &[Test] = &[
     },
     Test { id: "multiblock/dynamic_tank", structure: "dynamic_tank", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::DynamicTank }], known_failure: None },
     Test { id: "multiblock/induction_matrix", structure: "induction_matrix", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::InductionMatrix }], known_failure: None },
+    // 5 GJ in an ultimate cell's matrix, past 2³² J: its port answers the whole amount through
+    // `ENERGY_LONG`, and `u32::MAX` through the 32-bit key.
+    Test {
+        id: "multiblock/induction_matrix_64_bit_energy",
+        structure: "induction_matrix_64_bit",
+        setup_ticks: 20,
+        checks: &[Check::EnergyLong { pos: [1, 1, 0], min: 5_000_000_000 }],
+        known_failure: None,
+    },
     Test { id: "multiblock/fission_reactor", structure: "fission_reactor", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::FissionReactor }], known_failure: None },
     // The modification station installs a module from its module slot into the Meka-Tool in its
     // container slot after 10 ticks: a bare tool (as crafted and put in by hand), and a charged
@@ -332,6 +344,9 @@ impl GameTestFunction for Run {
                 if let Check::CraftTyped { pos, result, component, value, fits } = c {
                     return craft_typed(host, context, *pos, result, component, value, fits).err();
                 }
+                if let Check::EnergyLong { pos, min } = c {
+                    return energy_long(host, context, *pos, *min).err();
+                }
                 let via_items = match c {
                     Check::AnyItem { pos, item, .. } | Check::NoItem { pos, item } => held(host, context, *pos, item),
                     _ => None,
@@ -354,6 +369,22 @@ impl GameTestFunction for Run {
 
 fn energy(nbt: &mod_api::Compound) -> i64 {
     crate::power::energy_of(nbt)
+}
+
+/// [`Check::EnergyLong`].
+fn energy_long(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], min: u64) -> Result<(), String> {
+    let pos = context.absolute_pos(rel);
+    let long = context.level.capability(host, &mod_api::ENERGY_LONG, pos, None).ok_or_else(|| format!("no 64-bit energy at {rel:?}"))?;
+    let (amount, capacity) = (long.amount(host), long.capacity(host));
+    if amount < min || capacity < amount {
+        return Err(format!("64-bit energy at {rel:?} is {amount} / {capacity}, expected at least {min}"));
+    }
+    let short = context.level.capability(host, &mod_api::ENERGY, pos, None).ok_or_else(|| format!("no 32-bit energy at {rel:?}"))?;
+    let clamped = u64::from(short.amount(host));
+    if clamped != amount.min(u64::from(u32::MAX)) {
+        return Err(format!("32-bit energy at {rel:?} is {clamped}, expected {}", amount.min(u64::from(u32::MAX))));
+    }
+    Ok(())
 }
 
 /// How much of `item` the block at `rel` holds through its items capability (unsided): a
@@ -381,6 +412,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         Check::Item { pos, .. }
         | Check::EnergyAtLeast { pos, .. }
         | Check::EnergyBelow { pos, .. }
+        | Check::EnergyLong { pos, .. }
         | Check::AnyItem { pos, .. }
         | Check::NoItem { pos, .. }
         | Check::Fluid { pos, .. }
@@ -418,7 +450,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
             .unwrap_or_default()
     };
     match check {
-        Check::Formed { .. } | Check::State { .. } | Check::Craft { .. } | Check::CraftTyped { .. } => unreachable!(),
+        Check::Formed { .. } | Check::State { .. } | Check::Craft { .. } | Check::CraftTyped { .. } | Check::EnergyLong { .. } => unreachable!(),
         Check::AnyItem { item, min, .. } => {
             let slots: u32 = (0..27).map(slot_of).filter(|(id, _)| id == item).map(|(_, c)| c).sum();
             let count = slots.max(via_items.unwrap_or(0));

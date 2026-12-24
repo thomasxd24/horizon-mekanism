@@ -8,7 +8,7 @@
 use crate::energy::{self, ENERGY_CUBES};
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, BlockKey, Compound, Direction, Host, HostTransaction, LevelRef, LevelSide,
-    ModEnergyBuffer, Registrar, ServerHost, Tag, ENERGY,
+    ModEnergyBuffer, Registrar, ServerHost, Tag, ENERGY_LONG,
 };
 use std::sync::OnceLock;
 
@@ -79,8 +79,10 @@ pub(crate) fn push(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], si
     let mut targets = Vec::new();
     for &side in sides {
         let at = offset(pos, side);
-        let Some(cap) = level.capability(host, &ENERGY, at, Some(side.opposite())) else { continue };
-        let room = i64::from(cap.capacity(host)) - i64::from(cap.amount(host));
+        // The 64-bit key: a 32-bit block answers it too (at most `u32::MAX` a call), and an
+        // induction port takes more.
+        let Some(cap) = level.capability(host, &ENERGY_LONG, at, Some(side.opposite())) else { continue };
+        let room = cap.capacity(host).saturating_sub(cap.amount(host)).min(i64::MAX as u64) as i64;
         targets.push((cap, room));
     }
     if targets.is_empty() {
@@ -92,9 +94,8 @@ pub(crate) fn push(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], si
         if amount <= 0 {
             continue;
         }
-        let amount = amount.min(i64::from(u32::MAX)) as u32;
-        let inserted: Result<u32, ()> = host.transaction(|h, tx| Ok(cap.insert(h, tx, amount)));
-        moved += i64::from(inserted.unwrap_or(0));
+        let inserted: Result<u64, ()> = host.transaction(|h, tx| Ok(cap.insert(h, tx, amount as u64)));
+        moved += inserted.unwrap_or(0).min(amount as u64) as i64;
     }
     moved
 }
@@ -838,6 +839,9 @@ pub fn register(r: &mut dyn Registrar) {
         }
         if matches!(kind, HolderKind::Cube { .. }) {
             crate::sides::provide_cube_energy(r, block, &be);
+            if matches!(kind, HolderKind::Cube { creative: true, .. }) {
+                crate::sides::provide_creative_cube_long(r, &be);
+            }
             r.block_container(
                 &block,
                 mod_api::ModContainer {

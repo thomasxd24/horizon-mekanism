@@ -1136,6 +1136,46 @@ impl EnergyHandler for SidedEnergy {
     }
 }
 
+/// Answers `ENERGY_LONG` for the creative energy cube: always full at `Long.MAX_VALUE` joules
+/// (`EnergyCubeTier.CREATIVE`), seen on the faces its configuration opens. It takes nothing (it
+/// is full) and gives by pushing, as the other cubes; a 32-bit `ENERGY` lookup still reaches the
+/// game's buffer through [`provide_cube_energy`].
+pub fn provide_creative_cube_long(r: &mut dyn Registrar, kind: &BlockEntityTypeKey) {
+    r.block_entity_capability_offer(&mod_api::ENERGY_LONG, kind, move |_, _, side, offer| {
+        if side.is_none() {
+            return;
+        }
+        offer.offer(|_, at| Box::new(CreativeCubeLong { at }) as Box<dyn mod_api::LongEnergyHandler>);
+    });
+}
+
+struct CreativeCubeLong {
+    at: BlockSide,
+}
+
+impl CreativeCubeLong {
+    fn open(&self, host: &mut dyn ServerHost) -> bool {
+        let Some(side) = self.at.side else { return false };
+        let t = type_at(host, self.at, side, Transmission::Energy, cube_defaults());
+        t != DataType::None && t != DataType::Output
+    }
+}
+
+impl mod_api::LongEnergyHandler for CreativeCubeLong {
+    fn amount(&self, host: &mut dyn ServerHost) -> u64 {
+        if self.open(host) { i64::MAX as u64 } else { 0 }
+    }
+    fn capacity(&self, host: &mut dyn ServerHost) -> u64 {
+        self.amount(host)
+    }
+    fn insert(&self, _: &mut dyn ServerHost, _: &Transaction, _: u64) -> u64 {
+        0
+    }
+    fn extract(&self, _: &mut dyn ServerHost, _: &Transaction, _: u64) -> u64 {
+        0
+    }
+}
+
 /// The chemical configuration of `id`, made once.
 pub fn chem_config_of(id: &str) -> Option<Arc<ChemSides>> {
     static MADE: Mutex<Vec<(String, Option<Arc<ChemSides>>)>> = Mutex::new(Vec::new());

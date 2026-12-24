@@ -19,8 +19,8 @@
 
 use crate::cuboid::{Cell, Cuboid};
 use mod_api::{
-    BlockEntityEvent, BlockEntityTickEvent, BlockKey, BlockSide, Compound, EnergyHandler, Host, InteractionResult, LevelRef, LevelSide,
-    Registrar, ServerHost, Tag, Transaction, UseItemOnEvent, ENERGY,
+    BlockEntityEvent, BlockEntityTickEvent, BlockKey, BlockSide, Compound, Host, InteractionResult, LevelRef, LevelSide, LongEnergyHandler,
+    Registrar, ServerHost, Tag, Transaction, UseItemOnEvent, ENERGY_LONG,
 };
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -188,14 +188,16 @@ struct Port {
     at: BlockSide,
 }
 
-impl EnergyHandler for Port {
-    fn amount(&self, host: &mut dyn ServerHost) -> u32 {
-        matrix_at(&*host, self.at.level, self.at.pos).map_or(0, |m| stored(&*host, self.at.level, &m).min(u64::from(u32::MAX)) as u32)
+/// The matrix's energy in 64-bit amounts (`ENERGY_LONG`, NeoForge's `getAmountAsLong`); a
+/// 32-bit `ENERGY` lookup sees it clamped to `u32::MAX`.
+impl LongEnergyHandler for Port {
+    fn amount(&self, host: &mut dyn ServerHost) -> u64 {
+        matrix_at(&*host, self.at.level, self.at.pos).map_or(0, |m| stored(&*host, self.at.level, &m))
     }
-    fn capacity(&self, host: &mut dyn ServerHost) -> u32 {
-        matrix_at(&*host, self.at.level, self.at.pos).map_or(0, |m| m.capacity.min(u64::from(u32::MAX)) as u32)
+    fn capacity(&self, host: &mut dyn ServerHost) -> u64 {
+        matrix_at(&*host, self.at.level, self.at.pos).map_or(0, |m| m.capacity)
     }
-    fn insert(&self, host: &mut dyn ServerHost, _: &Transaction, amount: u32) -> u32 {
+    fn insert(&self, host: &mut dyn ServerHost, _: &Transaction, amount: u64) -> u64 {
         let level = self.at.level;
         if is_output(&*host, level, self.at.pos) {
             return 0;
@@ -204,14 +206,14 @@ impl EnergyHandler for Port {
         let now = level.game_time(&*host).unwrap_or(0);
         let (input, _) = moved(level, &m, now);
         let have = stored(&*host, level, &m);
-        let went = u64::from(amount).min(m.capacity - have).min(m.transfer.saturating_sub(input));
+        let went = amount.min(m.capacity.saturating_sub(have)).min(m.transfer.saturating_sub(input));
         if went == 0 || !set_stored(host, level, &m, have + went) {
             return 0;
         }
         count(level, &m, now, went, 0);
-        went as u32
+        went
     }
-    fn extract(&self, host: &mut dyn ServerHost, _: &Transaction, amount: u32) -> u32 {
+    fn extract(&self, host: &mut dyn ServerHost, _: &Transaction, amount: u64) -> u64 {
         let level = self.at.level;
         if !is_output(&*host, level, self.at.pos) {
             return 0;
@@ -220,12 +222,12 @@ impl EnergyHandler for Port {
         let now = level.game_time(&*host).unwrap_or(0);
         let (_, output) = moved(level, &m, now);
         let have = stored(&*host, level, &m);
-        let came = u64::from(amount).min(have).min(m.transfer.saturating_sub(output));
+        let came = amount.min(have).min(m.transfer.saturating_sub(output));
         if came == 0 || !set_stored(host, level, &m, have - came) {
             return 0;
         }
         count(level, &m, now, 0, came);
-        came as u32
+        came
     }
 }
 
@@ -572,7 +574,7 @@ pub fn register(r: &mut dyn Registrar) {
         let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id.as_str()]).build();
         r.block_entity_part(&kind, MatrixBlock).expect("mekanism induction matrix type");
         if name == "induction_port" {
-            r.block_entity_capability_offer(&ENERGY, &kind, crate::transfer::always(|at| Box::new(Port { at }) as Box<dyn EnergyHandler>));
+            r.block_entity_capability_offer(&ENERGY_LONG, &kind, crate::transfer::always(|at| Box::new(Port { at }) as Box<dyn LongEnergyHandler>));
         }
     }
 }

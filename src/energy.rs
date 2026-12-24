@@ -1,9 +1,11 @@
 //! Mekanism's energy and upgrade math.
 //!
 //! Mekanism 10.8 (Minecraft 26.4.1) counts energy in joules with no conversion rate to NeoForge's
-//! energy: one joule is one unit of `ENERGY`. Horizon's block energy buffers hold an `i32`
-//! (`ModEnergyBuffer`), so a buffer is clamped to `i32::MAX` (see docs/API_GAPS.md,
-//! "64-bit energy amounts").
+//! energy: one joule is one unit of `ENERGY`. The game's block energy buffer (`ModEnergyBuffer`)
+//! holds an `i32`, enough for every machine and cube but the creative one, so a buffer is clamped
+//! to `i32::MAX`. What holds more answers the 64-bit `ENERGY_LONG` itself: the induction matrix's
+//! ports and the creative energy cube; pushes into neighbours go through `ENERGY_LONG` too, which
+//! reaches 32-bit blocks at most `u32::MAX` a call.
 
 /// Mekanism's `general.maxUpgradeMultiplier` default.
 pub const MAX_UPGRADE_MULTIPLIER: f64 = 10.0;

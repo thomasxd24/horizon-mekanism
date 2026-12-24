@@ -276,6 +276,14 @@ STRUCTURES.update({
     "dynamic_tank": shell((3, 3, 3), "mekanism:dynamic_tank"),
     # A matrix forms only with a cell and a provider inside (`MatrixValidator.postcheck`).
     "induction_matrix": shell((4, 3, 3), "mekanism:induction_casing", {(1, 1, 1): "mekanism:basic_induction_cell", (2, 1, 1): "mekanism:basic_induction_provider"}),
+    # 5 GJ (past 2^32 J) in an ultimate cell, kept in the lowest corner (`matrix_energy`), with
+    # an induction port in the north wall.
+    "induction_matrix_64_bit": [
+        (p, "mekanism:induction_port" if p == (1, 1, 0) else b, s,
+         be("mekanism:induction_casing", matrix_energy=Long(5_000_000_000)) if p == (0, 0, 0) else d)
+        for p, b, s, d in shell((4, 3, 3), "mekanism:induction_casing",
+                                {(1, 1, 1): "mekanism:ultimate_induction_cell", (2, 1, 1): "mekanism:basic_induction_provider"})
+    ],
     # A reactor needs a fuel column under one control rod.
     "fission_reactor": shell((3, 4, 3), "mekanismgenerators:fission_reactor_casing", {(1, 1, 1): "mekanismgenerators:fission_fuel_assembly", (1, 2, 1): "mekanismgenerators:control_rod_assembly"}),
 })
