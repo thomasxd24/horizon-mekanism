@@ -67,6 +67,9 @@ const D_STOCK: usize = 11;
 const SIDE_DATA: usize = 12;
 pub(crate) const DATA: usize = SIDE_DATA + sides::MENU_SLOTS;
 
+/// `MekanismLang.INVALID`.
+const INVALID_KEY: &str = "tooltip.mekanism.invalid";
+
 struct FormulaComponent;
 impl mod_api::Component for FormulaComponent {
     type Value = Tag;
@@ -86,7 +89,32 @@ pub type Formula = [String; 9];
 
 /// The formula `stack` encodes, if any.
 pub fn formula_of(stack: &ItemStack) -> Option<Formula> {
-    let Some(Tag::List(list)) = stack.get(&FormulaComponent) else { return None };
+    read_formula(&stack.get(&FormulaComponent)?).filter(|(_, state)| *state != FormulaState::Invalid).map(|(f, _)| f)
+}
+
+/// What a formula's component says of its recipe (`FormulaComponent.invalid`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormulaState {
+    /// A plain list: its items alone (without their components) weren't seen to make anything,
+    /// or it is from before that was noted. Never turned invalid.
+    Plain,
+    /// Its items made something when it was encoded: once they don't, it is invalid.
+    Checked,
+    /// The recipe is gone: the assemblicator ignores it.
+    Invalid,
+}
+
+/// The component's items and state: a list of ids, or `{items, invalid}`.
+pub fn read_formula(tag: &Tag) -> Option<(Formula, FormulaState)> {
+    let (list, state) = match tag {
+        Tag::List(list) => (list, FormulaState::Plain),
+        Tag::Compound(c) => {
+            let Some(Tag::List(list)) = c.get(&"items".into()) else { return None };
+            let invalid = matches!(c.get(&"invalid".into()), Some(Tag::Byte(b)) if *b != 0);
+            (list, if invalid { FormulaState::Invalid } else { FormulaState::Checked })
+        }
+        _ => return None,
+    };
     let ids: Vec<String> = list
         .iter()
         .map(|t| match t {
@@ -95,11 +123,18 @@ pub fn formula_of(stack: &ItemStack) -> Option<Formula> {
         })
         .collect();
     let f: Formula = ids.try_into().ok()?;
-    f.iter().any(|s| !s.is_empty()).then_some(f)
+    f.iter().any(|s| !s.is_empty()).then_some((f, state))
 }
 
-fn formula_tag(f: &Formula) -> Tag {
-    Tag::List(f.iter().map(|s| Tag::String(s.as_str().into())).collect())
+pub fn formula_tag(f: &Formula, state: FormulaState) -> Tag {
+    let items = Tag::List(f.iter().map(|s| Tag::String(s.as_str().into())).collect());
+    if state == FormulaState::Plain {
+        return items;
+    }
+    let mut c = Compound::new();
+    c.insert("items".into(), items);
+    c.insert("invalid".into(), Tag::Byte(i8::from(state == FormulaState::Invalid)));
+    Tag::Compound(c)
 }
 
 fn id_of(host: &dyn Host, stack: &Option<ItemStack>) -> String {
@@ -222,6 +257,37 @@ fn formula_output(host: &dyn Host, level: LevelRef, stacks: &[Option<ItemStack>]
     let id = Identifier::parse("minecraft:crafting").ok()?;
     let found = level.recipe_for(host, &id, &RecipeInput::Crafting { width: 3, height: 3, slots: stacks.to_vec() }).ok()??;
     Some(found.output.item().id(host))
+}
+
+/// Whether formula `f`'s items make something (`RecipeFormula.valid`); true when the game can't
+/// tell.
+fn makes_something(host: &dyn Host, level: LevelRef, f: &Formula) -> bool {
+    let Ok(id) = Identifier::parse("minecraft:crafting") else { return true };
+    let slots = f.iter().map(|id| if id.is_empty() { None } else { stack_of_id(host, id) }).collect();
+    !matches!(level.recipe_for(host, &id, &RecipeInput::Crafting { width: 3, height: 3, slots }), Ok(None))
+}
+
+/// The formulas found valid at each assemblicator: asked once while one stays in
+/// (`lastFormulaStack`).
+static VALID: std::sync::Mutex<Vec<([i32; 3], Formula)>> = std::sync::Mutex::new(Vec::new());
+
+/// `checkFormula`: a formula put in whose recipe is gone turns invalid (`asInvalid`).
+fn check_formula(host: &dyn Host, level: LevelRef, pos: [i32; 3], slot: &mut Option<ItemStack>) {
+    let read = slot.as_ref().and_then(|s| s.get(&FormulaComponent)).and_then(|t| read_formula(&t));
+    let mut valid = VALID.lock().unwrap();
+    let Some((f, FormulaState::Checked)) = read else {
+        valid.retain(|(p, _)| *p != pos);
+        return;
+    };
+    if valid.iter().any(|(p, known)| *p == pos && *known == f) {
+        return;
+    }
+    valid.retain(|(p, _)| *p != pos);
+    if makes_something(host, level, &f) {
+        valid.push((pos, f));
+    } else if let Some(stack) = slot {
+        let _ = stack.set(&FormulaComponent, formula_tag(&f, FormulaState::Invalid));
+    }
 }
 
 /// What formula `f`'s positions take: each its own item and the members of its item's tags with
@@ -470,6 +536,7 @@ impl mod_api::BlockEntityPart for Assemblicator {
         let usage = crate::energy::energy_per_tick(usage(), &upgrades);
         let mut stored = crate::power::energy_of(&fields.nbt).clamp(0, capacity);
         crate::machines::charge_from_slot(&*host, &mut fields.items, ENERGY_SLOT, &mut stored, capacity);
+        check_formula(&*host, level, pos, &mut fields.items[FORMULA]);
         let formula = fields.items[FORMULA].as_ref().and_then(formula_of);
         let take = formula.as_ref().map(|f| accepted(&*host, level, f));
         let stock = flag(&fields.nbt, "stock");
@@ -558,11 +625,16 @@ impl mod_api::BlockEntityPart for Assemblicator {
             ENCODE => {
                 // `encodeFormula`: a blank formula and a grid that crafts something.
                 let Some(stack) = fields.items[FORMULA].clone() else { return };
-                if formula.is_some() || auto || craft_result(&*host, level, &fields.items).is_none() {
+                let encoded = stack.get(&FormulaComponent).is_some_and(|t| read_formula(&t).is_some());
+                if encoded || auto || craft_result(&*host, level, &fields.items).is_none() {
                     return;
                 }
                 let mut stack = stack;
-                if stack.set(&FormulaComponent, formula_tag(&grid_ids(&*host, &fields.items))).is_err() {
+                // The formula keeps ids only: one whose recipe asks for components can't be
+                // checked again later.
+                let f = grid_ids(&*host, &fields.items);
+                let state = if makes_something(&*host, level, &f) { FormulaState::Checked } else { FormulaState::Plain };
+                if stack.set(&FormulaComponent, formula_tag(&f, state)).is_err() {
                     return;
                 }
                 fields.items[FORMULA] = Some(stack);
@@ -757,8 +829,8 @@ fn slot_kind(i: usize) -> crate::gui::SlotKind {
     }
 }
 
-/// The crafting formula: sneak-use clears it, its name says Encoded, its tooltip lists the
-/// ingredients.
+/// The crafting formula: sneak-use clears it, its name says Encoded or Invalid, its tooltip lists
+/// the ingredients.
 struct FormulaItem;
 
 #[mod_api::horizon_part]
@@ -766,7 +838,7 @@ impl mod_api::ItemPart for FormulaItem {
     fn use_item(&self, host: HostSide<'_>, event: &mut mod_api::UseItemEvent<'_>) -> Option<InteractionResult> {
         let HostSide::Server(host) = host else { return None };
         let player = host.player(event.player)?;
-        if player.entity().is_crouching(&*host) != Some(true) || formula_of(event.stack).is_none() {
+        if player.entity().is_crouching(&*host) != Some(true) || event.stack.get(&FormulaComponent).is_none() {
             return None;
         }
         let mut stack = event.stack.clone();
@@ -777,13 +849,14 @@ impl mod_api::ItemPart for FormulaItem {
     }
 
     fn item_name(&self, _: &dyn Host, event: &mut mod_api::ItemNameEvent<'_>) {
-        if formula_of(event.stack).is_some() {
-            *event.name = Some(Text::translate("item.mekanism.crafting_formula", vec![]).append(Text::literal(" ")).append(Text::translate("crafting_formula.mekanism.encoded", vec![])));
+        if let Some((_, state)) = event.stack.get(&FormulaComponent).and_then(|t| read_formula(&t)) {
+            let key = if state == FormulaState::Invalid { INVALID_KEY } else { "crafting_formula.mekanism.encoded" };
+            *event.name = Some(Text::translate("item.mekanism.crafting_formula", vec![]).append(Text::literal(" ")).append(Text::translate(key, vec![])));
         }
     }
 
     fn tooltip(&self, host: &dyn ClientHost, event: &mut mod_api::TooltipEvent<'_>) {
-        let Some(f) = formula_of(event.stack) else { return };
+        let Some((f, _)) = event.stack.get(&FormulaComponent).and_then(|t| read_formula(&t)) else { return };
         event.lines.push((Text::translate("crafting_formula.mekanism.ingredients", vec![]), 0xFF_55_FF_55));
         let mut counts: Vec<(String, u32)> = Vec::new();
         for id in f.iter().filter(|s| !s.is_empty()) {
@@ -822,6 +895,19 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formulas_keep_their_state_and_old_lists_are_read() {
+        let mut f = Formula::default();
+        f[4] = "minecraft:oak_log".into();
+        for state in [FormulaState::Plain, FormulaState::Checked, FormulaState::Invalid] {
+            assert_eq!(read_formula(&formula_tag(&f, state)), Some((f.clone(), state)));
+        }
+        assert!(matches!(formula_tag(&f, FormulaState::Plain), Tag::List(_)));
+        assert_eq!(read_formula(&formula_tag(&Formula::default(), FormulaState::Checked)), None);
+        let lang = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/mekanism/lang/en_us.json")).unwrap();
+        assert!(lang.contains(&format!("\"{INVALID_KEY}\"")));
+    }
 
     #[test]
     fn the_slots_are_mekanisms() {

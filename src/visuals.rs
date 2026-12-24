@@ -381,13 +381,14 @@ impl SpecialModelRenderer for TankItem {
 pub const SELECT_PROPERTIES: [&str; 4] = ["mekanism:upgrade_type", "mekanism:module_type", "mekanism:configurator_mode", "mekanism:crafting_formula"];
 
 /// What a select property answers for a stack's components: the component's string, and
-/// `encoded` for a formula holding a recipe (`CraftingFormulaStatus`; "invalid" isn't told).
+/// `encoded` or `invalid` for a formula holding a recipe (`CraftingFormulaStatus`).
 pub fn select_value(property: &str, components: Option<&Compound>) -> Option<String> {
     let components = components?;
     if property == "mekanism:crafting_formula" {
         return match components.get(&crate::assemblicator::COMPONENT.into()) {
             Some(Tag::List(l)) if l.is_empty() => None,
             Some(Tag::Compound(c)) if c.is_empty() => None,
+            Some(Tag::Compound(c)) if matches!(c.get(&"invalid".into()), Some(Tag::Byte(b)) if *b != 0) => Some("invalid".into()),
             Some(_) => Some("encoded".into()),
             None => None,
         };
@@ -521,6 +522,9 @@ mod tests {
         let mut f = Compound::new();
         f.insert(crate::assemblicator::COMPONENT.into(), Tag::List(vec![Tag::Int(1)]));
         assert_eq!(select_value("mekanism:crafting_formula", Some(&f)).as_deref(), Some("encoded"));
+        let gone = crate::assemblicator::formula_tag(&std::array::from_fn(|_| "a:b".into()), crate::assemblicator::FormulaState::Invalid);
+        f.insert(crate::assemblicator::COMPONENT.into(), gone);
+        assert_eq!(select_value("mekanism:crafting_formula", Some(&f)).as_deref(), Some("invalid"));
         assert_eq!(select_value("mekanism:upgrade_type", None), None);
     }
 
