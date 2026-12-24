@@ -303,6 +303,13 @@ STRUCTURES.update({
     "setblock_destroy": [
         ((0, 0, 0), "mekanism:energized_smelter", {"facing": "north"}, be("mekanism:energized_smelter", [item(0, "minecraft:dirt", 7)], energy=Int(1000))),
     ],
+    # Glow panels on the side of a stone and under another.
+    "glow_panel_support": [
+        ((0, 1, 0), "minecraft:stone", {}, None),
+        ((1, 1, 0), "mekanismadditions:red_glow_panel", {"facing": "east"}, None),
+        ((2, 1, 0), "minecraft:stone", {}, None),
+        ((2, 0, 0), "mekanismadditions:red_glow_panel", {"facing": "down"}, None),
+    ],
     # A hopper pushes into a logistical transporter, which carries the items into a chest.
     "logistical_transporter": [
         ((0, 0, 0), "minecraft:hopper", {"facing": "east"}, {"id": "minecraft:hopper", "Items": [item(0, "minecraft:cobblestone", 4)]}),

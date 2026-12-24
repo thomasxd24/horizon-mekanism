@@ -42,6 +42,8 @@ pub enum Check {
     Formed { pos: [i32; 3], kind: Multiblock },
     /// The turbine rotor at `pos` has been told the turbine it turns in and a flow ratio.
     RotorTurns { pos: [i32; 3] },
+    /// The block at `pos` stands, and is gone once the one at `support` is taken away.
+    HangsOn { pos: [i32; 3], support: [i32; 3] },
     /// The block at `pos` has `property` set to `value` (its `active` state reaching clients).
     State { pos: [i32; 3], property: &'static str, value: &'static str },
     /// The module item (MekaSuit piece, Meka-Tool) in `slot` has at least `min` of `module`.
@@ -292,6 +294,14 @@ pub const TESTS: &[Test] = &[
         ],
         known_failure: None,
     },
+    // A glow panel on a wall and one on a ceiling fall when the block behind them goes.
+    Test {
+        id: "system/glow_panel_support",
+        structure: "glow_panel_support",
+        setup_ticks: 5,
+        checks: &[Check::HangsOn { pos: [1, 1, 0], support: [0, 1, 0] }, Check::HangsOn { pos: [2, 0, 0], support: [2, 1, 0] }],
+        known_failure: None,
+    },
     Test { id: "multiblock/induction_matrix", structure: "induction_matrix", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::InductionMatrix }], known_failure: None },
     // The slots belong to the tank: a water bucket in another casing (as worlds before 0.5.0
     // have them) moves to the lowest corner, which empties it into the tank.
@@ -418,6 +428,21 @@ fn craft(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], re
     kept(&out, result, item, min, energy)
 }
 
+/// [`Check::HangsOn`]: takes `support` away by command and looks whether the block fell.
+fn hangs_on(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], support: [i32; 3]) -> Result<(), String> {
+    let (pos, on) = (context.absolute_pos(rel), context.absolute_pos(support));
+    let id = |host: &dyn ServerHost| host.level(host.dimension()).and_then(|l| l.block_state(host, pos)).map(|s| s.block().id(host).to_string());
+    let before = id(&*host);
+    if before.as_deref().is_none_or(|b| b == "minecraft:air") {
+        return Err(format!("nothing stands at {rel:?} ({before:?})"));
+    }
+    let _ = host.commands().run_command_with_output(&format!("setblock {} {} {} minecraft:air", on[0], on[1], on[2]));
+    match id(&*host).as_deref() {
+        Some("minecraft:air") => Ok(()),
+        after => Err(format!("{after:?} still hangs at {rel:?} without {support:?}")),
+    }
+}
+
 /// [`Check::Destroyed`]: destroys the block by command and reads its drop off the ground.
 fn destroyed(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], drop: &str, item: &str, min: u32, energy: i64) -> Result<(), String> {
     let pos = context.absolute_pos(rel);
@@ -490,6 +515,9 @@ impl GameTestFunction for Run {
                 }
                 if let Check::Destroyed { pos, drop, item, min, energy } = c {
                     return destroyed(host, context, *pos, drop, item, *min, *energy).err();
+                }
+                if let Check::HangsOn { pos, support } = c {
+                    return hangs_on(host, context, *pos, *support).err();
                 }
                 if let Check::EnergyLong { pos, min } = c {
                     return energy_long(host, context, *pos, *min).err();
@@ -656,6 +684,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::Chemical { pos, .. }
         | Check::Formed { pos, .. }
         | Check::RotorTurns { pos }
+        | Check::HangsOn { pos, .. }
         | Check::State { pos, .. }
         | Check::Module { pos, .. }
         | Check::Empty { pos, .. }
@@ -703,7 +732,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
     match check {
         Check::Formed { .. }
         | Check::RotorTurns { .. }
-        | Check::State { .. }
+        | Check::HangsOn { .. } | Check::State { .. }
         | Check::Craft { .. }
         | Check::CraftTyped { .. }
         | Check::Destroyed { .. }

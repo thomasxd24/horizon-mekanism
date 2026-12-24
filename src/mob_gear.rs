@@ -8,11 +8,11 @@
 //!
 //! Adapted: the `finalize_spawn` hook is replayed and must be a pure function of its inputs, so
 //! the rolls come from a seed made of the spawn's dimension, kind, position and difficulty
-//! rather than the level's random; and Mekanism's chance to enchant a piece
-//! (`EnchantmentHelper.enchantItemFromProvider`) is left out, since the hook's read-only host
-//! can't enchant an item.
+//! rather than the level's random. The hook's read-only host can't enchant an item either, so a
+//! piece that is to be enchanted carries the cost in its custom data until the mob joins the
+//! level a moment later, where [`joined`] enchants it.
 
-use mod_api::{Difficulty, EquipmentSlot, FinalizeSpawnEvent, Host, Identifier, ItemStack};
+use mod_api::{Compound, Difficulty, EntityJoinLevelEvent, EquipmentSlot, FinalizeSpawnEvent, Host, Identifier, ItemResource, ItemStack, ServerHost, Tag};
 use std::hash::{Hash, Hasher};
 
 /// `ToolsConfig.mobArmorSpawnRate.general`: the chance of armour, times the special multiplier.
@@ -26,6 +26,15 @@ pub const SWORD_CHANCE: f32 = 0.5;
 pub const PIECE_CHANCE: f32 = 1.0;
 pub const MULTIPLE_PIECE_CHANCE: f32 = 0.25;
 pub const MULTIPLE_PIECE_CHANCE_HARD: f32 = 0.1;
+/// `weaponEnchantmentChance` and `armorEnchantmentChance`, times the special multiplier.
+pub const WEAPON_ENCHANT_CHANCE: f32 = 0.25;
+pub const ARMOR_ENCHANT_CHANCE: f32 = 0.5;
+
+/// The custom data a piece carries from [`finalize_spawn`] to [`joined`]: its enchanting cost.
+const ENCHANT_COST: &str = "mekanismtools_enchant_cost";
+/// The tag vanilla's `mob_spawn_equipment` provider draws from.
+const ENCHANTMENTS: &str = "minecraft:on_mob_spawn_equipment";
+const SLOTS: [EquipmentSlot; 5] = [EquipmentSlot::MainHand, EquipmentSlot::Feet, EquipmentSlot::Legs, EquipmentSlot::Chest, EquipmentSlot::Head];
 
 /// `getGearType`: 0 refined glowstone, 1 lapis lazuli, 2 refined obsidian, 3 steel, 4 bronze,
 /// 5 osmium.
@@ -103,6 +112,49 @@ pub fn roll(kind: Kind, hard: bool, special_multiplier: f32, rolls: &mut Rolls) 
     out
 }
 
+/// `setStackIfEmpty`'s roll: the cost to enchant the piece with, by vanilla's
+/// `mob_spawn_equipment` provider (5, and up to 17 more by the special multiplier).
+pub fn enchant_cost(slot: EquipmentSlot, special_multiplier: f32, rolls: &mut Rolls) -> Option<i32> {
+    let chance = if slot == EquipmentSlot::MainHand { WEAPON_ENCHANT_CHANCE } else { ARMOR_ENCHANT_CHANCE };
+    (rolls.float() < chance * special_multiplier).then(|| 5 + rolls.int((special_multiplier * 17.0) as u32 + 1) as i32)
+}
+
+fn marked(cost: i32) -> Compound {
+    let mut data = Compound::new();
+    data.insert(ENCHANT_COST.into(), Tag::Int(cost));
+    let mut components = Compound::new();
+    components.insert("minecraft:custom_data".into(), Tag::Compound(data));
+    components
+}
+
+/// The cost [`marked`] left in a stack's components.
+fn cost_of(components: &Compound) -> Option<i32> {
+    match components.get(&"minecraft:custom_data".into()) {
+        Some(Tag::Compound(data)) => match data.get(&ENCHANT_COST.into()) {
+            Some(Tag::Int(cost)) => Some(*cost),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The `entity_join_level` listener: enchants the pieces [`finalize_spawn`] marked
+/// (`EnchantmentHelper.enchantItemFromProvider`) and takes the mark off.
+pub fn joined(host: &mut dyn ServerHost, event: &EntityJoinLevelEvent<'_>) {
+    if kind_of(event.kind).is_none() {
+        return;
+    }
+    let (Some(level), Some(living)) = (host.level(event.dimension), host.entity(event.entity).and_then(|e| host.living(e))) else { return };
+    let Ok(tag) = Identifier::parse(ENCHANTMENTS) else { return };
+    for slot in SLOTS {
+        let Some(stack) = living.equipment(&*host, slot) else { continue };
+        let Some(cost) = stack.components().and_then(|c| cost_of(c.as_nbt())) else { continue };
+        let plain = ItemStack::of(stack.item());
+        let enchanted = ItemResource::of(&plain).enchant_randomly(host, level, cost, &tag).ok().flatten().and_then(|r| r.to_stack(1));
+        let _ = living.set_equipment(host, slot, Some(enchanted.unwrap_or(plain)));
+    }
+}
+
 fn seed(event: &FinalizeSpawnEvent<'_>) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     event.dimension.hash(&mut h);
@@ -127,13 +179,30 @@ pub fn finalize_spawn(host: &dyn Host, event: &mut FinalizeSpawnEvent<'_>) {
             continue;
         }
         let Some(key) = Identifier::parse(&format!("mekanismtools:{path}")).ok().and_then(|id| host.item_key(&id)) else { continue };
-        let _ = event.edits.set_equipment(event.mob, slot, Some(ItemStack::of(key)));
+        let mut stack = ItemStack::of(key);
+        if let Some(cost) = enchant_cost(slot, difficulty.special_multiplier(), &mut rolls) {
+            let _ = stack.set_components(marked(cost));
+        }
+        let _ = event.edits.set_equipment(event.mob, slot, Some(stack));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enchanting_follows_the_special_multiplier() {
+        let mut rolls = Rolls::new(7);
+        assert!((0..500).all(|_| enchant_cost(EquipmentSlot::Head, 0.0, &mut rolls).is_none()));
+        let costs: Vec<i32> = (0..4_000).filter_map(|_| enchant_cost(EquipmentSlot::Head, 1.0, &mut rolls)).collect();
+        assert!((1_800..2_200).contains(&costs.len()), "{}", costs.len());
+        assert_eq!((costs.iter().min(), costs.iter().max()), (Some(&5), Some(&22)));
+        let weapons = (0..4_000).filter(|_| enchant_cost(EquipmentSlot::MainHand, 1.0, &mut rolls).is_some()).count();
+        assert!((850..1_150).contains(&weapons), "{weapons}");
+        assert_eq!(cost_of(&marked(12)), Some(12));
+        assert_eq!(cost_of(&Compound::new()), None);
+    }
 
     #[test]
     fn only_zombies_skeletons_and_piglins() {

@@ -175,6 +175,7 @@ mod retrogen;
 mod tooltips;
 mod creative;
 mod game_tests;
+mod face_mounted;
 mod plastic_road;
 
 use mod_api::{BreakBlockEvent, ServerTickEvent, ServerTickPhase, ExplosionDetonateEvent, LootDropsEvent, PlayerLoggedInEvent, ComponentTypesEvent, Flow, Hooks, HostSide, LeftClickBlockEvent, Registrar, RegistrationContext, ServerHost, TagsUpdatedEvent};
@@ -285,6 +286,7 @@ impl Hooks for Mekanism {
             ],
         );
         alarm::register(r);
+        face_mounted::register(r);
         security_tab::register(r);
         light::register(r);
         comparator::register(r);
@@ -517,6 +519,13 @@ impl Hooks for Mekanism {
         keep::level_drops(level, event);
         bins::level_drops(level, event);
         cardboard::level_drops(level, event);
+        Flow::Continue
+    }
+
+    fn entity_join_level(&self, host: &mut dyn ServerHost, event: &mut mod_api::EntityJoinLevelEvent<'_>) -> Flow {
+        if !event.loaded_from_disk {
+            mob_gear::joined(host, event);
+        }
         Flow::Continue
     }
 
