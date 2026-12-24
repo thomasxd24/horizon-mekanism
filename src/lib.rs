@@ -528,6 +528,7 @@ impl Hooks for Mekanism {
 
     fn client_tick_post(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::ClientTickPostEvent) {
         configurator::client_tick(host, event);
+        qio::client_tick(&*host);
         settings::client_tick(host);
         tweaker::client_tick(host);
         gear::client_tick(host);

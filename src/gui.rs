@@ -339,6 +339,19 @@ pub fn horizontal_bar(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32,
 /// Gauge rectangles drawn this frame, and last frame's.
 type Drawn = (Vec<[f32; 4]>, Vec<[f32; 4]>);
 
+/// `GuiDigitalBar`: the QIO's green bar, `rect` with its frame.
+pub fn digital_bar(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32) {
+    let [x, y, w, h] = rect;
+    if !sliced(draw, "mekanism:bar/digital", [5.0, 5.0], 1.0, rect) {
+        draw.fill(rect, 0xFF1E_4632);
+    }
+    let filled = ((w - 2.0) * fraction.clamp(0.0, 1.0)).round();
+    let inner = [x + 1.0, y + 1.0, filled, h - 2.0];
+    if filled > 0.0 && !draw.sprite("mekanism:bar/digital_internal", [0.0, 0.0, 1.0, 1.0], inner, None) {
+        draw.fill(inner, 0xFF_3C_FE_9A);
+    }
+}
+
 /// What a hovered gauge, bar or progress arrow says (`getTooltip` of Mekanism's widgets),
 /// worked out when the tooltip shows, where the host translates.
 #[derive(Clone, Debug, PartialEq)]

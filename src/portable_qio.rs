@@ -30,6 +30,7 @@ use mod_api::{
     ToClient,
 };
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 pub const ID: &str = "mekanism:portable_qio_dashboard";
@@ -48,8 +49,8 @@ const H: f32 = 280.0;
 const INV_Y: f32 = 198.0;
 const SEARCH_FIELD: [f32; 4] = [8.0, 4.0, 70.0, 12.0];
 /// Buttons: page back and on; sort and crafting windows are `qio`'s ([`qio::SORT_BUTTON`]).
-const PREV: i32 = 0;
-const NEXT: i32 = 1;
+const PREV: i32 = qio::PAGE_BACK;
+const NEXT: i32 = qio::PAGE_ON;
 const BUTTONS: [(i32, [f32; 4]); 2] = [(PREV, [128.0, 4.0, 16.0, 12.0]), (NEXT, [152.0, 4.0, 16.0, 12.0])];
 const SEARCH_PREFIX: &str = "search:";
 
@@ -74,7 +75,9 @@ impl mod_api::Component for Link {
 struct Open {
     window: i32,
     freq: String,
+    /// The first row of the list shown, of `rows` rows.
     page: usize,
+    rows: usize,
     search: String,
     sort: usize,
     descending: bool,
@@ -188,11 +191,6 @@ pub fn inventory_slot(slot: i32) -> Option<u32> {
     }
 }
 
-/// The page a list of `types` types shows, `page` asked for.
-pub fn clamp_page(page: usize, types: usize) -> usize {
-    page.min(types.div_ceil(VIEW).max(1) - 1)
-}
-
 /// A vanilla pickup click (`AbstractContainerMenu.doClick`, `PICKUP`) in counts: a slot of
 /// `slot` items and a cursor of `cursor` (`same`: the same item and components), stack size
 /// `max`. What the slot and the cursor hold after, and whether they swapped.
@@ -286,11 +284,11 @@ fn send(host: &mut dyn ServerHost, uuid: u128, force: bool) {
     };
     let Some(player) = host.player(uuid) else { return };
     let (list, total, cap, types, cap_types) = rows(&*host, &freq, &search, sort, descending);
-    let page = clamp_page(page, list.len());
-    let pages = list.len().div_ceil(VIEW).max(1);
+    let page = qio::clamp_row(page, list.len());
+    let pages = list.len().div_ceil(qio::COLUMNS).max(1);
     let mut items = vec![None; SLOTS];
     let mut shown = vec![None; VIEW];
-    for (i, (_, n, item)) in list.iter().skip(page * VIEW).take(VIEW).enumerate() {
+    for (i, (_, n, item)) in list.iter().skip(page * qio::COLUMNS).take(VIEW).enumerate() {
         let max = ItemStack::from_nbt(&*host, item).map_or(64, |s| max_of(&*host, &s));
         items[i] = qio::stack_of(&*host, item, (*n).min(u64::from(max)).max(1) as u32);
         shown[i] = Some(item.clone());
@@ -315,6 +313,7 @@ fn send(host: &mut dyn ServerHost, uuid: u128, force: bool) {
     let changed = with_open(uuid, |s| {
         s.shown = shown;
         s.page = page;
+        s.rows = pages;
         let changed = s.sent.as_ref() != Some(&sent);
         s.sent = Some(sent);
         changed
@@ -344,7 +343,7 @@ fn open(host: &mut dyn ServerHost, player: PlayerRef, freq: String, hand: Hand, 
     if let Ok(mut o) = OPEN.lock() {
         let windows = read_grids(&*host, saved.as_ref());
         let grid = windows[0].clone();
-        o.get_or_insert_with(HashMap::new).insert(uuid, Open { window, freq, page: 0, search: String::new(), sort: 0, descending: false, shown: vec![None; VIEW], grid, windows, active: 0, hand, sent: None, freq_nbt: Compound::new() });
+        o.get_or_insert_with(HashMap::new).insert(uuid, Open { window, freq, page: 0, rows: 1, search: String::new(), sort: 0, descending: false, shown: vec![None; VIEW], grid, windows, active: 0, hand, sent: None, freq_nbt: Compound::new() });
     }
     refresh(host, uuid);
 }
@@ -580,10 +579,14 @@ pub fn closed(host: &mut dyn ServerHost, event: &mod_api::MenuClosedEvent) {
     }
 }
 
-fn slot_positions() -> Vec<Option<[f32; 2]>> {
-    let mut s = qio::grid(8.0, 22.0, 9, VIEW);
-    s.extend(qio::grid(8.0, 136.0, 3, 9));
-    s.push(Some([100.0, 154.0]));
+/// The rows the open dashboard was laid out with (`qio::rows_for`).
+static ROWS: AtomicUsize = AtomicUsize::new(qio::MAX_ROWS);
+
+fn slot_positions(rows: usize) -> Vec<Option<[f32; 2]>> {
+    let up = qio::lift(rows);
+    let mut s = qio::view_slots(rows);
+    s.extend(qio::grid(8.0, 136.0 - up, 3, 9));
+    s.push(Some([100.0, 154.0 - up]));
     s
 }
 
@@ -593,7 +596,10 @@ struct Screen;
 #[mod_api::horizon_part]
 impl mod_api::MenuPart for Screen {
     fn menu_screen(&self, _: &dyn mod_api::ClientHost, _: &mut mod_api::MenuScreenEvent<'_>) -> Option<mod_api::Screen> {
-        Some(mod_api::Screen { width: 176.0, height: H, slots: crate::machine::screen_slots(slot_positions()), inventory_x: 8.0, inventory_y: INV_Y, own_background: true, own_labels: true, ..Default::default() })
+        let rows = qio::rows_now();
+        ROWS.store(rows, Ordering::Relaxed);
+        let up = qio::lift(rows);
+        Some(mod_api::Screen { width: 176.0, height: H - up, slots: crate::machine::screen_slots(slot_positions(rows)), inventory_x: 8.0, inventory_y: INV_Y - up, own_background: true, own_labels: true, ..Default::default() })
     }
 
     fn menu_screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::MenuScreenClickEvent<'_>) -> Option<i32> {
@@ -610,20 +616,26 @@ impl mod_api::MenuPart for Screen {
             return Some(crate::sides::button::NOTHING);
         }
         crate::text_input::set_focus(ID, false);
-        qio::sort_and_window_click(event.at).or_else(|| BUTTONS.iter().find(|(_, r)| crate::mb_screen::inside(event.at, *r)).map(|(id, _)| *id))
+        let rows = ROWS.load(Ordering::Relaxed);
+        qio::sort_and_window_click([event.at[0], event.at[1] + qio::lift(rows)])
+            .or_else(|| BUTTONS.iter().find(|(_, r)| crate::mb_screen::inside(event.at, *r)).map(|(id, _)| *id + rows as i32))
     }
 
     fn menu_screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::MenuScreenTooltipEvent<'_>) {
         let guard = SHOWN.lock().unwrap();
         let (sort, descending) = guard.as_ref().map_or((0, false), |i| (i.sort, i.descending));
         drop(guard);
-        qio::sort_and_window_tooltip(host, event.at, sort, descending, event.lines);
+        let at = [event.at[0], event.at[1] + qio::lift(ROWS.load(Ordering::Relaxed))];
+        qio::sort_and_window_tooltip(host, at, sort, descending, event.lines);
     }
 
     fn menu_screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::MenuScreenDrawEvent<'_>) {
         let [ox, oy] = event.origin;
-        let slots = slot_positions();
-        crate::gui::background(&mut *event.draw, event.origin, [176.0, H], &slots, |i| if i == RESULT { crate::gui::SlotKind::Output } else { crate::gui::SlotKind::Extra }, [8.0, INV_Y]);
+        let rows = ROWS.load(Ordering::Relaxed);
+        let slots = slot_positions(rows);
+        let up = qio::lift(rows);
+        let low = [ox, oy - up];
+        crate::gui::background(&mut *event.draw, event.origin, [176.0, H - up], &slots, |i| if i == RESULT { crate::gui::SlotKind::Output } else { crate::gui::SlotKind::Extra }, [8.0, INV_Y - up]);
         let draw = &mut *event.draw;
         crate::text_input::attach(ID, [0, 0, 0], 2 * crate::filters::TEXT_SLOTS, crate::frequencies::valid_char);
         let guard = SHOWN.lock().unwrap();
@@ -646,17 +658,17 @@ impl mod_api::MenuPart for Screen {
             crate::mb_screen::button(draw, [ox + r[0], oy + r[1], r[2], r[3]], if id == PREV { "<" } else { ">" }, true, 0xFF_55_55_55);
         }
         if let Some(i) = info {
-            qio::draw_sort_and_windows(host, draw, event.origin, i.sort, i.descending, i.window);
+            qio::draw_sort_and_windows(host, draw, low, i.sort, i.descending, i.window);
         }
         if let Some(i) = info {
-            draw.text_scaled(&format!("{}/{}", i.page + 1, i.pages.max(1)), [ox + 146.0, oy + 116.0], 0xFF_40_40_40, false, 0.7);
+            draw.text_scaled(&qio::page_text(i.page, i.pages, rows), [ox + 146.0, low[1] + 116.0], 0xFF_40_40_40, false, 0.7);
             let items = host.translate("qio.mekanism.items").unwrap_or_else(|| "Items".into());
             let types = host.translate("qio.mekanism.types").unwrap_or_else(|| "Types".into());
-            draw.text_scaled(&format!("{items}: {}", i.items), [ox + 8.0, oy + 116.0], 0xFF_40_40_40, false, 0.7);
-            draw.text_scaled(&format!("{types}: {}", i.types), [ox + 8.0, oy + 124.0], 0xFF_40_40_40, false, 0.7);
+            draw.text_scaled(&format!("{items}: {}", i.items), [ox + 8.0, low[1] + 116.0], 0xFF_40_40_40, false, 0.7);
+            draw.text_scaled(&format!("{types}: {}", i.types), [ox + 8.0, low[1] + 124.0], 0xFF_40_40_40, false, 0.7);
         }
-        crate::gui::progress(draw, [ox + 66.0, oy + 154.0], 0.0);
-        qio::dashboard_labels(host, draw, event.origin);
+        crate::gui::progress(draw, [ox + 66.0, low[1] + 154.0], 0.0);
+        qio::dashboard_labels(host, draw, low);
         if let Some(i) = info {
             freq_window().draw(host, draw, event.origin, &PUBLIC, &i.freq);
         }
@@ -685,8 +697,6 @@ impl mod_api::MenuPart for Screen {
             return;
         }
         let done = with_open(uuid, |s| match event.context.id {
-            PREV => s.page = s.page.saturating_sub(1),
-            NEXT => s.page += 1,
             qio::SORT_BUTTON => s.sort = (s.sort + 1) % qio::SORTS.len(),
             qio::DIRECTION_BUTTON => s.descending = !s.descending,
             id if (qio::WINDOW_BUTTON..qio::WINDOW_BUTTON + qio::CRAFTING_WINDOWS as i32).contains(&id) => {
@@ -695,7 +705,7 @@ impl mod_api::MenuPart for Screen {
                 s.grid = s.windows[to].clone();
                 s.active = to;
             }
-            _ => {}
+            id => s.page = qio::turn_page(id, s.page, s.rows).unwrap_or(s.page),
         });
         if done.is_some() {
             refresh(host, uuid);
@@ -767,7 +777,7 @@ mod tests {
     #[test]
     fn inventory_clicks_map_to_slots() {
         assert_eq!(SLOTS, 55);
-        assert_eq!(slot_positions().len(), SLOTS);
+        assert_eq!(slot_positions(qio::MAX_ROWS).len(), SLOTS);
         assert_eq!(inventory_slot(54), None);
         assert_eq!(inventory_slot(55), Some(9));
         assert_eq!(inventory_slot(81), Some(35));
@@ -788,10 +798,9 @@ mod tests {
     }
 
     #[test]
-    fn pages_stay_in_range() {
-        assert_eq!(clamp_page(3, 0), 0);
-        assert_eq!(clamp_page(3, 45), 0);
-        assert_eq!(clamp_page(3, 46), 1);
-        assert_eq!(clamp_page(1, 200), 1);
+    fn every_row_count_lays_out_every_slot() {
+        for rows in qio::MIN_ROWS..=qio::MAX_ROWS {
+            assert_eq!(slot_positions(rows).len(), SLOTS);
+        }
     }
 }
