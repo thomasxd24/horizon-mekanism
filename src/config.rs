@@ -412,6 +412,9 @@ const GEAR: &[&str] = &[
 ];
 
 fn each_wired(f: &mut dyn FnMut(&'static Entry)) {
+    for p in &OREDICT_PREFIXES {
+        f(&p.0);
+    }
     each(&mut |e| {
         if wired(e) {
             f(e);
@@ -446,6 +449,27 @@ pub fn machine_usage(id: &str, base: u32) -> u32 {
         _ => return base,
     };
     option.get() as u32
+}
+
+const fn prefix(path: &'static str) -> Bool {
+    Bool::new(File::General, path, true, "Whether the Oredictionificator takes tags with this prefix (one of Mekanism's validItemFilters).")
+}
+
+/// `validOredictionificatorFilters`. Adapted: a mod's settings have no text or list, so each of
+/// Mekanism's prefixes is a switch and other ones can't be added.
+static OREDICT_PREFIXES: [Bool; 6] = [
+    prefix("oredictionificator.validItemFilters.c.ingots"),
+    prefix("oredictionificator.validItemFilters.c.ores"),
+    prefix("oredictionificator.validItemFilters.c.dusts"),
+    prefix("oredictionificator.validItemFilters.c.nuggets"),
+    prefix("oredictionificator.validItemFilters.c.storage_blocks"),
+    prefix("oredictionificator.validItemFilters.c.raw_materials"),
+];
+
+/// The tag prefixes a filter may have, in the namespace `c`.
+pub fn oredict_prefixes() -> impl Iterator<Item = &'static str> {
+    const NAMES: [&str; 6] = ["ingots/", "ores/", "dusts/", "nuggets/", "storage_blocks/", "raw_materials/"];
+    NAMES.into_iter().zip(&OREDICT_PREFIXES).filter(|(_, on)| on.get()).map(|(name, _)| name)
 }
 
 static TICKS: AtomicU32 = AtomicU32::new(0);

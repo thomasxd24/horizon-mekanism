@@ -736,7 +736,7 @@ fn color_name(host: &dyn ClientHost, color: Option<u8>) -> String {
 }
 
 /// `text` cut to `width` (Mekanism scrolls it).
-fn fitted(draw: &mut dyn DrawContext, text: &str, at: [f32; 2], width: f32, color: u32, scale: f32) {
+pub(crate) fn fitted(draw: &mut dyn DrawContext, text: &str, at: [f32; 2], width: f32, color: u32, scale: f32) {
     let mut s = text.to_owned();
     while !s.is_empty() && draw.text_width(&s) * scale > width {
         s.pop();

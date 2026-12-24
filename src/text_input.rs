@@ -188,14 +188,32 @@ pub struct TextEntry {
 
 static TOKEN: OnceLock<ToServer<TextEntry>> = OnceLock::new();
 
+/// Sends `text` for the block of `menu` at `pos` with the next tick (a window's Save).
+pub fn send(menu: &'static str, pos: [i32; 3], text: String) {
+    OUT.lock().unwrap().push((menu, pos, text));
+}
+
+static OUT: Mutex<Vec<(&'static str, [i32; 3], String)>> = Mutex::new(Vec::new());
+
 /// Sends what Enter left waiting.
 pub fn client_tick(host: &mut dyn ClientHost) {
+    for (menu, pos, text) in std::mem::take(&mut *OUT.lock().unwrap()) {
+        if let Some(token) = TOKEN.get() {
+            let _ = token.send(host, &TextEntry { menu: menu.to_owned(), pos: pos.to_vec(), text });
+        }
+    }
     let pending = with(|f| f.pending.take());
     // The sorter's fields belong to a window on the client (`GuiFilter`): nothing to send yet.
     if let Some((menu, _, text)) = &pending
         && menu == crate::sorter::ID
     {
         crate::sorter_filters::entered(&*host, text);
+        return;
+    }
+    if let Some((menu, _, text)) = &pending
+        && menu == crate::oredictionificator::ID
+    {
+        crate::oredict_filter::entered(&*host, text);
         return;
     }
     if let (Some((menu, pos, text)), Some(token)) = (pending, TOKEN.get()) {
