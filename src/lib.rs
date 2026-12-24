@@ -98,6 +98,7 @@ mod shield_look;
 mod radiation;
 mod disassembler;
 mod qio;
+mod qio_scroll;
 mod qio_select;
 mod alloys;
 mod gui;
@@ -751,7 +752,7 @@ impl Hooks for Mekanism {
 
     fn screen_mouse_dragged_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseDraggedPreEvent<'_>) -> Flow {
         text_input::mouse_dragged(event.screen.mouse);
-        if station::dragged(event) == Flow::Cancel {
+        if qio_scroll::dragged(event) == Flow::Cancel || station::dragged(event) == Flow::Cancel {
             return Flow::Cancel;
         }
         tweaker::dragged(host, event)
@@ -760,6 +761,7 @@ impl Hooks for Mekanism {
     fn screen_mouse_button_released_pre(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButtonReleasedPreEvent<'_>) -> Flow {
         tweaker::released(event.screen);
         station::released();
+        qio_scroll::released();
         Flow::Continue
     }
 
@@ -768,6 +770,7 @@ impl Hooks for Mekanism {
         station::closed();
         security_tab::closed();
         machine_screen::closed();
+        qio_scroll::closed();
         sorter_filters::closed();
         oredict_filter::closed();
         frequencies::closed();
@@ -784,6 +787,7 @@ impl Hooks for Mekanism {
             || miner_config::scrolled(event) == Flow::Cancel
             || tweaker::scrolled(host, event) == Flow::Cancel
             || station::scrolled(event) == Flow::Cancel
+            || qio_scroll::scrolled(event) == Flow::Cancel
             || sorter_filters::scrolled(event) == Flow::Cancel;
         if taken {
             return Flow::Cancel;

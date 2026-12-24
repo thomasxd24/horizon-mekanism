@@ -49,9 +49,6 @@ const H: f32 = 280.0;
 const INV_Y: f32 = 198.0;
 const SEARCH_FIELD: [f32; 4] = [8.0, 4.0, 70.0, 12.0];
 /// Buttons: page back and on; sort and crafting windows are `qio`'s ([`qio::SORT_BUTTON`]).
-const PREV: i32 = qio::PAGE_BACK;
-const NEXT: i32 = qio::PAGE_ON;
-const BUTTONS: [(i32, [f32; 4]); 2] = [(PREV, [128.0, 4.0, 16.0, 12.0]), (NEXT, [152.0, 4.0, 16.0, 12.0])];
 const SEARCH_PREFIX: &str = "search:";
 
 struct Link;
@@ -126,7 +123,7 @@ thread_local! {
 }
 
 fn freq_window() -> crate::qio_select::Window {
-    crate::qio_select::Window { menu: ID, width: 176.0 }
+    crate::qio_select::Window { menu: ID, width: qio::WIDTH }
 }
 
 struct Grids;
@@ -413,6 +410,32 @@ fn open(host: &mut dyn ServerHost, player: PlayerRef, freq: String, hand: Hand, 
         let into_window = read_target(saved.as_ref());
         o.get_or_insert_with(HashMap::new).insert(uuid, Open { window, freq, page: 0, rows: 1, search: String::new(), sort: 0, descending: false, shown: vec![None; VIEW], grid, windows, active: 0, hand, into_window, drag: None, sent: None, freq_nbt: Compound::new() });
     }
+    refresh(host, uuid);
+}
+
+/// Opens the dashboard again at another height, as it was: the item keeps its crafting windows
+/// (what [`closed`] does), and the new menu reads them from there.
+fn reopen(host: &mut dyn ServerHost, uuid: u128) {
+    let Some(Some((freq, hand, page, active, search, sort, descending))) =
+        with_open(uuid, |s| Some((s.freq.clone(), s.hand, s.page, s.active, s.search.clone(), s.sort, s.descending)))
+    else {
+        return;
+    };
+    let Some(window) = with_open(uuid, |s| s.window) else { return };
+    closed_window(host, uuid, window);
+    let Some(player) = host.player(uuid) else { return };
+    let saved = host
+        .living(player.entity())
+        .and_then(|l| l.hand_item(&*host, hand))
+        .filter(|s| s.item().id(&*host) == ID)
+        .and_then(|s| s.get(&Grids));
+    open(host, player, freq, hand, saved);
+    with_open(uuid, |s| {
+        (s.page, s.search, s.sort, s.descending) = (page, search, sort, descending);
+        s.windows[s.active] = std::mem::take(&mut s.grid);
+        s.grid = s.windows[active].clone();
+        s.active = active;
+    });
     refresh(host, uuid);
 }
 
@@ -793,14 +816,18 @@ pub fn tick(host: &mut dyn ServerHost) {
 /// `menu_closed`: the crafting windows go back into the dashboard in the hand; when it left the
 /// hand, into the frequency (else the inventory).
 pub fn closed(host: &mut dyn ServerHost, event: &mod_api::MenuClosedEvent) {
+    closed_window(host, event.uuid, event.window);
+}
+
+fn closed_window(host: &mut dyn ServerHost, uuid: u128, window: i32) {
     let Some(mut open) = OPEN.lock().ok().and_then(|mut o| {
         let m = o.as_mut()?;
-        m.get(&event.uuid).is_some_and(|s| s.window == event.window).then(|| m.remove(&event.uuid)).flatten()
+        m.get(&uuid).is_some_and(|s| s.window == window).then(|| m.remove(&uuid)).flatten()
     }) else {
         return;
     };
     open.windows[open.active] = std::mem::take(&mut open.grid);
-    if let Some(player) = host.player(event.uuid)
+    if let Some(player) = host.player(uuid)
         && let Some(living) = host.living(player.entity())
         && let Some(mut stack) = living.hand_item(&*host, open.hand)
         && stack.item().id(&*host) == ID
@@ -813,7 +840,7 @@ pub fn closed(host: &mut dyn ServerHost, event: &mod_api::MenuClosedEvent) {
     }
     for stack in open.windows.into_iter().flatten().flatten() {
         if let Some(left) = store(host, &open.freq, &stack)
-            && let Some(p) = host.player(event.uuid)
+            && let Some(p) = host.player(uuid)
         {
             let _ = p.give_stack(host, left);
         }
@@ -841,7 +868,7 @@ impl mod_api::MenuPart for Screen {
         let rows = qio::rows_now();
         ROWS.store(rows, Ordering::Relaxed);
         let up = qio::lift(rows);
-        Some(mod_api::Screen { width: 176.0, height: H - up, slots: crate::machine::screen_slots(slot_positions(rows)), inventory_x: 8.0, inventory_y: INV_Y - up, own_background: true, own_labels: true, ..Default::default() })
+        Some(mod_api::Screen { width: qio::WIDTH, height: H - up, slots: crate::machine::screen_slots(slot_positions(rows)), inventory_x: 8.0, inventory_y: INV_Y - up, own_background: true, own_labels: true, ..Default::default() })
     }
 
     fn menu_screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::MenuScreenClickEvent<'_>) -> Option<i32> {
@@ -857,8 +884,7 @@ impl mod_api::MenuPart for Screen {
         }
         crate::text_input::set_focus(ID, false);
         let rows = ROWS.load(Ordering::Relaxed);
-        qio::controls_click(host, event.at, rows)
-            .or_else(|| BUTTONS.iter().find(|(_, r)| crate::mb_screen::inside(event.at, *r)).map(|(id, _)| *id + rows as i32))
+        qio::controls_click(host, event.at, rows).or_else(|| crate::qio_scroll::click(host, event.at, rows))
     }
 
     fn menu_screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::MenuScreenTooltipEvent<'_>) {
@@ -869,6 +895,7 @@ impl mod_api::MenuPart for Screen {
         freq_window().tooltip(host, event.at, &freq, event.lines);
         qio::auto_focus_tooltip(host, event.at, event.lines);
         qio::target_tooltip(host, event.at, into_window, event.lines);
+        crate::qio_scroll::tooltip(host, event.at, ROWS.load(Ordering::Relaxed), event.lines);
         let at = [event.at[0], event.at[1] + qio::lift(ROWS.load(Ordering::Relaxed))];
         qio::sort_and_window_tooltip(host, at, sort, descending, event.lines);
     }
@@ -879,7 +906,7 @@ impl mod_api::MenuPart for Screen {
         let slots = slot_positions(rows);
         let up = qio::lift(rows);
         let low = [ox, oy - up];
-        crate::gui::background(&mut *event.draw, event.origin, [176.0, H - up], &slots, |i| if i == RESULT { crate::gui::SlotKind::Output } else { crate::gui::SlotKind::Extra }, [8.0, INV_Y - up]);
+        crate::gui::background(&mut *event.draw, event.origin, [qio::WIDTH, H - up], &slots, |i| if i == RESULT { crate::gui::SlotKind::Output } else { crate::gui::SlotKind::Extra }, [8.0, INV_Y - up]);
         let draw = &mut *event.draw;
         crate::text_input::attach(ID, [0, 0, 0], 2 * crate::filters::TEXT_SLOTS, crate::frequencies::valid_char);
         if let Some(focus) = qio::opening(host) {
@@ -907,11 +934,8 @@ impl mod_api::MenuPart for Screen {
             saved
         };
         crate::text_input::draw_text(draw, &text, focused, f, [3.0, 3.0], 0.65, 0xFF_E0_E0_E0);
-        for (id, r) in BUTTONS {
-            crate::mb_screen::button(draw, [ox + r[0], oy + r[1], r[2], r[3]], if id == PREV { "<" } else { ">" }, true, 0xFF_55_55_55);
-        }
         if let Some(i) = info {
-            draw.text_scaled(&qio::page_text(i.page, i.pages, rows), [ox + 146.0, low[1] + 116.0], 0xFF_40_40_40, false, 0.7);
+            crate::qio_scroll::draw(host, draw, event.origin, ID, i.page, i.pages, rows);
             let items = host.translate("qio.mekanism.items").unwrap_or_else(|| "Items".into());
             let types = host.translate("qio.mekanism.types").unwrap_or_else(|| "Types".into());
             draw.text_scaled(&format!("{items}: {}", i.items), [ox + 8.0, low[1] + 116.0], 0xFF_40_40_40, false, 0.7);
@@ -949,6 +973,10 @@ impl mod_api::MenuPart for Screen {
             }
             return;
         }
+        if id == crate::qio_scroll::REOPEN {
+            reopen(host, uuid);
+            return;
+        }
         let done = with_open(uuid, |s| match event.context.id {
             qio::TARGET_BUTTON => s.into_window = !s.into_window,
             id if (qio::WINDOW_BUTTON..qio::WINDOW_BUTTON + qio::CRAFTING_WINDOWS as i32).contains(&id) => {
@@ -957,7 +985,7 @@ impl mod_api::MenuPart for Screen {
                 s.grid = s.windows[to].clone();
                 s.active = to;
             }
-            id => s.page = qio::turn_page(id, s.page, s.rows).unwrap_or(s.page),
+            id => s.page = crate::qio_scroll::asked(id, s.rows).unwrap_or(s.page),
         });
         if done.is_some() {
             refresh(host, uuid);

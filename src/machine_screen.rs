@@ -484,6 +484,11 @@ pub fn closed() {
     SHOWN.with(|s| s.set(None));
 }
 
+/// Presses menu button `id` of the open menu on the next client tick.
+pub fn send_button(id: i32) {
+    PENDING.with(|p| p.borrow_mut().push(Pending::Button(id)));
+}
+
 /// Sends the clicks the window took.
 pub fn client_tick(host: &mut dyn ClientHost) {
     let clicks = PENDING.with(|p| std::mem::take(&mut *p.borrow_mut()));

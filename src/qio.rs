@@ -556,7 +556,7 @@ fn press(event: &mut mod_api::MenuButtonEvent<'_>) -> bool {
 }
 
 fn window_of(id: &'static str) -> crate::qio_select::Window {
-    crate::qio_select::Window { menu: id, width: 176.0 }
+    crate::qio_select::Window { menu: id, width: if id == DASHBOARD { WIDTH } else { 176.0 } }
 }
 
 fn resize(fields: &mut mod_api::item::containers::ModBlockEntityFields, slots: usize, data: usize) {
@@ -806,7 +806,9 @@ const DASH_SORT: usize = DASH_OWN + crate::frequencies::WINDOW_DATA;
 const DASH_DESCENDING: usize = DASH_SORT + 1;
 const DASH_WINDOW: usize = DASH_SORT + 2;
 pub(crate) const DASH_DATA: usize = DASH_SORT + 3;
-const DASH_H: f32 = 280.0;
+/// `16 + slotsX * 18 + 18`: the list and its scroll bar.
+pub const WIDTH: f32 = 16.0 + COLUMNS as f32 * 18.0 + 18.0;
+pub const DASH_H: f32 = 280.0;
 const DASH_INV_Y: f32 = 198.0;
 
 pub const COLUMNS: usize = 9;
@@ -814,11 +816,6 @@ pub const COLUMNS: usize = 9;
 /// (`QIOItemViewerContainer.SLOTS_Y_MIN`).
 pub const MAX_ROWS: usize = VIEW / COLUMNS;
 pub const MIN_ROWS: usize = 2;
-/// Page buttons: back or forward by the rows this client shows, which the id carries, so
-/// players with different windows can turn the pages of one dashboard.
-pub const PAGE_BACK: i32 = 600;
-pub const PAGE_ON: i32 = 610;
-
 /// The GUI's height in GUI pixels, kept by [`client_tick`]; 0 where there is no window.
 static GUI_HEIGHT: AtomicU32 = AtomicU32::new(0);
 /// The rows the open block dashboard was laid out with (a screen is laid out once, on opening).
@@ -829,11 +826,17 @@ pub fn client_tick(host: &dyn mod_api::ClientHost) {
     if let (Some([_, h]), Some(scale)) = (host.window_size(), host.gui_scale()) {
         GUI_HEIGHT.store(h.div_ceil(scale.max(1)), Ordering::Relaxed);
     }
+    crate::qio_scroll::client_tick(host);
 }
 
-/// The rows a dashboard opened now shows.
-pub fn rows_now() -> usize {
+/// The most rows the window has room for (`QIOItemViewerContainer.getSlotsYMax`).
+pub fn rows_max() -> usize {
     rows_for(GUI_HEIGHT.load(Ordering::Relaxed))
+}
+
+/// The rows a dashboard opened now shows: the player's setting, as far as the window allows.
+pub fn rows_now() -> usize {
+    crate::qio_scroll::tall().min(rows_max())
 }
 
 /// The rows that fit a GUI `height` high (0: unknown, all of them). Adapted:
@@ -859,33 +862,11 @@ pub fn view_slots(rows: usize) -> Vec<Option<[f32; 2]>> {
     s
 }
 
-/// The first row after a page button: `rows` on or back in a list of `total` rows, round at
-/// the ends. None when `id` is no page button.
-pub fn turn_page(id: i32, row: usize, total: usize) -> Option<usize> {
-    let sizes = MIN_ROWS as i32..MAX_ROWS as i32 + 1;
-    if sizes.contains(&(id - PAGE_ON)) {
-        let next = row + (id - PAGE_ON) as usize;
-        return Some(if next < total { next } else { 0 });
-    }
-    if sizes.contains(&(id - PAGE_BACK)) {
-        let rows = (id - PAGE_BACK) as usize;
-        return Some(if row > 0 { row.saturating_sub(rows) } else { (total.max(1) - 1) / rows * rows });
-    }
-    None
-}
-
 /// The first row shown of a list of `types` types, `row` asked for: past its end (the list
-/// shrank), its last full page.
+/// shrank), its last rows.
 pub fn clamp_row(row: usize, types: usize) -> usize {
     let total = types.div_ceil(COLUMNS).max(1);
-    if row < total { row } else { (total - 1) / MAX_ROWS * MAX_ROWS }
-}
-
-/// "page/pages" for a client that shows `rows` rows from `row` of `total`.
-pub fn page_text(row: i32, total: i32, rows: usize) -> String {
-    let (row, total) = (row.max(0) as usize, total.max(1) as usize);
-    let page = row.div_ceil(rows) + 1;
-    format!("{page}/{}", total.div_ceil(rows).max(page))
+    if row < total { row } else { total.saturating_sub(MAX_ROWS) }
 }
 
 /// A block dashboard's saved first row; older worlds saved a page of five rows.
@@ -1124,8 +1105,12 @@ impl mod_api::BlockEntityPart for Dashboard {
         Some(slot == DEPOSIT || slot == DASH_FREQ && crate::frequencies::of(&event.entity.nbt).is_none() || CRAFT_GRID.contains(&slot))
     }
 
-    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let id = event.context.id;
+        if id == crate::qio_scroll::REOPEN {
+            crate::machines::open_machine_menu(host, event.context.pos, event.context.player);
+            return;
+        }
         if id == TARGET_BUTTON || (WINDOW_BUTTON..WINDOW_BUTTON + CRAFTING_WINDOWS as i32).contains(&id) {
             let mut fields = (*event.entity).clone();
             resize(&mut fields, DASH_SLOTS, DASH_DATA);
@@ -1151,7 +1136,7 @@ impl mod_api::BlockEntityPart for Dashboard {
         }
         let mut fields = (*event.entity).clone();
         resize(&mut fields, DASH_SLOTS, DASH_DATA);
-        let Some(next) = turn_page(id, saved_row(&fields.nbt), fields.data[1].max(1) as usize) else {
+        let Some(next) = crate::qio_scroll::asked(id, fields.data[1].max(1) as usize) else {
             press(event);
             return;
         };
@@ -1301,7 +1286,7 @@ impl mod_api::BlockEntityPart for Dashboard {
         let rows = rows_now();
         BLOCK_ROWS.store(rows, Ordering::Relaxed);
         let up = lift(rows);
-        Some(Screen { width: 176.0, height: DASH_H - up, slots: crate::machine::screen_slots(dash_slots(rows)), inventory_y: DASH_INV_Y - up, inventory_x: 8.0, own_background: true, own_labels: true, ..Default::default() })
+        Some(Screen { width: WIDTH, height: DASH_H - up, slots: crate::machine::screen_slots(dash_slots(rows)), inventory_y: DASH_INV_Y - up, inventory_x: 8.0, own_background: true, own_labels: true, ..Default::default() })
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
@@ -1318,17 +1303,7 @@ impl mod_api::BlockEntityPart for Dashboard {
             return Some(crate::sides::button::NOTHING);
         }
         let rows = BLOCK_ROWS.load(Ordering::Relaxed);
-        let [x, y] = event.at;
-        if let Some(b) = controls_click(host, event.at, rows) {
-            return Some(b);
-        }
-        if !(4.0..16.0).contains(&y) {
-            return None;
-        }
-        if (128.0..144.0).contains(&x) {
-            return Some(PAGE_BACK + rows as i32);
-        }
-        (152.0..168.0).contains(&x).then_some(PAGE_ON + rows as i32)
+        controls_click(host, event.at, rows).or_else(|| crate::qio_scroll::click(host, event.at, rows))
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
@@ -1338,6 +1313,7 @@ impl mod_api::BlockEntityPart for Dashboard {
             auto_focus_tooltip(host, event.at, event.lines);
             let (descending, into_window) = flags(d[DASH_DESCENDING]);
             target_tooltip(host, event.at, into_window, event.lines);
+            crate::qio_scroll::tooltip(host, event.at, BLOCK_ROWS.load(Ordering::Relaxed), event.lines);
             let at = [event.at[0], event.at[1] + lift(BLOCK_ROWS.load(Ordering::Relaxed))];
             sort_and_window_tooltip(host, at, d[DASH_SORT], descending, event.lines);
         }
@@ -1356,7 +1332,7 @@ impl mod_api::BlockEntityPart for Dashboard {
         crate::gui::background(
             &mut *event.draw,
             event.origin,
-            [176.0, DASH_H - lift(rows)],
+            [WIDTH, DASH_H - lift(rows)],
             &slots,
             |i| if i == CRAFT_RESULT { crate::gui::SlotKind::Output } else { crate::gui::SlotKind::Extra },
             [8.0, DASH_INV_Y - lift(rows)],
@@ -1390,11 +1366,7 @@ impl mod_api::BlockEntityPart for Dashboard {
         };
         crate::text_input::draw_text(draw, &text, searching, f, [3.0, 3.0], 0.65, 0xFF_E0_E0_E0);
         crate::gui::progress(draw, [ox + 66.0, low[1] + 154.0], 0.0);
-        for (x, label) in [(128.0, "<"), (152.0, ">")] {
-            draw.fill([ox + x, oy + 4.0, 16.0, 12.0], 0xFF_55_55_55);
-            draw.text(label, [ox + x + 5.0, oy + 6.0], 0xFF_FF_FF_FF, false);
-        }
-        draw.text_scaled(&page_text(d[0], d[1], rows), [ox + 100.0, oy + 7.0], 0xFF_40_40_40, false, 0.75);
+        crate::qio_scroll::draw(host, draw, event.origin, DASHBOARD, d[0], d[1], rows);
         let items = host.translate("qio.mekanism.items").unwrap_or_else(|| "Items".into());
         let types = host.translate("qio.mekanism.types").unwrap_or_else(|| "Types".into());
         draw.text_scaled(&format!("{items}: {} / {}", join(d, 2), join(d, 4)), [ox + 8.0, low[1] + 116.0], 0xFF_40_40_40, false, 0.7);
@@ -1406,8 +1378,7 @@ impl mod_api::BlockEntityPart for Dashboard {
 }
 
 /// Both dashboards' labels. Their title row holds the frequency slot, the search field and the
-/// page buttons (this port pages the item list where `GuiQIOItemViewer` scrolls it), so there is
-/// no room for `renderTitleText`; the inventory label sits between the crafting grid and the
+/// deposit controls, so there is no room for `renderTitleText`; the inventory label sits between the crafting grid and the
 /// inventory (Mekanism's `imageHeight - 93` would cut the grid's last row here).
 pub fn dashboard_labels(host: &dyn mod_api::ClientHost, draw: &mut dyn mod_api::DrawContext, origin: [f32; 2]) {
     let label = host.translate("container.inventory").unwrap_or_else(|| "Inventory".into());
@@ -1416,7 +1387,7 @@ pub fn dashboard_labels(host: &dyn mod_api::ClientHost, draw: &mut dyn mod_api::
 }
 
 /// The dashboards' auto focus tab (`GuiToggleClientConfigTab` at y 6, on the right).
-const AUTO_FOCUS_TAB: [f32; 4] = [176.0, 6.0, 26.0, 18.0];
+const AUTO_FOCUS_TAB: [f32; 4] = [WIDTH, 6.0, 26.0, 18.0];
 /// A dashboard was opened (or resized) and not drawn since.
 static OPENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -2525,15 +2496,8 @@ mod tests {
     }
 
     #[test]
-    fn pages_turn_by_the_rows_shown() {
-        assert_eq!(turn_page(PAGE_ON + 2, 0, 5), Some(2));
-        assert_eq!(turn_page(PAGE_ON + 2, 4, 5), Some(0));
-        assert_eq!(turn_page(PAGE_BACK + 2, 0, 5), Some(4));
-        assert_eq!(turn_page(PAGE_BACK + 5, 2, 5), Some(0));
-        assert_eq!(turn_page(PAGE_ON + 6, 0, 5), None);
-        assert_eq!(turn_page(SORT_BUTTON, 0, 5), None);
-        assert_eq!([page_text(0, 5, 2), page_text(4, 5, 2), page_text(0, 0, 5)], ["1/3", "3/3", "1/1"]);
-        assert_eq!((clamp_row(3, 0), clamp_row(4, 45), clamp_row(9, 46), clamp_row(5, 200)), (0, 4, 5, 5));
+    fn saved_rows_stay_in_the_list() {
+        assert_eq!((clamp_row(3, 0), clamp_row(4, 45), clamp_row(9, 46), clamp_row(5, 200)), (0, 4, 1, 5));
         // Worlds saved with pages of five rows.
         let mut nbt = Compound::new();
         nbt.insert("page".into(), Tag::Int(2));

@@ -46,6 +46,10 @@ pub const QIO_SORT: &str = "qio_sort_type";
 /// `ClientConfig.qioItemViewerSortDirection`: descending instead of ascending.
 pub const QIO_DESCENDING: &str = "qio_sort_descending";
 
+/// `ClientConfig.qioItemViewerSlotsY`: the rows the dashboards show, also set by their height
+/// control.
+pub const QIO_SLOTS_TALL: &str = "qio_slots_tall";
+
 /// `ClientConfig.baseSoundVolume` (0 to 10): Mekanism's machine, gear and UI sounds scale by it.
 pub const BASE_VOLUME: &str = "base_sound_volume";
 /// `ClientConfig.enablePlayerSounds`: the jetpack, scuba mask, flamethrower and gravitational
@@ -126,6 +130,7 @@ pub fn register(r: &mut dyn Registrar) {
         SettingSpec::range(BASE_VOLUME, "Mekanism sound volume", 0.0, 10.0, 0.1, 1.0),
         SettingSpec::toggle(QIO_AUTO_FOCUS, "QIO dashboards focus their search bar when opened", true),
         SettingSpec::choice(QIO_SORT, "QIO dashboards sort by", crate::qio::SORTS.map(|(name, _)| name), 0),
+        SettingSpec::range(QIO_SLOTS_TALL, "QIO dashboards' item rows", crate::qio::MIN_ROWS as f64, crate::qio::MAX_ROWS as f64, 1.0, crate::qio_scroll::DEFAULT_ROWS as f64),
         SettingSpec::toggle(QIO_DESCENDING, "QIO dashboards sort descending", false),
         SettingSpec::toggle(crate::holiday::SETTING, "Holiday greetings and Christmas machine tunes", true),
         SettingSpec::toggle(RADIATION, "Radiation (server)", true),
