@@ -141,7 +141,8 @@ multiblock state. Things learned on the way:
 - The ten balloons tied to the fence posts in Hall 8 are in the world (the server keeps them,
   colour and tie included) but Horizon's client doesn't draw them yet; the balloons in the item
   frames show.
-- The digital miner stops once it has mined every ore in its pit (about 20 minutes): its pit
-  stays stone. Reset, then Start in its screen to run it again.
+- The digital miner mines every ore in its pit in about 20 minutes. Command blocks under the pit
+  then put the ores back, empty its chest and start it again (`tools/showcase/halls/logistics.py`);
+  not yet watched in game.
 - The nutritional paste pit fills after about five hours of play.
 - `/mek build` needs a player, so the build pad is left empty with the commands on signs.

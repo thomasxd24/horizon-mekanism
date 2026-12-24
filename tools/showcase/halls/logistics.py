@@ -22,7 +22,7 @@ Layout (hall-local x east, z south; cross aisles at x = 26..29 and z = 26..29 ke
 """
 import random
 
-from showcase import FLOOR_Y, Byte, Int, Long, item, side_config, standard_floor, upgrade  # noqa: F401
+from showcase import DEPTH, FLOOR_Y, Byte, Int, Long, item, side_config, standard_floor, upgrade  # noqa: F401
 
 COLOR = {"black": 0, "blue": 1, "green": 2, "cyan": 3, "dark_red": 4, "purple": 5, "orange": 6, "light_gray": 7, "gray": 8, "light_blue": 9, "lime": 10, "aqua": 11, "red": 12, "magenta": 13, "yellow": 14, "white": 15, "brown": 16, "pink": 17}
 BASIC = "mekanism:basic_logistical_transporter"
@@ -107,6 +107,8 @@ def miner(h):
     cx, cz, r = 12, 43, 5
     lo_x, hi_x, lo_z, hi_z = cx - r, cx + r, cz - r, cz + r
     rng = random.Random(6)
+    # The pit's fill alone, for the refill below.
+    refill = type(h)("miner_pit")
     # Walls and floor of the pit (outside the mined range), then the fill.
     for y in range(-11, 0):
         for x in range(lo_x - 1, hi_x + 2):
@@ -115,7 +117,9 @@ def miner(h):
                 if y == -11 or edge:
                     h.set((x, y, z), "minecraft:stone_bricks")
                 else:
-                    h.set((x, y, z), rng.choice(ORES) if rng.random() < 0.25 else "minecraft:stone")
+                    block = rng.choice(ORES) if rng.random() < 0.25 else "minecraft:stone"
+                    h.set((x, y, z), block)
+                    refill.set((x, y, z), block)
     # Open the floor over the pit, ring it with plastic and a glass parapet.
     for x in range(lo_x - 1, hi_x + 2):
         for z in range(lo_z - 1, hi_z + 2):
@@ -151,6 +155,30 @@ def miner(h):
     # Auto-eject: behind the top, two blocks back (src/miner.rs `eject_target`).
     h.set((cx, 1, cz + 2), "minecraft:polished_andesite")
     h.chest((cx, 2, cz + 2), [], facing="south")
+    # The miner is done after one pass (about 300 ores, 20 minutes), as Mekanism's is. Three
+    # command blocks under the pit then start it over: the first, always running, waits for a
+    # finished miner nobody stopped (src/miner.rs: search 2 = finished) and puts the ores back;
+    # the next two, chained to its success, restart the search and empty the chest, which would
+    # otherwise fill up after a few passes. Stop and Reset in the screen still hold.
+    h.extra["miner_pit"] = refill
+    under = [(cx + dx, -DEPTH, cz) for dx in (-1, 0, 1)]
+    for pos in under:
+        h.set(pos, "minecraft:stone_bricks")
+
+    def chain(kind, props, command):
+        def make(at, miner, chest, corner):
+            text = command.format(miner="%d %d %d" % miner, chest="%d %d %d" % chest, corner="%d %d %d" % corner)
+            return f"setblock {at[0]} {at[1]} {at[2]} minecraft:{kind}[facing=east{props}]{{auto:1b,TrackOutput:0b,Command:\"{text}\"}}"
+        return make
+
+    places = ((cx, 1, cz), (cx, 2, cz + 2), (0, -DEPTH, 0))
+    # The chained ones first: the repeating one starts as soon as it stands.
+    h.command(chain("chain_command_block", ",conditional=true", "data merge block {chest} {{Items:[]}}"), under[2], *places)
+    h.command(chain("chain_command_block", ",conditional=true",
+                    "data merge block {miner} {{search:1,cursor:0,mine_cursor:-1}}"), under[1], *places)
+    h.command(chain("repeating_command_block", "",
+                    "execute if data block {miner} {{search:2,to_mine:0,running:1b}} run place template showcase:miner_pit {corner}"),
+              under[0], *places)
 
     h.plaque((cx + 1, 1, hi_z + 3), ["Digital Miner", "filter #c:ores", "+ coal ore,", "stone put back"], "south")
     h.plaque((cx - 1, 1, hi_z + 3), ["Ore pit", "stone + ores", "drops > chest", "on the platform"], "south")
