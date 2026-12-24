@@ -538,6 +538,7 @@ impl Hooks for Mekanism {
 
     fn submit_custom_geometry(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::SubmitCustomGeometryEvent<'_>) {
         stabilizer::draw_visuals(host, event);
+        balloons::draw_remote(host, event);
     }
 
     fn mouse_scrolling(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::MouseScrollingEvent) -> Flow {
@@ -567,6 +568,7 @@ impl Hooks for Mekanism {
         visuals::standalone_models(event);
         looks::standalone_models(event);
         gear_model::standalone_models(event);
+        balloons::standalone_models(event);
     }
 
     fn model_baking_completed(&self, host: &mut dyn mod_api::ClientHost, _: &mut mod_api::ModelBakingCompletedEvent) {
@@ -574,6 +576,7 @@ impl Hooks for Mekanism {
         visuals::resolve(&*host);
         looks::resolve(&*host);
         gear_model::resolve(&*host);
+        balloons::resolve(&*host);
     }
 
     fn register_special_model_renderer(&self, _: &RegistrationContext, event: &mut mod_api::RegisterSpecialModelRendererEvent<'_>) {
