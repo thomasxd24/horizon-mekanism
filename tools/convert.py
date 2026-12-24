@@ -1196,6 +1196,8 @@ class Converter:
                 if rel == "minecraft/atlases/blocks.json":
                     # Native code draws the baby mobs' models from sprites (src/baby_models.rs).
                     sources.append({"type": "minecraft:directory", "source": "entity/baby", "prefix": "entity/baby/"})
+                    # The laser's beam is drawn from its particle texture (src/laser.rs).
+                    sources.append({"type": "minecraft:single", "resource": "mekanism:particle/laser"})
                 dump(dst, {"sources": sources})
             elif parts[1] == "blockstates" and rel.endswith(".json"):
                 dump(dst, self.fix_blockstate(load(src), rel))
