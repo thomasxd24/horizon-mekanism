@@ -305,9 +305,9 @@ impl mod_api::BlockEntityPart for Station {
             }
             if inside(event.at, crate::machine_screen::ENERGY_TAB) {
                 // `GuiEnergyTab(energyContainer, usedEnergy)`.
-                let used = if event.data[data::USED] != 0 { USAGE } else { 0 };
+                let used = if event.data[data::USED] != 0 { usage() } else { 0 };
                 let stored = crate::machine::join_data(event.data[data::ENERGY], event.data[data::ENERGY + 1]);
-                for (key, amount) in [("gui.mekanism.using", used), ("gui.mekanism.needed", CAPACITY - stored)] {
+                for (key, amount) in [("gui.mekanism.using", used), ("gui.mekanism.needed", capacity() - stored)] {
                     event.lines.push(crate::mb_screen::tr(host, key, &[&crate::mb_screen::joules(amount.max(0) as u64)]));
                 }
             }

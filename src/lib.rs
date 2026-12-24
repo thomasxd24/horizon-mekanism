@@ -498,6 +498,9 @@ impl Hooks for Mekanism {
 
     fn entity_join_level(&self, host: &mut dyn ServerHost, event: &mut mod_api::EntityJoinLevelEvent<'_>) -> Flow {
         baby_mobs::joined(host, event);
+        if !event.loaded_from_disk {
+            mob_gear::joined(host, event);
+        }
         Flow::Continue
     }
 
@@ -530,13 +533,6 @@ impl Hooks for Mekanism {
         keep::level_drops(level, event);
         bins::level_drops(level, event);
         cardboard::level_drops(level, event);
-        Flow::Continue
-    }
-
-    fn entity_join_level(&self, host: &mut dyn ServerHost, event: &mut mod_api::EntityJoinLevelEvent<'_>) -> Flow {
-        if !event.loaded_from_disk {
-            mob_gear::joined(host, event);
-        }
         Flow::Continue
     }
 

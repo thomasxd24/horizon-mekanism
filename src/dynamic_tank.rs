@@ -32,7 +32,7 @@ use crate::chemical::ChemicalStack;
 use crate::machine::Stack;
 use crate::transfer::{ChemicalHandler, CHEMICAL};
 use mod_api::{
-    fluid_util, BlockEntityEvent, BlockKey, BlockSide, Compound, FluidResource, FluidStack, Host, HostTransaction, InteractionResult, LevelRef, LevelSide,
+    fluid_util, BlockEntityEvent, BlockKey, BlockSide, Compound, FluidResource, FluidStack, Host, InteractionResult, LevelRef, LevelSide,
     Registrar, ResourceHandler, ServerHost, Tag, Transaction, UseItemOnEvent, FLUIDS,
 };
 use crate::cuboid::{Cell, Cuboid};
@@ -310,50 +310,9 @@ pub const DATA: usize = crate::mb_screen::TANK + 1;
 pub(crate) const MODE_TAB: [f32; 4] = [176.0, 138.0, 26.0, 18.0];
 const INPUT: usize = 0;
 const OUTPUT: usize = 1;
-/// What a broken corner leaves for the tank that forms there next (`TankCache`): the contents and
-/// the edit mode. A block that isn't the corner but still has a mode of its own (saved before the
-/// tank kept it) hands it over the same way.
-const CACHED: &[&str] = &[KEY, MODE_KEY];
-/// In the corner's data: the block whose slots hold the tank's containers.
-const SLOTS_AT: &str = "slots_at";
-
-fn slots_at(corner: &Compound) -> Option<[i32; 3]> {
-    match corner.get(&SLOTS_AT.into()) {
-        Some(Tag::IntArray(v)) => v.as_slice().try_into().ok(),
-        _ => None,
-    }
-}
-
-/// Mekanism's two slots belong to the tank, whichever block opened the screen. Adapted: a menu's
-/// slots are those of the block clicked, so the containers follow the screen: the viewed block at
-/// `pos` takes them from the block that has them (`corner` data's `slots_at`), unless someone is
-/// looking at that one too. Returns whether `pos` is now the block to look for them in.
-fn share_slots(host: &mut dyn ServerHost, level: LevelRef, tank: &Cuboid, pos: [i32; 3], corner: &Compound, items: &mut [Option<mod_api::ItemStack>]) -> bool {
-    let has_items = items.iter().any(Option::is_some);
-    let at = slots_at(corner);
-    if at == Some(pos) {
-        return false;
-    }
-    let other = at.filter(|p| tank_at(&*host, level, *p).is_some_and(|t| t.min == tank.min)).and_then(|p| Some((p, host.block_entity(level, p)?)));
-    let held = other.map(|(_, e)| [INPUT, OUTPUT].map(|i| e.item_slot(&*host, i as u32).ok().flatten())).unwrap_or_default();
-    let Some((from, entity)) = other.filter(|_| held.iter().any(Option::is_some)) else { return has_items };
-    if has_items || crate::mb_screen::viewed(host.dimension(), from) {
-        return false;
-    }
-    let emptied: Result<(), ()> = host.transaction(|h, tx| {
-        for i in [INPUT, OUTPUT] {
-            entity.set_item_slot(h, tx, i as u32, None).map_err(|_| ())?;
-        }
-        Ok(())
-    });
-    if emptied.is_err() {
-        return false;
-    }
-    for (slot, stack) in items.iter_mut().zip(held) {
-        *slot = stack;
-    }
-    true
-}
+/// What a broken corner leaves for the tank that forms there next (`TankCache`). Its slots and
+/// edit mode go with `mb_slots.rs`.
+const CACHED: &[&str] = &[KEY];
 
 pub(crate) fn mode_of(nbt: &Compound) -> usize {
     match nbt.get(&MODE_KEY.into()) {
@@ -620,16 +579,7 @@ impl mod_api::BlockEntityPart for TankBlock {
         }
         let mut c = Contents::read(&fields.nbt);
         let cap = capacity(&tank);
-        let mode = mode_of(&data);
-        if share_slots(host, level, &tank, pos, &data, &mut fields.items) {
-            let mut patch = Compound::new();
-            patch.insert(SLOTS_AT.into(), Tag::IntArray(pos.to_vec()));
-            if corner {
-                fields.nbt.extend(patch);
-            } else if let Some(e) = host.block_entity(level, tank.min) {
-                let _ = e.merge_data(host, patch);
-            }
-        }
+        let mode = mode_of(&fields.nbt);
         if has_items && handle_container(host, &mut fields.items, &mut c, cap, mode) {
             // Every key of the contents' compound is written, so replacing it is the merge.
             fields.nbt.extend(c.write());
@@ -851,19 +801,11 @@ mod tests {
 
     #[test]
     fn the_edit_mode_picks_which_way_a_container_goes() {
-        // The corner's cache takes the contents and the mode.
-        let mut nbt = Contents { fluid: Some("minecraft:water".into()), chemical: None, amount: 5 }.write();
-        assert!(crate::mb_cache::contents(&nbt, CACHED).1);
-        nbt.insert(MODE_KEY.into(), Tag::Byte(2));
-        let kept = crate::mb_cache::merge(&Contents::default().write(), &crate::mb_cache::contents(&nbt, CACHED).0);
-        assert_eq!((Contents::read(&kept).amount, mode_of(&kept)), (5, 2));
-        // A block with only a mode of its own hands that over; the tank's own mode wins.
-        let mut mode = Compound::new();
-        mode.insert(MODE_KEY.into(), Tag::Byte(1));
-        assert!(crate::mb_cache::contents(&mode, CACHED).1);
-        assert_eq!(mode_of(&crate::mb_cache::merge(&kept, &mode)), 2);
-        nbt.insert(SLOTS_AT.into(), Tag::IntArray(vec![1, -2, 3]));
-        assert_eq!(slots_at(&nbt), Some([1, -2, 3]));
+        // The corner's cache takes the contents.
+        let nbt = Contents { fluid: Some("minecraft:water".into()), chemical: None, amount: 5 }.write();
+        let (kept, any) = crate::mb_cache::contents(&nbt, CACHED);
+        assert!(any);
+        assert_eq!(Contents::read(&crate::mb_cache::merge(&Contents::default().write(), &kept)).amount, 5);
         // Both: a full container empties into the tank, an empty one fills from it.
         assert!(direction(0, true));
         assert!(!direction(0, false));
