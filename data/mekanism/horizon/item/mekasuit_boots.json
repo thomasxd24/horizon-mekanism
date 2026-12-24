@@ -27,6 +27,7 @@
       "types": "#minecraft:is_fire"
     },
     "minecraft:equippable": {
+      "asset_id": "mekanism:special",
       "slot": "feet"
     }
   },

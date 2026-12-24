@@ -47,6 +47,7 @@ for ($i = 0; $i -lt 90; $i++) {
 C wait-ready | Add-Content $log
 if ($true) {
     C options-set tutorialStep none | Out-Null
+    C command gamerule minecraft:show_advancement_messages false | Out-Null
     C render-distance 6 | Out-Null
 }
 foreach ($line in Get-Content $Steps) {

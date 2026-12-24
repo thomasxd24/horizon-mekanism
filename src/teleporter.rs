@@ -633,9 +633,6 @@ impl mod_api::BlockEntityPart for Teleporter {
         let text = host.translate(key).unwrap_or_else(|| key.to_owned());
         let lines = [crate::frequencies::current_line(host, &d[D_FREQ..]), text, crate::frequencies::owner_line(host, &d[D_FREQ..])];
         crate::mb_screen::inner_screen(draw, [ox + 30.0, oy + 86.0, 126.0, 29.0], &lines, 0.8);
-        if d[2] != 1 {
-            draw.fill([ox + 31.0, oy + 98.0, 2.0, 8.0], 0xFF_FF_55_55);
-        }
         // The colour button: the frequency's colour, or blank with none named.
         let b = [ox + COLOR_BUTTON[0], oy + COLOR_BUTTON[1], COLOR_BUTTON[2], COLOR_BUTTON[3]];
         crate::mb_screen::button(draw, b, "", d[D_COLOR] >= 0, 0xFF_40_40_40);

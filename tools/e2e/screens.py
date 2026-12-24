@@ -31,7 +31,6 @@ def arena():
     yield "command time set 6000"
     yield "command gamerule minecraft:advance_time false"
     yield "command gamerule minecraft:send_command_feedback false"
-    yield "command gamerule minecraft:announce_advancements false"
     yield f"tp {x + 0.5} {y} {z + 0.5}"
     yield "wait 20"
 

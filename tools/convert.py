@@ -118,9 +118,7 @@ ARMORED_JETPACK = [
 
 
 def _worn(slot: str, asset: str | None = None, rarity: str = "rare", **components) -> dict:
-    equippable = {"slot": slot}
-    if asset:
-        equippable["asset_id"] = asset
+    equippable = {"slot": slot, "asset_id": asset or "mekanism:special"}
     comps = {"minecraft:equippable": equippable}
     comps.update({f"minecraft:{k}": v for k, v in components.items()})
     return {"template": "minecraft:stick", "max_stack_size": 1, "rarity": rarity, "components": comps}
@@ -128,7 +126,8 @@ def _worn(slot: str, asset: str | None = None, rarity: str = "rare", **component
 
 # Mekanism's worn gear (MekanismItems, ItemSpecialArmor, ItemHazmatSuitArmor, ItemScubaMask): worn in
 # its slot. Jetpacks, scuba gear and free runners are drawn by Java renderers (marker equipment
-# assets), so here they have no equipment asset and show nothing on the body.
+# assets), so here theirs is `mekanism:special`, with no layers: without one, the game would draw a
+# worn helmet's item icon on the head (`CustomHeadLayer`).
 GEAR = {
     "mekanism:free_runners": _worn("feet", attribute_modifiers=FREE_RUNNER_MODIFIERS),
     "mekanism:free_runners_armored": _worn("feet", attribute_modifiers=ARMORED_FREE_RUNNERS + FREE_RUNNER_MODIFIERS),
@@ -180,7 +179,7 @@ GEAR["mekanism:meka_tool"] = MEKA_TOOL
 GEAR["mekanism:energy_tablet"] = {"template": "minecraft:stick", "max_stack_size": 1, "rarity": "uncommon"}
 # ItemMekaSuitArmor: epic, fire-proof, with netherite's armour (MekanismArmorMaterials.mekaSuit with
 # MekanismStartupConfig's defaults); `src/modules.rs` rewrites the modifiers as modules add theirs.
-# Mekanism draws the suit with a Java model renderer, so there is no equipment asset.
+# Mekanism draws the suit with a Java model renderer, so its equipment asset is the empty marker.
 for _slot, _id, _armor, _name in (("head", "helmet", 3.0, "helmet"), ("chest", "bodyarmor", 8.0, "chestplate"), ("legs", "pants", 6.0, "leggings"), ("feet", "boots", 3.0, "boots")):
     GEAR[f"mekanism:mekasuit_{_id}"] = _worn(
         _slot,
