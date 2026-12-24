@@ -186,7 +186,7 @@ fn installed(c: &crate::upgrade_install::Component) -> Vec<(usize, u32)> {
 
 /// The energy one process uses a tick while it runs, with the installed upgrades.
 fn usage(host: &dyn ClientHost, spec: &Spec) -> i64 {
-    crate::energy::energy_per_tick(spec.base_usage, &component(host).upgrades())
+    crate::energy::block_energy_per_tick(spec.id, spec.base_usage, &component(host).upgrades())
 }
 
 /// What `n` upgrades of a kind that stacks do (`IUpgradeTile.getUpgradeWindowInfo`,
@@ -195,11 +195,9 @@ fn usage(host: &dyn ClientHost, spec: &Spec) -> i64 {
 /// (`TileEntityQIOFilterHandler.getUpgradeEffectRaw`); a machine that works on more at once
 /// doubles per speed upgrade (`TileEntityExponentialMachine`).
 fn effect(id: &str, kind: &str, n: u32, max: u32) -> String {
-    const EXPONENTIAL: [&str; 6] =
-        ["electrolytic_separator", "pigment_mixer", "isotopic_centrifuge", "chemical_infuser", "chemical_washer", "rotary_condensentrator"];
     let times = if id.starts_with("qio_") {
         1.0 + f64::from(n) / 2.0
-    } else if kind == "mekanism:speed" && EXPONENTIAL.contains(&id) {
+    } else if kind == "mekanism:speed" && crate::energy::is_exponential(id) {
         2f64.powi(n as i32)
     } else {
         crate::energy::max_upgrade_multiplier().powf(f64::from(n) / f64::from(max.max(1)))

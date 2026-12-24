@@ -281,7 +281,7 @@ fn max_energy(def: &ChemDef, upgrades: &Upgrades) -> i64 {
         Timing::Ticks(t) => t,
         Timing::PerTick => 1,
     };
-    crate::energy::max_energy(def.usage(), ticks, 1, upgrades)
+    crate::energy::block_energy_per_tick(def.id, def.usage(), upgrades) * crate::energy::storage_multiplier(crate::energy::ticks_required(ticks, upgrades), 1)
 }
 
 fn buffer_capacity(def: &ChemDef) -> i32 {
