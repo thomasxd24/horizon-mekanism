@@ -19,8 +19,8 @@
 //! began to rise and [`draw`] shows it that much higher. Clients of a server aren't asked to draw
 //! such entities either, so [`draw`] does it for every client.
 //!
-//! Adapted: no dispenser behaviour; no dust particles when it pops (the sound plays); its
-//! ground under a tied entity is found as the first non-air block below, taken as a full block.
+//! Adapted: its ground under a tied entity is found as the first non-air block below, taken as a
+//! full block.
 
 // The tick's helpers serve the native build's entity part only.
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -44,6 +44,8 @@ const LEFT_BEHIND: f64 = 0.5;
 const CLIMB: i64 = 20;
 /// A balloon's height (`EntityBalloon`'s box).
 const HEIGHT: f64 = 0.45;
+/// `minecraft:dust`, the specks of a popped balloon.
+static DUST: std::sync::OnceLock<mod_api::ParticleKey> = std::sync::OnceLock::new();
 
 /// The 18 balloon items and their colours (`EnumColor`, as the items' tints).
 pub const COLOURS: [(&str, u32); 18] = [
@@ -183,8 +185,45 @@ fn risen(since: i64, now: i64, partial: f64) -> f64 {
 fn pop(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef) {
     if let Some(at) = e.position(&*host) {
         let _ = level.play_sound(host, POP_SOUND, at, mod_api::SoundSource::Neutral, 1.0, 1.0);
+        // Ten specks of the balloon's colour around its middle.
+        let holder = Holder::Entity(e.id());
+        if let (Some(dust), Ok(Some(saved))) = (DUST.get(), STATE.get_existing(host.attachments(), holder)) {
+            let (colour, _) = read(&saved);
+            let rgb = [16, 8, 0].map(|s| ((colour >> s) & 0xFF) as f32 / 255.0);
+            let options = mod_api::ParticleOptions::dust(*dust, rgb, 1.0);
+            let half = e.dimensions(&*host).map_or(0.0, |d| d[1] / 2.0);
+            for _ in 0..10 {
+                let speck = [at[0] + spread(), at[1] + half + spread(), at[2] + spread()];
+                let _ = level.send_particles(host, &options, None, speck, [0.0; 3], 0.0, 1);
+            }
+        }
     }
     let _ = e.discard(host);
+}
+
+/// `0.6 * random.nextFloat() - 0.3`.
+fn spread() -> f64 {
+    0.6 * crate::radiation::roll() - 0.3
+}
+
+/// Where a dispenser at `pos` facing `side` lets a balloon go: `BalloonDispenserBehavior`'s
+/// offset, then the (0.5, 3, 0.5) `EntityBalloon.create` adds.
+fn dispensed_at(pos: [i32; 3], side: mod_api::Direction) -> [f64; 3] {
+    use mod_api::Direction::{Down, East, North, South, Up, West};
+    let d = match side {
+        Up => [0.0, -0.5, 0.0],
+        Down => [0.0, -4.0, 0.0],
+        North => [0.0, -1.5, -0.5],
+        South => [0.0, -1.5, 0.5],
+        West => [-0.5, -1.5, 0.0],
+        East => [0.5, -1.5, 0.0],
+    };
+    [f64::from(pos[0]) + d[0] + 0.5, f64::from(pos[1]) + d[1] + 3.0, f64::from(pos[2]) + d[2] + 0.5]
+}
+
+/// Whether a balloon is tied to the entity `uuid` (`isLatchedTo`).
+fn has_balloon(host: &mut dyn ServerHost, uuid: u128) -> bool {
+    host.query(&STATE).ok().is_some_and(|q| q.iter().filter_map(Result::ok).any(|row| read(row.value).1 == Tie::Entity(uuid)))
 }
 
 /// Puts a balloon at `want` (`setPos`): its copy over there, in `state`.
@@ -255,8 +294,7 @@ pub fn interact(host: HostSide<'_>, event: &mut mod_api::EntityInteractEvent<'_>
     host.living(target)?;
     let uuid = target.uuid(host)?;
     // One balloon an entity (`isLatchedTo`).
-    let tied = host.query(&STATE).ok().is_some_and(|q| q.iter().filter_map(Result::ok).any(|row| read(row.value).1 == Tie::Entity(uuid)));
-    if tied {
+    if has_balloon(host, uuid) {
         return Some(InteractionResult::Success);
     }
     let at = target.position(&*host)?;
@@ -299,6 +337,33 @@ struct Item {
 
 #[mod_api::horizon_part]
 impl mod_api::ItemPart for Item {
+    /// `BalloonDispenserBehavior`: ties a balloon to a living entity in front without one, else
+    /// lets it go in front of the dispenser.
+    fn dispense_item(&self, host: &mut dyn ServerHost, event: &mut mod_api::DispenseItemEvent<'_>) -> Option<mod_api::Dispensed> {
+        let level = host.level(event.dimension)?;
+        let d = event.facing.normal();
+        let min: [f64; 3] = std::array::from_fn(|i| f64::from(event.pos[i] + d[i]));
+        let mut done = false;
+        for e in level.entities_in(&*host, min, min.map(|v| v + 1.0)).unwrap_or_default() {
+            if host.living(e).is_none() {
+                continue;
+            }
+            let (Some(uuid), Some(at)) = (e.uuid(host), e.position(&*host)) else { continue };
+            let spectator = host.player(uuid).is_some_and(|p| p.is_spectator(&*host) == Some(true));
+            if spectator || has_balloon(host, uuid) {
+                continue;
+            }
+            let height = e.dimensions(&*host).map_or(1.8, |d| d[1]);
+            if spawn(host, level, [at[0], at[1] + height + 1.7, at[2]], self.colour, Tie::Entity(uuid)) {
+                done = true;
+                break;
+            }
+        }
+        let done = done || spawn(host, level, dispensed_at(event.pos, event.facing), self.colour, Tie::Free);
+        let left = event.stack.count().saturating_sub(u32::from(done));
+        Some(((left > 0).then(|| crate::machine::Stack::with_count(event.stack, left)), if done { 1000 } else { 1001 }))
+    }
+
     /// Lets a balloon go beside the player (`ItemBalloon.use`).
     fn use_item(&self, host: HostSide<'_>, event: &mut mod_api::UseItemEvent<'_>) -> Option<InteractionResult> {
         let HostSide::Server(host) = host else { return Some(InteractionResult::Success) };
@@ -496,6 +561,7 @@ pub fn draw(host: &dyn ClientHost, event: &mut mod_api::SubmitCustomGeometryEven
 }
 
 pub fn register(r: &mut dyn Registrar) {
+    let _ = DUST.set(r.particle_key("minecraft:dust"));
     // The full id: a bare path lands in the mod's own namespace (`mekanism:balloon`), which left
     // `mekanismadditions:balloon` (the renderer's and the spawner's id) with no entity type.
     let _ = r.declare_general_entity(ENTITY, mod_api::GeneralEntityCategory::Misc, 0.4, 0.45, mod_api::GeneralSavePolicy::Save, true, 10, 1, 1, &[]);
@@ -510,6 +576,15 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dispenser_lets_balloons_go_on_its_front() {
+        use mod_api::Direction;
+        assert_eq!(dispensed_at([0, 64, 0], Direction::Up), [0.5, 66.5, 0.5]);
+        assert_eq!(dispensed_at([0, 64, 0], Direction::Down), [0.5, 63.0, 0.5]);
+        assert_eq!(dispensed_at([0, 64, 0], Direction::North), [0.5, 65.5, 0.0]);
+        assert_eq!(dispensed_at([0, 64, 0], Direction::East), [1.0, 65.5, 0.5]);
+    }
 
     #[test]
     fn state_round_trips_colour_and_tie() {
