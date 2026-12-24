@@ -108,13 +108,16 @@ What each of these does, and how it differs from Mekanism: [PORT_STATUS.md](PORT
 
 ## Status
 
+**Progress is tracked in GitHub issues:** the pinned [Port status issue (#57)](https://github.com/thomasxd24/horizon-mekanism/issues/57)
+links one issue per parity section, every Horizon API gap and the open work.
+
 **Parity with Mekanism** ([docs/PARITY.md](docs/PARITY.md)): an audit of every block, item, screen,
 recipe type, multiblock, module, config option, advancement, command and client feature, read from
 Mekanism's Java source and this port's code. Recounted with `tools/parity_counts.py`:
 
 | ✅ same | 🟡 differs | ⛔ missing | 🚫 blocked by Horizon | Rows |
 | :---: | :---: | :---: | :---: | :---: |
-| 279 | 124 | 10 | 10 | 423 |
+| 295 | 123 | 0 | 8 | 426 |
 
 "Same" means the code matches Mekanism's, not that it has been played: many rows still wait for a
 play-test (PORT_STATUS.md says which).
