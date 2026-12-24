@@ -10,12 +10,13 @@
 //!
 //! The modules' own models (`mekasuit_modules.obj`, `ModuleModelSpec`): the chest's jetpack unit,
 //! gravitational modulating unit and elytra unit (open wings while gliding, folded on the arms
-//! otherwise) add their parts, and an `override_<module>_` part takes the place of the suit part
+//! otherwise) and the helmet's solar recharging unit (Generators' `mekasuit_modules.obj`) add
+//! their parts, and an `override_<module>_` part takes the place of the suit part
 //! it names. Each piece is tinted with its colour modulation unit's colour (lit parts aren't),
 //! shows the armour glint when enchanted, and the chest's arm is drawn in first person.
 //!
-//! Adapted: the Meka-Tool arm overrides, the gravitational modulator's bolts and the solar
-//! helmet (Generators' own model) aren't drawn; a baby isn't scaled down; only players show it
+//! Adapted: the Meka-Tool arm overrides and the gravitational modulator's bolts aren't drawn; a
+//! baby isn't scaled down; only players show it
 //! (Mekanism: any humanoid wearing it); translucent parts draw as opaque.
 
 use mod_api::{EquipmentSlot, HumanoidPart, ModelPart, ModelPolygon, ModelVertex, PartPose, Tag};
@@ -27,7 +28,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 mod suit_obj;
 #[path = "generated/mekasuit_modules_obj.rs"]
 mod modules_obj;
+#[path = "generated/mekasuit_solar_obj.rs"]
+mod solar_obj;
 use modules_obj::MODULES_OBJ;
+use solar_obj::SOLAR_OBJ;
 use suit_obj::OBJ;
 /// The render-state values: which pieces are worn, a bit each (head, chest, legs, feet), then
 /// the module bits, each piece's colour and the enchanted pieces.
@@ -36,11 +40,17 @@ const MODULES: &str = "mekanism:mekasuit_modules";
 const COLOURS: &str = "mekanism:mekasuit_colours";
 const FOIL: &str = "mekanism:mekasuit_foil";
 
-/// The chest's module models (`ClientRegistration.addMekaSuitModuleModelSpec`): the name in
-/// part names and the module. Bit `i` of the module bits is module `i` installed; bit 3 is the
+/// The module models (`ClientRegistration.addMekaSuitModuleModelSpec`, and
+/// `GeneratorsClientRegistration`'s on the helmet): the name in part names, the module and its
+/// piece (index in `PIECES`). Bit `i` of the module bits is module `i` installed; bit 4 is the
 /// wearer gliding (the elytra's `isFallFlying`).
-const SPECS: [(&str, &str); 3] = [("jetpack", "mekanism:jetpack_unit"), ("modulator", "mekanism:gravitational_modulating_unit"), ("elytra", "mekanism:elytra_unit")];
-const GLIDING: u8 = 1 << 3;
+const SPECS: [(&str, &str, usize); 4] = [
+    ("jetpack", "mekanism:jetpack_unit", 1),
+    ("modulator", "mekanism:gravitational_modulating_unit", 1),
+    ("elytra", "mekanism:elytra_unit", 1),
+    ("solar_helmet", "mekanismgenerators:solar_recharging_unit", 0),
+];
+const GLIDING: u8 = 1 << 4;
 
 /// `ICustomArmor` slots, with the piece name in part names, the adjacent slot, and the
 /// `EquipmentSlot` ordinal (feet 2, legs 3, chest 4, head 5).
@@ -155,19 +165,19 @@ pub fn draws(piece: usize, name: &str, worn: u8) -> bool {
 /// The module spec a module part belongs to (`ModuleModelSpec.score`: the one named first),
 /// and whether it is one of its inactive parts.
 pub fn spec_of(name: &str) -> Option<(usize, bool)> {
-    let (i, _) = SPECS.iter().enumerate().filter_map(|(i, (n, _))| name.find(&format!("{n}_")).map(|at| (i, at))).min_by_key(|(_, at)| *at)?;
+    let (i, _) = SPECS.iter().enumerate().filter_map(|(i, (n, ..))| name.find(&format!("{n}_")).map(|at| (i, at))).min_by_key(|(_, at)| *at)?;
     Some((i, name.contains(&format!("inactive_{}_", SPECS[i].0))))
 }
 
-/// The module parts the chest draws with `modules` bits (`createQuads`): each installed
+/// The module parts `piece` draws with `modules` bits (`createQuads`): each installed
 /// module's active parts, or its inactive ones while it isn't active (the elytra while not
 /// gliding); and the suit parts their `override_` parts replace.
-pub fn module_parts(objects: &[Object], modules: u8) -> (Vec<&Object>, Vec<String>) {
+pub fn module_parts(objects: &[Object], piece: usize, modules: u8) -> (Vec<&Object>, Vec<String>) {
     let mut parts = Vec::new();
     let mut replaced = Vec::new();
     for o in objects {
         let Some((spec, inactive)) = spec_of(&o.name) else { continue };
-        if modules & (1 << spec) == 0 {
+        if SPECS[spec].2 != piece || modules & (1 << spec) == 0 {
             continue;
         }
         let active = spec != 2 || modules & GLIDING != 0;
@@ -196,13 +206,12 @@ type Group = (usize, usize, &'static str, bool);
 
 fn build(objects: &[Object], modules_obj: &[Object], worn: u8, modules: u8) -> Vec<Piece> {
     let mut groups: HashMap<Group, Vec<ModelPolygon>> = HashMap::new();
-    let (module_objects, replaced) = if worn & 2 != 0 { module_parts(modules_obj, modules) } else { (Vec::new(), Vec::new()) };
     for piece in 0..4 {
         if worn & (1 << piece) == 0 {
             continue;
         }
+        let (extra, replaced) = module_parts(modules_obj, piece, modules);
         let suit = objects.iter().filter(|o| draws(piece, &o.name, worn) && !replaced.contains(&o.name));
-        let extra: Vec<&Object> = if piece == 1 { module_objects.clone() } else { Vec::new() };
         for o in suit.chain(extra) {
             let Some(at) = pos_of(&o.name) else { continue };
             let pivot = POS[at].2;
@@ -234,11 +243,18 @@ static MODULE_OBJECTS: OnceLock<Vec<Object>> = OnceLock::new();
 type Built = Arc<Mutex<Vec<Piece>>>;
 static BUILT: Mutex<Option<HashMap<(u8, u8), Built>>> = Mutex::new(None);
 
+/// Mekanism's and Generators' module models.
+fn module_objects() -> Vec<Object> {
+    let mut out = parse(MODULES_OBJ);
+    out.extend(parse(SOLAR_OBJ));
+    out
+}
+
 fn built(worn: u8, modules: u8) -> Built {
     let mut b = BUILT.lock().unwrap();
     b.get_or_insert_with(HashMap::new)
         .entry((worn, modules))
-        .or_insert_with(|| Arc::new(Mutex::new(build(OBJECTS.get_or_init(|| parse(OBJ)), MODULE_OBJECTS.get_or_init(|| parse(MODULES_OBJ)), worn, modules))))
+        .or_insert_with(|| Arc::new(Mutex::new(build(OBJECTS.get_or_init(|| parse(OBJ)), MODULE_OBJECTS.get_or_init(module_objects), worn, modules))))
         .clone()
 }
 
@@ -303,14 +319,14 @@ fn look(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef) -> Option<Lo
         if has_foil(&stack) {
             l.foil |= 1 << i;
         }
-        if i == 1 {
+        if i < 2 {
             let c = crate::modules::Container::of(&stack);
-            for (bit, (_, module)) in SPECS.iter().enumerate() {
-                if c.get(module).is_some() {
+            for (bit, (_, module, piece)) in SPECS.iter().enumerate() {
+                if *piece == i && c.get(module).is_some() {
                     l.modules |= 1 << bit;
                 }
             }
-            if entity.pose(host) == Some("fall_flying") {
+            if i == 1 && entity.pose(host) == Some("fall_flying") {
                 l.modules |= GLIDING;
             }
         }
@@ -447,24 +463,31 @@ mod tests {
 
     #[test]
     fn module_parts_follow_their_module_and_override_the_suit() {
-        let modules = parse(MODULES_OBJ);
+        let modules = module_objects();
         assert_eq!(spec_of("jetpack_body_rod1"), Some((0, false)));
         assert_eq!(spec_of("inactive_elytra_left_arm_left_wing_base"), Some((2, true)));
         assert_eq!(spec_of("override_jetpack_chest_body_back_exo_brace_pack"), Some((0, false)));
         assert_eq!(spec_of("chest_body_back"), None);
-        let (parts, replaced) = module_parts(&modules, 1);
+        let (parts, replaced) = module_parts(&modules, 1, 1);
         assert!(parts.iter().all(|o| o.name.contains("jetpack_")) && !parts.is_empty());
         assert_eq!(replaced, ["chest_body_back_exo_brace_pack"]);
         assert!(parse(OBJ).iter().any(|o| o.name == "chest_body_back_exo_brace_pack"), "the override names a suit part");
         // The elytra: folded on the arms while walking, open on the body while gliding.
-        let (folded, _) = module_parts(&modules, 1 << 2);
+        let (folded, _) = module_parts(&modules, 1, 1 << 2);
         assert!(!folded.is_empty() && folded.iter().all(|o| o.name.starts_with("inactive_elytra")));
-        let (open, _) = module_parts(&modules, (1 << 2) | GLIDING);
+        let (open, _) = module_parts(&modules, 1, (1 << 2) | GLIDING);
         assert!(!open.is_empty() && open.iter().all(|o| o.name.starts_with("elytra_")));
         assert!(open.iter().all(|o| pos_of(&o.name).is_some_and(|p| POS[p].1 == HumanoidPart::Body)));
         let built = build(&parse(OBJ), &modules, 2, 0b111);
         assert!(built.iter().any(|p| p.sprite.ends_with("mekasuit_gravitational_modulator")));
         assert!(built.iter().all(|p| p.piece == 1));
+        // The solar helmet: on the helmet only, each override naming a part of it, on the head.
+        assert!(module_parts(&modules, 1, 1 << 3).0.is_empty());
+        let (solar, replaced) = module_parts(&modules, 0, 1 << 3);
+        assert_eq!((solar.len(), replaced.len()), (16, 11));
+        let suit = parse(OBJ);
+        assert!(replaced.iter().all(|r| suit.iter().any(|o| o.name == *r)), "{replaced:?}");
+        assert!(solar.iter().all(|o| pos_of(&o.name) == Some(0)));
     }
 
     #[test]
