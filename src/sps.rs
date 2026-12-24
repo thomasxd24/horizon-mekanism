@@ -309,8 +309,9 @@ static FOUND: Mutex<Option<Found>> = Mutex::new(None);
 /// The SPS the block at `pos` is part of, if formed (kept for a second, forgotten when a block
 /// breaks).
 /// `SPSMultiblockData.kill`: what is inside a running SPS takes `received / 1000` of SPS damage;
-/// a pig, mooshroom, villager or creeper that lives through it is struck by lightning (it turns
-/// as lightning turns it) and the players within 15 blocks get `mekanism:sps_experiment`.
+/// a pig, mooshroom, villager or creeper that lives through it takes lightning's effect without a
+/// bolt (`thunderHit` with a visual-only bolt, its fire ticks put back: it turns as lightning
+/// turns it) and the players within 15 blocks get `mekanism:sps_experiment`.
 fn kill(host: &mut dyn ServerHost, level: LevelRef, sps: &Sps, received: u64) {
     let (min, max) = death_zone(sps);
     let damage = received as f32 / 1_000.0;
@@ -322,8 +323,11 @@ fn kill(host: &mut dyn ServerHost, level: LevelRef, sps: &Sps, received: u64) {
         if !host.entity_type_in_tag(&kind, "mekanism:valid_sps_experiment") {
             continue;
         }
-        let Some(at) = e.position(&*host) else { continue };
-        let _ = level.strike_lightning(host, at, false);
+        // `entity.thunderHit(world, bolt)` with `setRemainingFireTicks` after; `Some(false)`:
+        // `onEntityStruckByLightning` cancelled it, so no experiment.
+        if e.thunder_hit(host, false) != Some(true) {
+            continue;
+        }
         let lo = [min[0] - 15.0, min[1] - 15.0, min[2] - 15.0];
         let hi = [max[0] + 15.0, max[1] + 15.0, max[2] + 15.0];
         let near = level.entities_in(&*host, lo, hi).unwrap_or_default();
