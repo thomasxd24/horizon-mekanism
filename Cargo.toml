@@ -1,6 +1,6 @@
 [package]
 name = "mod-mekanism"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "MIT"
 description = "Mekanism ported to Horizon as a native mod"
