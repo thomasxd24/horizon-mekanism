@@ -1,0 +1,82 @@
+{
+  "elements": [
+    {
+      "faces": {
+        "down": {
+          "texture": "#shield",
+          "tintindex": 0,
+          "uv": [
+            3.25,
+            0.25,
+            6.25,
+            0.0
+          ]
+        },
+        "east": {
+          "texture": "#shield",
+          "tintindex": 0,
+          "uv": [
+            3.25,
+            0.25,
+            3.5,
+            5.75
+          ]
+        },
+        "north": {
+          "texture": "#shield",
+          "tintindex": 0,
+          "uv": [
+            3.5,
+            0.25,
+            6.5,
+            5.75
+          ]
+        },
+        "south": {
+          "texture": "#shield",
+          "tintindex": 0,
+          "uv": [
+            0.25,
+            0.25,
+            3.25,
+            5.75
+          ]
+        },
+        "up": {
+          "texture": "#shield",
+          "tintindex": 0,
+          "uv": [
+            0.25,
+            0.0,
+            3.25,
+            0.25
+          ]
+        },
+        "west": {
+          "texture": "#shield",
+          "tintindex": 0,
+          "uv": [
+            0.0,
+            0.25,
+            0.25,
+            5.75
+          ]
+        }
+      },
+      "from": [
+        -6,
+        -11,
+        1
+      ],
+      "to": [
+        6,
+        11,
+        2
+      ]
+    }
+  ],
+  "textures": {
+    "particle": "minecraft:entity/shield/triangle_bottom",
+    "shield": "minecraft:entity/shield/triangle_bottom"
+  }
+}

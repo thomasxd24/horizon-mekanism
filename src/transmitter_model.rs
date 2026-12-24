@@ -160,6 +160,55 @@ fn is_transmitter(id: &str) -> bool {
     transmitters().iter().any(|(b, _)| b == id)
 }
 
+/// What side `i` shows now, and whether that holds until this block or its block entity changes
+/// (what `keep` needs: it doesn't watch neighbours).
+///
+/// Another transmitter whose side toward this one is set to none (or that a diversion transporter
+/// holds shut) joins from neither end (`Transmitter.canConnectMutual`).
+fn side_look(host: &dyn ClientHost, pos: [i32; 3], i: usize, joined: bool, mode: Connection) -> (Status, bool) {
+    let at = crate::transporters::offset(pos, Direction::ALL[i]);
+    let level = host.client_session().client_level().filter(|_| joined);
+    let toward = level.and_then(|l| l.block(host, at)).is_some_and(|b| is_transmitter(&b.id(host)));
+    let shut = toward
+        && level.and_then(|l| host.block_entity(l, at)).and_then(|e| e.data(host)).is_some_and(|nbt| connections(&nbt)[i ^ 1] == Connection::None);
+    look(joined, mode, toward, shut)
+}
+
+/// [`side_look`] from what it read: `toward` a transmitter, whose own side is `shut`.
+pub fn look(joined: bool, mode: Connection, toward: bool, shut: bool) -> (Status, bool) {
+    if shut {
+        return (Status::None, false);
+    }
+    (status(joined, mode, toward), status(joined, mode, true) == status(joined, mode, false))
+}
+
+/// Counts the changes of the sides of the transmitters around one.
+const NEAR: &str = "near";
+
+/// Has the transmitter on `side` of `pos` drawn again: its arm follows this one's side too, and
+/// a kept drawing only goes when its own block entity changes.
+pub fn touch_neighbour(host: &mut dyn mod_api::ServerHost, level: mod_api::LevelRef, pos: [i32; 3], side: Direction) {
+    let at = crate::transporters::offset(pos, side);
+    if !level.block(&*host, at).is_some_and(|b| is_transmitter(&b.id(&*host))) {
+        return;
+    }
+    let Some(entity) = host.block_entity(level, at) else { return };
+    let count = match entity.data(&*host).and_then(|d| d.get(&NEAR.into()).cloned()) {
+        Some(mod_api::Tag::Int(n)) => n,
+        _ => 0,
+    };
+    let mut patch = Compound::new();
+    patch.insert(NEAR.into(), mod_api::Tag::Int(count.wrapping_add(1)));
+    let _ = entity.merge_data(host, patch);
+    level.send_block_updated(host, at);
+}
+
+/// `RenderTransmitterBase.shouldRenderTransmitter`: with the `opaqueTransmitters` client option
+/// what a transmitter holds isn't drawn.
+pub fn contents_drawn() -> bool {
+    !crate::config::client::OPAQUE_TRANSMITTERS.get()
+}
+
 /// Draws the joined sides' arms (and, painted `color`, the glass) of the transmitter in `event`.
 /// Returns whether all of it was drawn, so the caller may `keep` it.
 pub fn submit(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>, color: Option<u8>) -> bool {
@@ -167,7 +216,6 @@ pub fn submit(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>, col
     let Some(models) = guard.as_ref() else { return false };
     let states = mod_api::HostBlockStates::block_states(host);
     let modes = connections(&event.entity.nbt);
-    let level = host.client_session().client_level();
     let glass = color.filter(|_| transmitters().iter().any(|(b, g)| *g && b == event.block));
     let mut complete = true;
     let all_joined: [bool; 6] = std::array::from_fn(|i| event.state.property(&states, SIDE_NAMES[i]).ok().flatten() == Some("true"));
@@ -199,10 +247,8 @@ pub fn submit(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>, col
             event.draw.pop();
             continue;
         }
-        let near = side.normal();
-        let at = [event.pos[0] + near[0], event.pos[1] + near[1], event.pos[2] + near[2]];
-        let toward = joined && level.and_then(|l| l.block(host, at)).is_some_and(|b| is_transmitter(&b.id(host)));
-        let shown = status(joined, modes[i], toward);
+        let (shown, settled) = side_look(host, event.pos, i, joined, modes[i]);
+        complete &= settled;
         if joined {
             match models.get(&model_id(event.block, i, shown, false)) {
                 Some(model) => complete &= event.draw.terrain_model(*model, TerrainModelOptions::default()).is_ok(),
@@ -289,6 +335,9 @@ pub fn contents_tag(tag: &mut Compound, id: Option<&str>, amount: u64, capacity:
 
 /// Draws the contents [`contents_tag`] describes.
 fn submit_contents(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
+    if !contents_drawn() {
+        return;
+    }
     let nbt = &event.entity.nbt;
     let (Some(mod_api::Tag::String(id)), Some(mod_api::Tag::Int(stage))) = (nbt.get(&"contents".into()), nbt.get(&"stage".into())) else { return };
     let argb = match nbt.get(&"argb".into()) {
@@ -418,20 +467,21 @@ fn submit_contents_model(host: &dyn ClientHost, event: &mut BlockEntitySubmitEve
     let Some(models) = guard.as_ref() else { return false };
     let states = mod_api::HostBlockStates::block_states(host);
     let modes = connections(&event.entity.nbt);
-    let world = host.client_session().client_level();
     let options = TerrainModelOptions::default().with_shade(mod_api::TerrainShade::Off);
     let mut complete = true;
+    if !contents_drawn() {
+        return true;
+    }
     let light = event.draw.light();
     event.draw.set_light(FULL_BRIGHT);
     event.draw.push();
     // The OBJ is centred on the origin.
     event.draw.translate([0.5; 3]);
-    for (i, side) in Direction::ALL.into_iter().enumerate() {
+    for i in 0..6 {
         let joined = event.state.property(&states, SIDE_NAMES[i]).ok().flatten() == Some("true");
-        let near = side.normal();
-        let at = [event.pos[0] + near[0], event.pos[1] + near[1], event.pos[2] + near[2]];
-        let toward = joined && world.and_then(|l| l.block(host, at)).is_some_and(|b| is_transmitter(&b.id(host)));
-        match models.get(&id(i, status(joined, modes[i], toward))) {
+        let (shown, settled) = side_look(host, event.pos, i, joined, modes[i]);
+        complete &= settled;
+        match models.get(&id(i, shown)) {
             Some(model) => complete &= event.draw.terrain_model_colored(*model, options, argb).is_ok(),
             None => complete = false,
         }
@@ -470,6 +520,19 @@ pub fn submit_kept(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arms_follow_the_neighbours_side_and_kind() {
+        // A pushing arm shows its end toward a machine, not toward a transmitter: not kept.
+        assert_eq!(look(true, Connection::Push, false, false), (Status::Push, false));
+        assert_eq!(look(true, Connection::Push, true, false), (Status::Normal, false));
+        // A plain arm is the same toward both: kept.
+        assert_eq!(look(true, Connection::Normal, true, false), (Status::Normal, true));
+        assert_eq!(look(false, Connection::Pull, false, false), (Status::None, true));
+        // The transmitter there shut its side: no arm from this end either.
+        assert_eq!(look(true, Connection::Normal, true, true), (Status::None, false));
+    }
+
     use mod_api::Tag;
 
     #[test]

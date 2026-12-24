@@ -122,27 +122,25 @@ pub fn shield_wear(damage: f32) -> i32 {
     if damage < 3.0 { 0 } else { 1 + damage.floor().min(i32::MAX as f32) as i32 }
 }
 
-const BEAM_SPRITE: &str = "minecraft:block/white_concrete";
-const BEAM_TINT: u32 = 0xFF_30_30;
+/// `particles/laser.json`'s texture (tools/convert.py puts it on the block atlas).
+const BEAM_SPRITE: &str = "mekanism:particle/laser";
 
-/// The beam's box in texels of the laser's own block: from its front face out `length` blocks
-/// along `normal`, `width` blocks thick.
-pub fn beam_texels(normal: [i32; 3], length: f32, width: f32) -> ([f32; 3], [f32; 3]) {
-    let mut from = [0.0; 3];
-    let mut to = [0.0; 3];
-    for i in 0..3 {
-        let n = normal[i] as f32;
-        if n == 0.0 {
-            from[i] = 8.0 - width * 8.0;
-            to[i] = 8.0 + width * 8.0;
-        } else {
-            let a = 8.0 + n * 8.0;
-            let b = 8.0 + n * (8.0 + length * 16.0);
-            from[i] = a.min(b);
-            to[i] = a.max(b);
-        }
-    }
-    (from, to)
+/// The beam's two crossed quads in the laser's own block (`LaserParticleGroup`: turned 45° and
+/// 135° about the beam; `LaserFeatureRenderer`: `scale` blocks to each side): from its front
+/// face out `length` blocks along `normal`, corners from the far end's left.
+pub fn beam_quads(normal: [i32; 3], length: f32, scale: f32) -> [[[f32; 3]; 4]; 2] {
+    let axis = normal.iter().position(|n| *n != 0).unwrap_or(1);
+    let half = scale * std::f32::consts::FRAC_1_SQRT_2;
+    [1.0, -1.0].map(|turn| {
+        let corner = |along: f32, side: f32| {
+            let mut p = [0.5; 3];
+            p[axis] += normal[axis] as f32 * (0.5 + along);
+            p[(axis + 1) % 3] += side * half;
+            p[(axis + 2) % 3] += side * turn * half;
+            p
+        };
+        [corner(length, -1.0), corner(0.0, -1.0), corner(0.0, 1.0), corner(length, 1.0)]
+    })
 }
 
 /// The box the beam fills from `from` to `to` (`getLaserBox`).
@@ -669,8 +667,9 @@ impl mod_api::BlockEntityPart for Laser {
         Some(tag)
     }
 
-    /// The beam: a full-bright red box out of the front, as long as it reaches and as wide as
-    /// its energy (`LaserParticle`, drawn here by the block entity, not as a particle).
+    /// The beam (`LaserParticle`): two crossed full-bright quads of its texture out of the front,
+    /// as long as it reaches and as wide as its energy. Drawn here by the block entity, not as a
+    /// particle: a mod's particle is a square facing the camera.
     fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
         let Some(Tag::IntArray(b)) = event.entity.nbt.get(&"beam".into()) else { return };
         let [length, width] = [b.first(), b.get(1)].map(|v| v.copied().unwrap_or(0) as f32 / 1000.0);
@@ -679,10 +678,12 @@ impl mod_api::BlockEntityPart for Laser {
         }
         let states = mod_api::HostBlockStates::block_states(host);
         let Some(facing) = event.state.property(&states, "facing").ok().flatten().and_then(crate::transfer::direction) else { return };
-        let (from, to) = beam_texels(facing.normal(), length, width);
         let draw = &mut *event.draw;
         draw.unlit(true);
-        draw.cube(from, to, [Some(mod_api::CubeFace::new(BEAM_SPRITE)); 6], BEAM_TINT);
+        for [a, b, c, d] in beam_quads(facing.normal(), length, width) {
+            draw.quad(BEAM_SPRITE, [a, b, c, d], [0.0, 0.0, 16.0, 16.0], 0xFF_FF_FF);
+            draw.quad(BEAM_SPRITE, [d, c, b, a], [16.0, 0.0, 0.0, 16.0], 0xFF_FF_FF);
+        }
         draw.unlit(false);
     }
 
@@ -1093,8 +1094,14 @@ mod tests {
         assert_eq!(shield_wear(2.0), 0);
         assert_eq!(shield_wear(8.4), 9);
         // A beam 2 blocks north (-z), 0.5 wide.
-        assert_eq!(beam_texels([0, 0, -1], 2.0, 0.5), ([4.0, 4.0, -32.0], [12.0, 12.0, 0.0]));
-        assert_eq!(beam_texels([0, 1, 0], 1.0, 0.1).1[1], 32.0);
+        let quads = beam_quads([0, 0, -1], 2.0, 0.5);
+        for q in quads {
+            assert_eq!([q[0][2], q[1][2], q[2][2], q[3][2]], [-2.0, 0.0, 0.0, -2.0]);
+            // Half a block to each side of the middle, across the diagonal.
+            let across = [q[2][0] - q[1][0], q[2][1] - q[1][1]];
+            assert!((across[0].hypot(across[1]) - 1.0).abs() < 1e-6);
+        }
+        assert_eq!(beam_quads([0, 1, 0], 1.0, 0.1)[0][0][1], 2.0);
     }
 
     #[test]

@@ -22,6 +22,15 @@
       "prefix": "entity/baby/",
       "source": "entity/baby",
       "type": "minecraft:directory"
+    },
+    {
+      "resource": "mekanism:particle/laser",
+      "type": "minecraft:single"
+    },
+    {
+      "prefix": "entity/shield/",
+      "source": "entity/shield",
+      "type": "minecraft:directory"
     }
   ]
 }

@@ -220,6 +220,15 @@ SUPPORTED_LOADERS = {"neoforge:composite", "neoforge:obj"}
 # Mekanism's special item model types this port draws natively (`src/visuals.rs` and
 # `src/looks.rs` register a special model renderer for each), kept as they are.
 NATIVE_SPECIAL_TYPES = {"mekanism:energy_cube", "mekanism:qio_drive_item", "mekanism:fluid_tank", "mekanismgenerators:wind_generator_model"}
+# Vanilla's banner patterns (their textures are `minecraft:entity/shield/<name>`), as
+# `PATTERNS` in src/shield_look.rs.
+SHIELD_PATTERNS = (
+    "base border bricks circle creeper cross curly_border diagonal_left diagonal_right diagonal_up_left diagonal_up_right "
+    "flow flower globe gradient gradient_up guster half_horizontal half_horizontal_bottom half_vertical half_vertical_right "
+    "mojang piglin rhombus skull small_stripes square_bottom_left square_bottom_right square_top_left square_top_right "
+    "straight_cross stripe_bottom stripe_center stripe_downleft stripe_downright stripe_left stripe_middle stripe_right "
+    "stripe_top triangle_bottom triangle_top triangles_bottom triangles_top"
+).split()
 # Mekanism's blockstate model types whose Java-drawn parts this port's block entity renderers
 # draw (energy cube sides and QIO drives in `src/visuals.rs`, transmitter arms in `src/transmitter_model.rs`).
 NATIVE_BLOCKSTATE_TYPES = {"mekanism:energy_cube_sided", "mekanism:special/transmitter", "mekanism:qio_drive"}
@@ -1179,6 +1188,12 @@ class Converter:
                 # Horizon resource paths are lowercase (`ry_UA.json` is vanilla's `ry_ua`).
                 rel = rel.lower()
             dst = self.out / "assets" / rel
+            if parts[-1] == "refined_glowstone.png" and "/textures/entity/equipment/humanoid" in rel:
+                # `GlowArmor` draws the worn piece at full light: an emissive overlay (`_e`, which
+                # Horizon draws full bright over the layer) of the whole texture does the same.
+                glow = dst.with_name("refined_glowstone_e.png")
+                glow.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, glow)
             if parts[1] == "items" and rel.endswith(".json"):
                 d = load(src)
                 # Components the original model reads stay registered for the native code, even
@@ -1196,6 +1211,10 @@ class Converter:
                 if rel == "minecraft/atlases/blocks.json":
                     # Native code draws the baby mobs' models from sprites (src/baby_models.rs).
                     sources.append({"type": "minecraft:directory", "source": "entity/baby", "prefix": "entity/baby/"})
+                    # The laser's beam is drawn from its particle texture (src/laser.rs).
+                    sources.append({"type": "minecraft:single", "resource": "mekanism:particle/laser"})
+                    # Banner patterns on the shields' models (`shield_patterns`).
+                    sources.append({"type": "minecraft:directory", "source": "entity/shield", "prefix": "entity/shield/"})
                 dump(dst, {"sources": sources})
             elif parts[1] == "blockstates" and rel.endswith(".json"):
                 dump(dst, self.fix_blockstate(load(src), rel))
@@ -1541,7 +1560,29 @@ class Converter:
             "elements": elements,
         }
         self.report.count("item_models.shield_models")
-        return {"type": "minecraft:model", "model": f"{bns}:item/shield/{name}"}
+        model = f"{bns}:item/shield/{name}"
+        self.shield_patterns()
+        # A banner's colour and patterns are drawn over it by `src/shield_look.rs`.
+        return {
+            "type": "minecraft:condition",
+            "property": "minecraft:has_component",
+            "component": "minecraft:base_color",
+            "on_true": {"type": "minecraft:special", "base": model, "model": {"type": "mekanismtools:shield", "shield": model}},
+            "on_false": {"type": "minecraft:model", "model": model},
+        }
+
+    def shield_patterns(self) -> None:
+        """A model of the shield's plate for each vanilla banner pattern, tinted by its dye
+        (`BannerRenderer.submitPatterns`)."""
+        for pattern in SHIELD_PATTERNS:
+            plate = shield_element((-6, -11, -2), (12, 22, 1), (0, 0))
+            for face in plate["faces"].values():
+                face["tintindex"] = 0
+            texture = f"minecraft:entity/shield/{pattern}"
+            self.extra_models[f"mekanismtools/models/item/shield/pattern/{pattern}.json"] = {
+                "textures": {"shield": texture, "particle": texture},
+                "elements": [plate],
+            }
 
     def teleporter_portal_model(self) -> None:
         """The teleporter's portal (`RenderTeleporter`: a cuboid of `teleporter_portal` on every

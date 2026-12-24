@@ -1,12 +1,38 @@
 {
   "model": {
     "on_false": {
-      "model": "mekanismtools:item/shield/refined_glowstone_shield",
-      "type": "minecraft:model"
+      "component": "minecraft:base_color",
+      "on_false": {
+        "model": "mekanismtools:item/shield/refined_glowstone_shield",
+        "type": "minecraft:model"
+      },
+      "on_true": {
+        "base": "mekanismtools:item/shield/refined_glowstone_shield",
+        "model": {
+          "shield": "mekanismtools:item/shield/refined_glowstone_shield",
+          "type": "mekanismtools:shield"
+        },
+        "type": "minecraft:special"
+      },
+      "property": "minecraft:has_component",
+      "type": "minecraft:condition"
     },
     "on_true": {
-      "model": "mekanismtools:item/shield/refined_glowstone_shield_blocking",
-      "type": "minecraft:model"
+      "component": "minecraft:base_color",
+      "on_false": {
+        "model": "mekanismtools:item/shield/refined_glowstone_shield_blocking",
+        "type": "minecraft:model"
+      },
+      "on_true": {
+        "base": "mekanismtools:item/shield/refined_glowstone_shield_blocking",
+        "model": {
+          "shield": "mekanismtools:item/shield/refined_glowstone_shield_blocking",
+          "type": "mekanismtools:shield"
+        },
+        "type": "minecraft:special"
+      },
+      "property": "minecraft:has_component",
+      "type": "minecraft:condition"
     },
     "property": "minecraft:using_item",
     "type": "minecraft:condition"

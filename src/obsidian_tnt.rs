@@ -2,12 +2,13 @@
 //! of radius 12 (`obsidianTNTDelay`, `obsidianTNTBlastRadius`).
 //!
 //! Adapted: the block is vanilla TNT underneath, so it primes as vanilla's does into a vanilla
-//! primed TNT; the port then gives that entity Mekanism's fuse, and swaps its radius-4 blast for a
-//! radius-12 one. A primed obsidian TNT looks like vanilla's (Mekanism draws its own model).
+//! primed TNT; the port then gives that entity what `EntityObsidianTNT.setData` does (the fuse,
+//! the block vanilla's `TntRenderer` draws, the blast radius: all saved with the entity), and
+//! swaps the blast of one it still tracks for its own radius-12 one.
 
-use mod_api::{ExplosionInteraction, ExplosionSettings, ServerHost};
+use mod_api::{Compound, ExplosionInteraction, ExplosionSettings, Registrar, ServerHost, Tag};
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 pub const ID: &str = "mekanismadditions:obsidian_tnt";
 pub const FUSE: i32 = 100;
@@ -27,6 +28,34 @@ static PRIMED: Mutex<BTreeMap<u32, String>> = Mutex::new(BTreeMap::new());
 /// Blasts to set off at the next tick: dimension, centre.
 static BLASTS: Mutex<Vec<(String, [f64; 3])>> = Mutex::new(Vec::new());
 static RANDOM: Mutex<u64> = Mutex::new(0x9E37_79B9_7F4A_7C15);
+static LAVA: OnceLock<mod_api::ParticleKey> = OnceLock::new();
+
+pub fn register(r: &mut dyn Registrar) {
+    let _ = LAVA.set(r.particle_key("minecraft:lava"));
+}
+
+/// The entity data that makes a primed TNT an obsidian one (`EntityObsidianTNT.setData`): the
+/// block it is drawn as and its blast radius.
+pub fn entity_data() -> Compound {
+    let mut state = Compound::new();
+    state.insert("Name".into(), Tag::String(ID.into()));
+    let mut data = Compound::new();
+    data.insert("block_state".into(), Tag::Compound(state));
+    data.insert("explosion_power".into(), Tag::Float(RADIUS.to_bits()));
+    data
+}
+
+/// `EntityObsidianTNT.tick`: a lava spark half a block up, every tick it burns.
+fn sparks(host: &mut dyn ServerHost) {
+    let Some(lava) = LAVA.get() else { return };
+    let primed: Vec<(u32, String)> = PRIMED.lock().unwrap().iter().map(|(id, dim)| (*id, dim.clone())).collect();
+    for (id, dim) in primed {
+        let Some(at) = host.entity(id).and_then(|e| e.position(&*host)) else { continue };
+        if let Some(level) = host.level(&dim) {
+            let _ = level.send_particles(host, &mod_api::ParticleOptions::simple(*lava), None, [at[0], at[1] + 0.5, at[2]], [0.0; 3], 0.0, 1);
+        }
+    }
+}
 
 fn roll() -> u64 {
     let mut r = RANDOM.lock().unwrap();
@@ -79,6 +108,7 @@ pub fn tick(host: &mut dyn ServerHost) {
             Some(entity) => {
                 let fuse = if short { short_fuse(FUSE, roll()) } else { FUSE };
                 let _ = entity.set_fuse(host, fuse);
+                let _ = entity.merge_nbt(host, entity_data());
                 PRIMED.lock().unwrap().insert(entity.id(), dim);
             }
             // The entity may come a tick later (blown-up TNT): look a few ticks, then give up.
@@ -87,6 +117,7 @@ pub fn tick(host: &mut dyn ServerHost) {
         }
     }
     PENDING.lock().unwrap().extend(keep);
+    sparks(host);
     let blasts = std::mem::take(&mut *BLASTS.lock().unwrap());
     for (dim, center) in blasts {
         if let Some(level) = host.level(&dim) {
@@ -107,6 +138,14 @@ pub fn tick(host: &mut dyn ServerHost) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_primed_one_is_drawn_as_its_block() {
+        let data = entity_data();
+        let Some(Tag::Compound(state)) = data.get(&"block_state".into()) else { panic!("no block") };
+        assert_eq!(state.get(&"Name".into()), Some(&Tag::String(ID.into())));
+        assert_eq!(data.get(&"explosion_power".into()), Some(&Tag::Float(12f32.to_bits())));
+    }
 
     #[test]
     fn a_blast_lit_fuse_is_a_quarter_to_three_eighths() {
