@@ -530,6 +530,12 @@ pub fn gauge(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32, argb: u3
 /// [`gauge`] drawing what it holds with its texture (`fill`), as Mekanism's gauges do: the
 /// fluid's or chemical's sprite tinted with `argb`, energy's own; a flat `argb` without one.
 pub fn gauge_of(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32, argb: u32, fill: Fill<'_>) {
+    gauge_warned(draw, rect, fraction, argb, fill, false);
+}
+
+/// [`gauge_of`] with `GuiGauge`'s warning: the striped background behind the contents, and
+/// over them once the gauge is all but full.
+pub fn gauge_warned(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32, argb: u32, fill: Fill<'_>, warning: bool) {
     GAUGES.with(|g| g.borrow_mut().0.push(rect));
     hover(rect, Tip::Fill(fraction));
     let [x, y, w, h] = rect;
@@ -538,8 +544,15 @@ pub fn gauge_of(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32, argb:
     }
     let inner = h - 2.0;
     let filled = (inner * fraction.clamp(0.0, 1.0)).round();
+    let inside = [x + 1.0, y + 1.0, w - 2.0, inner];
+    if warning {
+        tiled(draw, "mekanism:warning_background", inside, None);
+    }
     if filled > 0.0 {
         fill_with(draw, [x + 1.0, y + 1.0 + inner - filled, w - 2.0, filled], fill, argb);
+    }
+    if warning && filled / inner > 0.98 {
+        tiled(draw, "mekanism:warning", inside, None);
     }
     // `GaugeType`'s overlay by size: WIDE, MEDIUM, SMALL_MED, SMALL, else STANDARD.
     let overlay = match (w as i32, h as i32) {
@@ -550,6 +563,47 @@ pub fn gauge_of(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32, argb:
         _ => ("mekanism:gauge/overlay/standard", [16.0, 58.0]),
     };
     draw.sprite(overlay.0, [0.0, 0.0, overlay.1[0], overlay.1[1]], [x + 1.0, y + 1.0, w - 2.0, h - 2.0], None);
+}
+
+/// A `GuiProgress` of `ProgressType` `kind` (its sprite folder) at `at`: the empty sprite, then
+/// the full one blending from `from` to `to` over the whole arrow (`GuiProgress.colored`), a
+/// column of pixels at a time; an arrow pointing left starts at its right end.
+pub fn progress_colored(draw: &mut dyn DrawContext, kind: &str, at: [f32; 2], fraction: f32, from: u32, to: u32) {
+    progress_of(draw, kind, at, 0.0);
+    let f = fraction.clamp(0.0, 1.0);
+    retip(Tip::Progress(f));
+    let w: f32 = if kind.starts_with("small") { 28.0 } else { 48.0 };
+    let left = kind.ends_with("_left");
+    for i in 0..(w * f).round() as i32 {
+        let i = i as f32;
+        let sx = if left { w - 1.0 - i } else { i };
+        let tint = lerp_argb(i / (w - 1.0), from, to);
+        draw.sprite(&format!("mekanism:progress/{kind}/full"), [sx, 0.0, 1.0, 8.0], [at[0] + sx, at[1], 1.0, 8.0], Some(tint));
+    }
+}
+
+/// `ARGB.srgbLerp`: each channel on its own.
+pub fn lerp_argb(t: f32, from: u32, to: u32) -> u32 {
+    [24, 16, 8, 0].into_iter().fold(0, |out, s| {
+        let (a, b) = ((from >> s & 0xFF) as f32, (to >> s & 0xFF) as f32);
+        out | (((a + (b - a) * t.clamp(0.0, 1.0)).round() as u32) << s)
+    })
+}
+
+/// `GuiBar`'s warning: the striped background in the part of the bar `rect` that `fraction`
+/// leaves empty (filling upwards when taller than wide, else to the right).
+pub fn bar_warning(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32) {
+    let [x, y, w, h] = rect;
+    let f = 1.0 - fraction.clamp(0.0, 1.0);
+    let empty = if h > w {
+        [x + 1.0, y + 1.0, w - 2.0, ((h - 2.0) * f).round()]
+    } else {
+        let wide = ((w - 2.0) * f).round();
+        [x + w - 1.0 - wide, y + 1.0, wide, h - 2.0]
+    };
+    if empty[2] > 0.0 && empty[3] > 0.0 {
+        tiled(draw, "mekanism:warning_background", empty, None);
+    }
 }
 
 /// A `GuiProgress` of `ProgressType` `kind` (its sprite folder) at `at`: the empty sprite, then

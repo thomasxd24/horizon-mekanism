@@ -391,11 +391,28 @@ pub struct ItemSlots {
     /// it (`Some(false)`) only once empty, one doing either (`None`, the rotary condensentrator's)
     /// once full or empty.
     pub chemical: Vec<(usize, Option<bool>)>,
+    /// Slots whose fluid container empties into the machine (`FluidInventorySlot.fill`):
+    /// automation takes the container only once it holds nothing.
+    pub fluid: Vec<usize>,
+    /// Input faces take items out too (`InventorySlotInfo(true, true, ...)`: the electrolytic
+    /// separator's fluid slot).
+    pub input_both: bool,
 }
 
 impl Default for ItemSlots {
     fn default() -> Self {
-        ItemSlots { inputs: Vec::new(), outputs: Vec::new(), energy: NO_ENERGY, extra: None, pair: false, preset: None, numbered: Vec::new(), chemical: Vec::new() }
+        ItemSlots {
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            energy: NO_ENERGY,
+            extra: None,
+            pair: false,
+            preset: None,
+            numbered: Vec::new(),
+            chemical: Vec::new(),
+            fluid: Vec::new(),
+            input_both: false,
+        }
     }
 }
 
@@ -443,7 +460,7 @@ impl ItemSlots {
     /// (`InventorySlotInfo`).
     pub fn reach(&self, t: DataType) -> (Vec<usize>, bool, bool) {
         match t {
-            DataType::Input => (self.inputs.clone(), true, self.pair),
+            DataType::Input => (self.inputs.clone(), true, self.pair || self.input_both),
             DataType::Output => (self.outputs.clone(), self.pair, true),
             DataType::InputOutput => (self.inputs.iter().chain(&self.outputs).chain(self.numbered.iter().flat_map(|(_, s)| s)).copied().collect(), true, true),
             DataType::Energy if self.energy != NO_ENERGY => (vec![self.energy], true, true),
@@ -597,6 +614,9 @@ impl ResourceHandler<ItemResource> for Sided {
             return 0;
         }
         if resource.to_stack(1).is_some_and(|s| !chemical_item_leaves(&self.layout, slot, &s)) {
+            return 0;
+        }
+        if self.layout.fluid.contains(&slot) && resource.to_stack(1).is_some_and(|s| crate::chem_fluid_slots::holds(&*host, &s).is_some()) {
             return 0;
         }
         game_items(host, self.at).map_or(0, |h| h.extract(host, tx, slot, resource, amount))

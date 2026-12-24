@@ -236,7 +236,7 @@ pub enum Moved {
 
 /// Runs `f` on one item of `stack` held outside the world, with its fluid handler: what `f`
 /// answers and the item after.
-fn with_item<T>(
+pub(crate) fn with_item<T>(
     host: &mut dyn ServerHost,
     stack: &mod_api::ItemStack,
     f: impl FnOnce(&mut dyn ServerHost, &mod_api::Transaction, &mod_api::Capability<dyn mod_api::ResourceHandler<mod_api::FluidResource>>) -> T,
@@ -262,7 +262,7 @@ fn fits(host: &dyn mod_api::Host, out: Option<&mod_api::ItemStack>, stack: &mod_
 }
 
 /// Moves one item of slot `input` to slot `output` as `after`, if it fits.
-fn advance(host: &dyn mod_api::Host, items: &mut [Option<mod_api::ItemStack>], input: usize, output: usize, after: mod_api::ItemStack) -> bool {
+pub(crate) fn advance(host: &dyn mod_api::Host, items: &mut [Option<mod_api::ItemStack>], input: usize, output: usize, after: mod_api::ItemStack) -> bool {
     use crate::machine::Stack;
     if !fits(host, items[output].as_ref(), &after) {
         return false;

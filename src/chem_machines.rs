@@ -162,6 +162,8 @@ pub const CHEM_MACHINES: [ChemDef; 14] = [
 /// Recipes by type, as of the last reload, and each fluid's tags.
 struct Loaded {
     recipes: HashMap<&'static str, Vec<Recipe>>,
+    /// The crystallizing recipes with the items their `typeDisplay` shows.
+    crystals: Vec<(Recipe, Option<mod_api::Ingredient>)>,
 }
 
 static LOADED: RwLock<Option<Loaded>> = RwLock::new(None);
@@ -177,7 +179,17 @@ pub fn load_recipes(host: &dyn Host) {
             recipes.insert(kind, list);
         }
     }
-    *LOADED.write().unwrap() = Some(Loaded { recipes });
+    let crystals = host
+        .recipes_of_type("mekanism:crystallizing")
+        .iter()
+        .filter_map(|r| {
+            // `typeDisplay`: a tag of the items the chemical comes from.
+            let shows = r.json["typeDisplay"].get("tag").and_then(|tag| crate::recipe::ItemCodec::ingredient(&codec, tag));
+            Some((chem_recipe::parse(&codec, "mekanism:crystallizing", &r.json)?, shows))
+        })
+        .collect();
+    *LOADED.write().unwrap() = Some(Loaded { recipes, crystals });
+    *CRYSTAL_SHOWN.write().unwrap() = None;
     *FLUID_TAGS.write().unwrap() = Some(HashMap::new());
 }
 
@@ -300,10 +312,29 @@ pub fn data_count(def: &ChemDef) -> usize {
     data::TANKS + data::PER_TANK * (def.layout.chems.len() + def.layout.fluids.len())
 }
 
-/// With the side configuration's slots after the tanks, then the separator's two dump modes.
+/// With the side configuration's slots after the tanks, then the separator's two dump modes or
+/// the condensentrator's mode, then [`extra`]'s.
 pub fn data_total(def: &ChemDef) -> usize {
+    extra_at(def) + extra::COUNT
+}
+
+/// What the screens show beyond the tanks, last in the data slots.
+pub mod extra {
+    /// `chem_engine::issues` and `ISSUE_ENERGY`.
+    pub const ISSUES: usize = 0;
+    /// The recipe's chemical output's tint (two slots, 0 without one), for the coloured arrows.
+    pub const TINT: usize = 1;
+    /// What the crystallizer's screen shows (`crystal_shown`), or the nucleosynthesizer's
+    /// process rate in percent.
+    pub const SHOWN: usize = 3;
+    pub const COUNT: usize = 4;
+}
+
+fn extra_at(def: &ChemDef) -> usize {
     data_count(def) + crate::sides::MENU_SLOTS + if is_separator(def) { 2 } else { usize::from(is_rotary(def)) }
 }
+
+const NUCLEO: &str = "mekanism:antiprotonic_nucleosynthesizer";
 
 fn is_separator(def: &ChemDef) -> bool {
     def.id == "mekanism:electrolytic_separator"
@@ -454,10 +485,11 @@ pub fn item_slots(def: &ChemDef) -> crate::sides::ItemSlots {
             layout.outputs.extend(&drains);
             layout.preset = Some(TWO_INPUT_ITEM);
         }
-        // `TWO_OUTPUT_ITEM` (its fluid slot isn't ported).
+        // `TWO_OUTPUT_ITEM`, its fluid slot the input.
         "electrolytic_separator" => {
             layout.numbered = vec![(DataType::Output1, vec![drains[0]]), (DataType::Output2, vec![drains[1]])];
             layout.preset = Some(TWO_OUTPUT_ITEM);
+            layout.input_both = true;
         }
         // `MACHINE` with the chemical slots as the inputs and outputs (`setupItemIOConfig`).
         _ => {
@@ -472,12 +504,89 @@ pub fn item_slots(def: &ChemDef) -> crate::sides::ItemSlots {
         "solar_neutron_activator" => layout.preset = Some(no_top(layout.defaults())),
         _ => {}
     }
+    // The fluid slot is an input; the slots finished containers go to are outputs.
+    if let Some(f) = fluid_slots(def) {
+        layout.inputs.push(f.input);
+        layout.fluid.push(f.input);
+        layout.outputs.extend(f.output);
+        layout.outputs.extend(f.chem_output);
+    }
     layout
 }
 
-/// Every menu slot: the layout's and the chemical item slots.
+/// The machine's fluid item slots, after its chemical ones.
+pub fn fluid_slots(def: &ChemDef) -> Option<crate::chem_fluid_slots::FluidSlots> {
+    crate::chem_fluid_slots::fluid_slots(def, def.layout.slots + chem_slots(def).len())
+}
+
+/// Every menu slot: the layout's, the chemical item slots and the fluid item slots.
 pub fn total_slots(def: &ChemDef) -> usize {
-    def.layout.slots + chem_slots(def).len()
+    def.layout.slots + chem_slots(def).len() + fluid_slots(def).map_or(0, |f| f.count())
+}
+
+/// Whether some recipe of `def` uses `fluid` as its input.
+fn uses_fluid(host: &dyn Host, def: &ChemDef, fluid: &str) -> bool {
+    let guard = LOADED.read().unwrap();
+    let Some(loaded) = guard.as_ref() else { return false };
+    def.recipe_types.iter().flat_map(|t| loaded.recipes.get(t).into_iter().flatten()).any(|r| {
+        let input = match r {
+            ChemRecipe::FluidChemicalToChemical { fluid, .. } | ChemRecipe::Reaction { fluid, .. } => Some(fluid),
+            ChemRecipe::FluidToChemicals { input, .. } => Some(input),
+            ChemRecipe::Rotary { fluid_in, .. } => fluid_in.as_ref(),
+            _ => None,
+        };
+        input.is_some_and(|i| i.ingredient.test(fluid, &|f, tag| fluid_in_tag(host, f, tag)))
+    })
+}
+
+/// Moves fluid between the fluid item slot's container and the tank (`FluidInventorySlot`
+/// `fillTankFromSlot` / `drainTankIntoSlot`).
+fn fluid_slot_tick(host: &mut dyn ServerHost, def: &ChemDef, inv: &mut Inv<ItemStack>, rotary: Rotary) {
+    let Some(slots) = fluid_slots(def) else { return };
+    if inv.items.get(slots.input).is_none_or(Option::is_none) {
+        return;
+    }
+    let tank = &mut inv.fluids[0];
+    let inside = tank.fluid.clone().filter(|_| tank.amount > 0);
+    if crate::chem_fluid_slots::drains(def, rotary) {
+        if let Some(fluid) = inside {
+            let went = crate::chem_fluid_slots::fill_from_tank(host, &mut inv.items, slots.input, slots.output, &fluid, tank.amount);
+            tank.extract(went);
+        }
+        return;
+    }
+    let room = tank.capacity.saturating_sub(tank.amount);
+    let moved = crate::chem_fluid_slots::empty_into_tank(host, &mut inv.items, slots.input, slots.output, |h, id| match &inside {
+        Some(f) if f != id => 0,
+        Some(_) => room,
+        None if uses_fluid(h, def, id) => room,
+        None => 0,
+    });
+    if let Some((id, amount)) = moved {
+        tank.insert(&id, amount, false);
+    }
+}
+
+/// What automation may put into the fluid slot of machine `N` of [`CHEM_MACHINES`].
+fn fluid_slot_rule<const N: usize>(host: &mut dyn ServerHost, _: mod_api::BlockSide, slot: usize, resource: &mod_api::ItemResource) -> bool {
+    let def = &CHEM_MACHINES[N];
+    if fluid_slots(def).is_none_or(|f| f.input != slot) {
+        return true;
+    }
+    resource.to_stack(1).is_some_and(|s| fluid_item_fits(&*host, def, &s))
+}
+
+/// Whether a container belongs in the fluid slot (`FluidInventorySlot.canFill` /
+/// `canRotaryInsert`): it holds a fluid the machine uses, or on the rotary condensentrator it
+/// is empty.
+///
+/// Adapted: Mekanism also asks whether the tank takes that fluid now, and the rotary
+/// condensentrator which way it runs.
+fn fluid_item_fits(host: &dyn Host, def: &ChemDef, stack: &ItemStack) -> bool {
+    match crate::chem_fluid_slots::holds(host, stack) {
+        Some(fluid) => uses_fluid(host, def, &fluid),
+        None => is_rotary(def) && crate::chem_fluid_slots::is_container(host, stack),
+    }
 }
 
 /// Moves chemicals between the chemical item slots' items and their tanks (`ChemicalInventorySlot`
@@ -485,6 +594,7 @@ pub fn total_slots(def: &ChemDef) -> usize {
 /// machine uses there.
 fn chem_slot_tick(def: &ChemDef, inv: &mut Inv<ItemStack>, rotary: Rotary) {
     let l = &def.layout;
+    let output = fluid_slots(def).and_then(|f| f.chem_output);
     for (slot, k, kind) in chem_slots(def) {
         let Some(stack) = inv.items.get(slot).cloned().flatten() else { continue };
         let fills = match kind {
@@ -502,16 +612,35 @@ fn chem_slot_tick(def: &ChemDef, inv: &mut Inv<ItemStack>, rotary: Rotary) {
             let room = tank.capacity.saturating_sub(tank.amount);
             if room > 0
                 && let Some((id, took, emptied)) = crate::chem_items::drain(&stack, Some(&id), room)
+                && settle_chemical(&mut inv.items, slot, output, emptied, true)
             {
                 tank.insert(&id, took, false);
-                inv.items[slot] = Some(emptied);
             }
         } else if let Some(chemical) = tank.chemical.clone().filter(|_| tank.amount > 0) {
             let (went, filled) = crate::chem_items::fill(&stack, &chemical, tank.amount);
-            if went > 0 {
+            if went > 0 && settle_chemical(&mut inv.items, slot, output, filled, false) {
                 tank.extract(went, false);
-                inv.items[slot] = Some(filled);
             }
+        }
+    }
+}
+
+/// Puts a chemical item back after a transfer: into its slot, or once done (empty after
+/// `emptying`, else full) into the output slot of a machine that has one
+/// (`InOutSlotResourceItemAccess`). False when that slot is taken, and nothing moves.
+fn settle_chemical(items: &mut [Option<ItemStack>], slot: usize, output: Option<usize>, after: ItemStack, emptying: bool) -> bool {
+    let amount = crate::chem_items::contents(&after).map_or(0, |(_, a)| a);
+    let done = crate::chem_items::holds(&after).is_some_and(|h| crate::chem_items::leaves(h, amount, !emptying));
+    match output.filter(|_| done) {
+        Some(o) if items[o].is_some() => false,
+        Some(o) => {
+            items[slot] = None;
+            items[o] = Some(after);
+            true
+        }
+        None => {
+            items[slot] = Some(after);
+            true
         }
     }
 }
@@ -590,6 +719,7 @@ impl mod_api::BlockEntityPart for ChemMachine {
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         let d = event.data;
         if d.len() >= data_count(self.0) + crate::sides::MENU_SLOTS {
+            event.lines.extend(crate::gui::warning_tooltip(host, event.at, mek(self.0).size[0], &warnings(issues_of(self.0, d))));
             let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]);
             let max = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]);
             let running = u32::from(d[data::PROGRESS] > 0);
@@ -688,6 +818,8 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
     let level = server.level(server.dimension());
     let installed = crate::upgrade_install::tick(&*server, def.id, &mut inv.items, l.upgrades, &mut fields.nbt);
     crate::upgrade_install::send(server, pos, &mut fields.nbt);
+    let rotary = rotary_mode(&fields.nbt);
+    fluid_slot_tick(server, def, &mut inv, rotary);
     let host: &dyn Host = &*server;
     let upgrades = if def.power == Power::Electric { installed.upgrades() } else { Upgrades::default() };
     // `AttributeEnergy`: usage × max(ticks, 4); the reaction chamber also needs room for its
@@ -701,7 +833,6 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
         machines::charge_from_slot(host, &mut inv.items, slot, &mut state.energy, cap);
     }
     state.energy = state.energy.clamp(0, cap);
-    let rotary = rotary_mode(&fields.nbt);
     chem_slot_tick(def, &mut inv, rotary);
     // `canFunction`: held by redstone, no recipe runs and the progress waits.
     let can_function = match level {
@@ -711,6 +842,10 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
 
     let mut active = false;
     let mut ticks_required = 0;
+    let energy_before = state.energy;
+    let mut issues = 0;
+    let mut out_tint = 0;
+    let mut shown = 0;
     // `TileEntityElectrolyticSeparator.canFunction`: not while both outputs dump their excess
     // and both are at the level they keep.
     let modes = if is_separator(def) { [dump::mode(&fields.nbt, 0), dump::mode(&fields.nbt, 1)] } else { [crate::logistics::DumpMode::Idle; 2] };
@@ -730,36 +865,51 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
                 None => {
                     state.progress = 0;
                     state.used_so_far = 0;
+                    let all = def.recipe_types.iter().flat_map(|t| loaded.recipes.get(t).into_iter().flatten());
+                    issues = engine::issues(def, all, &inv, &world, rotary);
                 }
                 Some(recipe) => {
                     let per_tick = engine::energy_per_tick(def, recipe, &upgrades);
+                    if state.energy < per_tick {
+                        issues = engine::ISSUE_ENERGY;
+                    }
+                    if let ChemRecipe::ItemToChemical { output, .. } | ChemRecipe::ChemicalsToChemical { output, .. } = recipe {
+                        out_tint = crate::chemical::tint(&output.id);
+                    }
                     match engine::base_ticks(def, recipe) {
                         // Timed: one operation over its ticks.
                         Some(base) => {
-                            ticks_required = crate::energy::ticks_required(base, &upgrades);
-                            let mut can_run = true;
-                            let mut chemical_now = 0;
-                            let mut units = 0;
-                            if let Some(chemical) = engine::per_tick_chemical(recipe) {
-                                let base_total = crate::energy::base_chemical_usage(base, &upgrades, true);
-                                units = crate::energy::constant_use(base_total, state.used_so_far, ticks_required, state.progress);
-                                chemical_now = chemical.amount * u64::from(units);
-                                let tank = l.chem_in.first().map(|&i| &inv.chems[i]);
-                                if tank.is_none_or(|t| t.amount < chemical_now) {
-                                    can_run = false;
+                            // `NucleosynthesizerRecipeCacheLookupMonitor`: the fuller its energy,
+                            // the more steps the nucleosynthesizer runs in one tick.
+                            for run in 0..nucleo_steps(def, state.energy, per_tick) {
+                                if run > 0 && engine::possible(def, recipe, &inv, &world, rotary, 1) == 0 {
+                                    break;
                                 }
-                            }
-                            let step = machine::process(&mut state.energy, &mut state.progress, per_tick, ticks_required, can_run && sunny(def, server, pos) > 0);
-                            if matches!(step, machine::Step::Running | machine::Step::Finished) && chemical_now > 0 {
-                                if let Some(&i) = l.chem_in.first() {
-                                    inv.chems[i].extract(chemical_now, false);
+                                ticks_required = crate::energy::ticks_required(base, &upgrades);
+                                let mut can_run = true;
+                                let mut chemical_now = 0;
+                                let mut units = 0;
+                                if let Some(chemical) = engine::per_tick_chemical(recipe) {
+                                    let base_total = crate::energy::base_chemical_usage(base, &upgrades, true);
+                                    units = crate::energy::constant_use(base_total, state.used_so_far, ticks_required, state.progress);
+                                    chemical_now = chemical.amount * u64::from(units);
+                                    let tank = l.chem_in.first().map(|&i| &inv.chems[i]);
+                                    if tank.is_none_or(|t| t.amount < chemical_now) {
+                                        can_run = false;
+                                    }
                                 }
-                                state.used_so_far += units;
-                            }
-                            active = matches!(step, machine::Step::Running | machine::Step::Finished);
-                            if step == machine::Step::Finished {
-                                engine::apply(def, recipe, &mut inv, rotary, 1);
-                                state.used_so_far = 0;
+                                let step = machine::process(&mut state.energy, &mut state.progress, per_tick, ticks_required, can_run && sunny(def, server, pos) > 0);
+                                if matches!(step, machine::Step::Running | machine::Step::Finished) && chemical_now > 0 {
+                                    if let Some(&i) = l.chem_in.first() {
+                                        inv.chems[i].extract(chemical_now, false);
+                                    }
+                                    state.used_so_far += units;
+                                }
+                                active |= matches!(step, machine::Step::Running | machine::Step::Finished);
+                                if step == machine::Step::Finished {
+                                    engine::apply(def, recipe, &mut inv, rotary, 1);
+                                    state.used_so_far = 0;
+                                }
                             }
                         }
                         // Per tick: as many operations as upgrades, inputs and outputs allow.
@@ -781,6 +931,14 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
                 }
             }
         }
+    }
+
+    // What the crystallizer's screen shows of its chemical, whether or not it can run now.
+    if let ("mekanism:chemical_crystallizer", Some(id)) = (def.id, inv.chems[0].chemical.as_deref().filter(|_| inv.chems[0].amount > 0)) {
+        shown = crystal_shown(&*server, id);
+    }
+    if def.id == NUCLEO {
+        shown = process_rate(energy_before - state.energy, i64::from(def.base_usage));
     }
 
     // `handleTank`: the separator voids what its outputs' dump modes say.
@@ -873,11 +1031,75 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
     if is_rotary(def) {
         fields.data[sides_end] = i32::from(rotary == Rotary::Decondensentrate);
     }
+    let at = extra_at(def);
+    let [t0, t1] = machine::split_data(i64::from(out_tint));
+    fields.data[at..at + extra::COUNT].copy_from_slice(&[issues, t0, t1, shown]);
     if fields == before {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;
     } else {
         *event.entity = fields;
     }
+}
+
+/// How many steps the nucleosynthesizer runs this tick: the root of how many ticks its energy
+/// lasts, at least one; every other timed machine runs one.
+fn nucleo_steps(def: &ChemDef, energy: i64, per_tick: i64) -> u32 {
+    if def.id != NUCLEO || per_tick <= 0 {
+        return 1;
+    }
+    ((energy as f64 / per_tick as f64).sqrt() as u32).max(1)
+}
+
+/// `getProcessRate` in percent: what a tick used over what one step uses.
+fn process_rate(used: i64, per_step: i64) -> i32 {
+    (used.max(0) * 100 / per_step.max(1)).min(0x7FFF) as i32
+}
+
+/// The item registry in order, which both sides share.
+static ITEMS_IN_ORDER: std::sync::OnceLock<Vec<mod_api::ItemKey>> = std::sync::OnceLock::new();
+
+fn item_index(host: &dyn Host, item: mod_api::ItemKey) -> Option<i32> {
+    ITEMS_IN_ORDER.get_or_init(|| host.item_keys()).iter().position(|k| *k == item).map(|i| i as i32 + 1)
+}
+
+/// What the crystallizer's screen shows for the chemical `id`, by chemical, until the next
+/// reload: the items of its recipe's `typeDisplay` (the ores a slurry is of), or its output
+/// negated, as [`item_index`]es.
+static CRYSTAL_SHOWN: RwLock<Option<HashMap<String, Vec<i32>>>> = RwLock::new(None);
+
+/// The item the crystallizer shows for `id` now: a type item each second in turn
+/// (`GuiSequencedSlotDisplay`), else the output's index negated; 0 without a recipe.
+fn crystal_shown(host: &dyn Host, id: &str) -> i32 {
+    let pick = |list: &Vec<i32>| {
+        let second = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as usize);
+        if list.is_empty() { 0 } else { list[second % list.len()] }
+    };
+    if let Some(list) = CRYSTAL_SHOWN.read().unwrap().as_ref().and_then(|m| m.get(id)) {
+        return pick(list);
+    }
+    let mut list = Vec::new();
+    if let Some(loaded) = LOADED.read().unwrap().as_ref() {
+        let found = loaded.crystals.iter().find_map(|(r, shows)| match r {
+            ChemRecipe::ChemicalToItem { input, output } if input.ingredient.test(id) => Some((output, shows)),
+            _ => None,
+        });
+        if let Some((output, shows)) = found {
+            if let Some(shows) = shows {
+                let fits = |k: &mod_api::ItemKey| ItemStack::new(*k, 1).is_some_and(|s| GameWorld(host).item_matches(shows, &s));
+                list.extend(host.item_keys().into_iter().filter(fits).filter_map(|k| item_index(host, k)));
+            }
+            if list.is_empty() {
+                list.extend(item_index(host, output.item()).map(|i| -i));
+            }
+        }
+    }
+    let shown = pick(&list);
+    CRYSTAL_SHOWN.write().unwrap().get_or_insert_default().insert(id.to_owned(), list);
+    shown
+}
+
+fn item_at(host: &dyn Host, index: i32) -> Option<mod_api::ItemKey> {
+    ITEMS_IN_ORDER.get_or_init(|| host.item_keys()).get(usize::try_from(index).ok()?.checked_sub(1)?).copied()
 }
 
 /// For the solar neutron activator, how many operations the sun allows this tick: up to 64 at
@@ -947,7 +1169,15 @@ pub fn register(r: &mut dyn Registrar) {
         let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[def.id]).build();
         crate::machine_sound::attach(r, &kind, def.id);
         let items = match item_sides {
-            Some(s) => Some(crate::sides::provide(r, block, &kind, s, machines::charges)),
+            Some(s) => {
+                let rule: Option<crate::sides::InsertRule> = match def.id {
+                    "mekanism:chemical_washer" => Some(fluid_slot_rule::<2>),
+                    "mekanism:electrolytic_separator" => Some(fluid_slot_rule::<5>),
+                    "mekanism:rotary_condensentrator" => Some(fluid_slot_rule::<6>),
+                    _ => None,
+                };
+                Some(crate::sides::provide_with_rule(r, block, &kind, s, machines::charges, rule))
+            }
             None => {
                 if def.power == Power::Electric {
                     crate::sides::provide_energy(r, block, &kind);
@@ -1151,6 +1381,15 @@ fn slot_positions(def: &ChemDef) -> Vec<Option<[f32; 2]>> {
     if let Some(i) = l.energy {
         out[i] = Some(m.energy);
     }
+    if let Some(f) = fluid_slots(def) {
+        let [input, output, chem_output] = crate::chem_fluid_slots::positions(def);
+        out[f.input] = Some(input);
+        for (slot, at) in [(f.output, output), (f.chem_output, chem_output)] {
+            if let Some(i) = slot {
+                out[i] = Some(at);
+            }
+        }
+    }
     // In the upgrade window (`machine_screen.rs`), so off the screen; not `None`: Horizon
     // refuses every click on a slot a screen hides.
     out[l.upgrades[0]] = OFF_SCREEN;
@@ -1192,6 +1431,83 @@ fn screen_for(def: &ChemDef) -> Screen {
     }
 }
 
+/// The [`extra::ISSUES`] bits a screen's data holds.
+fn issues_of(def: &ChemDef, d: &[i32]) -> i32 {
+    d.get(extra_at(def) + extra::ISSUES).copied().unwrap_or(0)
+}
+
+/// The warning tab's lines for `issues`, as `gui.mekanism.issues.<key>`, in `WarningType`'s
+/// order.
+fn warnings(issues: i32) -> Vec<&'static str> {
+    [(0xF, "no_recipe"), (0xF << engine::ISSUE_FULL, "no_space"), (engine::ISSUE_ENERGY, "no_energy")]
+        .into_iter()
+        .filter(|(bits, _)| issues & bits != 0)
+        .map(|(_, key)| key)
+        .collect()
+}
+
+/// The two ends of a pigment machine's arrow (`PigmentColorDetails`): `tank(k)` is the tint of
+/// what tank `k` holds, `recipe` the running recipe's output tint. None for a plain arrow.
+fn arrow_colors(def: &ChemDef, arrow: usize, tank: impl Fn(usize) -> Option<u32>, recipe: Option<u32>) -> Option<(u32, u32)> {
+    const WHITE: u32 = 0xFFFF_FFFF;
+    match def.id {
+        "mekanism:pigment_extractor" => Some((WHITE, tank(0).or(recipe).unwrap_or(WHITE))),
+        "mekanism:pigment_mixer" => Some((tank(arrow).unwrap_or(WHITE), tank(2).or(recipe).unwrap_or(WHITE))),
+        "mekanism:painting_machine" => Some((tank(0).unwrap_or(WHITE), WHITE)),
+        _ => None,
+    }
+}
+
+/// `GuiCrystallizerScreen`: 31, 13, 115 × 42, with a dark slot at its top right.
+const CRYSTAL_SCREEN: [f32; 4] = [31.0, 13.0, 115.0, 42.0];
+
+/// An item's name by its id.
+fn item_name(host: &dyn mod_api::ClientHost, id: &str) -> String {
+    let key = id.replacen(':', ".", 1);
+    host.translate(&format!("item.{key}")).or_else(|| host.translate(&format!("block.{key}"))).unwrap_or_else(|| id.to_owned())
+}
+
+/// How many bolts the nucleosynthesizer's screen shows at `rate` percent (`boltSupplier`).
+fn bolt_count(rate: i32) -> usize {
+    (rate as f32 / 800.0).ceil().clamp(0.0, 20.0) as usize
+}
+
+/// One bolt of 15 segments from (47, 50) to (147, 50) of the screen, by `seed`: its corners,
+/// never out of the inner screen.
+fn bolt(seed: u32) -> Vec<[f32; 2]> {
+    let mut s = seed.wrapping_mul(0x9E37_79B9) | 1;
+    let mut offset = 0.0_f32;
+    (0..=15)
+        .map(|i| {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            let along = i as f32 / 15.0;
+            offset = (offset + (s % 1000) as f32 / 1000.0 * 16.0 - 8.0).clamp(-24.0, 24.0);
+            // Both ends pinned: the spread narrows towards them.
+            let y = 50.0 + offset * (4.0 * along * (1.0 - along)).min(1.0);
+            [47.0 + 100.0 * along, y]
+        })
+        .collect()
+}
+
+/// Draws the bolts: `BoltRenderInfo`'s colour (0.45, 0.45, 0.5), a new shape every tick.
+///
+/// Adapted: Mekanism's bolts branch and are drawn additively from its own `BoltEffect`; these
+/// are single jagged lines with a light core, and the tick comes from the clock.
+fn draw_bolts(draw: &mut dyn mod_api::DrawContext, origin: [f32; 2], count: usize) {
+    let tick = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| (d.as_millis() / 50) as u32);
+    for n in 0..count {
+        let points = bolt(tick.wrapping_mul(31).wrapping_add(n as u32 + 1));
+        for (half, argb) in [(1.0, 0x80_73_73_80), (0.4, 0xFF_C8_C8_E0)] {
+            for p in points.windows(2) {
+                let [[ax, ay], [bx, by]] = [p[0], p[1]].map(|[x, y]| [origin[0] + x, origin[1] + y]);
+                draw.quad([[ax, ay - half], [ax, ay + half], [bx, by + half], [bx, by - half]], argb);
+            }
+        }
+    }
+}
+
 /// Mekanism's panel, slots, gauges, arrows and power bar for this machine.
 fn draw(host: &dyn mod_api::ClientHost, def: &ChemDef, event: &mut ScreenDrawEvent<'_>) {
     let d = event.data;
@@ -1203,13 +1519,19 @@ fn draw(host: &dyn mod_api::ClientHost, def: &ChemDef, event: &mut ScreenDrawEve
     let l = &def.layout;
     let m = mek(def);
     let chem = chem_slots(def);
+    let fluid = fluid_slots(def);
+    if def.id == "mekanism:chemical_washer" {
+        // `GuiSideHolder` (-26, 66, 57 tall) behind the fluid slots.
+        crate::gui::slot_holder(&mut *event.draw, at([-26.0, 66.0, 26.0, 57.0]), true);
+    }
     crate::gui::background(&mut *event.draw, event.origin, m.size, &slot_positions(def), |i| {
         if let Some((_, _, kind)) = chem.iter().find(|(s, _, _)| *s == i) {
             match kind {
-                ChemSlot::Fill => crate::gui::SlotKind::Input,
+                ChemSlot::Fill | ChemSlot::Rotary => crate::gui::SlotKind::Input,
                 ChemSlot::Drain => crate::gui::SlotKind::Output,
-                ChemSlot::Rotary => crate::gui::SlotKind::Normal,
             }
+        } else if let Some(f) = fluid.filter(|f| i >= f.input) {
+            if i == f.input { crate::gui::SlotKind::Input } else { crate::gui::SlotKind::Output }
         } else if Some(i) == l.item_in {
             crate::gui::SlotKind::Input
         } else if Some(i) == l.item_out {
@@ -1221,6 +1543,17 @@ fn draw(host: &dyn mod_api::ClientHost, def: &ChemDef, event: &mut ScreenDrawEve
         }
     }, [8.0, m.size[1] - 82.0]);
     let draw = &mut *event.draw;
+    let issues = issues_of(def, d);
+    // `slot.warning`: the item input too few, the item output full.
+    for (bit, slot, place) in [(engine::ISSUE_ITEM, l.item_in, m.item_in), (engine::ISSUE_FULL + engine::ISSUE_ITEM, l.item_out, m.item_out)] {
+        if issues & (1 << bit) != 0 && slot.is_some() {
+            draw.sprite("mekanism:slot/warning", [0.0, 0.0, 18.0, 18.0], at([place[0] - 1.0, place[1] - 1.0, 18.0, 18.0]), None);
+        }
+    }
+    if def.id == "mekanism:chemical_washer" {
+        // `TextureWidget.downArrow` from the full container to the empty one.
+        draw.sprite("mekanism:arrow/down", [0.0, 0.0, 8.0, 9.0], at([-17.0, 90.0, 8.0, 9.0]), None);
+    }
     let tank_at = |k: usize| data::TANKS + data::PER_TANK * k;
     for &(k, x, y, h) in m.gauges {
         let at_k = tank_at(k);
@@ -1229,7 +1562,8 @@ fn draw(host: &dyn mod_api::ClientHost, def: &ChemDef, event: &mut ScreenDrawEve
         }
         let fill = d[at_k].clamp(0, 1000) as f32 / 1000.0;
         let tint = machine::join_data(d[at_k + 1], d[at_k + 2]) as u32;
-        crate::gui::gauge_of(draw, at([x, y, 18.0, h]), fill, tint, crate::gui::Fill::of_resource(d[at_k + 3], k < l.chems.len()));
+        let warning = issues & ((1 << k) | (1 << (engine::ISSUE_FULL + k))) != 0;
+        crate::gui::gauge_warned(draw, at([x, y, 18.0, h]), fill, tint, crate::gui::Fill::of_resource(d[at_k + 3], k < l.chems.len()), warning);
         // `GuiChemicalGauge`/`GuiFluidGauge`: what it holds and how much.
         let amount = machine::join_data(d[at_k + 4], d[at_k + 5]).max(0) as u64;
         let name = crate::chemical::resource_name(host, d[at_k + 3], k < l.chems.len());
@@ -1241,26 +1575,63 @@ fn draw(host: &dyn mod_api::ClientHost, def: &ChemDef, event: &mut ScreenDrawEve
         if is_rotary(def) && (n == 1) != decondensentrating {
             continue;
         }
-        crate::gui::progress_of(draw, kind, [ox + x, oy + y], fraction);
+        let holds = |k: usize| (d[tank_at(k) + 3] != 0).then(|| machine::join_data(d[tank_at(k) + 1], d[tank_at(k) + 2]) as u32);
+        let recipe = match d.get(extra_at(def) + extra::TINT..extra_at(def) + extra::TINT + 2) {
+            Some(&[t0, t1]) if (t0, t1) != (0, 0) => Some(machine::join_data(t0, t1) as u32),
+            _ => None,
+        };
+        match arrow_colors(def, n, holds, recipe) {
+            Some((from, to)) => crate::gui::progress_colored(draw, kind, [ox + x, oy + y], fraction, from, to),
+            None => crate::gui::progress_of(draw, kind, [ox + x, oy + y], fraction),
+        }
     }
     let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]) as f32;
     let max = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]).max(1) as f32;
+    let shown = d.get(extra_at(def) + extra::SHOWN).copied().unwrap_or(0);
     if let Some(bar) = m.power {
         if bar[2] > bar[3] {
             crate::gui::horizontal_bar(draw, at(bar), energy / max, 0xFF_3C_FE_9A);
         } else {
             crate::gui::power_bar(draw, at(bar), energy / max);
         }
+        if issues & engine::ISSUE_ENERGY != 0 {
+            crate::gui::bar_warning(draw, at(bar), energy / max);
+        }
         crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max as u64));
     }
-    if def.id == "mekanism:antiprotonic_nucleosynthesizer" {
-        crate::gui::gauge_of(draw, at(NUCLEO_ENERGY), energy / max, 0xFF_C0_20_20, crate::gui::Fill::Energy);
+    if def.id == "mekanism:chemical_crystallizer" {
+        // The chemical and what it crystallizes to, or that nothing takes it.
+        let mut lines = Vec::new();
+        let item = item_at(host, shown.abs());
+        if let Some(name) = crate::chemical::resource_name(host, d[tank_at(0) + 3], true) {
+            lines.push(name);
+            lines.push(match item {
+                Some(item) => crate::mb_screen::tr(host, "generic.mekanism.parenthesis", &[&item_name(host, &item.id(host))]),
+                None => crate::mb_screen::tr(host, "gui.mekanism.no_recipe", &[]),
+            });
+        }
+        crate::mb_screen::inner_screen(draw, at(CRYSTAL_SCREEN), &lines, 0.8);
+        draw.sprite("mekanism:slot/dark", [0.0, 0.0, 18.0, 18.0], at([128.0, 13.0, 18.0, 18.0]), None);
+        if let Some(item) = item.filter(|_| shown > 0) {
+            draw.item(item, [ox + 129.0, oy + 14.0], 16.0);
+        }
+    }
+    if def.id == NUCLEO {
+        crate::gui::gauge_warned(draw, at(NUCLEO_ENERGY), energy / max, 0xFF_C0_20_20, crate::gui::Fill::Energy, issues & engine::ISSUE_ENERGY != 0);
         crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max as u64));
         crate::mb_screen::inner_screen(draw, at(NUCLEO_SCREEN), &[], 0.8);
+        // `PROCESS_RATE`, centred at the bottom of the screen, and the bolts across it.
+        let percent = crate::mb_screen::tr(host, "generic.mekanism.percent", &[&shown.to_string()]).replace("%%", "%");
+        let text = crate::mb_screen::tr(host, "gui.mekanism.process_rate", &[&percent]);
+        let wide = draw.text_width(&text) * 0.8;
+        let [sx, sy, sw, sh] = NUCLEO_SCREEN;
+        draw.text_scaled(&text, [ox + sx + (sw - wide) / 2.0, oy + sy + sh - 2.0 - 7.2], 0xFF_3C_FE_9A, false, 0.8);
+        draw_bolts(draw, event.origin, bolt_count(shown));
         // The rate bar: the operation's progress, purple.
         crate::gui::horizontal_bar(draw, at(NUCLEO_RATE), fraction, 0xFF_64_1E_AA);
         crate::gui::retip(crate::gui::Tip::Progress(fraction));
     }
+    crate::gui::warning_tab(draw, event.origin, m.size[0], &warnings(issues));
 }
 
 /// Upgrade slots take only upgrades.
@@ -1277,7 +1648,9 @@ impl mod_api::MenuPart for ChemSlots {
             event.may_place = false;
         }
         // Chemical item slots take only items that hold a chemical.
-        if event.slot >= self.0.layout.slots {
+        if let Some(f) = fluid_slots(self.0).filter(|f| event.slot >= f.input) {
+            event.may_place &= event.slot == f.input && fluid_item_fits(host, self.0, event.stack);
+        } else if event.slot >= self.0.layout.slots {
             event.may_place &= crate::chem_items::holds(event.stack).is_some();
         }
     }
@@ -1347,6 +1720,18 @@ mod tests {
 
     #[test]
     fn chemical_item_slots_follow_mekanisms_tiles() {
+        // The nucleosynthesizer's steps a tick and the rate and bolts they show.
+        let nucleo = CHEM_MACHINES.iter().find(|d| d.id == NUCLEO).unwrap();
+        assert_eq!((nucleo_steps(nucleo, 6_000, 15), nucleo_steps(nucleo, 0, 15), nucleo_steps(&CHEM_MACHINES[0], 6_000, 15)), (20, 1, 1));
+        assert_eq!((process_rate(300, 15), bolt_count(2_000), bolt_count(100), bolt_count(0)), (2_000, 3, 1, 0));
+        assert!(bolt(7).iter().all(|p| (18.0..86.0).contains(&p[1])) && bolt(7)[0] == [47.0, 50.0]);
+        assert_eq!(warnings(1 | engine::ISSUE_ENERGY), ["no_recipe", "no_energy"]);
+        assert_eq!(warnings(1 << (engine::ISSUE_FULL + 2)), ["no_space"]);
+        // Only the pigment machines' arrows are coloured.
+        let colors = |id: &str, n| arrow_colors(CHEM_MACHINES.iter().find(|d| d.id.ends_with(id)).unwrap(), n, |k| Some(k as u32), None);
+        assert_eq!(colors("pigment_mixer", 1), Some((1, 2)));
+        assert_eq!(colors("painting_machine", 0), Some((0, 0xFFFF_FFFF)));
+        assert_eq!(colors("chemical_oxidizer", 0), None);
         let def = |id: &str| CHEM_MACHINES.iter().find(|d| d.id == id).unwrap();
         let kinds = |id: &str| chem_slots(def(id)).into_iter().map(|(_, k, kind)| (k, kind)).collect::<Vec<_>>();
         assert_eq!(kinds("mekanism:chemical_oxidizer"), [(0, ChemSlot::Drain)]);

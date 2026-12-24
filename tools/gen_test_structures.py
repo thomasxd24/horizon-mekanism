@@ -138,6 +138,11 @@ STRUCTURES = {
     "purification_chamber": powered("purification_chamber", [item(0, "minecraft:iron_ore"), item(1, "minecraft:flint", 32)]),
     "chemical_injection_chamber": powered("chemical_injection_chamber", [item(0, "minecraft:iron_ore")], chemicals=chemicals(("mekanism:hydrogen_chloride", 210))),
     "precision_sawmill": powered("precision_sawmill", [item(0, "minecraft:oak_log")]),
+    # The fluid item slots (src/chem_fluid_slots.rs): a water bucket emptied by the washer and
+    # the separator, an empty one filled by a condensentrating rotary condensentrator.
+    "washer_fluid_slot": powered("chemical_washer", [item(4, "minecraft:water_bucket")]),
+    "separator_fluid_slot": powered("electrolytic_separator", [item(5, "minecraft:water_bucket")]),
+    "rotary_fluid_slot": powered("rotary_condensentrator", [item(4, "minecraft:bucket")], fluids=[{"Fluid": "minecraft:water", "Amount": Int(5000)}]),
     # A basic smelting factory: three processes, inputs 0-2, outputs 3-5.
     "basic_smelting_factory": powered("basic_smelting_factory", [item(i, "minecraft:cobblestone") for i in range(3)]),
     # A basic enriching factory with auto-sort on and 8 ores in input 1 only (upgrades in 7):
