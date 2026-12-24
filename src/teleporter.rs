@@ -414,7 +414,6 @@ const COLOR_BUTTON: [f32; 4] = [138.0, 116.0, 18.0, 18.0];
 const PORTAL: &str = "portal";
 pub(crate) const KIND: &str = "teleporter";
 const PANEL: crate::frequencies::Panel = crate::frequencies::Panel { at: [8.0, 14.0] };
-static PUBLIC: Mutex<bool> = Mutex::new(true);
 
 /// The frequency a teleporter links by: its named one, else its slot's item.
 fn linked(host: &dyn Host, nbt: &Compound, item: Option<&ItemStack>) -> Option<String> {
@@ -446,6 +445,7 @@ impl mod_api::BlockEntityPart for Teleporter {
         }
         .clamp(0, CAPACITY);
         crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut energy, CAPACITY);
+        crate::frequencies::prune(KIND, &mut fields.nbt, crate::mb_screen::viewed(host.dimension(), event.pos));
         let freq = linked(&*host, &fields.nbt, fields.items[slot::FREQUENCY].as_ref());
         let can_function = crate::redstone::check(&*host, level, event.pos, &mut fields.nbt);
         let status = tick(host, level, event.pos, &mut energy, freq, can_function);
@@ -574,7 +574,8 @@ impl mod_api::BlockEntityPart for Teleporter {
             return;
         }
         let mut fields = (*event.entity).clone();
-        if crate::redstone::press(&mut fields.nbt, event.context.id) || crate::frequencies::press(KIND, &mut fields.nbt, event.context.id, event.context.player) {
+        let owner = crate::frequencies::owner(&fields.nbt);
+        if crate::redstone::press(&mut fields.nbt, event.context.id) || crate::frequencies::press(KIND, &mut fields.nbt, event.context.id, event.context.player, owner) {
             *event.entity = fields;
         }
     }
@@ -590,7 +591,7 @@ impl mod_api::BlockEntityPart for Teleporter {
         if crate::mb_screen::inside(event.at, COLOR_BUTTON) {
             return (event.data.get(D_COLOR).is_some_and(|c| *c >= 0)).then_some(if event.right { 198 } else { 197 });
         }
-        PANEL.click(ID, &PUBLIC, event.at, event.data.get(D_FREQ..).unwrap_or_default())
+        PANEL.click(ID, event.at, event.data.get(D_FREQ..).unwrap_or_default())
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
@@ -621,7 +622,7 @@ impl mod_api::BlockEntityPart for Teleporter {
         let pos: [i32; 3] = std::array::from_fn(|i| (d[D_POS + 2 * i] << 16) | (d[D_POS + 2 * i + 1] & 0xFFFF));
         crate::text_input::attach(ID, pos, 16, crate::frequencies::valid_char);
         let draw = &mut *event.draw;
-        PANEL.draw(host, draw, event.origin, ID, &PUBLIC, &d[D_FREQ..]);
+        PANEL.draw(host, draw, event.origin, ID, &d[D_FREQ..]);
         let energy = crate::machine::join_data(d[0], d[1]) as f32;
         crate::gui::power_bar(draw, [ox + 160.0, oy + 86.0, 8.0, 48.0], energy / CAPACITY as f32);
         let key = status_key(d[2]);
@@ -794,12 +795,11 @@ impl mod_api::ItemPart for Portable {
         Some(mod_api::InteractionResult::Success)
     }
 
-    /// Used in the air: opens its screen (`getContainerType()::tryOpenGui`).
+    /// Used in the air: claims it, or opens its screen (`ItemSecurityUtils.claimOrOpenGui`).
     fn use_item(&self, host: mod_api::HostSide<'_>, event: &mut mod_api::UseItemEvent<'_>) -> Option<mod_api::InteractionResult> {
         let mod_api::HostSide::Server(host) = host else { return Some(mod_api::InteractionResult::Consume) };
         let player = host.player(event.player)?;
-        crate::portable_teleporter::open(host, player, event.hand)?;
-        Some(mod_api::InteractionResult::SuccessServer)
+        crate::portable_teleporter::claim_or_open(host, player, event.hand)
     }
 }
 

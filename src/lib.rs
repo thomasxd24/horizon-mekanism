@@ -659,6 +659,7 @@ impl Hooks for Mekanism {
         security_tab::closed();
         machine_screen::closed();
         sorter_filters::closed();
+        frequencies::closed();
     }
 
     fn screen_key_released_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenKeyReleasedPreEvent<'_>) -> Flow {

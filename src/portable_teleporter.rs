@@ -35,8 +35,6 @@ const PREVIOUS_COLOR: i32 = 198;
 /// Portal particles a tick while the delay runs.
 const PARTICLES: usize = 100;
 
-static PUBLIC: Mutex<bool> = Mutex::new(true);
-
 /// A player's open screen.
 struct Open {
     window: i32,
@@ -114,7 +112,12 @@ fn held(host: &mut dyn ServerHost, player: PlayerRef, hand: Hand) -> Option<Item
 }
 
 fn link_of(stack: &ItemStack, player: u128) -> Option<String> {
-    stack.get(&LINK).filter(|l| may_use(l, player))
+    stack.get(&LINK).filter(|l| may_use(l, player) && listed(l))
+}
+
+/// Whether the named frequency of a link still exists (`FrequencyLookup.getFrequency`).
+fn listed(link: &str) -> bool {
+    named(link).is_none_or(|k| crate::frequencies::all(teleporter::KIND).contains(&k))
 }
 
 /// Closes `player`'s open screen (`player.closeContainer()`).
@@ -128,6 +131,46 @@ fn status_of(host: &dyn Host, player: PlayerRef, link: Option<&str>, energy: i64
     let Some(link) = link else { return status(false, false, None, energy) };
     let cost = teleporter::portable_target(host, player, link).map(|t| t.cost);
     status(true, !teleporter::active(host, player, link).is_empty(), cost, energy)
+}
+
+/// `ItemSecurityUtils.claimOrOpenGui`: the first use makes the item the player's; then its
+/// screen opens for whoever may access it, unless it is stacked.
+pub fn claim_or_open(host: &mut dyn ServerHost, player: PlayerRef, hand: Hand) -> Option<mod_api::InteractionResult> {
+    use mod_api::InteractionResult;
+    let mut stack = host.living(player.entity())?.hand_item(&*host, hand)?;
+    let security = crate::security::item_security(&stack);
+    if security.owner.is_none() {
+        crate::security::set_item_security(&mut stack, Some(crate::personal::Security { owner: Some(player.uuid()), mode: 0 }));
+        teleporter::set_held(host, player, hand, stack);
+        let _ = player.tell(host, Text::translate("owner.mekanism.now_own", vec![]));
+        return Some(InteractionResult::SuccessServer);
+    }
+    if !crate::security::can_access(host, &security, player.uuid()) {
+        crate::configurator::actionbar(host, player, "{\"translate\":\"security.mekanism.no_access\",\"color\":\"red\"}");
+        return Some(InteractionResult::Fail);
+    }
+    if stack.count() > 1 {
+        return Some(InteractionResult::Pass);
+    }
+    open(host, player, hand)?;
+    crate::security_tab::send_item_info(host, player.uuid(), &security);
+    Some(InteractionResult::SuccessServer)
+}
+
+/// A click on the security tab: the owner steps the held item's mode.
+pub fn cycle_security(host: &mut dyn ServerHost, uuid: u128) -> Option<()> {
+    let hand = OPEN.lock().unwrap().get(&uuid).map(|o| o.hand)?;
+    let player = host.player(uuid)?;
+    let mut stack = held(host, player, hand)?;
+    let mut security = crate::security::item_security(&stack);
+    if security.owner != Some(uuid) {
+        return None;
+    }
+    security.mode = crate::security_tab::next_mode(security.mode);
+    crate::security::set_item_security(&mut stack, Some(security));
+    teleporter::set_held(host, player, hand, stack);
+    crate::security_tab::send_item_info(host, uuid, &security);
+    Some(())
 }
 
 /// Opens the screen for the item in `hand`.
@@ -209,7 +252,7 @@ pub fn set_frequency(host: &mut dyn ServerHost, player: u128, _: [i32; 3], text:
         return;
     }
     let Some(key) = crate::frequencies::parse(text, player) else { return };
-    crate::frequencies::add(teleporter::KIND, &key);
+    crate::frequencies::add(teleporter::KIND, &key, player);
     set_link(host, player, Some(crate::frequencies::link(&key)));
 }
 
@@ -241,7 +284,7 @@ fn press_teleport(host: &mut dyn ServerHost, uuid: u128) -> Option<()> {
 fn jump(host: &mut dyn ServerHost, uuid: u128, hand: Hand, freq: &str) -> Option<()> {
     let player = host.player(uuid)?;
     let stack = held(host, player, hand)?;
-    if !may_use(freq, uuid) {
+    if !may_use(freq, uuid) || !listed(freq) {
         return None;
     }
     teleporter::portable_jump(host, player, hand, &stack, freq)
@@ -327,7 +370,7 @@ impl mod_api::MenuPart for Screen {
         if crate::mb_screen::inside(event.at, COLOR_BUTTON) {
             return (info.color >= 0).then_some(if event.right { PREVIOUS_COLOR } else { NEXT_COLOR });
         }
-        PANEL.click(ID, &PUBLIC, event.at, &info.freq)
+        PANEL.click(ID, event.at, &info.freq)
     }
 
     fn menu_screen_tooltip(&self, host: &dyn ClientHost, event: &mut mod_api::MenuScreenTooltipEvent<'_>) {
@@ -352,7 +395,7 @@ impl mod_api::MenuPart for Screen {
         crate::gui::title(draw, event.origin, &crate::mb_screen::tr(host, "item.mekanism.portable_teleporter", &[]), [0.0, W], 4.0);
         let shown = SHOWN.lock().unwrap().clone();
         let Some(info) = shown else { return };
-        PANEL.draw(host, draw, event.origin, ID, &PUBLIC, &info.freq);
+        PANEL.draw(host, draw, event.origin, ID, &info.freq);
         let name = if info.item.is_empty() { crate::frequencies::current_line(host, &info.freq) } else { info.item.clone() };
         crate::mb_screen::inner_screen(draw, at(STATUS), &[name, crate::mb_screen::tr(host, teleporter::status_key(info.status), &[])], 0.8);
         let ready = info.status == Status::Ready as i32;
@@ -390,16 +433,21 @@ impl mod_api::MenuPart for Screen {
             set_link(host, uuid, None);
             return;
         }
-        if crate::frequencies::press(teleporter::KIND, &mut nbt, id, uuid) {
+        // The list opens on the item's frequency's mode.
+        if let Some(k) = &key {
+            nbt.insert("frequency".into(), Tag::String(k.encode().as_str().into()));
+        }
+        if crate::frequencies::press(teleporter::KIND, &mut nbt, id, uuid, uuid) {
             // The pick goes to the item; the scroll stays with the open screen.
             let picked = crate::frequencies::of(&nbt);
             nbt.remove(&"frequency".into());
             if let Some(o) = OPEN.lock().unwrap().get_mut(&uuid) {
                 o.nbt = nbt;
             }
-            match picked {
-                Some(k) => set_link(host, uuid, Some(crate::frequencies::link(&k))),
-                None => send(host, uuid),
+            if picked == key {
+                send(host, uuid);
+            } else {
+                set_link(host, uuid, picked.map(|k| crate::frequencies::link(&k)));
             }
         }
     }
@@ -436,7 +484,7 @@ mod tests {
 
     #[test]
     fn only_the_owner_uses_a_private_frequency() {
-        let link = |owner| crate::frequencies::link(&Key { owner, name: "home".into() });
+        let link = |owner| crate::frequencies::link(&Key { owner, trusted: false, name: "home".into() });
         assert!(may_use(&link(None), 7));
         assert!(may_use(&link(Some(7)), 7));
         assert!(!may_use(&link(Some(8)), 7));
