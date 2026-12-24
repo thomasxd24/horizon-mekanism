@@ -2,10 +2,10 @@
 //!
 //! The dictionary prints the tags of what it is used on in chat: a block's block, fluid and
 //! block entity tags, a mob's entity type tags, the fluid looked at; sneak-using it lists the
-//! item tags of the item in the other hand (Mekanism opens a screen to drop items into). Block,
-//! fluid and item tags are every tag the game holds them in, any mod's; entity type tags are
-//! checked against every tag vanilla and this mod name (`generated::ENTITY_TYPE_TAGS`), as
-//! Horizon lists no entity type's tags.
+//! item tags of the item in the other hand (Mekanism opens a screen to drop items into). Every
+//! list is every tag the game holds the thing in, any mod's (`Tags::*_tags`); only where the
+//! game has no tag tables yet does it fall back to the names vanilla and this mod know
+//! (`generated::*_TAGS`).
 //!
 //! The network reader prints what a transmitter line holds. Transmitters here have no network
 //! object (`power.rs`, `logistics.rs`), so it walks the connected transmitters of the same kind:
@@ -99,6 +99,18 @@ fn fluid_tags(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Vec<String> {
     named(host, host.fluid_key(&id).and_then(|k| host.tags().fluid_tags(k)), &FLUID_TAGS, |t| host.fluid_in_tag(&id, t) == Some(true))
 }
 
+/// `RegistryUtils.getBEHolder(tile.getType()).tags()`; no fallback list (no block entity type
+/// tags are named anywhere).
+fn block_entity_type_tags(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Vec<String> {
+    let Some(kind) = host.block_entity(level, pos).and_then(|be| be.kind(host)) else { return Vec::new() };
+    named(host, host.tags().block_entity_type_tags(&kind.id(host)), &[], |_| false)
+}
+
+/// `entity.getType().getTags()`.
+fn entity_type_tags(host: &dyn Host, kind: &str) -> Vec<String> {
+    named(host, host.tags().entity_type_tags(kind), &ENTITY_TYPE_TAGS, |t| host.entity_type_in_tag(kind, t))
+}
+
 fn item_tags(host: &dyn Host, item: mod_api::ItemKey) -> Vec<String> {
     named(host, host.tags().item_tags(item), &ITEM_TAGS, |t| {
         let Ok(id) = Identifier::parse(t) else { return false };
@@ -129,9 +141,11 @@ impl mod_api::ItemPart for Dictionary {
         }
         let blocks = block_tags(&*host, level, event.pos);
         let fluids = fluid_tags(&*host, level, event.pos);
+        let entities = block_entity_type_tags(&*host, level, event.pos);
         let any_block = send_tags(host, player, "dictionary.mekanism.tags_found.block", &blocks);
         let any_fluid = send_tags(host, player, "dictionary.mekanism.tags_found.fluid", &fluids);
-        if !any_block && !any_fluid {
+        let any_entity = send_tags(host, player, "dictionary.mekanism.tags_found.block_entity_type", &entities);
+        if !any_block && !any_fluid && !any_entity {
             no_key(host, player);
         }
         Some(InteractionResult::Success)
@@ -178,7 +192,7 @@ impl mod_api::ItemPart for Dictionary {
             return None;
         }
         let kind = event.kind.to_owned();
-        let tags = matching(&ENTITY_TYPE_TAGS, |t| host.entity_type_in_tag(&kind, t));
+        let tags = entity_type_tags(&*host, &kind);
         if !send_tags(host, player, "dictionary.mekanism.tags_found.entity_type", &tags) {
             no_key(host, player);
         }
