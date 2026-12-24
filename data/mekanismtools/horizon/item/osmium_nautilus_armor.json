@@ -22,7 +22,17 @@
         "slot": "body",
         "type": "minecraft:knockback_resistance"
       }
-    ]
+    ],
+    "minecraft:equippable": {
+      "allowed_entities": "#minecraft:can_wear_nautilus_armor",
+      "asset_id": "mekanismtools:osmium",
+      "can_be_sheared": true,
+      "damage_on_hurt": false,
+      "equip_on_interact": true,
+      "equip_sound": "minecraft:item.armor.equip_nautilus",
+      "shearing_sound": "minecraft:item.armor.unequip_nautilus",
+      "slot": "body"
+    }
   },
   "template": "minecraft:diamond_nautilus_armor"
 }

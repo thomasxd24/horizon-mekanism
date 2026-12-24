@@ -1032,9 +1032,21 @@ class Converter:
                 return {"template": f"minecraft:{mat['vanilla']}_spear", "components": common(self.spear(material, mat))}
             if kind in ("horse_armor", "nautilus_armor"):
                 vanilla = "diamond" if mat["armor_vanilla"] in ("diamond", "netherite") else "iron"
-                self.report.note("horse and nautilus armor drawn with the vanilla armor texture (an equippable asset needs the whole component)", name)
                 # `Item.Properties.horseArmor`/`nautilusArmor` with the material's BODY armour.
-                components = {"minecraft:attribute_modifiers": self.armor_modifiers(mat, "body", "body")}
+                # Its `equippable` is vanilla's with the material's asset.
+                horse = kind == "horse_armor"
+                equippable = {
+                    "slot": "body",
+                    "asset_id": f"mekanismtools:{material}",
+                    "equip_sound": "minecraft:entity.horse.armor" if horse else "minecraft:item.armor.equip_nautilus",
+                    "allowed_entities": "#minecraft:can_wear_horse_armor" if horse else "#minecraft:can_wear_nautilus_armor",
+                    "damage_on_hurt": False,
+                    "can_be_sheared": True,
+                    "shearing_sound": "minecraft:item.horse_armor.unequip" if horse else "minecraft:item.armor.unequip_nautilus",
+                }
+                if not horse:
+                    equippable["equip_on_interact"] = True
+                components = {"minecraft:equippable": equippable, "minecraft:attribute_modifiers": self.armor_modifiers(mat, "body", "body")}
                 if mat["vanilla"] == "netherite":
                     components["minecraft:damage_resistant"] = {"types": "#minecraft:is_fire"}
                 return {"template": f"minecraft:{vanilla}_{kind}", "components": components}

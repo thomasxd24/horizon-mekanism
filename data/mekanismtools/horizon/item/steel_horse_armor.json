@@ -15,7 +15,16 @@
         "slot": "body",
         "type": "minecraft:armor_toughness"
       }
-    ]
+    ],
+    "minecraft:equippable": {
+      "allowed_entities": "#minecraft:can_wear_horse_armor",
+      "asset_id": "mekanismtools:steel",
+      "can_be_sheared": true,
+      "damage_on_hurt": false,
+      "equip_sound": "minecraft:entity.horse.armor",
+      "shearing_sound": "minecraft:item.horse_armor.unequip",
+      "slot": "body"
+    }
   },
   "template": "minecraft:iron_horse_armor"
 }
