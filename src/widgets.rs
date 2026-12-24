@@ -622,9 +622,133 @@ pub fn module_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, r: [f32;
     }
 }
 
+/// One row of the module list.
+pub struct ListItem {
+    pub def: &'static modules::Def,
+    pub amount: u8,
+    pub enabled: bool,
+}
+
+impl ListItem {
+    /// The modules of `c`, as listed.
+    pub fn all(c: &Container) -> Vec<Self> {
+        c.modules.iter().filter_map(|m| Some(Self { def: m.def()?, amount: m.amount, enabled: m.enabled })).collect()
+    }
+}
+
+/// `GuiInstallableScrollList`'s element height.
+const LIST_ROW: f32 = 12.0;
+
+/// `getFocusedElements`: how many rows a list `height` high shows.
+fn list_rows(height: f32) -> usize {
+    ((height - 2.0) / LIST_ROW) as usize
+}
+
+/// `getCurrentSelection`: the first row shown of `count`.
+pub fn list_first(height: f32, count: usize, scroll: f32) -> usize {
+    match count.saturating_sub(list_rows(height)) {
+        0 => 0,
+        over => ((over as f32 + 0.5) * scroll) as usize,
+    }
+}
+
+/// `adjustScroll`: `scroll` after one wheel step, one row.
+pub fn list_step(height: f32, count: usize, scroll: f32, delta: f64) -> f32 {
+    match count.saturating_sub(list_rows(height)) {
+        0 => scroll,
+        _ if delta == 0.0 => scroll,
+        over => (scroll - delta.signum() as f32 / over as f32).clamp(0.0, 1.0),
+    }
+}
+
+/// What a press in the module list does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListPress {
+    /// Selects a row, or none when the press is under the last one.
+    Select(Option<usize>),
+    /// Takes hold of the scroll bar this far down it.
+    Scroll(i32),
+}
+
+/// `GuiScrollList.onClick` for a list of `count` at `r`.
+pub fn list_press(r: [f32; 4], count: usize, scroll: f32, at: [f32; 2]) -> Option<ListPress> {
+    let t = track(r);
+    let bar = t[1] + ((t[3] - 4.0) * scroll).floor();
+    if count > list_rows(r[3]) && inside(at, [t[0], bar, 5.0, 5.0]) {
+        return Some(ListPress::Scroll((at[1] - bar) as i32));
+    }
+    if !inside(at, [r[0] + 1.0, r[1] + 1.0, r[2] - 8.0, r[3] - 2.0]) {
+        return None;
+    }
+    let shown = ((at[1] - r[1] - 1.0) / LIST_ROW) as usize;
+    let row = list_first(r[3], count, scroll) + shown;
+    Some(ListPress::Select((shown < list_rows(r[3]) && row < count).then_some(row)))
+}
+
+/// `GuiModuleScrollList.updateTooltip`: how many of the module under the mouse are installed.
+pub fn list_tooltip(host: &dyn ClientHost, r: [f32; 4], items: &[ListItem], scroll: f32, at: [f32; 2]) -> Option<String> {
+    let Some(ListPress::Select(Some(row))) = list_press(r, items.len(), scroll, at) else { return None };
+    let m = &items[row];
+    Some(tr(host, "module.mekanism.installed").replace("%1$s", &format!("§7{}/{}", m.amount, m.def.max)))
+}
+
+/// `GuiModuleScrollList`: the holder, the scroll bar and each module's icon and name; exclusive
+/// modules are purple, disabled ones dark.
+#[allow(clippy::too_many_arguments)]
+pub fn module_list(host: &dyn ClientHost, draw: &mut dyn DrawContext, r: [f32; 4], items: &[ListItem], selected: Option<usize>, scroll: f32, mouse: [f32; 2]) {
+    crate::gui::holder(draw, r);
+    let rows = list_rows(r[3]);
+    crate::gui::scroll_bar(draw, track(r), if items.len() > rows { scroll } else { 0.0 });
+    let first = list_first(r[3], items.len(), scroll);
+    for (i, m) in items.iter().enumerate().skip(first).take(rows) {
+        let y = r[1] + 1.0 + LIST_ROW * (i - first) as f32;
+        let row = [r[0] + 1.0, y, r[2] - 8.0, LIST_ROW];
+        let (bar, slot) = if selected == Some(i) {
+            ("mekanism:list/selected", "mekanism:list/slot_selected")
+        } else if inside(mouse, row) {
+            ("mekanism:list/hovered", "mekanism:list/slot_hovered")
+        } else {
+            ("mekanism:list/base", "mekanism:list/slot")
+        };
+        for (src, to) in crate::gui::nine_slice([12.0, 12.0], 1.0, row) {
+            let _ = draw.sprite(bar, src, to, None);
+        }
+        let _ = draw.sprite(slot, [0.0, 0.0, 10.0, 10.0], [r[0] + 2.0, y + 1.0, 10.0, 10.0], None);
+        if let Some(stack) = modules::module_stack(m.def.id, 1) {
+            draw.item_stack(&stack, [r[0] + 3.0, y + 2.0], 8.0);
+        }
+        let color = match (m.def.exclusive != 0, m.enabled) {
+            (true, true) => 0xFF_63_5B_D4,
+            (true, false) => 0xFF_2E_2A_69,
+            (false, true) => crate::gui::TEXT,
+            (false, false) => 0xFF_5E_1D_1D,
+        };
+        let name = tr(host, &format!("module.{}.{}", m.def.namespace(), m.def.path()));
+        fit_text(draw, &name, [r[0] + 13.0, y + 3.0], r[2] - 22.0, 0.7, color);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn module_list_selects_and_scrolls() {
+        // The station's list: 74 high, six rows.
+        let r = [28.0, 20.0, 120.0, 74.0];
+        assert_eq!(list_press(r, 3, 0.0, [40.0, 20.0 + 1.0 + 25.0]), Some(ListPress::Select(Some(2))));
+        assert_eq!(list_press(r, 3, 0.0, [40.0, 20.0 + 1.0 + 40.0]), Some(ListPress::Select(None)));
+        assert_eq!(list_press(r, 3, 0.0, [143.0, 23.0]), None);
+        assert_eq!(list_press(r, 10, 0.0, [143.0, 23.0]), Some(ListPress::Scroll(1)));
+        let mut s = 0.0;
+        for first in 1..=4 {
+            s = list_step(r[3], 10, s, -1.0);
+            assert_eq!(list_first(r[3], 10, s), first);
+        }
+        assert_eq!(list_step(r[3], 10, s, -1.0), 1.0);
+        assert_eq!(list_press(r, 10, 1.0, [40.0, 22.0]), Some(ListPress::Select(Some(4))));
+        assert_eq!(list_step(r[3], 6, 0.0, -1.0), 0.0);
+    }
 
     #[test]
     fn colours_go_to_hsv_and_back() {

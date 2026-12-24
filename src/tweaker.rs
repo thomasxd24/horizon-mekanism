@@ -42,8 +42,7 @@ fn slots() -> Vec<(u32, [f32; 2])> {
     out.extend((0..9).map(|i| (i, [58.0 + 18.0 * i as f32, 161.0])));
     out
 }
-const LIST: [f32; 4] = [30.0, 20.0, 116.0, 114.0];
-const ROW: f32 = 9.0;
+const LIST: [f32; 4] = [30.0, 20.0, 120.0, 116.0];
 const PANEL: [f32; 4] = [150.0, 20.0, 108.0, 134.0];
 const OPTIONS: [f32; 4] = [31.0, 137.0, 118.0, 16.0];
 /// `GuiMekaSuitHelmetOptions`: 140 × 140, centred.
@@ -84,6 +83,7 @@ enum Target {
 enum Hold {
     Option { slot: u32, row: usize, control: u8, options: usize, last: usize },
     Scroll(i32),
+    List(i32),
     Opacity,
     Jitter,
 }
@@ -97,6 +97,7 @@ thread_local! {
     static ROW_SELECTED: Cell<Option<usize>> = const { Cell::new(None) };
     static WINDOW_OPEN: Cell<bool> = const { Cell::new(false) };
     static SCROLL: Cell<f32> = const { Cell::new(0.0) };
+    static LIST_SCROLL: Cell<f32> = const { Cell::new(0.0) };
     static HOLD: Cell<Option<Hold>> = const { Cell::new(None) };
     static COLOR: RefCell<Option<(Target, ColorWindow)>> = const { RefCell::new(None) };
     static MOUSE: Cell<[f32; 2]> = const { Cell::new([-1.0, -1.0]) };
@@ -198,6 +199,7 @@ pub fn client_tick(host: &mut dyn ClientHost) {
 pub fn closed() {
     SELECTED.with(|s| s.set(None));
     select_row(None);
+    LIST_SCROLL.with(|s| s.set(0.0));
     WINDOW_OPEN.with(|w| w.set(false));
     HOLD.with(|h| h.set(None));
     close_color();
@@ -372,6 +374,7 @@ pub fn dragged(host: &dyn ClientHost, event: &mut mod_api::ScreenMouseDraggedPre
             }
         }
         Some(Hold::Scroll(offset)) => SCROLL.with(|s| s.set(widgets::scroll_drag(PANEL, at[1], offset))),
+        Some(Hold::List(offset)) => LIST_SCROLL.with(|s| s.set(widgets::scroll_drag(LIST, at[1], offset))),
         Some(Hold::Opacity) => slide(host, OPACITY, at),
         Some(Hold::Jitter) => slide(host, JITTER, at),
     }
@@ -385,10 +388,18 @@ pub fn released(screen: &mod_api::ScreenView<'_>) {
     }
 }
 
-/// The wheel over the module screen.
+/// The wheel over the module list and the module screen.
 pub fn scrolled(host: &dyn ClientHost, event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> Flow {
     let Some(at) = mouse_in(event.screen) else { return Flow::Continue };
-    if !inside(at, PANEL) || WINDOW_OPEN.with(Cell::get) || COLOR.with_borrow(Option::is_some) {
+    if WINDOW_OPEN.with(Cell::get) || COLOR.with_borrow(Option::is_some) {
+        return Flow::Continue;
+    }
+    if inside(at, LIST) {
+        let count = shown_item(host).map_or(0, |(_, c)| c.modules.len());
+        LIST_SCROLL.with(|s| s.set(widgets::list_step(LIST[3], count, s.get(), event.scroll[1])));
+        return Flow::Cancel;
+    }
+    if !inside(at, PANEL) {
         return Flow::Continue;
     }
     let Some((_, c, row)) = shown_module(host) else { return Flow::Continue };
@@ -406,11 +417,16 @@ pub fn char_typed(event: &mut mod_api::ScreenCharTypedPreEvent<'_>) -> Flow {
     Flow::Cancel
 }
 
-/// The selected item's slot and modules, and the selected module's row.
-fn shown_module(host: &dyn ClientHost) -> Option<(u32, Container, usize)> {
+/// The selected item's slot and modules.
+fn shown_item(host: &dyn ClientHost) -> Option<(u32, Container)> {
     let all = local_inventory(host, host.local_player()?);
     let slot = selected(&all)?;
-    let c = Container::of(stack_in(&all, slot)?);
+    Some((slot, Container::of(stack_in(&all, slot)?)))
+}
+
+/// The selected item's slot and modules, and the selected module's row.
+fn shown_module(host: &dyn ClientHost) -> Option<(u32, Container, usize)> {
+    let (slot, c) = shown_item(host)?;
     let row = ROW_SELECTED.with(Cell::get).filter(|r| *r < c.modules.len())?;
     Some((slot, c, row))
 }
@@ -488,10 +504,10 @@ impl mod_api::MenuPart for Screen {
             return nothing;
         }
         let c = Container::of(stack);
-        if inside(at, LIST) {
-            let row = ((at[1] - LIST[1] - 1.0) / ROW).floor().max(0.0) as usize;
-            if row < c.modules.len() {
-                select_row(Some(row));
+        if let Some(press) = widgets::list_press(LIST, c.modules.len(), LIST_SCROLL.with(Cell::get), at) {
+            match press {
+                widgets::ListPress::Select(row) => select_row(row),
+                widgets::ListPress::Scroll(offset) => HOLD.with(|h| h.set(Some(Hold::List(offset)))),
             }
             return nothing;
         }
@@ -500,6 +516,15 @@ impl mod_api::MenuPart for Screen {
             return nothing;
         }
         None
+    }
+
+    fn menu_screen_tooltip(&self, host: &dyn ClientHost, event: &mut mod_api::MenuScreenTooltipEvent<'_>) {
+        if WINDOW_OPEN.with(Cell::get) || COLOR.with_borrow(Option::is_some) {
+            return;
+        }
+        if let Some((_, c)) = shown_item(host) {
+            event.lines.extend(widgets::list_tooltip(host, LIST, &widgets::ListItem::all(&c), LIST_SCROLL.with(Cell::get), event.at));
+        }
     }
 
     fn menu_screen_draw(&self, host: &dyn ClientHost, event: &mut mod_api::MenuScreenDrawEvent<'_>) {
@@ -527,28 +552,13 @@ impl mod_api::MenuPart for Screen {
                 draw.fill([ox + p[0], oy + p[1], 16.0, 16.0], 0x60_3C_FE_9A);
             }
         }
-        let list = at(LIST);
-        crate::gui::holder(draw, list);
         crate::gui::holder(draw, at([30.0, 136.0, 120.0, 18.0]));
         let stack = sel.and_then(|s| stack_in(&all, s));
         let helmet = stack.is_some_and(|s| is_helmet(host, s));
         crate::mb_screen::button(draw, at(OPTIONS), &tr(host, "button.mekanism.options"), helmet, 0xFF_40_40_40);
         let c = stack.map(Container::of).unwrap_or_default();
         let row = ROW_SELECTED.with(Cell::get).filter(|r| *r < c.modules.len());
-        if stack.is_some() && c.modules.is_empty() {
-            draw.text_scaled(&tr(host, "module.mekanism.installed.none"), [list[0] + 3.0, list[1] + 3.0], crate::gui::TEXT, false, 0.6);
-        }
-        for (i, m) in c.modules.iter().enumerate().take((LIST[3] / ROW) as usize) {
-            let Some(def) = m.def() else { continue };
-            let y = list[1] + 1.0 + ROW * i as f32;
-            if row == Some(i) {
-                draw.fill([list[0] + 1.0, y, list[2] - 2.0, ROW], 0xFF_89_89_89);
-            }
-            let color = if m.enabled { crate::gui::TEXT } else { 0xFF_8A_8A_8A };
-            let name = tr(host, &format!("module.{}.{}", def.namespace(), def.path()));
-            draw.text_scaled(&name, [list[0] + 3.0, y + 2.0], color, false, 0.6);
-            draw.text_scaled(&format!("x{}", m.amount), [list[0] + list[2] - 14.0, y + 2.0], color, false, 0.6);
-        }
+        widgets::module_list(host, draw, at(LIST), &widgets::ListItem::all(&c), row, LIST_SCROLL.with(Cell::get), MOUSE.with(Cell::get));
         widgets::module_screen(host, draw, at(PANEL), &c, row, SCROLL.with(Cell::get), MOUSE.with(Cell::get));
         if WINDOW_OPEN.with(Cell::get) {
             draw_options(host, draw, event.origin);
@@ -566,7 +576,7 @@ impl mod_api::MenuPart for Screen {
     }
 }
 
-/// `PacketUpdateModuleSettings.handle`.
+/// `PacketUpdateModuleSettings.handle`, on the server.
 fn set(host: &mut dyn ServerHost, player: mod_api::PlayerRef, set: &Set) {
     let slot = u32::from(set.slot);
     let all = inventory(&*host, player);
