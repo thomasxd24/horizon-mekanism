@@ -434,6 +434,9 @@ STRUCTURES.update({
 TALL = {"solar_generator": 24, "advanced_solar_generator": 24}
 # A copy of the basic panel's test run in rain: it still makes 0.4 a tick there (fixed 0f4fe11).
 STRUCTURES["solar_generator_rain"] = STRUCTURES["solar_generator"]
+# The creative cube against an electric pump's back, and against its front.
+STRUCTURES["pump_back_energy"] = [CUBE, ((1, 0, 0), "mekanism:electric_pump", {"facing": "east"}, be("mekanism:electric_pump"))]
+STRUCTURES["pump_front_energy"] = [CUBE, ((1, 0, 0), "mekanism:electric_pump", {"facing": "west"}, be("mekanism:electric_pump"))]
 # An inferno flame's flight (src/flame.rs): open along a stone floor to a stone wall.
 STRUCTURES["flame_inferno"] = [((x, 0, 0), "minecraft:stone", {}, None) for x in range(5)] + [((4, 1, 0), "minecraft:stone", {}, None)]
 TALL["solar_generator_rain"] = 24

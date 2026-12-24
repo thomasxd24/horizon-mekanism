@@ -79,8 +79,6 @@ pub struct State {
     pub active: Option<String>,
     /// Sources it took, whose neighbours it looks at next.
     pub nodes: Vec<[i32; 3]>,
-    /// Turns the order the nodes are tried in (Mekanism shuffles them).
-    pub turn: u32,
 }
 
 impl State {
@@ -98,13 +96,12 @@ impl State {
             Some(Tag::String(s)) => Some(s.to_string_lossy()),
             _ => None,
         };
-        Self { energy: int("energy"), progress: int("progress").max(0) as u32, active, nodes, turn: int("turn").max(0) as u32 }
+        Self { energy: int("energy"), progress: int("progress").max(0) as u32, active, nodes }
     }
 
     fn write(&self, nbt: &mut Compound) {
         nbt.insert("energy".into(), Tag::Int(energy::clamp_i32(self.energy)));
         nbt.insert("progress".into(), Tag::Int(self.progress as i32));
-        nbt.insert("turn".into(), Tag::Int(self.turn as i32));
         match &self.active {
             Some(f) => nbt.insert("active_fluid".into(), Tag::String(f.as_str().into())),
             None => nbt.remove(&"active_fluid".into()),
@@ -158,10 +155,9 @@ pub fn suck(world: &mut dyn World, state: &mut State, tank: &mut FluidTank, pump
         return true;
     }
     let mut order = state.nodes.clone();
-    if !order.is_empty() {
-        let k = state.turn as usize % order.len();
-        order.rotate_left(k);
-        state.turn = state.turn.wrapping_add(1);
+    // `Collections.shuffle(tempPumpList)`.
+    for i in (1..order.len()).rev() {
+        order.swap(i, (crate::machines::roll() * (i + 1) as f64) as usize);
     }
     for node in order {
         if suck_at(world, state, tank, node, filter, false) {
@@ -376,8 +372,7 @@ pub fn register(r: &mut dyn Registrar) {
         },
     );
     let most = energy::clamp_i32(energy::max_energy(base_usage(), BASE_TICKS, 1, &Upgrades { speed: energy::MAX_UPGRADES, ..Default::default() }));
-    // Mekanism takes energy from the back only. Declared faces are fixed per block, not turned
-    // with it; a per-side `block_entity_capability_before_game` provider could do it (B14).
+    // The back only (`provide_back_energy` below): declared faces don't turn with the block.
     r.block_energy(&block, ModEnergyBuffer { capacity: most, max_insert: most, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });
     let mut fluids = ModFluidTanks::default();
     fluids.tanks = vec![TANK as i32];
@@ -386,6 +381,7 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_fluids(&block, fluids);
     let be = r.block_entity_type(&crate::mek_id(ID)).blocks(&[ID]).build();
     r.block_entity_part(&be, Pump).expect("mekanism electric pump type");
+    crate::sides::provide_back_energy(r, &be);
     crate::use_prediction::open_menu(r, block);
     crate::security_tab::secured(&be);
 }
