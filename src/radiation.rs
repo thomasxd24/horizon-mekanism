@@ -315,9 +315,9 @@ pub fn set_dose(host: &mut dyn ServerHost, e: mod_api::EntityRef, dose: f64) {
     let _ = if dose <= BASELINE { DOSE.remove(host.attachments(), holder).map(|_| ()) } else { DOSE.set(host.attachments(), holder, dose) };
 }
 
-/// `dumpRadiation` of a saved `chemicals` list: radiates what is radioactive and empties it.
-pub fn dump_chemicals(host: &mut dyn ServerHost, pos: [i32; 3], saved: &mut Compound) {
-    let Some(Tag::List(list)) = saved.get_mut(&"chemicals".into()) else { return };
+/// Empties what is radioactive in a saved `chemicals` list; the radiation it held.
+pub fn take_radioactive(saved: &mut Compound) -> f64 {
+    let Some(Tag::List(list)) = saved.get_mut(&"chemicals".into()) else { return 0.0 };
     let mut total = 0.0;
     for tag in list.iter_mut() {
         let Tag::Compound(c) = tag else { continue };
@@ -338,7 +338,15 @@ pub fn dump_chemicals(host: &mut dyn ServerHost, pos: [i32; 3], saved: &mut Comp
         c.insert("id".into(), Tag::String(crate::tanks::EMPTY_CHEMICAL.into()));
         c.insert("amount".into(), Tag::Int(0));
     }
-    radiate(host, pos, total);
+    total
+}
+
+/// `dumpRadiation` of a saved `chemicals` list: radiates what is radioactive and empties it.
+pub fn dump_chemicals(host: &mut dyn ServerHost, pos: [i32; 3], saved: &mut Compound) {
+    if saved.contains_key(&"chemicals".into()) {
+        let total = take_radioactive(saved);
+        radiate(host, pos, total);
+    }
 }
 
 static RANDOM: Mutex<u64> = Mutex::new(0x2545_F491_4F6C_DD1D);

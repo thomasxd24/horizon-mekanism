@@ -8,9 +8,11 @@
 //! The joules go in `mekanism:energy` (one long, as energy items keep them, so a broken energy
 //! cube charges machines from a slot); everything else in `mekanism:saved_data`, a component of
 //! this port: Mekanism's own components have Java codecs this port doesn't reproduce.
-//! Bins keep their contents their own way (`bins.rs`). Destroyed by a command, a piston or
-//! another mod, a block drops without its contents (Horizon asks a block entity for its drop's
-//! components only on a loot roll that names it, as a player's break or an explosion rolls).
+//! Bins keep their contents their own way (`bins.rs`). Destroyed by a command
+//! (`/setblock ... destroy`), a piston, a mob or another mod, no `break_block` comes first:
+//! `block_drops` ([`level_drops`]) then reads the block entity while it still stands and patches
+//! the drop. `/loot ... mine` runs no hook that names the block's position, so it still gives an
+//! empty block.
 //!
 //! The block entities also answer `block_entity_collect_components`
 //! (`BlockEntity.collectImplicitComponents`, [`Collect`]) with their joules and saved data, so a
@@ -202,6 +204,11 @@ pub fn loot_drops(event: &mut mod_api::LootDropsEvent<'_>) {
     };
     let Some(items) = ITEMS.get() else { return };
     let Some(drop) = event.drops.iter_mut().find(|s| items.contains(&s.item())) else { return };
+    patch_drop(drop, kept);
+}
+
+/// Writes what a block held onto its drop.
+fn patch_drop(drop: &mut ItemStack, kept: Kept) {
     let mut patch = drop.components().map(|c| c.as_nbt().clone()).unwrap_or_default();
     patch.remove(&COMPONENT.into());
     patch.remove(&energy_items::COMPONENT.into());
@@ -212,6 +219,70 @@ pub fn loot_drops(event: &mut mod_api::LootDropsEvent<'_>) {
         patch.insert(COMPONENT.into(), Tag::Compound(kept.saved));
     }
     let _ = drop.set_components(patch);
+}
+
+/// A saved `Items` list as `(slot, stack)`, the shape [`Kept::of`] takes.
+pub fn saved_items(data: &Compound) -> Vec<(u32, Compound)> {
+    let Some(Tag::List(list)) = data.get(&"Items".into()) else { return Vec::new() };
+    list.iter()
+        .filter_map(|tag| {
+            let Tag::Compound(c) = tag else { return None };
+            let slot = match c.get(&"Slot".into())? {
+                Tag::Byte(v) => u32::from(*v as u8),
+                Tag::Short(v) => u32::try_from(*v).ok()?,
+                Tag::Int(v) => u32::try_from(*v).ok()?,
+                _ => return None,
+            };
+            let mut item = c.clone();
+            item.remove(&"Slot".into());
+            Some((slot, item))
+        })
+        .collect()
+}
+
+/// Radioactive chemicals of blocks [`level_drops`] handled, to release on the next server tick
+/// (`block_drops` can't write to the level), with the dimension they are in.
+static LEAKS: Mutex<Vec<(String, [i32; 3], f64)>> = Mutex::new(Vec::new());
+
+/// The drop of a block no player broke (`/setblock ... destroy`, a piston, a mob, another mod):
+/// its block entity still stands, so its drop takes what it holds, as `copy_components` does.
+/// A break [`break_block`] saw already has its contents on the drop.
+pub fn level_drops(level: &dyn mod_api::LevelHost, event: &mut mod_api::BlockDropsEvent<'_>) {
+    if event.breaker.is_some() {
+        return;
+    }
+    let Some(items) = ITEMS.get() else { return };
+    let Some(drop) = event.drops.iter_mut().find(|d| items.contains(&d.stack.item())) else { return };
+    let pos = [event.pos.x, event.pos.y, event.pos.z];
+    let waiting = {
+        let mut breaking = BREAKING.lock().unwrap();
+        breaking.iter().position(|(p, _)| *p == pos).map(|i| breaking.remove(i).1)
+    };
+    let kept = match waiting {
+        Some(kept) => kept,
+        None => {
+            if carried(&drop.stack).is_some() {
+                return;
+            }
+            let Some(data) = event.block_entity.and_then(|e| level.block_entity_data(e)) else { return };
+            let mut kept = Kept::of(&data, saved_items(&data));
+            let leak = crate::radiation::take_radioactive(&mut kept.saved);
+            if leak > 0.0 {
+                LEAKS.lock().unwrap().push((event.dimension.key().to_string(), pos, leak));
+            }
+            kept
+        }
+    };
+    patch_drop(&mut drop.stack, kept);
+}
+
+/// Releases the radiation [`level_drops`] left waiting in the host's level (`dumpRadiation`).
+pub fn tick(host: &mut dyn ServerHost) {
+    let here = host.dimension().to_owned();
+    let leaks: Vec<_> = LEAKS.lock().unwrap().extract_if(.., |(d, _, _)| *d == here).collect();
+    for (_, pos, magnitude) in leaks {
+        crate::radiation::radiate(host, pos, magnitude);
+    }
 }
 
 /// What an item carries for the block it places.
@@ -260,6 +331,11 @@ impl mod_api::ItemPart for KeptItem {
 pub fn register(r: &mut dyn Registrar) {
     let _ = BLOCKS.set(KEEPS_CONTENTS.iter().map(|id| r.block_key(id)).collect());
     let items: Vec<ItemKey> = KEEPS_CONTENTS.iter().map(|id| r.item_key(id)).collect();
+    // Their drop carries the slots, so nothing scatters (a Java `TileEntityMekanism` is no
+    // `Container`).
+    for block in BLOCKS.get().into_iter().flatten() {
+        r.block_container_keeps_contents(block);
+    }
     for item in &items {
         r.item_part(*item, KeptItem);
     }
@@ -307,6 +383,16 @@ pub fn item_keeps(item: ItemKey) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_slots_read_back_without_their_slot_key() {
+        let mut entry = item("minecraft:raw_iron");
+        entry.insert("Slot".into(), Tag::Byte(4));
+        let mut data = machine_data();
+        data.insert("Items".into(), Tag::List(vec![Tag::Compound(entry)]));
+        assert_eq!(saved_items(&data), vec![(4, item("minecraft:raw_iron"))]);
+        assert!(saved_items(&Compound::new()).is_empty());
+    }
 
     fn machine_data() -> Compound {
         let mut d = Compound::new();

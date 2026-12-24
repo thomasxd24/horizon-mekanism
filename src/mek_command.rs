@@ -2,8 +2,9 @@
 //! `tpop`, `testrules`, `debug`, `givegear`, `retrogen` and `chunk` (watch, unwatch, clear).
 //! Every subcommand needs operator level 2 (`nodeOpCommand`).
 //!
-//! `build` is in `mek_build`. Not ported: `chunk flush` (the API can't make the server drop its
-//! unneeded chunks).
+//! `build` is in `mek_build`. Not ported: `chunk flush`. No host call makes the server drop its
+//! unneeded chunks: `ChunkRef` only reads or forces, `LevelRef::delete_chunks` erases saved
+//! chunks and skips loaded ones, and `RuntimeLevels::unload` closes a whole mod level.
 
 use mod_api::{Command, CommandArgumentValue, CommandInvocation, CommandSource, EntityRef, Flow, GameRuleValue, ServerHost, Text};
 use std::collections::HashMap;

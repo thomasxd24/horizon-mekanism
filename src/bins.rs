@@ -495,13 +495,63 @@ pub fn loot_drops(event: &mut mod_api::LootDropsEvent<'_>) {
     };
     let Some(bins) = BIN_ITEMS.get() else { return };
     if let Some(drop) = event.drops.iter_mut().find(|s| bins.contains(&s.item())) {
-        let mut patch = drop.components().map(|c| c.as_nbt().clone()).unwrap_or_default();
-        match contents {
-            Some(contents) => patch.insert(CONTENTS.into(), Tag::Compound(contents)),
-            None => patch.remove(&CONTENTS.into()),
-        };
-        let _ = drop.set_components(patch);
+        patch_drop(drop, contents);
     }
+}
+
+/// Writes what a bin held onto its drop.
+fn patch_drop(drop: &mut mod_api::ItemStack, contents: Option<Compound>) {
+    let mut patch = drop.components().map(|c| c.as_nbt().clone()).unwrap_or_default();
+    match contents {
+        Some(contents) => patch.insert(CONTENTS.into(), Tag::Compound(contents)),
+        None => patch.remove(&CONTENTS.into()),
+    };
+    let _ = drop.set_components(patch);
+}
+
+/// The contents a bin's saved data describes, as [`break_block`] reads them from the block;
+/// `creative` bins hold `i32::MAX`. None for an empty bin.
+pub fn saved_contents(data: &Compound, creative: bool) -> Option<Compound> {
+    let items = crate::keep::saved_items(data);
+    let at = |slot: usize| items.iter().find(|(s, _)| *s as usize == slot).map(|(_, c)| c);
+    let count_of = |c: &Compound| match c.get(&"count".into()) {
+        Some(Tag::Int(n)) => (*n).max(0) as u64,
+        Some(Tag::Byte(n)) => (*n).max(0) as u64,
+        _ => 1,
+    };
+    let mut item = at(TEMPLATE).or_else(|| at(INPUT))?.clone();
+    let held: u64 = [INPUT, OUTPUT, TEMPLATE].iter().filter_map(|&s| at(s)).map(count_of).sum();
+    let count = if creative { u64::from(i32::MAX as u32) } else { stored_of(data) + held };
+    item.insert("count".into(), Tag::Int(1));
+    let mut contents = Compound::new();
+    contents.insert("item".into(), Tag::Compound(item));
+    contents.insert("count".into(), Tag::Long(count as i64));
+    contents.insert("locked".into(), Tag::Byte(i8::from(locked_of(data))));
+    Some(contents)
+}
+
+/// The drop of a bin no player broke (`/setblock ... destroy`, a piston, a mob, another mod).
+pub fn level_drops(level: &dyn mod_api::LevelHost, event: &mut mod_api::BlockDropsEvent<'_>) {
+    if event.breaker.is_some() {
+        return;
+    }
+    let Some(drop) = event.drops.iter_mut().find(|d| item_capacity(d.stack.item()).is_some()) else { return };
+    if drop.stack.components().is_some_and(|c| c.as_nbt().contains_key(&CONTENTS.into())) {
+        return;
+    }
+    let pos = [event.pos.x, event.pos.y, event.pos.z];
+    let waiting = {
+        let mut breaking = BREAKING.lock().unwrap();
+        breaking.iter().position(|(p, _)| *p == pos).map(|i| breaking.remove(i).1)
+    };
+    let contents = match waiting {
+        Some(contents) => contents,
+        None => {
+            let Some(data) = event.block_entity.and_then(|e| level.block_entity_data(e)) else { return };
+            saved_contents(&data, item_capacity(drop.stack.item()) == Some(None))
+        }
+    };
+    patch_drop(&mut drop.stack, contents);
 }
 
 /// A bin item's capacity (`None` inside: the creative bin), or `None` for an item that is no bin.
@@ -553,6 +603,8 @@ pub fn register(r: &mut dyn Registrar) {
                 ..Default::default()
             },
         );
+        // Its drop carries the items, so nothing scatters.
+        r.block_container_keeps_contents(&block);
         let name = id.split(':').nth(1).unwrap_or(id);
         let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id]).build();
         r.block_entity_part(&kind, Bin(capacity)).expect("mekanism bin type");
@@ -568,6 +620,29 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_contents_count_every_slot_and_the_store() {
+        let stack = |slot: usize, n: i32| {
+            let mut c = Compound::new();
+            c.insert("Slot".into(), Tag::Byte(slot as i8));
+            c.insert("id".into(), Tag::String("minecraft:dirt".into()));
+            c.insert("count".into(), Tag::Int(n));
+            Tag::Compound(c)
+        };
+        let mut data = Compound::new();
+        data.insert("stored".into(), Tag::Long(100));
+        data.insert("locked".into(), Tag::Byte(1));
+        assert!(saved_contents(&data, false).is_none());
+        data.insert("Items".into(), Tag::List(vec![stack(INPUT, 3), stack(OUTPUT, 64), stack(TEMPLATE, 1)]));
+        let kept = saved_contents(&data, false).unwrap();
+        assert_eq!(kept.get(&"count".into()), Some(&Tag::Long(168)));
+        assert_eq!(kept.get(&"locked".into()), Some(&Tag::Byte(1)));
+        let Some(Tag::Compound(item)) = kept.get(&"item".into()) else { panic!("no item") };
+        assert_eq!(item.get(&"count".into()), Some(&Tag::Int(1)));
+        assert!(!item.contains_key(&"Slot".into()));
+        assert_eq!(saved_contents(&data, true).unwrap().get(&"count".into()), Some(&Tag::Long(i64::from(i32::MAX))));
+    }
 
     #[test]
     fn the_front_faces_its_way_and_the_count_fits() {

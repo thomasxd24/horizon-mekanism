@@ -267,6 +267,10 @@ STRUCTURES.update({
         ((2, 0, 0), "mekanism:basic_mechanical_pipe", {}, be("mekanism:basic_mechanical_pipe")),
         ((3, 0, 0), "mekanism:basic_fluid_tank", {}, be("mekanism:basic_fluid_tank")),
     ],
+    # A smelter with items it can't smelt and some energy, for `/setblock ... destroy`.
+    "setblock_destroy": [
+        ((0, 0, 0), "mekanism:energized_smelter", {"facing": "north"}, be("mekanism:energized_smelter", [item(0, "minecraft:dirt", 7)], energy=Int(4000))),
+    ],
     # A hopper pushes into a logistical transporter, which carries the items into a chest.
     "logistical_transporter": [
         ((0, 0, 0), "minecraft:hopper", {"facing": "east"}, {"id": "minecraft:hopper", "Items": [item(0, "minecraft:cobblestone", 4)]}),
