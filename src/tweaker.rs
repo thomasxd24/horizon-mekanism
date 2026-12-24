@@ -617,8 +617,12 @@ pub fn key_pressed(host: &dyn ClientHost, event: &mut mod_api::ScreenKeyPressedP
             COLOR.with_borrow_mut(|c| c.as_mut().is_some_and(|(_, w)| w.backspace()));
             update_preview();
         } else if event.key == "key.keyboard.v" && event.modifiers & 2 != 0 {
-            // GLFW's control bit.
-            if let Some(text) = host.clipboard_text() {
+            // GLFW's control bit. Only the native host reads the clipboard.
+            #[cfg(not(target_arch = "wasm32"))]
+            let text = host.clipboard_text();
+            #[cfg(target_arch = "wasm32")]
+            let text = None::<String>;
+            if let Some(text) = text {
                 COLOR.with_borrow_mut(|c| {
                     if let Some((_, w)) = c.as_mut() {
                         w.paste(&text);
