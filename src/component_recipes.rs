@@ -222,9 +222,10 @@ fn paxel_damage(result_max: u32, inputs: &[(u32, u32)]) -> Option<Option<u32>> {
 /// Data a `mek_data` result takes from its ingredients (`MekanismShapedRecipe.assemble` with
 /// `RecipeUpgradeData`): summed joules (capped at what the result holds), the first kept block
 /// contents with every ingredient's slot items moved into the result's slots (`ItemRecipeData`),
-/// the chemicals of chemical items (`CHEMICAL`), the first bin contents and the QIO drives'
-/// items (`QIO_DRIVE`). False when the data doesn't fit the result, which Mekanism answers with
-/// no result at all.
+/// the owner and the most restrictive mode of the ingredients (`SECURITY`), the chemicals of
+/// chemical items (`CHEMICAL`), the bins' contents and lock (`LOCK`) and the QIO drives' items
+/// (`QIO_DRIVE`). False when the data doesn't fit the result, which Mekanism answers with no
+/// result at all.
 fn merge_data(result: &mut ItemStack, inputs: &[&ItemStack], info: Option<&ItemInfo>) -> bool {
     let comp = |s: &ItemStack, id: &str| s.components().and_then(|c| c.as_nbt().get(&id.into()).cloned());
     let id_of = |s: &ItemStack| info.and_then(|i| i.ids.get(&s.item()).cloned()).unwrap_or_default();
@@ -249,6 +250,12 @@ fn merge_data(result: &mut ItemStack, inputs: &[&ItemStack], info: Option<&ItemI
         if let Some((_, first)) = saved.first() {
             let mut out = first.clone();
             out.remove(&"items".into());
+            let securities: Vec<crate::personal::Security> = saved.iter().map(|(_, c)| crate::personal::Security::read(c)).collect();
+            match merge_security(&securities) {
+                None => return false,
+                Some(Some(security)) => security.write(&mut out),
+                Some(None) => {}
+            }
             // `UpgradesRecipeData`: installed upgrades add up; too many of a kind and the craft fails.
             out.remove(&crate::upgrade_install::KEY.into());
             match crate::upgrade_install::merged(saved.iter().map(|(_, c)| c), &id_of(result)) {
@@ -275,8 +282,12 @@ fn merge_data(result: &mut ItemStack, inputs: &[&ItemStack], info: Option<&ItemI
             }
         }
     }
-    if crate::bins::item_capacity(result.item()).is_some() && let Some(contents) = inputs.iter().find_map(|s| comp(s, crate::bins::CONTENTS)) {
-        patch.insert(crate::bins::CONTENTS.into(), contents);
+    if let Some(capacity) = crate::bins::item_capacity(result.item()) {
+        let held: Vec<BinContents> = inputs.iter().filter(|s| comp(s, crate::bins::CONTENTS).is_some()).map(|s| bin_contents(s)).collect();
+        let Some(merged) = merge_bins(&held, capacity.unwrap_or(u64::MAX)) else { return false };
+        if let Some(Tag::Compound(contents)) = merged.and_then(|m| comp(&with_bin_contents(result, &m), crate::bins::CONTENTS)) {
+            patch.insert(crate::bins::CONTENTS.into(), Tag::Compound(contents));
+        }
     }
     if let Some((size, types)) = crate::qio::DRIVES.iter().find(|(d, _, _)| *d == id_of(result)).map(|(_, c, t)| (*c, *t)) {
         let mut all: Vec<(Compound, u64)> = Vec::new();
@@ -517,6 +528,67 @@ fn with_bin_contents(bin: &ItemStack, contents: &BinContents) -> ItemStack {
     }
     let _ = out.set_components(patch);
     out
+}
+
+/// The bins' contents in one bin of `capacity`: their sum, locked when one is. None when they
+/// hold different items or don't fit; `Some(None)` without any.
+fn merge_bins(held: &[BinContents], capacity: u64) -> Option<Option<BinContents>> {
+    let mut held = held.iter().filter(|b| b.item.is_some());
+    let Some(mut out) = held.next().cloned() else { return Some(None) };
+    for b in held {
+        if b.item != out.item {
+            return None;
+        }
+        out.count = out.count.saturating_add(b.count);
+        out.locked |= b.locked;
+    }
+    (out.count <= capacity).then_some(Some(out))
+}
+
+/// `SecurityRecipeData.merge`: the owner, and the most restrictive mode (private, then trusted,
+/// then public). None when two owners differ; `Some(None)` when no ingredient has one.
+fn merge_security(all: &[crate::personal::Security]) -> Option<Option<crate::personal::Security>> {
+    let mut out: Option<(u128, usize)> = None;
+    for s in all {
+        let Some(owner) = s.owner else { continue };
+        out = match out {
+            None => Some((owner, s.mode)),
+            Some((o, _)) if o != owner => return None,
+            Some((_, mode)) => Some((owner, if mode == 1 || s.mode == 1 { 1 } else { mode.max(s.mode) })),
+        };
+    }
+    Some(out.map(|(owner, mode)| crate::personal::Security { owner: Some(owner), mode }))
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+    use crate::personal::Security;
+
+    #[test]
+    fn one_owner_keeps_the_most_restrictive_mode() {
+        let s = |owner, mode| Security { owner, mode };
+        let merged = |all: &[Security]| merge_security(all).map(|m| m.map(|m| (m.owner, m.mode)));
+        assert_eq!(merged(&[s(None, 0)]), Some(None));
+        assert_eq!(merged(&[s(Some(1), 0), s(None, 0), s(Some(1), 2)]), Some(Some((Some(1), 2))));
+        assert_eq!(merged(&[s(Some(1), 1), s(Some(1), 2)]), Some(Some((Some(1), 1))));
+        assert_eq!(merged(&[s(Some(1), 0), s(Some(2), 0)]), None);
+    }
+
+    #[test]
+    fn bins_add_up_and_stay_locked() {
+        let item = |id: &str| {
+            let mut c = Compound::new();
+            c.insert("id".into(), Tag::String(id.into()));
+            Some(c)
+        };
+        let bin = |id: &str, count, locked| BinContents { item: item(id), count, locked };
+        assert_eq!(merge_bins(&[], 100), Some(None));
+        assert_eq!(merge_bins(&[bin("a", 0, true)], 100), Some(Some(bin("a", 0, true))));
+        assert_eq!(merge_bins(&[bin("a", 40, false), bin("a", 60, true)], 100), Some(Some(bin("a", 100, true))));
+        assert_eq!(merge_bins(&[bin("a", 41, false), bin("a", 60, true)], 100), None);
+        assert_eq!(merge_bins(&[bin("a", 1, false), bin("b", 1, false)], 100), None);
+    }
 }
 
 /// One item of `stack` as item NBT (`ItemStack::to_nbt`'s form), from the bound item ids.
