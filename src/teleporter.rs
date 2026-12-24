@@ -17,8 +17,9 @@
 //! (`RenderTeleporter`). An anchor upgrade in its upgrade slot keeps its chunk loaded
 //! (`TileComponentChunkLoader`).
 //!
-//! Adapted: teleporters are found while loaded (Mekanism also keeps them in a saved frequency
-//! list), so a destination in an unloaded chunk without an anchor isn't found; the portal is two
+//! As in Mekanism, teleporters are found while loaded: `TeleporterFrequency.activeCoords` isn't
+//! saved, and a block entity leaves it when removed or unloaded (`TileComponentFrequency.invalidate`),
+//! so a destination in an unloaded chunk needs an anchor. Adapted: the portal is two
 //! flat faces of Mekanism's texture, tinted opaque (Mekanism: 75% alpha); no particles shown.
 
 use mod_api::{

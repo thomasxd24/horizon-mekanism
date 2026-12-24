@@ -11,10 +11,14 @@
 //!
 //! The digital miner's card also carries its sustained data (`writeSustainedData`): radius, Y
 //! range, auto-eject and auto-pull, silk touch, inverse mode and its replacement, and the filters;
-//! a paste restarts a running miner's search (`configurationDataSet`).
+//! a paste restarts a running miner's search (`configurationDataSet`). Other blocks' sustained
+//! data is listed in [`sustained`], the logistical sorter's filters among it.
 //!
-//! Adapted: data is compatible only between blocks of the same id (Mekanism also lets some
-//! related blocks share it).
+//! A machine and the factories of its type, of any tier, take each other's data
+//! (`isConfigurationDataCompatible`, [`compatible`]).
+//!
+//! Adapted: the QIO importer's and exporter's filters aren't copied (their items are in slots),
+//! nor the item a QIO redstone adapter watches.
 
 use mod_api::{Compound, Hand, HostSide, InteractionResult, ItemStack, ServerHost, Tag};
 
@@ -28,8 +32,9 @@ const MINER_KEYS: [&str; 10] = ["radius", "min_y", "max_y", "eject", "pull", "si
 
 /// Blocks a card works on besides those with side configuration: every other block with
 /// redstone control or a frequency (`TileEntityMekanism` is `IConfigCardAccess`).
-const EXTRA: [&str; 20] = [
+const EXTRA: [&str; 21] = [
     "mekanism:digital_miner",
+    "mekanism:oredictionificator",
     "mekanism:teleporter",
     "mekanism:logistical_sorter",
     "mekanism:qio_drive_array",
@@ -62,6 +67,39 @@ const FREQUENCY_HOLDERS: [&str; 7] = [
     "mekanism:qio_redstone_adapter",
 ];
 
+/// The settings block `id` keeps besides [`KEYS`] (its `writeSustainedData`).
+fn sustained(id: &str) -> &'static [&'static str] {
+    match id {
+        crate::miner::ID => &MINER_KEYS,
+        crate::sorter::ID => &["color", "auto_eject", "single_item", "round_robin", crate::sorter_filters::KEY],
+        "mekanism:oredictionificator" => &["filters"],
+        "mekanism:rotary_condensentrator" => &[crate::chem_machines::rotary::KEY],
+        "mekanism:electrolytic_separator" => &crate::chem_machines::dump::KEYS,
+        "mekanism:dimensional_stabilizer" => &["chunks"],
+        crate::laser::AMPLIFIER => &["min", "max", "delay", "output_mode"],
+        "mekanism:qio_importer" => &["without_filter"],
+        "mekanism:qio_exporter" => &["without_filter", "round_robin"],
+        "mekanism:qio_redstone_adapter" => &["inverse", "fuzzy", "amount"],
+        _ if id.ends_with("_factory") => &[crate::factory_sort::KEY],
+        _ if id.ends_with("_chemical_tank") => &["dumping"],
+        _ => &[],
+    }
+}
+
+/// The factory type of a machine or factory (`AttributeFactoryType`), as an index into
+/// `factories::KINDS`.
+fn factory_type(id: &str) -> Option<usize> {
+    let path = id.strip_prefix("mekanism:")?;
+    crate::factories::KINDS.iter().position(|(word, machine)| {
+        path == *machine || path.strip_suffix("_factory").and_then(|p| p.strip_suffix(word)).is_some_and(|tier| tier.ends_with('_'))
+    })
+}
+
+/// Whether block `id` takes a card copied from `from` (`isConfigurationDataCompatible`).
+pub fn compatible(id: &str, from: &str) -> bool {
+    id == from || factory_type(id).is_some_and(|t| factory_type(from) == Some(t))
+}
+
 /// The block data a card pastes onto `data` of block `id` by `player`: the copied keys, a
 /// frequency only if `player` may use it, and none when the card has none.
 pub fn paste(id: &str, data: &Compound, config: &Compound, player: u128) -> Compound {
@@ -86,6 +124,10 @@ pub fn paste(id: &str, data: &Compound, config: &Compound, player: u128) -> Comp
         let mut s = crate::miner::State::read(&out);
         s.reconfigured();
         s.write(&mut out);
+    }
+    // A sorter that never had a filter saved none: the paste leaves none.
+    if id == crate::sorter::ID && !config.contains_key(&crate::sorter_filters::KEY.into()) {
+        crate::sorter_filters::write(&mut out, &[]);
     }
     out
 }
@@ -149,8 +191,7 @@ pub fn name_key(block: &str) -> String {
 /// The keys of `data` of block `id` a card copies.
 pub fn copy(id: &str, data: &Compound) -> Compound {
     let mut out = Compound::new();
-    let miner: &[&str] = if id == crate::miner::ID { &MINER_KEYS } else { &[] };
-    for &k in KEYS.iter().chain(miner) {
+    for &k in KEYS.iter().chain(sustained(id)) {
         if let Some(v) = data.get(&k.into()) {
             out.insert(k.into(), v.clone());
         }
@@ -207,7 +248,7 @@ impl mod_api::ItemPart for ConfigurationCard {
             return Some(InteractionResult::Success);
         }
         let card = Card::of(event.stack)?;
-        if card.block != id {
+        if !compatible(&id, &card.block) {
             crate::configurator::actionbar(host, player, "{\"translate\":\"configuration_card.mekanism.unequal\",\"color\":\"red\"}");
             return Some(InteractionResult::Success);
         }
@@ -282,6 +323,7 @@ mod tests {
 
     #[test]
     fn a_frequency_pastes_only_for_who_may_use_it() {
+        assert!(compatible("mekanism:qio_importer", "mekanism:qio_importer"));
         let mut config = Compound::new();
         config.insert("frequency".into(), Tag::String(format!("{:032x}:base", 7u128).as_str().into()));
         config.insert("redstone_control".into(), Tag::String("low".into()));
@@ -303,5 +345,30 @@ mod tests {
         assert!(!copy_matches("{\"copy\":true}", false));
         assert!(copy_matches("{\"copy\":false}", false));
         assert!(copy_matches("{}", true));
+    }
+
+    #[test]
+    fn a_machine_and_its_factories_share_a_card() {
+        assert!(compatible("mekanism:energized_smelter", "mekanism:elite_smelting_factory"));
+        assert!(compatible("mekanism:basic_smelting_factory", "mekanism:energized_smelter"));
+        assert!(compatible("mekanism:basic_smelting_factory", "mekanism:ultimate_smelting_factory"));
+        assert!(!compatible("mekanism:basic_smelting_factory", "mekanism:basic_crushing_factory"));
+        assert!(!compatible("mekanism:crusher", "mekanism:enrichment_chamber"));
+        assert!(!compatible("mekanism:teleporter", "mekanism:digital_miner"));
+    }
+
+    #[test]
+    fn a_sorter_card_carries_its_filters_and_modes() {
+        let settings = crate::sorter::Settings { default: Some(3), auto_eject: true, single: true, rr_target: Some(([1, 2, 3], mod_api::Direction::Up)), ..Default::default() };
+        let mut data = Compound::new();
+        settings.write(&mut data);
+        data.insert(crate::sorter_filters::KEY.into(), Tag::String("kept".into()));
+        let c = copy(crate::sorter::ID, &data);
+        assert!(!c.contains_key(&"rr_target".into()));
+        let pasted = paste(crate::sorter::ID, &Compound::new(), &c, 1);
+        assert_eq!(crate::sorter::Settings::read(&pasted), crate::sorter::Settings { rr_target: None, ..settings });
+        assert_eq!(pasted.get(&crate::sorter_filters::KEY.into()), Some(&Tag::String("kept".into())));
+        // A sorter without filters clears the target's.
+        assert!(crate::sorter_filters::read(&paste(crate::sorter::ID, &data, &Compound::new(), 1)).is_empty());
     }
 }

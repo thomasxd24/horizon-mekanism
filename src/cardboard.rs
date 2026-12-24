@@ -4,7 +4,9 @@
 //! back and drops an empty box, firing `mekanism:unbox_cardboard_box`. A packed box keeps what
 //! it holds when broken (`mekanism:block_data` on its drop) and when placed again.
 //!
-//! Blocks in `#mekanism:cardboard_blacklist`, unbreakable blocks and air can't be packed.
+//! Blocks in `#mekanism:cardboard_blacklist`, unbreakable blocks, air and blocks whose security
+//! keeps the player out can't be packed. Where water evaporates a waterlogged block comes out
+//! dry, or with `strictUnboxing` not at all.
 //!
 //! Adapted: the packed data is `{state, data, items}` (the block state's NBT, its block entity's
 //! saved data without its position, and its item slots), not Mekanism's `BlockData` codec, so a
@@ -18,6 +20,8 @@ pub const ID: &str = "mekanism:cardboard_box";
 /// The packed block on the box item and in the box's block entity.
 pub const COMPONENT: &str = "mekanism:block_data";
 const KEY: &str = "block_data";
+/// The packed block entity's type in the packed data.
+const ENTITY: &str = "block_entity";
 const BLACKLIST: &str = "mekanism:cardboard_blacklist";
 
 struct Keys {
@@ -97,6 +101,55 @@ pub fn unpack(c: &Compound) -> Option<Packed> {
     Some((state.clone(), data, items))
 }
 
+/// What a box item holds, if anything (its tooltip, `BlockData.addToTooltip`).
+pub fn held(stack: &ItemStack) -> Option<Compound> {
+    match stack.get(&Raw) {
+        Some(Tag::Compound(c)) if !c.is_empty() => Some(c),
+        _ => None,
+    }
+}
+
+/// The id a packed block's state NBT names.
+pub fn state_id(state: &Compound) -> Option<String> {
+    string(state, "Name")
+}
+
+/// The type of a packed block's block entity, for the tooltip (boxes packed before it was kept
+/// have none).
+pub fn entity_id(packed: &Compound) -> Option<String> {
+    string(packed, ENTITY)
+}
+
+fn string(c: &Compound, key: &str) -> Option<String> {
+    match c.get(&key.into()) {
+        Some(Tag::String(s)) => Some(s.to_string_lossy()),
+        _ => None,
+    }
+}
+
+/// `BlockData.tryPlaceIntoWorld` where water evaporates: the state NBT to place, water picked up
+/// again, or None when it can't be unpacked there (`strict`, or a plant that is always in water).
+pub fn dried(state: &Compound, strict: bool) -> Option<Compound> {
+    let id = state_id(state).unwrap_or_default();
+    if ["minecraft:seagrass", "minecraft:tall_seagrass", "minecraft:kelp", "minecraft:kelp_plant"].contains(&id.as_str()) {
+        return None;
+    }
+    let mut out = state.clone();
+    if id == "minecraft:water" || id == "minecraft:bubble_column" {
+        out = Compound::new();
+        out.insert("Name".into(), Tag::String("minecraft:air".into()));
+    } else {
+        let Some(Tag::Compound(p)) = state.get(&"Properties".into()) else { return Some(out) };
+        if !matches!(p.get(&"waterlogged".into()), Some(Tag::String(s)) if s.to_string_lossy() == "true") {
+            return Some(out);
+        }
+        let mut p = p.clone();
+        p.insert("waterlogged".into(), Tag::String("false".into()));
+        out.insert("Properties".into(), Tag::Compound(p));
+    }
+    (!strict).then_some(out)
+}
+
 fn packed_in(host: &dyn mod_api::Host, level: LevelRef, pos: [i32; 3]) -> Option<Compound> {
     let entity = host.block_entity(level, pos)?;
     match entity.data(host)?.get(&KEY.into()) {
@@ -121,7 +174,9 @@ fn pack_at(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Option<
     }
     let state_nbt = host.block_state_nbt(state)?;
     let entity = host.block_entity(level, pos);
-    let data = entity.and_then(|e| e.data(&*host)).map(|d| portable(&d));
+    let full = entity.and_then(|e| e.data(&*host));
+    let entity_type = full.as_ref().and_then(|d| string(d, "id"));
+    let data = full.map(|d| portable(&d));
     let mut items = Vec::new();
     let mut stacks = Vec::new();
     if let Some(entity) = entity {
@@ -146,7 +201,10 @@ fn pack_at(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Option<
             Ok(())
         });
     }
-    let packed = pack(state_nbt, data, items);
+    let mut packed = pack(state_nbt, data, items);
+    if let Some(id) = entity_type {
+        packed.insert(ENTITY.into(), Tag::String(id.as_str().into()));
+    }
     let boxed = box_state(&*host, true)?;
     let flags = BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS | BlockUpdateFlags::SKIP_BLOCK_ENTITY_SIDE_EFFECTS;
     if level.set_block(host, pos, boxed, flags) != Ok(true) {
@@ -170,6 +228,11 @@ fn pack_at(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Option<
 /// Puts the packed block back at `pos`. True when it did.
 fn unpack_at(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], packed: &Compound) -> Option<()> {
     let (state_nbt, data, items) = unpack(packed)?;
+    let state_nbt = if level.dimension_type(&*host).is_some_and(|d| d.water_evaporates) {
+        dried(&state_nbt, crate::config::general::STRICT_UNBOXING.get())?
+    } else {
+        state_nbt
+    };
     let state = host.block_state_from_nbt(&state_nbt)?;
     let flags = BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS | BlockUpdateFlags::SKIP_BLOCK_ENTITY_SIDE_EFFECTS;
     if level.set_block(host, pos, state, flags) != Ok(true) {
@@ -206,6 +269,10 @@ impl mod_api::ItemPart for BoxItem {
             return None;
         }
         let level = player.level(&*host)?;
+        // `IBlockSecurityUtils.canAccessOrDisplayError`.
+        if !crate::security_tab::may_use(host, level, click.pos, click.player) {
+            return Some(InteractionResult::Fail);
+        }
         if pack_at(host, level, click.pos).is_none() {
             return Some(InteractionResult::Fail);
         }
@@ -319,6 +386,18 @@ mod tests {
 
     #[test]
     fn a_packed_block_round_trips() {
+        let state = |id: &str, wet: &str| {
+            let (mut s, mut p) = (Compound::new(), Compound::new());
+            s.insert("Name".into(), Tag::String(id.into()));
+            p.insert("waterlogged".into(), Tag::String(wet.into()));
+            s.insert("Properties".into(), Tag::Compound(p));
+            s
+        };
+        let (wet, dry) = (state("minecraft:oak_slab", "true"), state("minecraft:oak_slab", "false"));
+        assert_eq!(dried(&wet, false), Some(dry.clone()));
+        assert_eq!(dried(&wet, true), None);
+        assert_eq!(dried(&dry, true), Some(dry));
+        assert_eq!(dried(&state("minecraft:kelp", "false"), false), None);
         let mut state = Compound::new();
         state.insert("Name".into(), Tag::String("minecraft:chest".into()));
         let mut data = Compound::new();

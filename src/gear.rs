@@ -500,37 +500,45 @@ pub fn is_mode_item_for(id: &str, stack: &ItemStack, slot: EquipmentSlot) -> boo
     }
 }
 
-/// `PacketPlayerData`: whether a player's jetpack thrusts, for the other clients' sound and
-/// exhaust (the server works it out from the jump key and fuel it already has).
+/// `PacketPlayerData`: whether a player's jetpack thrusts and gravitational modulation flies,
+/// for the other clients' sounds and exhaust (the server works it out from the jump key, fuel
+/// and abilities it already has).
 #[derive(PayloadCodec)]
 pub struct PlayerData {
     entity: i32,
     jetpack: bool,
+    gravity: bool,
 }
 
 static PLAYER_DATA: OnceLock<ToClient<PlayerData>> = OnceLock::new();
-/// Server: players (by entity id) whose jetpack thrusts, and the players that were sent them.
-static SERVER_FLYING: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
+/// A player's state (jetpack, gravitational modulation), by entity id; none when both are off.
+type Flying = std::collections::BTreeMap<u32, (bool, bool)>;
+/// Server: every player's state, and the players that were sent the others'.
+static SERVER_FLYING: Mutex<Flying> = Mutex::new(Flying::new());
 static SYNCED: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
-/// Client: other players whose jetpack thrusts (`PlayerState.isJetpackOn`).
-static CLIENT_FLYING: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
+/// Client: the other players' state (`PlayerState`).
+static CLIENT_FLYING: Mutex<Flying> = Mutex::new(Flying::new());
 
-/// Server: notes whether `player`'s jetpack thrusts, telling every client on a change, and sends
-/// a player new to this sync the others' state (`PacketResetPlayerClient` on login).
+/// Stores a player's state; whether it changed.
+fn note(flying: &mut Flying, id: u32, state: (bool, bool)) -> bool {
+    let was = if state == (false, false) { flying.remove(&id) } else { flying.insert(id, state) };
+    was.unwrap_or_default() != state
+}
+
+/// Server: notes whether `player`'s jetpack thrusts and modulation flies, telling every client on
+/// a change, and sends a player new to this sync the others' state (`PacketResetPlayerClient` on
+/// login).
 fn sync_flying(host: &mut dyn ServerHost, player: PlayerRef, flying: bool) {
     let Some(token) = PLAYER_DATA.get() else { return };
     let id = player.entity().id();
-    let changed = {
-        let mut set = SERVER_FLYING.lock().unwrap();
-        if flying { set.insert(id) } else { set.remove(&id) }
-    };
-    if changed {
-        let _ = token.send_to_all(host, &PlayerData { entity: id as i32, jetpack: flying });
+    let gravity = crate::mekasuit::gravitational_modulation_on(&*host, player);
+    if note(&mut SERVER_FLYING.lock().unwrap(), id, (flying, gravity)) {
+        let _ = token.send_to_all(host, &PlayerData { entity: id as i32, jetpack: flying, gravity });
     }
     if SYNCED.lock().unwrap().insert(id) {
-        let others: Vec<u32> = SERVER_FLYING.lock().unwrap().iter().copied().filter(|e| *e != id).collect();
-        for e in others {
-            let _ = token.send(host, player, &PlayerData { entity: e as i32, jetpack: true });
+        let others: Vec<(u32, (bool, bool))> = SERVER_FLYING.lock().unwrap().iter().map(|(e, s)| (*e, *s)).filter(|(e, _)| *e != id).collect();
+        for (e, (jetpack, gravity)) in others {
+            let _ = token.send(host, player, &PlayerData { entity: e as i32, jetpack, gravity });
         }
     }
 }
@@ -539,12 +547,14 @@ fn sync_flying(host: &mut dyn ServerHost, player: PlayerRef, flying: bool) {
 /// and scuba mask sound while in use (`JetpackSound`, `ScubaMaskSound`), with their exhaust,
 /// bubbles and flamethrower sounds and pilot flame (`RenderTickHandler` draws them for all).
 fn client_player_tick(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> Option<()> {
-    let flying = if host.local_player() == Some(player) {
-        jetpack_tick(host, player).is_some()
+    let (flying, gravity) = if host.local_player() == Some(player) {
+        crate::gear_sound::geiger(host, player);
+        (jetpack_tick(host, player).is_some(), crate::mekasuit::gravitational_modulation_on(&*host, player))
     } else {
-        CLIENT_FLYING.lock().unwrap().contains(&(player.entity().id() as i32))
+        CLIENT_FLYING.lock().unwrap().get(&player.entity().id()).copied().unwrap_or_default()
     };
     crate::gear_sound::set(host, player, crate::gear_sound::Kind::Jetpack, flying);
+    crate::gear_sound::set(host, player, crate::gear_sound::Kind::GravitationalModulation, gravity);
     let scuba = scuba_mask_on(host, player);
     crate::gear_sound::set(host, player, crate::gear_sound::Kind::ScubaMask, scuba);
     crate::gear_sound::flamethrower(host, player);
@@ -1001,12 +1011,7 @@ pub fn register(r: &mut dyn Registrar) {
     });
     let _ = ASCEND.set(token);
     let token = r.payload_handlers().registrar("1").play_to_client_typed::<PlayerData>(PayloadId("mekanism:player_data".into()), |value, _| {
-        let mut set = CLIENT_FLYING.lock().unwrap();
-        if value.jetpack {
-            set.insert(value.entity);
-        } else {
-            set.remove(&value.entity);
-        }
+        note(&mut CLIENT_FLYING.lock().unwrap(), value.entity as u32, (value.jetpack, value.gravity));
         Ok(())
     });
     let _ = PLAYER_DATA.set(token);
