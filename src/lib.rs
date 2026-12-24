@@ -587,6 +587,7 @@ impl Hooks for Mekanism {
 
     fn block_animate_tick(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::BlockAnimateTickEvent<'_>) {
         block_fx::animate_tick(host, event);
+        radiation::animate_tick(host, event);
     }
 
     fn block_highlight(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::BlockHighlightEvent) -> Flow {

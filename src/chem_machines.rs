@@ -1073,6 +1073,7 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
     fields.items = inv.items;
     state.write(&mut fields.nbt);
     tanks::write_chemicals(&mut fields.nbt, &inv.chems);
+    crate::radiation::track(server, pos, &mut fields.nbt, &inv.chems);
     if !l.fluids.is_empty() {
         tanks::write_fluids(&mut fields.nbt, &inv.fluids);
     }

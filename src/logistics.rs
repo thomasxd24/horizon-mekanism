@@ -558,7 +558,8 @@ fn chemical_tank_tick(host: &mut dyn ServerHost, level: LevelRef, event: &mut Bl
         d.resize(TANK_DATA, 0);
         fields.data[..TANK_DATA].copy_from_slice(&d);
     }
-    tanks::write_chemicals(&mut fields.nbt, &[tank]);
+    tanks::write_chemicals(&mut fields.nbt, std::slice::from_ref(&tank));
+    crate::radiation::track(host, pos, &mut fields.nbt, std::slice::from_ref(&tank));
     if fields == before {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;
     } else {
