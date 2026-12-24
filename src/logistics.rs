@@ -508,19 +508,15 @@ fn chemical_tank_tick(host: &mut dyn ServerHost, level: LevelRef, event: &mut Bl
     let held = tank.clone();
     if let Some(stack) = fields.items[tank_slot::DRAIN].clone()
         && let Some(chemical) = tank.chemical.clone().filter(|_| tank.amount > 0)
+        && let Some((went, filled)) = crate::item_chemicals::pour(host, &stack, &chemical, tank.amount.min(rate))
     {
-        let (went, filled) = crate::chem_items::fill(&stack, &chemical, tank.amount.min(rate).min(crate::chem_items::rate(&stack)));
-        if went > 0 {
-            fields.items[tank_slot::DRAIN] = Some(filled);
-            tank.extract(went, false);
-        }
+        fields.items[tank_slot::DRAIN] = Some(filled);
+        tank.extract(went, false);
     }
     if let Some(stack) = fields.items[tank_slot::FILL].clone() {
         let want = tank.chemical.clone().filter(|_| tank.amount > 0);
-        let room = (tank.capacity - tank.amount).min(rate).min(crate::chem_items::rate(&stack));
-        if room > 0
-            && let Some((id, took, emptied)) = crate::chem_items::drain(&stack, want.as_deref(), room)
-        {
+        let room = (tank.capacity - tank.amount).min(rate);
+        if let Some((id, took, emptied)) = crate::item_chemicals::empty(host, &stack, room, |id| want.as_deref().is_none_or(|w| w == id)) {
             fields.items[tank_slot::FILL] = Some(emptied);
             tank.insert(&id, took, false);
         }
@@ -618,9 +614,9 @@ struct TankSlots;
 
 #[mod_api::horizon_part]
 impl mod_api::MenuPart for TankSlots {
-    fn menu_slot_rules(&self, _: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
         if event.container == mod_api::MenuContainer::Main && event.slot < tank_slot::COUNT {
-            event.may_place &= crate::chem_items::holds(event.stack).is_some();
+            event.may_place &= crate::item_chemicals::fits(host, event.stack);
         }
     }
 }
@@ -662,7 +658,7 @@ pub fn register(r: &mut dyn Registrar) {
     for (tier, capacity, rate) in chemical_tanks() {
         let id = format!("mekanism:{tier}_chemical_tank");
         // The tank as an item fills and empties in chemical slots (`ItemBlockChemicalTank`).
-        crate::chem_items::add_tank(r.item_key(&id), capacity, rate, tier == "creative");
+        crate::chem_items::add_tank(r, &id, capacity, rate, tier == "creative");
         holders.push((id, Kind::ChemicalTank { capacity, rate, creative: tier == "creative" }));
     }
     let mut fluid_tanks = Vec::new();

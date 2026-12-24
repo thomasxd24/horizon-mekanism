@@ -166,6 +166,7 @@ mod world_data;
 mod oredictionificator;
 mod oredict_filter;
 mod chem_items;
+mod item_chemicals;
 mod frequencies;
 mod hud;
 mod helmet_hud;
