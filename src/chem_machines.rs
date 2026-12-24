@@ -189,6 +189,7 @@ pub fn load_recipes(host: &dyn Host) {
         })
         .collect();
     *LOADED.write().unwrap() = Some(Loaded { recipes, crystals });
+    *TAG_FLUIDS.write().unwrap() = tag_fluids(host);
     *CRYSTAL_SHOWN.write().unwrap() = None;
     *FLUID_TAGS.write().unwrap() = Some(HashMap::new());
 }
@@ -538,17 +539,99 @@ pub fn total_slots(def: &ChemDef) -> usize {
 }
 
 /// Whether some recipe of `def` uses `fluid` as its input.
+/// The tanks a crafted machine's item holds (`MekanismBlocks`' attachment containers), for
+/// `component_recipes`.
+pub struct ItemTanks {
+    pub chemicals: Vec<u64>,
+    pub fluids: Vec<u64>,
+    of: TanksOf,
+}
+
+enum TanksOf {
+    Chem(&'static ChemDef),
+    Machine(&'static crate::machine::MachineDef),
+    /// The pump's and plenisher's tank takes any fluid.
+    Any,
+}
+
+impl ItemTanks {
+    /// Whether tank `i` takes `chemical`: an input tank what its recipes use (either side's for
+    /// the infuser and pigment mixer), an output tank anything.
+    pub fn takes_chemical(&self, i: usize, chemical: &str) -> bool {
+        match self.of {
+            TanksOf::Chem(def) => !def.layout.chem_in.contains(&i) || (0..def.layout.chem_in.len()).any(|k| accepts(def, k, chemical)),
+            TanksOf::Machine(def) => crate::machines::RECIPES.read().unwrap().as_ref().is_some_and(|all| {
+                def.recipe_types.iter().flat_map(|k| all.get(k).into_iter().flatten()).any(|r| r.chemical().is_some_and(|c| c.ingredient.test(chemical)))
+            }),
+            TanksOf::Any => true,
+        }
+    }
+
+    /// Whether the fluid tank takes `fluid`: what the machine's recipes use.
+    pub fn takes_fluid(&self, fluid: &str) -> bool {
+        match self.of {
+            TanksOf::Chem(def) => recipes_use_fluid(def, fluid, &|f, tag| TAG_FLUIDS.read().unwrap().get(tag).is_some_and(|ids| ids.contains(f))),
+            _ => true,
+        }
+    }
+}
+
+/// `id`'s tanks; none for a block that isn't one of these machines.
+pub fn item_tanks(id: &str) -> Option<ItemTanks> {
+    if let Some(def) = CHEM_MACHINES.iter().find(|d| d.id == id) {
+        return Some(ItemTanks { chemicals: def.layout.chems.to_vec(), fluids: def.layout.fluids.iter().map(|f| u64::from(*f)).collect(), of: TanksOf::Chem(def) });
+    }
+    if ["mekanism:electric_pump", "mekanism:fluidic_plenisher"].contains(&id) {
+        return Some(ItemTanks { chemicals: Vec::new(), fluids: vec![u64::from(crate::pump::TANK)], of: TanksOf::Any });
+    }
+    let def = crate::machine::MACHINES.iter().find(|d| id.strip_prefix("mekanism:") == Some(d.id))?;
+    let chemicals = if def.chemical_capacity > 0 { vec![def.chemical_capacity] } else { Vec::new() };
+    Some(ItemTanks { chemicals, fluids: Vec::new(), of: TanksOf::Machine(def) })
+}
+
+/// The fluids of each tag the machines' recipes name, since the last reload: crafting has no
+/// host to ask.
+static TAG_FLUIDS: std::sync::LazyLock<RwLock<HashMap<String, std::collections::HashSet<String>>>> = std::sync::LazyLock::new(Default::default);
+
+/// `TAG_FLUIDS` for the recipes just loaded.
+fn tag_fluids(host: &dyn Host) -> HashMap<String, std::collections::HashSet<String>> {
+    fn tags(i: &chem_recipe::FluidIngredient, out: &mut Vec<String>) {
+        match i {
+            chem_recipe::FluidIngredient::Tag(tag) => out.push(tag.clone()),
+            chem_recipe::FluidIngredient::Any(list) => list.iter().for_each(|i| tags(i, out)),
+            chem_recipe::FluidIngredient::Id(_) => {}
+        }
+    }
+    let mut names = Vec::new();
+    if let Some(loaded) = LOADED.read().unwrap().as_ref() {
+        loaded.recipes.values().flatten().filter_map(fluid_input).for_each(|f| tags(&f.ingredient, &mut names));
+    }
+    names.sort();
+    names.dedup();
+    let tags = host.tags();
+    let members = |name: &str| mod_api::Identifier::parse(name).ok().and_then(|id| tags.key(&id)).and_then(|k| tags.fluids(k)).unwrap_or_default();
+    names.into_iter().map(|n| (n.clone(), members(&n).into_iter().map(|k| k.id(host)).collect())).collect()
+}
+
+/// The fluid a recipe takes.
+fn fluid_input<I, O>(r: &ChemRecipe<I, O>) -> Option<&chem_recipe::SizedFluid> {
+    match r {
+        ChemRecipe::FluidChemicalToChemical { fluid, .. } | ChemRecipe::Reaction { fluid, .. } => Some(fluid),
+        ChemRecipe::FluidToChemicals { input, .. } => Some(input),
+        ChemRecipe::Rotary { fluid_in, .. } => fluid_in.as_ref(),
+        _ => None,
+    }
+}
+
 fn uses_fluid(host: &dyn Host, def: &ChemDef, fluid: &str) -> bool {
+    recipes_use_fluid(def, fluid, &|f, tag| fluid_in_tag(host, f, tag))
+}
+
+fn recipes_use_fluid(def: &ChemDef, fluid: &str, in_tag: &dyn Fn(&str, &str) -> bool) -> bool {
     let guard = LOADED.read().unwrap();
     let Some(loaded) = guard.as_ref() else { return false };
     def.recipe_types.iter().flat_map(|t| loaded.recipes.get(t).into_iter().flatten()).any(|r| {
-        let input = match r {
-            ChemRecipe::FluidChemicalToChemical { fluid, .. } | ChemRecipe::Reaction { fluid, .. } => Some(fluid),
-            ChemRecipe::FluidToChemicals { input, .. } => Some(input),
-            ChemRecipe::Rotary { fluid_in, .. } => fluid_in.as_ref(),
-            _ => None,
-        };
-        input.is_some_and(|i| i.ingredient.test(fluid, &|f, tag| fluid_in_tag(host, f, tag)))
+        fluid_input(r).is_some_and(|i| i.ingredient.test(fluid, in_tag))
     })
 }
 
