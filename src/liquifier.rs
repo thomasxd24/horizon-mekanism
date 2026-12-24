@@ -420,8 +420,8 @@ impl mod_api::MenuPart for LiquifierSlots {
     }
 }
 
-/// The canteen's tank: paste only.
-struct CanteenTank(mod_api::ItemComponentFluidTank);
+/// The canteen's tank, and the MekaSuit helmet's: paste only, at its transfer rate.
+struct CanteenTank(mod_api::ItemComponentFluidTank, &'static crate::config::Int);
 
 impl CanteenTank {
     fn paste(resource: &FluidResource, host: &dyn Host) -> bool {
@@ -449,11 +449,12 @@ impl ResourceHandler<FluidResource> for CanteenTank {
         if !Self::paste(resource, &*host) {
             return 0;
         }
-        // `canteenTransferRate`. Adapted: per transfer, not summed over the tick.
-        self.0.insert(host, tx, i, resource, amount.min(crate::config::gear::CANTEEN_TRANSFER_RATE.get() as u32))
+        // `canteenTransferRate`, `mekaSuitNutritionalTransferRate`. Adapted: per transfer, not
+        // summed over the tick.
+        self.0.insert(host, tx, i, resource, amount.min(self.1.fluid_amount()))
     }
     fn extract(&self, host: &mut dyn ServerHost, tx: &Transaction, i: usize, resource: &FluidResource, amount: u32) -> u32 {
-        self.0.extract(host, tx, i, resource, amount.min(crate::config::gear::CANTEEN_TRANSFER_RATE.get() as u32))
+        self.0.extract(host, tx, i, resource, amount.min(self.1.fluid_amount()))
     }
 }
 
@@ -569,7 +570,7 @@ pub fn register(r: &mut dyn Registrar) {
     r.item_part(canteen, Canteen);
     r.item_capability(&mod_api::ITEM_FLUIDS, CANTEEN, |_, place: &ItemPlace| {
         let id = mod_api::ComponentId::new(COMPONENT)?;
-        Some(Box::new(CanteenTank(mod_api::ItemComponentFluidTank::new(place.clone(), id, canteen_capacity()))) as Box<dyn ResourceHandler<FluidResource>>)
+        Some(Box::new(CanteenTank(mod_api::ItemComponentFluidTank::new(place.clone(), id, canteen_capacity()), &crate::config::gear::CANTEEN_TRANSFER_RATE)) as Box<dyn ResourceHandler<FluidResource>>)
     });
     // A MekaSuit helmet with a nutritional injection unit holds paste as a canteen does
     // (`ModuleNutritionalInjectionUnit`, `mekaSuitNutritionalMaxStorage`): fill it in the
@@ -578,7 +579,7 @@ pub fn register(r: &mut dyn Registrar) {
         let stack = place.stack(host)?;
         crate::modules::Container::of(&stack).get("mekanism:nutritional_injection_unit")?;
         let id = mod_api::ComponentId::new(COMPONENT)?;
-        Some(Box::new(CanteenTank(mod_api::ItemComponentFluidTank::new(place.clone(), id, crate::mekasuit::nutrition_capacity()))) as Box<dyn ResourceHandler<FluidResource>>)
+        Some(Box::new(CanteenTank(mod_api::ItemComponentFluidTank::new(place.clone(), id, crate::mekasuit::nutrition_capacity()), &crate::config::gear::MEKASUIT_NUTRITIONAL_TRANSFER_RATE)) as Box<dyn ResourceHandler<FluidResource>>)
     });
 }
 

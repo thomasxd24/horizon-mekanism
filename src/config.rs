@@ -79,7 +79,8 @@ impl Entry {
         Self { file, path, kind, comment, bits: AtomicU64::new(bits) }
     }
 
-    /// The setting's key: the file and Mekanism's path in snake case (`usage.digital_miner`).
+    /// The setting's key: the file and Mekanism's path in snake case (`usage.digital_miner`). A
+    /// key over Horizon's 64 characters goes without the path's middle part.
     pub fn key(&self) -> String {
         let mut key = format!("{}.", self.file.prefix());
         let mut before = '.';
@@ -89,6 +90,9 @@ impl Entry {
             }
             key.push(c.to_ascii_lowercase());
             before = c;
+        }
+        if key.len() > 64 {
+            key = key.replace(".damage_absorption.", ".");
         }
         key
     }
@@ -162,6 +166,7 @@ const RESTART: &[(File, &str)] = &[
     (File::Gear, "scuba_tank.capacity"),
     (File::Gear, "flamethrower.capacity"),
     (File::Gear, "mekasuit.jetpackMaxStorage"),
+    (File::Gear, "gauge_dropper.capacity"),
 ];
 
 pub struct Bool(pub Entry);
@@ -339,6 +344,12 @@ const GEAR: &[&str] = &[
     "flamethrower.fillRate",
     "canteen.transferRate",
     "gauge_dropper.transferRate",
+    "gauge_dropper.capacity",
+    "atomic_disassembler.attackSpeed",
+    "mekatool.baseDamage",
+    "mekatool.attackSpeed",
+    "mekasuit.nutritionalTransferRate",
+    "mekasuit.damage_absorption.unspecifiedDamageReductionRatio",
     "atomic_disassembler.slowMode",
     "atomic_disassembler.fastMode",
     "atomic_disassembler.slowEnergyChance",

@@ -19,7 +19,14 @@ use crate::transfer::CHEMICAL;
 use mod_api::{Compound, Direction, FluidResource, FluidStack, Hand, HostSide, HostTransaction, InteractionResult, ItemPlace, ItemStack, PlayerRef, ResourceHandler, ServerHost, Tag, Transaction, FLUIDS};
 
 /// `gaugeDropperCapacity`.
-pub const CAPACITY: u64 = 16_000;
+pub fn capacity() -> u64 {
+    crate::config::gear::GAUGE_DROPPER_CAPACITY.get() as u64
+}
+
+/// Adapted: a fluid amount is 32-bit in the game.
+fn fluid_capacity() -> u32 {
+    crate::config::gear::GAUGE_DROPPER_CAPACITY.fluid_amount()
+}
 /// Where the dropper keeps a fluid.
 pub const FLUID: &str = "mekanism:dropper_fluid";
 
@@ -159,7 +166,7 @@ fn fill_from(host: &mut dyn ServerHost, level: mod_api::LevelRef, pos: [i32; 3],
     let chem = held(stack);
     let fluid = fluid_held(stack);
     if fluid.is_none() {
-        let room = CAPACITY - chem.as_ref().map_or(0, |(_, n)| *n);
+        let room = capacity().saturating_sub(chem.as_ref().map_or(0, |(_, n)| *n));
         if let Some(cap) = level.capability(host, &CHEMICAL, pos, side)
             && room > 0
         {
@@ -174,7 +181,7 @@ fn fill_from(host: &mut dyn ServerHost, level: mod_api::LevelRef, pos: [i32; 3],
         }
     }
     let have = fluid.as_ref().map_or(0, |(_, n)| *n);
-    let room = CAPACITY as u32 - have;
+    let room = fluid_capacity().saturating_sub(have);
     let cap = level.capability(host, &FLUIDS, pos, side)?;
     let got: Result<Option<(FluidResource, u32)>, ()> = host.transaction(|h, tx: &Transaction| {
         for i in 0..cap.size(h) {
@@ -294,14 +301,14 @@ impl mod_api::ItemPart for GaugeDropper {
         let next = match way(chem.is_some(), fluid.is_some()) {
             Move::Draw => {
                 let from_chemicals = level.capability(host, &CHEMICAL, event.pos, Some(side)).and_then(|cap| {
-                    let got: Result<Option<ChemicalStack>, ()> = host.transaction(|h, tx| Ok(cap.extract(h, tx, None, CAPACITY)));
+                    let got: Result<Option<ChemicalStack>, ()> = host.transaction(|h, tx| Ok(cap.extract(h, tx, None, capacity())));
                     got.ok().flatten().filter(|c| c.amount > 0)
                 });
                 match from_chemicals {
                     Some(came) => with(event.stack, &came.id, came.amount),
                     None => {
                         let cap = level.capability(host, &FLUIDS, event.pos, Some(side))?;
-                        let (r, came) = draw(host, &*cap, CAPACITY as u32)?;
+                        let (r, came) = draw(host, &*cap, fluid_capacity())?;
                         let id = r.fluid().key()?.id(&*host);
                         mod_api::fluid_util::trigger_sound_and_game_event(host, &r, level, centre, Some(player), true);
                         with_fluid(event.stack, &id, came)
@@ -392,10 +399,10 @@ pub fn register(r: &mut dyn mod_api::Registrar) {
     let _ = TOKEN.set(token);
     let key = r.item_key("mekanism:gauge_dropper");
     r.item_part(key, GaugeDropper);
-    crate::chem_items::add(key, None, CAPACITY, &crate::config::gear::GAUGE_DROPPED_TRANSFER_RATE);
+    crate::chem_items::add(key, None, capacity(), &crate::config::gear::GAUGE_DROPPED_TRANSFER_RATE);
     r.item_capability(&mod_api::ITEM_FLUIDS, "mekanism:gauge_dropper", |_, place: &ItemPlace| {
         let id = mod_api::ComponentId::new(FLUID)?;
-        Some(Box::new(DropperTank(mod_api::ItemComponentFluidTank::new(place.clone(), id, CAPACITY as u32), place.clone())) as Box<dyn ResourceHandler<FluidResource>>)
+        Some(Box::new(DropperTank(mod_api::ItemComponentFluidTank::new(place.clone(), id, fluid_capacity()), place.clone())) as Box<dyn ResourceHandler<FluidResource>>)
     });
 }
 
@@ -407,7 +414,7 @@ mod tests {
     fn the_dropper_reads_what_it_holds() {
         assert_eq!(parse(&chemical_list("mekanism:oxygen", 1_000)), Some(("mekanism:oxygen".into(), 1_000)));
         assert_eq!(parse(&chemical_list("mekanism:oxygen", 0)), None, "empty");
-        assert_eq!(CAPACITY, 16 * 1_000);
+        assert_eq!((capacity(), fluid_capacity()), (16_000, 16_000));
         // A chemical empties first, then a fluid; an empty one draws.
         assert_eq!(way(true, false), Move::EmptyChemical);
         assert_eq!(way(false, true), Move::EmptyFluid);
