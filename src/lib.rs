@@ -276,6 +276,7 @@ impl Hooks for Mekanism {
         tooltips::register(r);
         settings::register(r);
         server_config::register(r);
+        baby_mobs::register(r);
         // Last: after every block entity type's own Parts (the first update tag wins).
         security_tab::attach_tags(r);
     }

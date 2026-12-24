@@ -99,6 +99,7 @@ pub fn refresh(host: &dyn Host) {
         return;
     }
     let values = parse(|key| host.setting(crate::MOD_ID, key));
+    crate::baby_mobs::refresh(host);
     if let Ok(mut v) = VALUES.write() {
         *v = values;
     }
