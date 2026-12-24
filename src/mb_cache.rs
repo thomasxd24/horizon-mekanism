@@ -128,13 +128,13 @@ pub fn has_content(tag: &Tag) -> bool {
     }
 }
 
-/// `keys` of `data`, and whether they hold anything.
-fn contents(data: &Compound, keys: &[&str]) -> (Compound, bool) {
+/// `keys` of `data`, and whether they hold anything (a setting of its own, a byte, too).
+pub(crate) fn contents(data: &Compound, keys: &[&str]) -> (Compound, bool) {
     let mut out = Compound::new();
     let mut any = false;
     for k in keys {
         if let Some(t) = data.get(&(*k).into()) {
-            any |= has_content(t);
+            any |= has_content(t) || matches!(t, Tag::Byte(v) if *v > 0);
             out.insert((*k).into(), t.clone());
         }
     }
@@ -144,6 +144,7 @@ fn contents(data: &Compound, keys: &[&str]) -> (Compound, bool) {
 /// `t` with nothing in it, of the same type.
 fn emptied(t: &Tag) -> Tag {
     match t {
+        Tag::Byte(_) => Tag::Byte(0),
         Tag::Long(_) => Tag::Long(0),
         Tag::Int(_) => Tag::Int(0),
         Tag::String(_) => Tag::String("".into()),
