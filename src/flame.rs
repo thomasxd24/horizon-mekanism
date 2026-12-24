@@ -24,10 +24,10 @@
 
 use crate::weapons::{Mode, look};
 use mod_api::{
-    AttachmentCodec, AttachmentError, AttachmentType, BlockFace, ClipBlock, ClipFluid, Compound, EntityRef, EntitySpawn, Hand, Holder, Host, Identifier, ItemStack, LevelRef, MainHand, PlayerRef, RecipeInput,
+    AttachmentCodec, AttachmentError, AttachmentQueries, AttachmentType, BlockFace, ClipBlock, ClipFluid, Compound, EntityRef, EntitySpawn, Hand, Holder, Host, Identifier, ItemStack, LevelRef, MainHand, ModelRef, PlayerRef, RecipeInput,
     RandomSource, Registrar, ServerHost, SpawnBody, Tag,
 };
-use std::sync::{Arc, OnceLock};
+use std::sync::{Mutex, OnceLock};
 
 pub const ENTITY: &str = "mekanism:flame";
 /// `EntityFlame.LIFESPAN`, in ticks.
@@ -64,7 +64,7 @@ static STATE: AttachmentType<Compound> = AttachmentType {
     default: Compound::new,
     codec: Some(AttachmentCodec { encode, decode }),
     copy_on_death: false,
-    sync: false,
+    sync: true,
 };
 
 /// The tick count at which a dropped stack was last smelted (`smeltItem` sets its `tickCount`
@@ -85,6 +85,8 @@ pub struct Flame {
     /// `Projectile.leftOwner`: once out of its shooter's way, it can hit them too.
     pub left_owner: bool,
     pub motion: [f64; 3],
+    /// The game time it was shot at.
+    pub born: i64,
 }
 
 impl Flame {
@@ -96,6 +98,7 @@ impl Flame {
         }
         c.insert("left_owner".into(), Tag::Byte(i8::from(self.left_owner)));
         c.insert("motion".into(), Tag::LongArray(self.motion.iter().map(|v| v.to_bits() as i64).collect()));
+        c.insert("born".into(), Tag::Long(self.born));
         c
     }
 
@@ -113,6 +116,10 @@ impl Flame {
                 _ => None,
             },
             left_owner: matches!(c.get(&"left_owner".into()), Some(Tag::Byte(1))),
+            born: match c.get(&"born".into()) {
+                Some(Tag::Long(t)) => *t,
+                _ => 0,
+            },
             motion: motion.try_into().ok().filter(|m: &[f64; 3]| m.iter().all(|v| v.is_finite()))?,
         })
     }
@@ -157,6 +164,10 @@ fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|i| a[i] + b[i])
 }
 
+fn along(at: [f64; 3], motion: [f64; 3], ticks: f64) -> [f64; 3] {
+    std::array::from_fn(|i| at[i] + motion[i] * ticks)
+}
+
 fn block_of(at: [f64; 3]) -> [i32; 3] {
     at.map(|v| v.floor() as i32)
 }
@@ -178,7 +189,7 @@ pub fn shoot(host: &mut dyn ServerHost, player: PlayerRef, hand: Hand, mode: Mod
     if me.on_ground(&*host) == Some(true) {
         own[1] = 0.0;
     }
-    let flame = Flame { mode, owner: me.uuid(host), left_owner: false, motion: add(shot, own) };
+    let flame = Flame { mode, owner: me.uuid(host), left_owner: false, motion: add(shot, own), born: level.game_time(&*host).unwrap_or(0) };
     // Not through a wall one block thick: what is between the eye and the start is hit at once.
     if let Some(hit) = level.clip(&*host, from, at, ClipBlock::Collider, ClipFluid::None).filter(|h| !h.miss) {
         hit_block(host, level, &flame, at, None, &hit);
@@ -199,13 +210,16 @@ pub fn spawn(host: &mut dyn ServerHost, level: LevelRef, at: [f64; 3], rotation:
     Some(e)
 }
 
-/// `EntityFlame.tick`, `age` ticks after it was shot.
+/// `EntityFlame.tick`, `age` ticks after it was shot. Horizon never moves an entity of a mod's type
+/// (`move_self` refuses it), so the entity stays where it was shot and the flame is `age - 1` steps
+/// of its motion further, for the server here and for the client in [`draw`].
 pub fn tick(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef, age: i32) {
     let saved = STATE.get_existing(host.attachments(), Holder::Entity(e.id())).ok().flatten();
     let (Some(mut flame), Some(at)) = (saved.as_ref().and_then(Flame::read), e.position(&*host)) else {
         let _ = e.discard(host);
         return;
     };
+    let at = along(at, flame.motion, f64::from(age - 1));
     if age > LIFESPAN {
         let _ = e.discard(host);
         return;
@@ -241,12 +255,6 @@ pub fn tick(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef, age: i32) 
     }
     if let Some(hit) = block {
         hit_block(host, level, &flame, at, Some(e), &hit);
-        let _ = e.discard(host);
-        return;
-    }
-    if e.move_self(host, std::array::from_fn(|i| to[i] - at[i])) {
-        let _ = e.set_velocity(host, flame.motion);
-    } else {
         let _ = e.discard(host);
     }
 }
@@ -497,79 +505,61 @@ impl mod_api::EntityPart for Part {
     }
 }
 
-/// How many steps the flame fades in over its life: one each half tick.
-const FADES: usize = 160;
-/// The part of `render/flame.png` the model shows: `FlameModel`'s 16 by 4 box at texture offset
-/// 0, 0 (its front, then its back), 5 texels high at its 0.8 texture scale.
-const TEXELS: [usize; 2] = [32, 5];
+/// Two crossed planes with `FlameModel`'s 16 by 4 box's front and back, along +x about the block's
+/// middle (written by `tools/convert.py`).
+const MODEL: &str = "mekanism:item/render_flame";
+static MODEL_REF: Mutex<Option<ModelRef>> = Mutex::new(None);
 
-/// The flame's texture once for each step of its fade, one under the other: a textured quad
-/// takes no alpha of its own (`state.tintColor`).
-fn faded_texture() -> Vec<u8> {
-    let mut rgba = Vec::with_capacity(TEXELS[0] * TEXELS[1] * FADES * 4);
-    for step in 0..FADES {
-        let alpha = 1.0 - step as f32 / FADES as f32;
-        for row in crate::generated::FLAME_ROWS {
-            for texel in row {
-                let [r, g, b, a] = texel.to_be_bytes();
-                rgba.extend([r, g, b, (f32::from(a) * alpha) as u8]);
-            }
-        }
-    }
-    rgba
+/// `standalone_models`.
+pub fn standalone_models(event: &mut mod_api::StandaloneModelsEvent<'_>) {
+    event.models.push(MODEL.to_owned());
 }
 
-static TEXTURE: OnceLock<Option<mod_api::RenderTypeRef>> = OnceLock::new();
-
-/// Client tick: makes the texture, once.
-pub fn client_tick(host: &mut dyn mod_api::ClientHost) {
-    if TEXTURE.get().is_some() {
-        return;
-    }
-    let made = Identifier::parse("mekanism:render/flame").ok().and_then(|id| match host.create_dynamic_texture(&id, TEXELS[0] as u32, (TEXELS[1] * FADES) as u32, &faded_texture()) {
-        Ok(()) => Some(host.render_assets().entity_translucent(&id)),
-        Err(e) => {
-            eprintln!("[mekanism] no flame texture: {e:?}");
-            None
-        }
-    });
-    let _ = TEXTURE.set(made);
+/// `model_baking_completed`: the new handle.
+pub fn resolve(host: &dyn mod_api::ClientHost) {
+    let made = Identifier::parse(MODEL).ok().and_then(|id| host.render_assets().model(&id).ok());
+    *MODEL_REF.lock().unwrap_or_else(|e| e.into_inner()) = made;
 }
 
-struct Renderer;
+/// Where the model goes for a flame at `at` flying along `motion`: the instance's origin and its
+/// 3 by 4 matrix (rows), at the model's 0.9 scale and its box 4 texels behind the flame's place.
+fn pose(at: [f64; 3], motion: [f64; 3]) -> ([f64; 3], [f32; 12]) {
+    let length = motion.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-9);
+    let x = motion.map(|v| v / length);
+    let flat = x[0].hypot(x[2]);
+    let z = if flat < 1e-6 { [0.0, 0.0, 1.0] } else { [-x[2] / flat, 0.0, x[0] / flat] };
+    let y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
+    let m: [[f64; 3]; 3] = std::array::from_fn(|row| [x[row], y[row], z[row]].map(|v| v * 0.9));
+    // The model's middle (half a block each way) lands 4 texels behind the flame.
+    let origin = std::array::from_fn(|row| at[row] - m[row][0] * (0.5 + 4.0 / 16.0) - m[row][1] * 0.5 - m[row][2] * 0.5);
+    (origin, std::array::from_fn(|i| if i % 4 == 3 { 0.0 } else { m[i / 4][i % 4] as f32 }))
+}
 
-impl mod_api::EntityRenderer for Renderer {
-    /// `RenderFlame.submit`: two crossed quads along the flight, fading out over its life.
-    fn submit(&self, entity: &mod_api::EntityRenderState, draw: &mut dyn mod_api::BlockEntityDrawContext) -> Result<(), String> {
-        let Some(texture) = TEXTURE.get().copied().flatten() else { return Ok(()) };
-        let life = entity.age / LIFESPAN as f32;
+/// `submit_custom_geometry`: `RenderFlame.submit` for every flame this client knows of, fading
+/// out over its life.
+pub fn draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::SubmitCustomGeometryEvent<'_>) {
+    let Some(model) = *MODEL_REF.lock().unwrap_or_else(|e| e.into_inner()) else { return };
+    let Some(level) = host.level(host.dimension()) else { return };
+    let Ok(flames) = host.query(&STATE) else { return };
+    let mut copies = vec![];
+    for row in flames.iter().filter_map(Result::ok) {
+        let mod_api::AttachmentHolder::Entity(e) = row.holder else { continue };
+        if e.level(host).is_some_and(|l| l != level) {
+            continue;
+        }
+        let (Some(flame), Some(from)) = (Flame::read(row.value), e.position(host)) else { continue };
+        let age = ((event.view.game_time - flame.born) as f64 + f64::from(event.view.partial_tick)).max(0.0);
+        let life = age / f64::from(LIFESPAN);
         if life >= 1.0 {
-            return Ok(());
+            continue;
         }
-        let step = (life.max(0.0) * FADES as f32) as usize;
-        let (v0, v1) = (step as f32 / FADES as f32, (step + 1) as f32 / FADES as f32);
-        // The model's box, -12 to 4 by -2 to 2 texels, at its 0.9 scale.
-        let [x0, x1, y] = [-12.0, 4.0, 2.0].map(|t: f32| t * 0.9 / 16.0);
-        draw.push();
-        draw.rotate_about([0.0, 1.0, 0.0], entity.yaw - 90.0, [0.0; 3]);
-        draw.rotate_about([0.0, 0.0, 1.0], entity.pitch, [0.0; 3]);
-        for turn in [45.0, 135.0] {
-            draw.push();
-            draw.rotate_about([1.0, 0.0, 0.0], turn, [0.0; 3]);
-            // The box's front and back faces, both seen from both sides (no culling).
-            for (u0, u1) in [(0.0, 0.5), (1.0, 0.5)] {
-                let corners = [[x0, -y, 0.0], [x0, y, 0.0], [x1, y, 0.0], [x1, -y, 0.0]];
-                draw.textured_quad(texture, corners, [[u0, v0], [u0, v1], [u1, v1], [u1, v0]], 0xFF_FF_FF);
-            }
-            draw.pop();
-        }
-        draw.pop();
-        Ok(())
+        let (origin, transform) = pose(along(from, flame.motion, age), flame.motion);
+        let alpha = ((1.0 - life) * 255.0) as u32;
+        copies.push(mod_api::ModelInstance::new(origin, transform, 0xFFFF_FFFF, mod_api::LightCoords::FULL_BRIGHT, mod_api::Overlay::NONE).with_color(alpha << 24 | 0xFF_FF_FF));
     }
-}
-
-pub fn register_renderers(event: &mut mod_api::RegisterEntityRenderersEvent<'_>) {
-    event.renderers.register(ENTITY.to_owned(), Arc::new(Renderer));
+    if !copies.is_empty() {
+        let _ = event.draw.draw_model_instances(model, &copies);
+    }
 }
 
 pub fn register(r: &mut dyn Registrar) {
@@ -587,7 +577,7 @@ mod tests {
     #[test]
     fn state_round_trips() {
         for owner in [None, Some(0x0123_4567_89AB_CDEF_FEDC_BA98_7654_3210)] {
-            let f = Flame { mode: Mode::Inferno, owner, left_owner: true, motion: [0.1, -0.25, 0.4] };
+            let f = Flame { mode: Mode::Inferno, owner, left_owner: true, motion: [0.1, -0.25, 0.4], born: 77 };
             assert_eq!(Flame::read(&f.write()), Some(f));
         }
         assert_eq!(Flame::read(&Compound::new()), None);
@@ -617,12 +607,18 @@ mod tests {
     }
 
     #[test]
-    fn the_texture_fades_out() {
-        let t = faded_texture();
-        let one = TEXELS[0] * TEXELS[1] * 4;
-        assert_eq!(t.len(), one * FADES);
-        let most = |step: usize| t[step * one..(step + 1) * one].iter().skip(3).step_by(4).max().copied().unwrap();
-        assert_eq!((most(0), most(80)), (255, 127));
-        assert!(most(FADES - 1) < 3);
+    fn the_model_points_along_its_flight() {
+        for motion in [[0.5, 0.0, 0.0], [0.0, 0.5, 0.0], [0.1, -0.3, 0.4]] {
+            let at = [10.0, 64.0, -3.0];
+            let (origin, m) = pose(at, motion);
+            let put = |p: [f64; 3]| -> [f64; 3] { std::array::from_fn(|r| origin[r] + (0..3).map(|c| f64::from(m[r * 4 + c]) * p[c]).sum::<f64>()) };
+            // The front of the box (x 12 of 16, its middle otherwise) is 4 texels before the flame's place.
+            let (front, back) = (put([1.0, 0.5, 0.5]), put([0.0, 0.5, 0.5]));
+            let length = motion.iter().map(|v| v * v).sum::<f64>().sqrt();
+            for i in 0..3 {
+                assert!((front[i] - back[i] - 0.9 * motion[i] / length).abs() < 1e-5, "{motion:?}");
+                assert!((front[i] - at[i] - 0.225 * motion[i] / length).abs() < 1e-5, "{motion:?}");
+            }
+        }
     }
 }

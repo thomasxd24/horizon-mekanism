@@ -13,10 +13,11 @@
 //! blocks); its colour and what it is tied to are its attachment, synced so clients draw
 //! Mekanism's free or latched balloon model in its colour.
 //!
-//! Two things draw it. Where the client runs the world itself, Horizon calls [`Renderer`]. On a
-//! server's client it doesn't: general entities arrive in a table of their own there, which
-//! Horizon's entity drawing never reads. So [`draw_remote`] draws the model at each balloon the
-//! client knows of and [`Renderer`] was not just asked for.
+//! Horizon never moves an entity of a mod's type: `teleport_to` answers true and `move_self` false,
+//! both leaving it in place. So a balloon that has to be elsewhere is replaced by its copy over
+//! there ([`relocate`]), and a free one only once a second: in between, its attachment says when it
+//! began to rise and [`draw`] shows it that much higher. Clients of a server aren't asked to draw
+//! such entities either, so [`draw`] does it for every client.
 //!
 //! Adapted: no dispenser behaviour; no dust particles when it pops (the sound plays); its
 //! ground under a tied entity is found as the first non-air block below, taken as a full block.
@@ -29,7 +30,7 @@ use mod_api::{
     ModelRef, Registrar, ServerHost, SpawnBody, Tag,
 };
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex};
 
 pub const ENTITY: &str = "mekanismadditions:balloon";
 const POP_SOUND: &str = "mekanismadditions:entity.balloon.pop";
@@ -37,8 +38,12 @@ const POP_SOUND: &str = "mekanismadditions:entity.balloon.pop";
 pub const RISE: f64 = 0.04 * 1.02;
 /// How far above a tied entity's head it floats (`getAddedHeight`).
 pub const ABOVE_HEAD: f64 = 0.8;
-/// How far off its place over a flying player a balloon may be held by blocks.
-const LEFT_BEHIND: f64 = 2.0;
+/// How far off its place over a tied entity a balloon's box may be (it is drawn in its place).
+const LEFT_BEHIND: f64 = 0.5;
+/// How many ticks a free balloon rises between two copies of it.
+const CLIMB: i64 = 20;
+/// A balloon's height (`EntityBalloon`'s box).
+const HEIGHT: f64 = 0.45;
 
 /// The 18 balloon items and their colours (`EnumColor`, as the items' tints).
 pub const COLOURS: [(&str, u32); 18] = [
@@ -147,8 +152,32 @@ fn target_elevation(host: &dyn mod_api::Host, level: LevelRef, at: [f64; 3]) -> 
 }
 
 fn spawn(host: &mut dyn ServerHost, level: LevelRef, at: [f64; 3], colour: u32, tie: Tie) -> bool {
-    let Some(e) = level.spawn_entity(host, ENTITY, at, &EntitySpawn::new(SpawnBody::General)) else { return false };
-    STATE.set(host.attachments(), Holder::Entity(e.id()), state(colour, tie)).is_ok()
+    spawn_as(host, level, at, state(colour, tie)).is_some()
+}
+
+fn spawn_as(host: &mut dyn ServerHost, level: LevelRef, at: [f64; 3], state: Compound) -> Option<EntityRef> {
+    let e = level.spawn_entity(host, ENTITY, at, &EntitySpawn::new(SpawnBody::General))?;
+    STATE.set(host.attachments(), Holder::Entity(e.id()), state).ok()?;
+    Some(e)
+}
+
+/// A free balloon's state, rising since game time `since`.
+fn rising(colour: u32, since: i64) -> Compound {
+    let mut c = state(colour, Tie::Free);
+    c.insert("rising".into(), Tag::Long(since));
+    c
+}
+
+fn rising_since(c: &Compound) -> Option<i64> {
+    match c.get(&"rising".into()) {
+        Some(Tag::Long(t)) => Some(*t),
+        _ => None,
+    }
+}
+
+/// How far a balloon rising since `since` is above its entity `partial` into tick `now`.
+fn risen(since: i64, now: i64, partial: f64) -> f64 {
+    RISE * ((now - since) as f64 + partial).clamp(0.0, CLIMB as f64)
 }
 
 fn pop(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef) {
@@ -158,23 +187,52 @@ fn pop(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef) {
     let _ = e.discard(host);
 }
 
-/// Puts a balloon at `want` (`setPos`). `EntityRef::teleport_to` answers true but leaves an
-/// entity of a mod's type where it is, so it moves there; blocks can hold it back, which
-/// `setPos` doesn't care about, so one left behind is replaced by its copy over there.
+/// Puts a balloon at `want` (`setPos`): its copy over there, in `state`.
+fn relocate(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef, want: [f64; 3], state: Compound) -> Option<EntityRef> {
+    let copy = spawn_as(host, level, want, state)?;
+    let _ = e.discard(host);
+    Some(copy)
+}
+
+/// Keeps a tied balloon's box about `want`.
 fn follow(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef, want: [f64; 3], (colour, tie): (u32, Tie)) {
     let Some(at) = e.position(&*host) else { return };
-    let _ = e.move_self(host, std::array::from_fn(|i| want[i] - at[i]));
-    let left_behind = e.position(&*host).is_none_or(|p| (0..3).any(|i| (want[i] - p[i]).abs() > LEFT_BEHIND));
-    if left_behind && spawn(host, level, want, colour, tie) {
-        let _ = e.discard(host);
+    if (0..3).any(|i| (want[i] - at[i]).abs() > LEFT_BEHIND) {
+        let _ = relocate(host, level, e, want, state(colour, tie));
     }
 }
 
-/// The game test of [`follow`]: a balloon at `at` told to be two blocks higher is there.
+/// A free balloon's tick: once its climb is over its copy goes on from there, unless blocks are
+/// in the way (`move`): then it waits under them.
+fn rise(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef, saved: &Compound, at: [f64; 3], now: i64) -> Option<EntityRef> {
+    let (colour, _) = read(saved);
+    let since = rising_since(saved);
+    if since.is_some_and(|t| (0..CLIMB).contains(&(now - t))) {
+        return Some(e);
+    }
+    let at = [at[0], at[1] + if since.is_some() { RISE * CLIMB as f64 } else { 0.0 }, at[2]];
+    let top = [at[0], at[1] + HEIGHT, at[2]];
+    let next = [top[0], top[1] + RISE * CLIMB as f64, top[2]];
+    let clear = level.clip(&*host, top, next, mod_api::ClipBlock::Collider, mod_api::ClipFluid::None).is_none_or(|h| h.miss);
+    let state = if clear { rising(colour, now) } else { state(colour, Tie::Free) };
+    if since.is_some() {
+        return relocate(host, level, e, at, state);
+    }
+    if clear {
+        let _ = STATE.set(host.attachments(), Holder::Entity(e.id()), state);
+    }
+    Some(e)
+}
+
+/// The game test of [`rise`]: a balloon let go at `at` is as high as it should be after a second.
 pub(crate) fn follows(host: &mut dyn ServerHost, level: LevelRef, at: [f64; 3]) -> Result<(), String> {
-    let e = level.spawn_entity(host, ENTITY, at, &EntitySpawn::new(SpawnBody::General)).ok_or("no balloon spawned")?;
-    let want = [at[0], at[1] + 2.0, at[2]];
-    follow(host, level, e, want, (0xFF_FF_FF, Tie::Free));
+    let mut e = spawn_as(host, level, at, state(0xFF_FF_FF, Tie::Free)).ok_or("no balloon spawned")?;
+    for now in 0..=CLIMB {
+        let saved = STATE.get_existing(host.attachments(), Holder::Entity(e.id())).ok().flatten().unwrap_or_default();
+        let here = e.position(&*host).ok_or("the balloon has no place")?;
+        e = rise(host, level, e, &saved, here, now).ok_or("the balloon's copy did not spawn")?;
+    }
+    let want = [at[0], at[1] + RISE * CLIMB as f64, at[2]];
     let found = e.position(&*host);
     let _ = e.discard(host);
     match found {
@@ -322,11 +380,10 @@ impl mod_api::EntityPart for Balloon {
                 let want = [there[0], there[1] + height + ABOVE_HEAD, there[2]];
                 let player = target.uuid(host).and_then(|u| host.player(u));
                 let flying = player.and_then(|p| p.abilities(&*host)).is_some_and(|a| a.flying);
+                follow(host, level, e, want, (colour, tie));
                 if flying {
-                    follow(host, level, e, want, (colour, tie));
                     return;
                 }
-                let _ = e.move_self(host, [want[0] - at[0], want[1] - at[1], want[2] - at[2]]);
                 let v = target.velocity(&*host).unwrap_or([0.0; 3]);
                 let vy = lift(there[1], target_elevation(&*host, level, there), v[1]);
                 match player {
@@ -339,70 +396,11 @@ impl mod_api::EntityPart for Balloon {
                 }
             }
             Tie::Free => {
-                let _ = e.move_self(host, [0.0, RISE, 0.0]);
+                let now = level.game_time(&*host).unwrap_or(0);
+                let _ = rise(host, level, e, &saved, at, now);
             }
         }
     }
-}
-
-/// Mekanism's balloon model (`balloon_free.json`, `balloon_latched.json`): the string, then the
-/// knot, the neck and the balloon, in 16ths of a block, tinted with the colour.
-const STRING_FREE: ([f32; 3], [f32; 3], [f32; 4]) = ([4.5, 3.0, 8.0], [8.5, 19.0, 8.0], [12.0, 0.0, 16.0, 16.0]);
-const STRING_LATCHED: ([f32; 3], [f32; 3], [f32; 4]) = ([7.5, 3.0, 8.0], [8.5, 19.0, 8.0], [0.0, 0.0, 1.0, 16.0]);
-/// Box, then its faces' uvs (down, up, north, south, west, east; none for a face not drawn).
-type BalloonBox = ([f32; 3], [f32; 3], [Option<[f32; 4]>; 6]);
-const BODY: [BalloonBox; 3] = [
-    ([7.5, 20.0, 7.5], [8.5, 20.5, 8.5], [None, None, Some([0.0, 0.0, 1.0, 1.0]), Some([0.0, 0.0, 1.0, 1.0]), Some([0.0, 0.0, 1.0, 1.0]), Some([0.0, 0.0, 1.0, 1.0])]),
-    ([7.0, 19.0, 7.0], [9.0, 20.0, 9.0], [Some([8.0, 2.0, 10.0, 4.0]), Some([3.0, 7.0, 5.0, 9.0]), Some([3.0, 7.0, 5.0, 8.0]), Some([3.0, 7.0, 5.0, 8.0]), Some([3.0, 7.0, 5.0, 8.0]), Some([3.0, 7.0, 5.0, 8.0])]),
-    ([5.0, 20.5, 5.0], [11.0, 27.5, 11.0], [Some([6.0, 0.0, 12.0, 6.0]), Some([0.0, 0.0, 6.0, 6.0]), Some([0.0, 6.0, 6.0, 13.0]), Some([0.0, 6.0, 6.0, 13.0]), Some([6.0, 6.0, 12.0, 13.0]), Some([6.0, 6.0, 12.0, 13.0])]),
-];
-const SPRITE: &str = "mekanismadditions:entity/balloon";
-const STRING_SPRITE: &str = "mekanismadditions:entity/balloon_string";
-
-struct Renderer;
-
-impl mod_api::EntityRenderer for Renderer {
-    fn submit(&self, entity: &mod_api::EntityRenderState, draw: &mut dyn mod_api::BlockEntityDrawContext) -> Result<(), String> {
-        let now = draw.game_time();
-        lock(&DRAWN).insert(entity.id, now);
-        let colour = match entity.values.get("mekanismadditions:color") {
-            Some(Tag::Int(c)) => *c as u32 & 0xFF_FF_FF,
-            _ => 0xFF_FF_FF,
-        };
-        let latched = matches!(entity.values.get("mekanismadditions:latched"), Some(Tag::Byte(1)));
-        // `BalloonRenderer.submit`: the model's block corner at (-0.5, -1, -0.5).
-        draw.push();
-        draw.translate([-0.5, -1.0, -0.5]);
-        draw.unlit(true);
-        let (from, to, uv) = if latched { STRING_LATCHED } else { STRING_FREE };
-        let flipped = [uv[2], uv[1], uv[0], uv[3]];
-        let s = |uv: [f32; 4]| Some(mod_api::CubeFace::new(STRING_SPRITE).with_uv(uv));
-        draw.cube(from, to, [None, None, s(uv), s(flipped), None, None], 0xFF_FF_FF);
-        for (from, to, faces) in BODY {
-            let faces = faces.map(|f| f.map(|uv| mod_api::CubeFace::new(SPRITE).with_uv(uv)));
-            draw.cube(from, to, faces, colour);
-        }
-        draw.unlit(false);
-        draw.pop();
-        Ok(())
-    }
-}
-
-/// Notes each balloon's colour and whether it is tied on its frame.
-struct Values;
-
-impl mod_api::EntityRenderStateModifier for Values {
-    fn modify(&self, host: &dyn mod_api::ClientHost, entity: EntityRef, values: &mut mod_api::EntityRenderStateValues) -> Result<(), String> {
-        let found = host.query(&STATE).ok().and_then(|q| q.get(mod_api::AttachmentHolder::Entity(entity)).ok().flatten());
-        let (colour, tie) = found.as_ref().map_or((0xFF_FF_FF, Tie::Free), read);
-        values.set("mekanismadditions:color", Tag::Int(colour as i32));
-        values.set("mekanismadditions:latched", Tag::Byte(i8::from(tie != Tie::Free)));
-        Ok(())
-    }
-}
-
-pub fn register_renderers(event: &mut mod_api::RegisterEntityRenderersEvent<'_>) {
-    event.renderers.register(ENTITY.to_owned(), Arc::new(Renderer));
 }
 
 const FREE_MODEL: &str = "mekanismadditions:item/balloon_free";
@@ -410,9 +408,7 @@ const LATCHED_MODEL: &str = "mekanismadditions:item/balloon_latched";
 
 /// The free and the latched model (`AdditionsModelCache.BALLOON_FREE`, `BALLOON`).
 static MODELS: Mutex<Option<[ModelRef; 2]>> = Mutex::new(None);
-/// When (in game time) [`Renderer`] last drew each balloon, by entity id.
-static DRAWN: LazyLock<Mutex<HashMap<u32, i64>>> = LazyLock::new(Mutex::default);
-/// Where [`draw_remote`] saw each entity it follows, by id.
+/// Where [`draw`] saw each entity it follows, by id.
 static SEEN: LazyLock<Mutex<HashMap<u32, Seen>>> = LazyLock::new(Mutex::default);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -455,20 +451,18 @@ pub fn resolve(host: &dyn ClientHost) {
     *lock(&MODELS) = model(FREE_MODEL).zip(model(LATCHED_MODEL)).map(|(free, latched)| [free, latched]);
 }
 
-/// `submit_custom_geometry`: the balloons of a server this client plays on, as
-/// `BalloonRenderer` draws them: over the entity it is tied to, else where it is.
-pub fn draw_remote(host: &dyn ClientHost, event: &mut mod_api::SubmitCustomGeometryEvent<'_>) {
+/// `submit_custom_geometry`: the balloons this client knows of, as `BalloonRenderer` draws them:
+/// over the entity it is tied to, else where it is or has risen to.
+pub fn draw(host: &dyn ClientHost, event: &mut mod_api::SubmitCustomGeometryEvent<'_>) {
     let Some(models) = *lock(&MODELS) else { return };
     let Some(level) = host.level(host.dimension()) else { return };
     let Ok(balloons) = host.query(&STATE) else { return };
     let (now, partial) = (event.view.game_time, f64::from(event.view.partial_tick));
     let mut seen = lock(&SEEN);
-    let mut drawn = lock(&DRAWN);
-    drawn.retain(|_, tick| (now - *tick).abs() <= 5);
     let mut copies = [vec![], vec![]];
     for row in balloons.iter().filter_map(Result::ok) {
         let AttachmentHolder::Entity(e) = row.holder else { continue };
-        if drawn.contains_key(&e.id()) || e.level(host).is_some_and(|l| l != level) {
+        if e.level(host).is_some_and(|l| l != level) {
             continue;
         }
         let mut place = |e: EntityRef| {
@@ -484,7 +478,8 @@ pub fn draw_remote(host: &dyn ClientHost, event: &mut mod_api::SubmitCustomGeome
             }),
             _ => None,
         };
-        let Some(at) = over.or_else(|| place(e)) else { continue };
+        let still = || e.position(host).map(|[x, y, z]| [x, y + rising_since(row.value).map_or(0.0, |t| risen(t, now, partial)), z]);
+        let Some(at) = over.or_else(still) else { continue };
         let sky = level.brightness(host, mod_api::LightLayer::Sky, at.map(|v| v.floor() as i32)).unwrap_or(15).clamp(0, 15);
         // `getBlockLightLevel`: always the brightest.
         let light = mod_api::LightCoords::new(15, sky as u8).unwrap_or(mod_api::LightCoords::FULL_BRIGHT);
@@ -498,10 +493,6 @@ pub fn draw_remote(host: &dyn ClientHost, event: &mut mod_api::SubmitCustomGeome
             let _ = event.draw.draw_model_instances(model, &copies);
         }
     }
-}
-
-pub fn register_modifiers(event: &mut mod_api::RegisterEntityRenderStateModifiersEvent<'_>) {
-    event.modifiers.register(ENTITY.to_owned(), Arc::new(Values));
 }
 
 pub fn register(r: &mut dyn Registrar) {
@@ -527,6 +518,15 @@ mod tests {
         }
         assert_eq!(colour_of("mekanismadditions:dark_red_balloon"), Some(0xC9071F));
         assert_eq!(colour_of("mekanismadditions:balloon"), None);
+    }
+
+    #[test]
+    fn a_free_balloon_rises_for_a_second_between_copies() {
+        let c = rising(0x40_40_40, 100);
+        assert_eq!((read(&c), rising_since(&c)), ((0x40_40_40, Tie::Free), Some(100)));
+        assert_eq!(rising_since(&state(0x40_40_40, Tie::Free)), None);
+        assert!((risen(100, 110, 0.5) - RISE * 10.5).abs() < 1e-9);
+        assert_eq!((risen(100, 130, 0.0), risen(100, 99, 0.0)), (RISE * CLIMB as f64, 0.0));
     }
 
     #[test]

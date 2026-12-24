@@ -1,0 +1,92 @@
+{
+  "elements": [
+    {
+      "faces": {
+        "north": {
+          "texture": "#flame",
+          "uv": [
+            8,
+            0,
+            16,
+            2.5
+          ]
+        },
+        "south": {
+          "texture": "#flame",
+          "uv": [
+            0,
+            0,
+            8,
+            2.5
+          ]
+        }
+      },
+      "from": [
+        0,
+        6,
+        8
+      ],
+      "rotation": {
+        "angle": 45,
+        "axis": "x",
+        "origin": [
+          8,
+          8,
+          8
+        ]
+      },
+      "shade": false,
+      "to": [
+        16,
+        10,
+        8
+      ]
+    },
+    {
+      "faces": {
+        "north": {
+          "texture": "#flame",
+          "uv": [
+            8,
+            0,
+            16,
+            2.5
+          ]
+        },
+        "south": {
+          "texture": "#flame",
+          "uv": [
+            0,
+            0,
+            8,
+            2.5
+          ]
+        }
+      },
+      "from": [
+        0,
+        6,
+        8
+      ],
+      "rotation": {
+        "angle": -45,
+        "axis": "x",
+        "origin": [
+          8,
+          8,
+          8
+        ]
+      },
+      "shade": false,
+      "to": [
+        16,
+        10,
+        8
+      ]
+    }
+  ],
+  "textures": {
+    "flame": "mekanism:block/flame",
+    "particle": "mekanism:block/flame"
+  }
+}

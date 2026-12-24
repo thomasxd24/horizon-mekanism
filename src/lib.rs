@@ -577,7 +577,8 @@ impl Hooks for Mekanism {
 
     fn submit_custom_geometry(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::SubmitCustomGeometryEvent<'_>) {
         stabilizer::draw_visuals(host, event);
-        balloons::draw_remote(host, event);
+        balloons::draw(host, event);
+        flame::draw(host, event);
     }
 
     fn mouse_scrolling(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::MouseScrollingEvent) -> Flow {
@@ -590,7 +591,6 @@ impl Hooks for Mekanism {
         settings::client_tick(host);
         tweaker::client_tick(host);
         gear::client_tick(host);
-        flame::client_tick(host);
         portable_teleporter::client_tick(host);
         gear_sound::end_tick(&*host);
         text_input::client_tick(host);
@@ -612,6 +612,7 @@ impl Hooks for Mekanism {
         looks::standalone_models(event);
         gear_model::standalone_models(event);
         balloons::standalone_models(event);
+        flame::standalone_models(event);
     }
 
     fn model_baking_completed(&self, host: &mut dyn mod_api::ClientHost, _: &mut mod_api::ModelBakingCompletedEvent) {
@@ -620,6 +621,7 @@ impl Hooks for Mekanism {
         looks::resolve(&*host);
         gear_model::resolve(&*host);
         balloons::resolve(&*host);
+        flame::resolve(&*host);
     }
 
     fn register_special_model_renderer(&self, _: &RegistrationContext, event: &mut mod_api::RegisterSpecialModelRendererEvent<'_>) {
@@ -679,17 +681,11 @@ impl Hooks for Mekanism {
     fn register_entity_render_state_modifiers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterEntityRenderStateModifiersEvent<'_>) {
         mekasuit_model::register_modifiers(event);
         gear_model::register_modifiers(event);
-        balloons::register_modifiers(event);
     }
 
     fn render_arm(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderArmEvent<'_>) -> Flow {
         mekasuit_model::render_arm(host, event);
         Flow::Continue
-    }
-
-    fn register_entity_renderers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterEntityRenderersEvent<'_>) {
-        balloons::register_renderers(event);
-        flame::register_renderers(event);
     }
 
     fn entity_interact(&self, host: HostSide<'_>, event: &mut mod_api::EntityInteractEvent<'_>) -> Option<mod_api::InteractionResult> {

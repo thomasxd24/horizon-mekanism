@@ -122,7 +122,7 @@ STRUCTURES = {
           for x in (2, 3, 4) for y in (1, 2) for z in (0, 1, 2) if (x, y, z) != (3, 1, 1)],
         ((3, 3, 1), "minecraft:hopper", {"facing": "down"}, {"id": "minecraft:hopper", "Items": [
             item(0, "minecraft:gravel"), item(1, "minecraft:dirt", 2)]}),
-        ((3, 2, 3), "mekanism:basic_logistical_transporter", {}, be("mekanism:basic_logistical_transporter", connections=arms(north=2))),
+        ((3, 2, 3), "mekanism:basic_logistical_transporter", {}, be("mekanism:basic_logistical_transporter", connections=ByteArray(arms(north=2)))),
         ((3, 2, 4), "minecraft:chest", {"facing": "south"}, {"id": "minecraft:chest", "Items": []}),
         ((5, 1, 1), "mekanism:creative_energy_cube", {"facing": "west"}, be("mekanism:creative_energy_cube")),
         ((1, 0, 1), "minecraft:stone", {}, None),
@@ -301,7 +301,7 @@ STRUCTURES.update({
     ],
     # A smelter with items it can't smelt and some energy, for `/setblock ... destroy`.
     "setblock_destroy": [
-        ((0, 0, 0), "mekanism:energized_smelter", {"facing": "north"}, be("mekanism:energized_smelter", [item(0, "minecraft:dirt", 7)], energy=Int(4000))),
+        ((0, 0, 0), "mekanism:energized_smelter", {"facing": "north"}, be("mekanism:energized_smelter", [item(0, "minecraft:dirt", 7)], energy=Int(1000))),
     ],
     # A hopper pushes into a logistical transporter, which carries the items into a chest.
     "logistical_transporter": [

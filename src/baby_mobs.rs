@@ -143,6 +143,12 @@ pub fn joined(host: &mut dyn ServerHost, event: &mod_api::EntityJoinLevelEvent<'
             living.add_attribute_modifier(host, attribute, AttributeModifier::new(id, amount, operation), ModifierLifetime::Permanent);
         }
     }
+    // `LivingEntity.onAttributeUpdated`: no more health than its new maximum.
+    if let (Some(health), Some(max)) = (living.health(&*host), living.max_health(&*host))
+        && health > max
+    {
+        let _ = living.set_health(host, max);
+    }
     // `depopulateDefaultEquipmentSlots`.
     let no_armor = BABIES.iter().position(|(_, baby)| *baby == event.kind).is_some_and(|i| config().spawns[i].no_armor);
     if no_armor && !event.loaded_from_disk {

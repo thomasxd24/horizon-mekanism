@@ -237,7 +237,7 @@ pub const TESTS: &[Test] = &[
         id: "system/setblock_destroy",
         structure: "setblock_destroy",
         setup_ticks: 5,
-        checks: &[Check::Destroyed { pos: [0, 0, 0], drop: "mekanism:energized_smelter", item: "minecraft:dirt", min: 7, energy: 4_000 }],
+        checks: &[Check::Destroyed { pos: [0, 0, 0], drop: "mekanism:energized_smelter", item: "minecraft:dirt", min: 7, energy: 1_000 }],
         known_failure: None,
     },
     Test {
@@ -558,7 +558,7 @@ fn keeper_cache(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32;
 fn flame(host: &mut dyn ServerHost, context: &GameTestContext, from: [i32; 3], ticks: i32, pos: [i32; 3], block: &str) -> Result<(), String> {
     let (a, b) = (context.absolute_pos(from), context.absolute_pos([from[0] + 1, from[1], from[2]]));
     let motion: [f64; 3] = std::array::from_fn(|i| f64::from(b[i] - a[i]) * 0.5);
-    let shot = crate::flame::Flame { mode: crate::weapons::Mode::Inferno, owner: None, left_owner: true, motion };
+    let shot = crate::flame::Flame { mode: crate::weapons::Mode::Inferno, owner: None, left_owner: true, motion, born: 0 };
     let at = std::array::from_fn(|i| f64::from(a[i]) + 0.5 - motion[i] * 0.5);
     let e = crate::flame::spawn(host, context.level, at, [0.0, 0.0], &shot).ok_or("no flame spawned")?;
     let mut age = 0;
