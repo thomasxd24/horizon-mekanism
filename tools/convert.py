@@ -988,7 +988,7 @@ class Converter:
                 "sound": "minecraft:item.spear.use",
                 "hit_sound": "minecraft:item.spear.hit",
             },
-            "minecraft:swing_animation": {"type": "stab", "duration": ticks(duration)},
+            "minecraft:attack_animation": {"type": "stab", "duration": ticks(duration)},
             "minecraft:attribute_modifiers": [
                 {"type": "minecraft:attack_damage", "id": "minecraft:base_attack_damage", "amount": mat["attack_bonus"], "operation": "add_value", "slot": "mainhand"},
                 {"type": "minecraft:attack_speed", "id": "minecraft:base_attack_speed", "amount": round(1.0 / duration - 4.0, 4), "operation": "add_value", "slot": "mainhand"},

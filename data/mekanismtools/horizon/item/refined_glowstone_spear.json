@@ -1,5 +1,9 @@
 {
   "components": {
+    "minecraft:attack_animation": {
+      "duration": 19,
+      "type": "stab"
+    },
     "minecraft:attribute_modifiers": [
       {
         "amount": 2.0,
@@ -42,10 +46,6 @@
     "minecraft:max_damage": 384,
     "minecraft:repairable": {
       "items": "#c:ingots/refined_glowstone"
-    },
-    "minecraft:swing_animation": {
-      "duration": 19,
-      "type": "stab"
     }
   },
   "template": "minecraft:iron_spear"

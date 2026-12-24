@@ -1,5 +1,9 @@
 {
   "components": {
+    "minecraft:attack_animation": {
+      "duration": 16,
+      "type": "stab"
+    },
     "minecraft:attribute_modifiers": [
       {
         "amount": 1.0,
@@ -42,10 +46,6 @@
     "minecraft:max_damage": 128,
     "minecraft:repairable": {
       "items": "#c:gems/lapis"
-    },
-    "minecraft:swing_animation": {
-      "duration": 16,
-      "type": "stab"
     }
   },
   "template": "minecraft:stone_spear"

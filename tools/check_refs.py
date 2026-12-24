@@ -42,6 +42,20 @@ OWN = {"mekanism", "mekanismgenerators", "mekanismadditions", "mekanismtools"}
 # The client look modules that register item model properties, tint sources and special renderers.
 _SRC = Path(__file__).resolve().parent.parent / "src"
 VISUALS_SOURCE = "".join((_SRC / f).read_text(encoding="utf-8") for f in ("visuals.rs", "looks.rs") if (_SRC / f).exists())
+# The component types vanilla 26.4.1's items carry (its `items.json`): the only ones Horizon takes on
+# a mod's item (`mod_content::known_components`); one other and it loads none of the mod's content.
+ITEM_COMPONENTS = {f"minecraft:{c}" for c in (
+    "attack_animation attack_range attribute_modifiers banner_patterns bees block_state block_transformer "
+    "blocks_attacks break_sound brewing_fuel bucket_entity_data bundle_contents charged_projectiles chicken/variant "
+    "compostable consumable container cooking_fuel cushion/color damage damage_resistant damage_type "
+    "death_protection debug_stick_state dispense_behavior dye enchantable enchantment_glint_override enchantments "
+    "entity_data equippable fireworks food glider instrument interact_animation item_model item_name "
+    "jukebox_playable kinetic_weapon lore map_decorations max_damage max_stack_size minimum_attack_charge "
+    "mob_visibility ominous_bottle_amplifier piercing_weapon pot_decorations potion_contents potion_duration_scale "
+    "provides_banner_patterns provides_pottery_pattern provides_trim_material rarity recipes repair_cost repairable "
+    "sign_text_back sign_text_front stored_enchantments suspicious_stew_effects tool tooltip_display use_cooldown "
+    "use_effects use_remainder villager_food weapon writable_book_content "
+).split()}
 VANILLA_FLUIDS = ["empty", "water", "flowing_water", "lava", "flowing_lava"]
 ITEM_MODEL_TYPES = {
     "minecraft:empty", "minecraft:model", "minecraft:composite", "minecraft:condition", "minecraft:select",
@@ -386,6 +400,9 @@ def check_data_components(ids: Ids, errors: list[str]) -> None:
     for ns_dir in sorted(p for p in data.iterdir() if p.is_dir()):
         for rel, p in files(ns_dir):
             if rel.startswith("horizon/"):
+                own = load(p).get("components") if rel.startswith(("horizon/item/", "horizon/block/")) else None
+                for c in sorted({qualify(c.lstrip("!")) for c in own or {}} - ITEM_COMPONENTS):
+                    errors.append(f"data {ns_dir.name}/{rel}: {c} is on no vanilla item, so Horizon refuses all the mod's content")
                 continue
             d = load(p)
             found: set[str] = set()

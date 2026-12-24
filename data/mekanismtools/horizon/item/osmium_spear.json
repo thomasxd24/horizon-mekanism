@@ -1,5 +1,9 @@
 {
   "components": {
+    "minecraft:attack_animation": {
+      "duration": 23,
+      "type": "stab"
+    },
     "minecraft:attribute_modifiers": [
       {
         "amount": 4.0,
@@ -42,10 +46,6 @@
     "minecraft:max_damage": 1024,
     "minecraft:repairable": {
       "items": "#c:ingots/osmium"
-    },
-    "minecraft:swing_animation": {
-      "duration": 23,
-      "type": "stab"
     }
   },
   "template": "minecraft:diamond_spear"
