@@ -815,35 +815,67 @@ class Converter:
             return [(0, y, 0) for y in range(1, 5)]
         return [(0, 1, 0)] + [(x, 2, z) for x in (-1, 0, 1) for z in (-1, 0, 1)]
 
+    # The machines whose shape is read from Mekanism Generators' `BlockShapes`: their block model
+    # leaves out what a renderer draws (the wind generator's tower) or goes past the block.
+    BLOCK_SHAPES = {
+        "mekanismgenerators:wind_generator": "WIND_GENERATOR",
+        "mekanismgenerators:advanced_solar_generator": "ADVANCED_SOLAR_GENERATOR",
+    }
+
+    def java_shape(self, constant: str) -> list:
+        """The boxes of a `BlockShapes` constant as it faces north, in sixteenths, moved by its
+        `.move(x, y, z)` (in blocks)."""
+        path = self.src / "generators/java/mekanism/generators/common/content/blocktype/BlockShapes.java"
+        text = path.read_text()
+        m = re.search(rf"VoxelShape> {constant} = Shapes\.rotateHorizontal\((.*?)\);\n", text, re.S)
+        if not m:
+            die(f"{path}: no {constant}")
+        number = r"\s*(-?[\d.]+)\s*"
+        boxes = [[float(v) for v in b] for b in re.findall(r"\bbox\(" + ",".join([number] * 6) + r"\)", m.group(1))]
+        move = re.search(r"\.move\(" + ",".join([number] * 3) + r"\)", m.group(1))
+        by = [float(v) * 16 for v in move.groups()] if move else [0.0] * 3
+        return [[v + by[i % 3] for i, v in enumerate(b)] for b in boxes]
+
+    @staticmethod
+    def shape_cell(boxes: list, o: tuple) -> list:
+        """The part of `boxes` (sixteenths) in the block at offset `o`, in blocks."""
+        cell = []
+        for b in boxes:
+            c = [max(0.0, min(1.0, b[i] / 16 - o[i % 3])) for i in range(6)]
+            if all(c[i + 3] - c[i] > 0.01 for i in range(3)):
+                cell.append([round(v, 5) for v in c])
+        cell = [list(c) for c in sorted(set(map(tuple, cell)))]
+        cell = [c for c in cell if not any(d != c and all(d[i] <= c[i] and d[i + 3] >= c[i + 3] for i in range(3)) for d in cell)]
+        return fit_shape(cell)
+
     def bounding_shapes(self) -> None:
         """`TileEntityBoundingBlock.proxyShape`: the part of the machine's shape over each bounding
         block, as values of the bounding block's `shape` state, and the table the native code
-        picks them from. A spot the model leaves empty stays a full cube (`full`)."""
+        picks them from. A spot the shape leaves empty stays a full cube (`full`)."""
         shapes: dict[str, list] = {"full": [[0, 0, 0, 1, 1, 1]]}
         names: dict[str, str] = {}
         rows = []
         for full, footprint in self.BOUNDING_MACHINES.items():
             seen = set()
+            java = self.java_shape(self.BLOCK_SHAPES[full]) if full in self.BLOCK_SHAPES else None
+            own = {}
             for state, model, x, y in self.blockstate_info(*full.split(":"))[1]:
                 facing = state.get("facing")
                 elements = (self.model(model) or {}).get("elements") if model else None
-                if not facing or facing in seen or not elements:
+                if not facing or facing in seen or not (elements or java):
                     continue
                 seen.add(facing)
                 boxes = []
-                for e in elements:
+                for b in java or []:
+                    boxes.append(self.rotate_box(b, x, y))
+                for e in [] if java else elements:
                     f, t = e.get("from"), e.get("to")
                     if f and t:
                         boxes.append(self.rotate_box([min(float(a), float(b)) for a, b in zip(f, t)] + [max(float(a), float(b)) for a, b in zip(f, t)], x, y))
+                if java:
+                    own[facing] = self.shape_cell(boxes, (0, 0, 0))
                 for o in self.bounding_offsets(footprint, facing):
-                    cell = []
-                    for b in boxes:
-                        c = [max(0.0, min(1.0, b[i] / 16 - o[i % 3])) for i in range(6)]
-                        if all(c[i + 3] - c[i] > 0.01 for i in range(3)):
-                            cell.append([round(v, 5) for v in c])
-                    cell = [list(c) for c in sorted(set(map(tuple, cell)))]
-                    cell = [c for c in cell if not any(d != c and all(d[i] <= c[i] and d[i + 3] >= c[i + 3] for i in range(3)) for d in cell)]
-                    cell = fit_shape(cell)
+                    cell = self.shape_cell(boxes, o)
                     if not cell:
                         continue
                     key = json.dumps(cell)
@@ -851,6 +883,8 @@ class Converter:
                         names[key] = f"s{len(names)}"
                         shapes[names[key]] = cell
                     rows.append((full, facing, o, names[key]))
+            if own:
+                self.blocks[full]["shapes"] = {"properties": ["facing"], "values": dict(sorted(own.items())), "default": [[0, 0, 0, 1, 1, 1]]}
         decl = self.blocks["mekanism:bounding_block"]
         decl["state_properties"] = {"shape": {"type": "enum", "values": list(shapes)}}
         decl["default_state"] = {"shape": "full"}

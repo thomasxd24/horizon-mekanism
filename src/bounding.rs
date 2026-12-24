@@ -280,6 +280,14 @@ mod tests {
             assert!(offsets(footprint_of(machine).unwrap(), facing).contains(&offset), "{machine} {facing} {offset:?}");
         }
         assert_ne!(shape_of("mekanism:digital_miner", "north", [0, 1, 1]), "full");
+        // `BlockShapes` covers every spot of the wind and advanced solar generators.
+        for (machine, footprint) in [("mekanismgenerators:wind_generator", Footprint::Wind), ("mekanismgenerators:advanced_solar_generator", Footprint::Solar)] {
+            for facing in ["north", "south", "west", "east"] {
+                for o in offsets(footprint, facing) {
+                    assert_ne!(shape_of(machine, facing, o), "full", "{machine} {facing} {o:?}");
+                }
+            }
+        }
         assert_eq!(shape_of("minecraft:stone", "north", [0, 1, 0]), "full");
         assert_eq!(offsets(Footprint::Above, "north"), vec![[0, 1, 0]]);
         assert_eq!(offsets(Footprint::Miner, "east").len(), 17);
