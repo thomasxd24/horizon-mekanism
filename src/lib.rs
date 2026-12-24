@@ -607,6 +607,7 @@ impl Hooks for Mekanism {
         security_tab::client_tick(host);
         machine_screen::client_tick(host);
         dropper::client_tick(host);
+        alarm::client_tick(&*host);
         looks::client_tick(&*host);
         radiation::client_tick(host);
     }

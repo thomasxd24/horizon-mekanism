@@ -2,9 +2,8 @@
 //! lit at full brightness (`src/light.rs`), and sounds Mekanism's alarm.
 //!
 //! The server checks its power every three ticks (`delaySupplier`) and sets the `active` state.
-//! Each client plays the alarm at the block while it is active (Mekanism's looping machine
-//! sound, `withSound`): the clip again as soon as the last one ends, so an alarm that is turned
-//! off, broken or unloaded falls silent within one clip (1.4 seconds).
+//! Each client loops the alarm at the block while it is active (Mekanism's looping machine
+//! sound, `withSound`), and stops it once the alarm is turned off, broken or unloaded.
 
 use mod_api::{BlockEntityEvent, BlockEntityTickEvent, ClientHost, Compound, Host, LevelSide, Registrar, ServerHost, SoundPlay, SoundRef, SoundState};
 use std::collections::HashMap;
@@ -14,10 +13,31 @@ pub const SOUND: &str = "mekanism:tile.machine.industrial_alarm";
 /// `delaySupplier`: ticks between power checks.
 pub const CHECK_TICKS: i64 = 3;
 
-/// Each alarm's clip playing on this client, by position.
-static PLAYING: Mutex<Option<HashMap<[i32; 3], SoundRef>>> = Mutex::new(None);
+/// An alarm's loop on this client, and the client ticks since its block last ticked.
+struct Loop {
+    sound: SoundRef,
+    unseen: u8,
+}
 
-/// Whether an active alarm starts its clip again: when none plays (`state` of the last).
+/// Each alarm's loop, by position.
+static PLAYING: Mutex<Option<HashMap<[i32; 3], Loop>>> = Mutex::new(None);
+/// Client ticks without a tick of its block after which a loop stops: the block is gone.
+const UNSEEN_TICKS: u8 = 3;
+
+/// Stops the loops of alarms that were broken or unloaded, once a client tick.
+pub fn client_tick(host: &dyn ClientHost) {
+    if let Some(playing) = PLAYING.lock().unwrap().as_mut() {
+        playing.retain(|_, l| {
+            l.unseen += 1;
+            if l.unseen > UNSEEN_TICKS {
+                l.sound.stop(host);
+            }
+            l.unseen <= UNSEEN_TICKS
+        });
+    }
+}
+
+/// Whether an active alarm starts its loop: when none plays (`state` of the last).
 pub fn replay(active: bool, state: Option<SoundState>) -> bool {
     active && !matches!(state, Some(SoundState::Playing | SoundState::Waiting))
 }
@@ -60,18 +80,22 @@ impl mod_api::BlockEntityPart for Alarm {
         let active = event.state.property(&states, "active").ok().flatten() == Some("true");
         let mut guard = PLAYING.lock().unwrap();
         let playing = guard.get_or_insert_with(HashMap::new);
-        let last = playing.get(&event.pos).and_then(|s| s.state(&*host));
+        let last = playing.get_mut(&event.pos).and_then(|l| {
+            l.unseen = 0;
+            l.sound.state(&*host)
+        });
         if !active {
-            if let Some(s) = playing.remove(&event.pos) {
-                s.stop(&*host);
+            if let Some(l) = playing.remove(&event.pos) {
+                l.sound.stop(&*host);
             }
             return;
         }
         if replay(active, last) {
             let p = event.pos;
             let at = [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
-            if let Some(s) = host.play_local_sound(&SoundPlay::at(SOUND, mod_api::SoundSource::Blocks, at), 0) {
-                playing.insert(p, s);
+            let play = SoundPlay::at(SOUND, mod_api::SoundSource::Blocks, at).with_volume(crate::settings::base_volume(&*host)).looping(0);
+            if let Some(sound) = host.play_local_sound(&play, 0) {
+                playing.insert(p, Loop { sound, unseen: 0 });
             }
         }
     }
@@ -88,7 +112,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_alarm_plays_again_once_its_clip_ends() {
+    fn the_alarm_starts_its_loop_when_none_plays() {
         assert!(replay(true, None));
         assert!(replay(true, Some(SoundState::Stopped)));
         assert!(!replay(true, Some(SoundState::Playing)));
