@@ -43,6 +43,8 @@ pub fn kind_of(id: &str) -> Option<Kind> {
     match id {
         "minecraft:zombie" | "minecraft:husk" | "minecraft:zombie_villager" => Some(Kind::Zombie),
         "minecraft:skeleton" | "minecraft:stray" | "minecraft:bogged" | "minecraft:parched" => Some(Kind::Skeleton),
+        // The baby archers are `ArmorSpawnable`.
+        baby if crate::baby_mobs::is_archer(baby) => Some(Kind::Skeleton),
         "minecraft:piglin" => Some(Kind::Piglin),
         _ => None,
     }

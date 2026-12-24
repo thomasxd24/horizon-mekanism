@@ -1,0 +1,7 @@
+{
+  "template": "minecraft:creeper",
+  "baby": true,
+  "width": 0.4902,
+  "height": 1.02,
+  "experience_multiplier": 2.5
+}

@@ -1,3 +1,8 @@
 {
+  "components": {
+    "minecraft:entity_data": {
+      "id": "mekanismadditions:baby_bogged"
+    }
+  },
   "template": "minecraft:bogged_spawn_egg"
 }

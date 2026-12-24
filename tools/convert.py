@@ -804,11 +804,9 @@ class Converter:
         if full in GEAR:
             return copy.deepcopy(GEAR[full])
         if name.endswith("_spawn_egg"):
-            vanilla = name[len("baby_"):] if name.startswith("baby_") else name
-            if vanilla == "parched_spawn_egg":
-                vanilla = "husk_spawn_egg"
-            self.report.note("spawn eggs spawn the adult vanilla mob (no baby mob entity types yet)", full)
-            return {"template": f"minecraft:{vanilla}"}
+            # The entity types are tools/gen_baby_mobs.py's.
+            entity = f"{ns}:{name[:-len('_spawn_egg')]}"
+            return {"template": f"minecraft:{name.removeprefix('baby_')}", "components": {"minecraft:entity_data": {"id": entity}}}
         for prefix in s["plain_item_prefixes"]:
             if name.startswith(prefix):
                 return {"template": "minecraft:iron_ingot"}
@@ -1674,7 +1672,7 @@ class Converter:
 
     def fix_biome_modifier(self, d, rel):
         if d.get("type") not in SUPPORTED_BIOME_MODIFIERS:
-            # Mekanism Additions' baby mob spawns: the baby mob entity types aren't ported.
+            # Mekanism Additions' `baby_mob_spawn`s are written out by tools/gen_baby_mobs.py.
             self.report.note("biome modifiers of types Horizon doesn't read (left out)", f"{rel} ({d.get('type')})")
             return None
         feats = d.get("features")

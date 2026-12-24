@@ -136,6 +136,7 @@ mod server_config;
 mod networks;
 mod portable_qio;
 mod portal_fx;
+mod baby_mobs;
 mod balloons;
 mod readers;
 mod redstone;
@@ -449,7 +450,24 @@ impl Hooks for Mekanism {
         if event.cancelled { Flow::Cancel } else { Flow::Continue }
     }
 
-    fn explosion_start(&self, _: &mut dyn ServerHost, event: &mut mod_api::ExplosionStartEvent<'_>) -> Flow {
+    fn entity_join_level(&self, host: &mut dyn ServerHost, event: &mut mod_api::EntityJoinLevelEvent<'_>) -> Flow {
+        baby_mobs::joined(host, event);
+        Flow::Continue
+    }
+
+    fn projectile_launch(&self, host: &mut dyn ServerHost, event: &mut mod_api::ProjectileLaunchEvent<'_>) {
+        baby_mobs::launched(host, event);
+    }
+
+    fn potential_spawns(&self, _: &dyn mod_api::Host, event: &mut mod_api::PotentialSpawnsEvent<'_>) -> Flow {
+        baby_mobs::add_spawns(event.category, event.entries);
+        Flow::Continue
+    }
+
+    fn explosion_start(&self, host: &mut dyn ServerHost, event: &mut mod_api::ExplosionStartEvent<'_>) -> Flow {
+        if baby_mobs::exploded(host, event.explosion) {
+            return Flow::Cancel;
+        }
         if obsidian_tnt::explosion(event.explosion.source, event.explosion.center) {
             return Flow::Cancel;
         }

@@ -1,0 +1,7 @@
+{
+  "template": "minecraft:wither_skeleton",
+  "baby": true,
+  "width": 0.5719,
+  "height": 1.2,
+  "experience_multiplier": 2.5
+}
