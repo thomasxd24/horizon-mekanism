@@ -145,6 +145,7 @@ mod portable_qio;
 mod portable_teleporter;
 mod portal_fx;
 mod baby_mobs;
+mod baby_models;
 mod balloons;
 mod flame;
 mod readers;
@@ -293,6 +294,7 @@ impl Hooks for Mekanism {
         tooltips::register(r);
         settings::register(r);
         server_config::register(r);
+        baby_mobs::register(r);
         // Last: after every block entity type's own Parts (the first update tag wins).
         security_tab::attach_tags(r);
     }
@@ -397,6 +399,7 @@ impl Hooks for Mekanism {
             keep::tick(host);
             retrogen::tick(host, event.level);
             heat::tick_networks(host, event.level);
+            baby_mobs::tick(host, event.level);
         }
     }
 
@@ -661,6 +664,16 @@ impl Hooks for Mekanism {
     fn register_entity_layers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterEntityLayersEvent<'_>) {
         mekasuit_model::register_layers(event);
         gear_model::register_layers(event);
+        baby_models::register_layers(event);
+    }
+
+    fn render_living_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderLivingPreEvent<'_>) -> Flow {
+        baby_models::pre(host, event);
+        Flow::Continue
+    }
+
+    fn living_model_posed(&self, _: &dyn mod_api::LoopContext, event: &mut mod_api::LivingModelPosedEvent<'_>) {
+        baby_models::posed(event);
     }
 
     fn register_entity_render_state_modifiers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterEntityRenderStateModifiersEvent<'_>) {
