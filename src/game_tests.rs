@@ -95,6 +95,11 @@ pub const TESTS: &[Test] = &[
     Test { id: "machine/combiner", structure: "combiner", setup_ticks: OPERATION, checks: &[out(2, "minecraft:deepslate_iron_ore", 1)], known_failure: None },
     Test { id: "machine/purification_chamber", structure: "purification_chamber", setup_ticks: OPERATION, checks: &[out(2, "mekanism:clump_iron", 3)], known_failure: None },
     Test { id: "machine/chemical_injection_chamber", structure: "chemical_injection_chamber", setup_ticks: OPERATION, checks: &[out(2, "mekanism:shard_iron", 1)], known_failure: None },
+    // The chemical machines' fluid item slots (`FluidInventorySlot`): the container goes on to
+    // the output slot, on the separator it stays.
+    Test { id: "machine/washer_fluid_slot", structure: "washer_fluid_slot", setup_ticks: 20, checks: &[out(5, "minecraft:bucket", 1), Check::Empty { pos: [1, 0, 0], slot: 4 }, Check::Fluid { pos: [1, 0, 0], min: 1000 }], known_failure: None },
+    Test { id: "machine/separator_fluid_slot", structure: "separator_fluid_slot", setup_ticks: 20, checks: &[out(5, "minecraft:bucket", 1), Check::Chemical { pos: [1, 0, 0], min: 1 }], known_failure: None },
+    Test { id: "machine/rotary_fluid_slot", structure: "rotary_fluid_slot", setup_ticks: 20, checks: &[out(5, "minecraft:water_bucket", 1), Check::Empty { pos: [1, 0, 0], slot: 4 }], known_failure: None },
     Test { id: "machine/precision_sawmill", structure: "precision_sawmill", setup_ticks: OPERATION, checks: &[out(1, "minecraft:oak_planks", 6)], known_failure: None },
     Test {
         id: "factory/basic_smelting_factory",

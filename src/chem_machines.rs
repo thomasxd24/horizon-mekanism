@@ -454,10 +454,11 @@ pub fn item_slots(def: &ChemDef) -> crate::sides::ItemSlots {
             layout.outputs.extend(&drains);
             layout.preset = Some(TWO_INPUT_ITEM);
         }
-        // `TWO_OUTPUT_ITEM` (its fluid slot isn't ported).
+        // `TWO_OUTPUT_ITEM`, its fluid slot the input.
         "electrolytic_separator" => {
             layout.numbered = vec![(DataType::Output1, vec![drains[0]]), (DataType::Output2, vec![drains[1]])];
             layout.preset = Some(TWO_OUTPUT_ITEM);
+            layout.input_both = true;
         }
         // `MACHINE` with the chemical slots as the inputs and outputs (`setupItemIOConfig`).
         _ => {
@@ -472,12 +473,89 @@ pub fn item_slots(def: &ChemDef) -> crate::sides::ItemSlots {
         "solar_neutron_activator" => layout.preset = Some(no_top(layout.defaults())),
         _ => {}
     }
+    // The fluid slot is an input; the slots finished containers go to are outputs.
+    if let Some(f) = fluid_slots(def) {
+        layout.inputs.push(f.input);
+        layout.fluid.push(f.input);
+        layout.outputs.extend(f.output);
+        layout.outputs.extend(f.chem_output);
+    }
     layout
 }
 
-/// Every menu slot: the layout's and the chemical item slots.
+/// The machine's fluid item slots, after its chemical ones.
+pub fn fluid_slots(def: &ChemDef) -> Option<crate::chem_fluid_slots::FluidSlots> {
+    crate::chem_fluid_slots::fluid_slots(def, def.layout.slots + chem_slots(def).len())
+}
+
+/// Every menu slot: the layout's, the chemical item slots and the fluid item slots.
 pub fn total_slots(def: &ChemDef) -> usize {
-    def.layout.slots + chem_slots(def).len()
+    def.layout.slots + chem_slots(def).len() + fluid_slots(def).map_or(0, |f| f.count())
+}
+
+/// Whether some recipe of `def` uses `fluid` as its input.
+fn uses_fluid(host: &dyn Host, def: &ChemDef, fluid: &str) -> bool {
+    let guard = LOADED.read().unwrap();
+    let Some(loaded) = guard.as_ref() else { return false };
+    def.recipe_types.iter().flat_map(|t| loaded.recipes.get(t).into_iter().flatten()).any(|r| {
+        let input = match r {
+            ChemRecipe::FluidChemicalToChemical { fluid, .. } | ChemRecipe::Reaction { fluid, .. } => Some(fluid),
+            ChemRecipe::FluidToChemicals { input, .. } => Some(input),
+            ChemRecipe::Rotary { fluid_in, .. } => fluid_in.as_ref(),
+            _ => None,
+        };
+        input.is_some_and(|i| i.ingredient.test(fluid, &|f, tag| fluid_in_tag(host, f, tag)))
+    })
+}
+
+/// Moves fluid between the fluid item slot's container and the tank (`FluidInventorySlot`
+/// `fillTankFromSlot` / `drainTankIntoSlot`).
+fn fluid_slot_tick(host: &mut dyn ServerHost, def: &ChemDef, inv: &mut Inv<ItemStack>, rotary: Rotary) {
+    let Some(slots) = fluid_slots(def) else { return };
+    if inv.items.get(slots.input).is_none_or(Option::is_none) {
+        return;
+    }
+    let tank = &mut inv.fluids[0];
+    let inside = tank.fluid.clone().filter(|_| tank.amount > 0);
+    if crate::chem_fluid_slots::drains(def, rotary) {
+        if let Some(fluid) = inside {
+            let went = crate::chem_fluid_slots::fill_from_tank(host, &mut inv.items, slots.input, slots.output, &fluid, tank.amount);
+            tank.extract(went);
+        }
+        return;
+    }
+    let room = tank.capacity.saturating_sub(tank.amount);
+    let moved = crate::chem_fluid_slots::empty_into_tank(host, &mut inv.items, slots.input, slots.output, |h, id| match &inside {
+        Some(f) if f != id => 0,
+        Some(_) => room,
+        None if uses_fluid(h, def, id) => room,
+        None => 0,
+    });
+    if let Some((id, amount)) = moved {
+        tank.insert(&id, amount, false);
+    }
+}
+
+/// What automation may put into the fluid slot of machine `N` of [`CHEM_MACHINES`].
+fn fluid_slot_rule<const N: usize>(host: &mut dyn ServerHost, _: mod_api::BlockSide, slot: usize, resource: &mod_api::ItemResource) -> bool {
+    let def = &CHEM_MACHINES[N];
+    if fluid_slots(def).is_none_or(|f| f.input != slot) {
+        return true;
+    }
+    resource.to_stack(1).is_some_and(|s| fluid_item_fits(&*host, def, &s))
+}
+
+/// Whether a container belongs in the fluid slot (`FluidInventorySlot.canFill` /
+/// `canRotaryInsert`): it holds a fluid the machine uses, or on the rotary condensentrator it
+/// is empty.
+///
+/// Adapted: Mekanism also asks whether the tank takes that fluid now, and the rotary
+/// condensentrator which way it runs.
+fn fluid_item_fits(host: &dyn Host, def: &ChemDef, stack: &ItemStack) -> bool {
+    match crate::chem_fluid_slots::holds(host, stack) {
+        Some(fluid) => uses_fluid(host, def, &fluid),
+        None => is_rotary(def) && crate::chem_fluid_slots::is_container(host, stack),
+    }
 }
 
 /// Moves chemicals between the chemical item slots' items and their tanks (`ChemicalInventorySlot`
@@ -485,6 +563,7 @@ pub fn total_slots(def: &ChemDef) -> usize {
 /// machine uses there.
 fn chem_slot_tick(def: &ChemDef, inv: &mut Inv<ItemStack>, rotary: Rotary) {
     let l = &def.layout;
+    let output = fluid_slots(def).and_then(|f| f.chem_output);
     for (slot, k, kind) in chem_slots(def) {
         let Some(stack) = inv.items.get(slot).cloned().flatten() else { continue };
         let fills = match kind {
@@ -502,16 +581,35 @@ fn chem_slot_tick(def: &ChemDef, inv: &mut Inv<ItemStack>, rotary: Rotary) {
             let room = tank.capacity.saturating_sub(tank.amount);
             if room > 0
                 && let Some((id, took, emptied)) = crate::chem_items::drain(&stack, Some(&id), room)
+                && settle_chemical(&mut inv.items, slot, output, emptied, true)
             {
                 tank.insert(&id, took, false);
-                inv.items[slot] = Some(emptied);
             }
         } else if let Some(chemical) = tank.chemical.clone().filter(|_| tank.amount > 0) {
             let (went, filled) = crate::chem_items::fill(&stack, &chemical, tank.amount);
-            if went > 0 {
+            if went > 0 && settle_chemical(&mut inv.items, slot, output, filled, false) {
                 tank.extract(went, false);
-                inv.items[slot] = Some(filled);
             }
+        }
+    }
+}
+
+/// Puts a chemical item back after a transfer: into its slot, or once done (empty after
+/// `emptying`, else full) into the output slot of a machine that has one
+/// (`InOutSlotResourceItemAccess`). False when that slot is taken, and nothing moves.
+fn settle_chemical(items: &mut [Option<ItemStack>], slot: usize, output: Option<usize>, after: ItemStack, emptying: bool) -> bool {
+    let amount = crate::chem_items::contents(&after).map_or(0, |(_, a)| a);
+    let done = crate::chem_items::holds(&after).is_some_and(|h| crate::chem_items::leaves(h, amount, !emptying));
+    match output.filter(|_| done) {
+        Some(o) if items[o].is_some() => false,
+        Some(o) => {
+            items[slot] = None;
+            items[o] = Some(after);
+            true
+        }
+        None => {
+            items[slot] = Some(after);
+            true
         }
     }
 }
@@ -687,6 +785,8 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
     };
     let pos = event.pos;
     let level = server.level(server.dimension());
+    let rotary = rotary_mode(&fields.nbt);
+    fluid_slot_tick(server, def, &mut inv, rotary);
     let host: &dyn Host = &*server;
     let upgrades = if def.power == Power::Electric { machines::installed_upgrades(&inv.items, l.upgrades, &mut fields.nbt, host) } else { Upgrades::default() };
     // `AttributeEnergy`: usage × max(ticks, 4); the reaction chamber also needs room for its
@@ -700,7 +800,6 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
         machines::charge_from_slot(host, &mut inv.items, slot, &mut state.energy, cap);
     }
     state.energy = state.energy.clamp(0, cap);
-    let rotary = rotary_mode(&fields.nbt);
     chem_slot_tick(def, &mut inv, rotary);
     // `canFunction`: held by redstone, no recipe runs and the progress waits.
     let can_function = match level {
@@ -946,7 +1045,15 @@ pub fn register(r: &mut dyn Registrar) {
         let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[def.id]).build();
         crate::machine_sound::attach(r, &kind, def.id);
         let items = match item_sides {
-            Some(s) => Some(crate::sides::provide(r, block, &kind, s, machines::charges)),
+            Some(s) => {
+                let rule: Option<crate::sides::InsertRule> = match def.id {
+                    "mekanism:chemical_washer" => Some(fluid_slot_rule::<2>),
+                    "mekanism:electrolytic_separator" => Some(fluid_slot_rule::<5>),
+                    "mekanism:rotary_condensentrator" => Some(fluid_slot_rule::<6>),
+                    _ => None,
+                };
+                Some(crate::sides::provide_with_rule(r, block, &kind, s, machines::charges, rule))
+            }
             None => {
                 if def.power == Power::Electric {
                     crate::sides::provide_energy(r, block, &kind);
@@ -1150,6 +1257,15 @@ fn slot_positions(def: &ChemDef) -> Vec<Option<[f32; 2]>> {
     if let Some(i) = l.energy {
         out[i] = Some(m.energy);
     }
+    if let Some(f) = fluid_slots(def) {
+        let [input, output, chem_output] = crate::chem_fluid_slots::positions(def);
+        out[f.input] = Some(input);
+        for (slot, at) in [(f.output, output), (f.chem_output, chem_output)] {
+            if let Some(i) = slot {
+                out[i] = Some(at);
+            }
+        }
+    }
     // In the upgrade window (`machine_screen.rs`), so off the screen; not `None`: Horizon
     // refuses every click on a slot a screen hides.
     out[l.upgrades[0]] = OFF_SCREEN;
@@ -1202,13 +1318,19 @@ fn draw(host: &dyn mod_api::ClientHost, def: &ChemDef, event: &mut ScreenDrawEve
     let l = &def.layout;
     let m = mek(def);
     let chem = chem_slots(def);
+    let fluid = fluid_slots(def);
+    if def.id == "mekanism:chemical_washer" {
+        // `GuiSideHolder` (-26, 66, 57 tall) behind the fluid slots.
+        crate::gui::slot_holder(&mut *event.draw, at([-26.0, 66.0, 26.0, 57.0]), true);
+    }
     crate::gui::background(&mut *event.draw, event.origin, m.size, &slot_positions(def), |i| {
         if let Some((_, _, kind)) = chem.iter().find(|(s, _, _)| *s == i) {
             match kind {
-                ChemSlot::Fill => crate::gui::SlotKind::Input,
+                ChemSlot::Fill | ChemSlot::Rotary => crate::gui::SlotKind::Input,
                 ChemSlot::Drain => crate::gui::SlotKind::Output,
-                ChemSlot::Rotary => crate::gui::SlotKind::Normal,
             }
+        } else if let Some(f) = fluid.filter(|f| i >= f.input) {
+            if i == f.input { crate::gui::SlotKind::Input } else { crate::gui::SlotKind::Output }
         } else if Some(i) == l.item_in {
             crate::gui::SlotKind::Input
         } else if Some(i) == l.item_out {
@@ -1220,6 +1342,10 @@ fn draw(host: &dyn mod_api::ClientHost, def: &ChemDef, event: &mut ScreenDrawEve
         }
     }, [8.0, m.size[1] - 82.0]);
     let draw = &mut *event.draw;
+    if def.id == "mekanism:chemical_washer" {
+        // `TextureWidget.downArrow` from the full container to the empty one.
+        draw.sprite("mekanism:arrow/down", [0.0, 0.0, 8.0, 9.0], at([-17.0, 90.0, 8.0, 9.0]), None);
+    }
     let tank_at = |k: usize| data::TANKS + data::PER_TANK * k;
     for &(k, x, y, h) in m.gauges {
         let at_k = tank_at(k);
@@ -1278,7 +1404,9 @@ impl mod_api::MenuPart for ChemSlots {
             event.may_place = false;
         }
         // Chemical item slots take only items that hold a chemical.
-        if event.slot >= self.0.layout.slots {
+        if let Some(f) = fluid_slots(self.0).filter(|f| event.slot >= f.input) {
+            event.may_place &= event.slot == f.input && fluid_item_fits(host, self.0, event.stack);
+        } else if event.slot >= self.0.layout.slots {
             event.may_place &= crate::chem_items::holds(event.stack).is_some();
         }
     }

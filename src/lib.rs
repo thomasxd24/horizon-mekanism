@@ -41,6 +41,7 @@ pub(crate) fn own_block_part<P: mod_api::BlockPart>(
 }
 
 pub mod chem_engine;
+mod chem_fluid_slots;
 pub mod chem_recipe;
 pub mod chemical;
 pub mod energy;
