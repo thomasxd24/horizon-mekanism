@@ -290,6 +290,23 @@ fn held(host: &dyn Host, level: LevelRef, pos: [i32; 3], fam: usize) -> [u64; 3]
     [stored, capacity, flow_at(host, level, pos)]
 }
 
+/// The name of what the transmitter at `pos` carries, if anything (its fluid block's name, the
+/// chemical's own).
+fn carried(host: &dyn Host, level: LevelRef, pos: [i32; 3], fam: usize) -> Option<Text> {
+    let nbt = host.block_entity(level, pos)?.data(host)?;
+    let (kind, id) = match fam {
+        1 => ("block", crate::tanks::read_fluids(&nbt, &[u32::MAX]).into_iter().find(|t| t.amount > 0)?.fluid?),
+        2 => ("chemical", crate::tanks::read_chemicals(&nbt, &[u64::MAX]).into_iter().find(|t| t.amount > 0)?.chemical?),
+        _ => return None,
+    };
+    Some(Text::translate(format!("{kind}.{}", id.replacen(':', ".", 1)), vec![]))
+}
+
+/// Millibuckets as buckets, as Java writes the float.
+fn buckets(mb: u64) -> String {
+    format!("{:?}", mb as f32 / 1_000.0)
+}
+
 fn border(host: &mut dyn ServerHost, player: PlayerRef, title: Text) {
     say(host, player, Text::translate("network_reader.mekanism.border", vec![Text::literal("-------------"), Text::translate("generic.mekanism.square_bracket", vec![title])]));
 }
@@ -321,28 +338,45 @@ impl mod_api::ItemPart for NetworkReader {
         let mekanism = Text::translate("constants.mekanism.mod_name", vec![]);
         if let Some(fam) = family_at(&*host, level, pos) {
             border(host, player, mekanism);
+            let name = std::cell::RefCell::new(None);
             let line = {
                 let h: &dyn Host = &*host;
-                walk(pos, |p| family_at(h, level, p) == Some(fam), |p| h.block_entity(level, p).is_some(), |p| held(h, level, p, fam))
+                walk(pos, |p| family_at(h, level, p) == Some(fam), |p| h.block_entity(level, p).is_some(), |p| {
+                    let found = held(h, level, p, fam);
+                    if found[0] > 0 && name.borrow().is_none() {
+                        *name.borrow_mut() = carried(h, level, p, fam);
+                    }
+                    found
+                })
             };
             say(host, player, gray("network_reader.mekanism.transmitters", vec![Text::literal(line.transmitters.to_string())]));
             say(host, player, gray("network_reader.mekanism.acceptors", vec![Text::literal(line.acceptors.to_string())]));
             let show = |v: u64| match fam {
                 0 => Some(crate::mb_screen::joules(v)),
-                1 | 2 => Some(format!("{v} mB")),
+                1 | 2 => Some(v.to_string()),
                 _ => None,
             };
             if let Some(b) = show(line.capacity.saturating_sub(line.stored)) {
-                say(host, player, gray("network_reader.mekanism.needed", vec![Text::literal(b)]));
+                // `FluidNetwork.getNeededInfo` counts buckets.
+                let needed = if fam == 1 { Text::translate("network.mekanism.fluid_needed", vec![Text::literal(buckets(line.capacity.saturating_sub(line.stored)))]) } else { Text::literal(b) };
+                say(host, player, gray("network_reader.mekanism.needed", vec![needed]));
             }
             if let Some(b) = show(line.stored) {
-                say(host, player, gray("network_reader.mekanism.buffer", vec![Text::literal(b)]));
+                // `DynamicBufferedResourceNetwork.getStoredInfo`: what it is and how much.
+                let stored = match name.into_inner() {
+                    _ if fam == 0 => Text::literal(b),
+                    Some(name) if line.stored > 0 => Text::translate("network.mekanism.mb_stored", vec![name, Text::literal(b)]),
+                    _ => Text::translate("gui.mekanism.none", vec![]),
+                };
+                say(host, player, gray("network_reader.mekanism.buffer", vec![stored]));
             }
             if let Some(b) = show(line.flow) {
-                say(host, player, gray("network_reader.mekanism.throughput", vec![Text::translate("generic.mekanism.per_tick", vec![Text::literal(b)])]));
+                let key = if fam == 0 { "generic.mekanism.per_tick" } else { "network.mekanism.mb_per_tick" };
+                say(host, player, gray("network_reader.mekanism.throughput", vec![Text::translate(key, vec![Text::literal(b)])]));
             }
-            if let Some(b) = show(line.capacity) {
-                say(host, player, gray("network_reader.mekanism.capacity", vec![Text::literal(b)]));
+            if fam <= 2 {
+                // `getNetworkReaderCapacity`: the bare number, for energy too.
+                say(host, player, gray("network_reader.mekanism.capacity", vec![Text::literal(line.capacity.to_string())]));
             }
             if let Some(stats) = crate::heat::network_stats(host.dimension(), pos) {
                 // `HeatNetwork.getStoredInfo`, `getFlowInfo`.
@@ -417,6 +451,7 @@ mod tests {
         assert_eq!(capacity_of("mekanism:elite_universal_cable", 0), 1_024_000);
         assert_eq!(capacity_of("mekanism:ultimate_mechanical_pipe", 1), 128_000);
         assert_eq!(capacity_of("mekanism:basic_pressurized_tube", 2), 4_000);
+        assert_eq!((buckets(2_000), buckets(1_500)), ("2.0".to_owned(), "1.5".to_owned()));
         assert_eq!(matching(&["a", "b", "c"], |t| t != "b"), vec!["a", "c"]);
     }
 }
