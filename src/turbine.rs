@@ -994,6 +994,7 @@ pub fn blade_box(y: f32, blade: u32) -> ([f32; 3], [f32; 3]) {
 
 pub fn register(r: &mut dyn Registrar) {
     let g = |r: &mut dyn Registrar, n: &str| r.block_key(&format!("mekanismgenerators:{n}"));
+    crate::cuboid::register_pattern("turbine", g(r, "turbine_casing"));
     let keys = Keys {
         casing: g(r, "turbine_casing"),
         valve: g(r, "turbine_valve"),

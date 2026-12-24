@@ -55,6 +55,14 @@ MODULES = [
     ("mekanismtools", "tools"),
 ]
 OWN = {ns for ns, _ in MODULES}
+# Each cuboid multiblock's wall blocks (`src/cuboid.rs`; the `cell_at` of each module).
+CUBOID_WALLS = {
+    "dynamic_tank": ["mekanism:dynamic_tank", "mekanism:dynamic_valve", "mekanism:structural_glass"],
+    "induction_matrix": ["mekanism:induction_casing", "mekanism:induction_port", "mekanism:structural_glass"],
+    "boiler": ["mekanism:boiler_casing", "mekanism:boiler_valve", "mekanism:structural_glass"],
+    "turbine": ["mekanismgenerators:turbine_casing", "mekanismgenerators:turbine_valve", "mekanismgenerators:turbine_vent", "mekanism:structural_glass"],
+    "fission": ["mekanismgenerators:fission_reactor_casing", "mekanismgenerators:fission_reactor_port", "mekanismgenerators:fission_reactor_logic_adapter", "mekanismgenerators:reactor_glass", "mekanism:structural_glass"],
+}
 # Mekanism's crafting recipe types the mod registers as its own crafting kinds
 # (src/component_recipes.rs): shaped ones it reads, and special ones with a fixed rule.
 OWN_CRAFTING_SHAPED = ("mekanism:mek_data", "mekanismtools:paxel")
@@ -1819,6 +1827,10 @@ class Converter:
             # item handler.
             extra = VANILLA_ITEM_HOLDERS if kind == "logistical_transporter" else []
             self.add_tag_values(("block", f"mekanism:transmitter_connects/{kind}"), members + machines + extra)
+        # What may stand in a cuboid multiblock's walls besides its frame (`src/cuboid.rs`,
+        # Horizon's `CuboidPattern` faces): the casing, valves or ports, and glass.
+        for kind, members in CUBOID_WALLS.items():
+            self.add_tag_values(("block", f"mekanism:cuboid_walls/{kind}"), members)
 
     def write_declarations(self) -> None:
         for full, decl in sorted(self.blocks.items()):

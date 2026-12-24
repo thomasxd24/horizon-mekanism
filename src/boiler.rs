@@ -885,6 +885,7 @@ pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], player: u128) -> Opti
 
 pub fn register(r: &mut dyn Registrar) {
     let casing = r.block_key("mekanism:boiler_casing");
+    crate::cuboid::register_pattern("boiler", casing);
     let valve = r.block_key("mekanism:boiler_valve");
     let glass = r.block_key("mekanism:structural_glass");
     let disperser = r.block_key("mekanism:pressure_disperser");

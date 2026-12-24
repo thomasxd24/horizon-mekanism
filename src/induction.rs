@@ -557,6 +557,7 @@ pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], player: u128) -> Opti
 
 pub fn register(r: &mut dyn Registrar) {
     let casing = r.block_key("mekanism:induction_casing");
+    crate::cuboid::register_pattern("induction_matrix", casing);
     let port = r.block_key("mekanism:induction_port");
     let glass = r.block_key("mekanism:structural_glass");
     let air = [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")];

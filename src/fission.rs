@@ -1511,7 +1511,11 @@ pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], player: u128) -> Opti
 pub fn register(r: &mut dyn Registrar) {
     let g = |r: &mut dyn Registrar, n: &str| r.block_key(&format!("mekanismgenerators:{n}"));
     let keys = Keys {
-        casing: g(r, "fission_reactor_casing"),
+        casing: {
+            let casing = g(r, "fission_reactor_casing");
+            crate::cuboid::register_pattern("fission", casing);
+            casing
+        },
         port: g(r, "fission_reactor_port"),
         adapter: g(r, "fission_reactor_logic_adapter"),
         glass: [r.block_key("mekanism:structural_glass"), r.block_key("mekanismgenerators:reactor_glass")],

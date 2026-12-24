@@ -769,7 +769,7 @@ pub const KEPT_PARTS: [(&str, u8); 116] = [
 ];
 
 /// The block tags the dictionary checks (vanilla's and this mod's).
-pub const BLOCK_TAGS: [&str; 516] = [
+pub const BLOCK_TAGS: [&str; 521] = [
     "c:barrels",
     "c:barrels/personal",
     "c:chests",
@@ -843,6 +843,11 @@ pub const BLOCK_TAGS: [&str; 516] = [
     "mekanism:connected_texture_connection/tank",
     "mekanism:connected_texture_connection/teleporter",
     "mekanism:connected_texture_connection/tep",
+    "mekanism:cuboid_walls/boiler",
+    "mekanism:cuboid_walls/dynamic_tank",
+    "mekanism:cuboid_walls/fission",
+    "mekanism:cuboid_walls/induction_matrix",
+    "mekanism:cuboid_walls/turbine",
     "mekanism:energy_cubes",
     "mekanism:factories",
     "mekanism:factories/combining",

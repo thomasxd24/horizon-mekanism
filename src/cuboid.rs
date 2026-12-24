@@ -3,15 +3,17 @@
 //! or face block (a valve, port or structural glass) on every other wall block, and inside only
 //! air or the blocks the multiblock takes there.
 //!
-//! Horizon's `Pattern` matches one fixed shape (docs/API_GAPS.md, the cuboid multiblock gap),
-//! so each multiblock finds its cuboid here: from the block asked about it walks the connected
-//! frame and face blocks, takes their bounds and checks every block in them. A result is kept
-//! for a second, so a pipe or cable on a valve doesn't walk the walls every tick, and forgotten
-//! when a block breaks.
+//! Horizon's `CuboidPattern` finds the shell: from the block asked about it follows the
+//! connected frame (the casing) and wall blocks (the casing, valves or ports and glass, block tag
+//! `mekanism:cuboid_walls/<kind>`), takes their bounds and checks the frame and walls; the
+//! inside is then checked here, as air or the blocks the multiblock takes (one matcher can't
+//! say both). [`find`] does the same walk itself, for unit tests and a multiblock with no
+//! pattern registered. A result is kept for a second, so a pipe or cable on a valve doesn't walk
+//! the walls every tick, and forgotten when a block breaks.
 
-use mod_api::{Direction, Host, LevelRef};
+use mod_api::{BlockKey, CellMatcher, CuboidPattern, Direction, Host, LevelRef};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 /// The smallest and largest cuboid along each axis.
 pub const MIN: i32 = 3;
@@ -140,10 +142,42 @@ pub fn find(start: [i32; 3], mut cell: impl FnMut([i32; 3]) -> Cell) -> Option<C
 type Found = HashMap<(&'static str, LevelRef, [i32; 3]), (i64, Option<Cuboid>)>;
 static FOUND: Mutex<Option<Found>> = Mutex::new(None);
 
+/// Each multiblock's shell pattern, by kind.
+static PATTERNS: OnceLock<Mutex<HashMap<&'static str, CuboidPattern>>> = OnceLock::new();
+
+fn patterns() -> &'static Mutex<HashMap<&'static str, CuboidPattern>> {
+    PATTERNS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Finds multiblock `kind`'s shell with Horizon's `CuboidPattern`: `casing` on the edges, any
+/// block of `#mekanism:cuboid_walls/<kind>` on the walls, 3 to 18 a side.
+pub fn register_pattern(kind: &'static str, casing: BlockKey) {
+    let walls = CellMatcher::Tag(format!("mekanism:cuboid_walls/{kind}"));
+    let pattern = CuboidPattern::new([MIN; 3], [MAX; 3], CellMatcher::Block(casing), walls, CellMatcher::Any).expect("cuboid sides within Horizon's limits");
+    patterns().lock().unwrap().insert(kind, pattern);
+}
+
+/// The cuboid by `kind`'s pattern, with its inside checked through `cell`; `None` without a
+/// pattern.
+fn find_by_pattern(kind: &str, host: &dyn Host, level: LevelRef, pos: [i32; 3], mut cell: impl FnMut([i32; 3]) -> Cell) -> Option<Option<Cuboid>> {
+    let found = {
+        let map = patterns().lock().unwrap();
+        let pattern = map.get(kind)?;
+        pattern.find_level(level, host, pos)
+    };
+    let Some(m) = found else { return Some(None) };
+    let cuboid = Cuboid { min: m.min(), max: m.max() };
+    let inside_ok = cuboid.inside().all(|p| matches!(cell(p), Cell::Air | Cell::Inner));
+    Some(inside_ok.then_some(cuboid))
+}
+
 /// The cuboid of multiblock `kind` the block at `pos` is part of, found with `cell` unless
-/// found in the last second.
-pub fn cached(kind: &'static str, host: &dyn Host, level: LevelRef, pos: [i32; 3], cell: impl FnMut([i32; 3]) -> Cell) -> Option<Cuboid> {
-    cached_with(kind, host, level, pos, || find(pos, cell))
+/// found in the last second: by its pattern (`register_pattern`), else by [`find`].
+pub fn cached(kind: &'static str, host: &dyn Host, level: LevelRef, pos: [i32; 3], mut cell: impl FnMut([i32; 3]) -> Cell) -> Option<Cuboid> {
+    cached_with(kind, host, level, pos, || match find_by_pattern(kind, host, level, pos, &mut cell) {
+        Some(found) => found,
+        None => find(pos, cell),
+    })
 }
 
 /// The shape of multiblock `kind` the block at `pos` is part of, found with `find` unless found
