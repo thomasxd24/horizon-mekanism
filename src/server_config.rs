@@ -30,6 +30,8 @@ pub struct Values {
     /// `wasteBarrelProcessTicks`, `wasteBarrelDecayAmount`.
     pub waste_barrel_process_ticks: i32,
     pub waste_barrel_decay_amount: u64,
+    /// `gear.portableTeleporterDelay`, in ticks.
+    pub portable_teleporter_delay: i32,
 }
 
 pub const DEFAULTS: Values = Values {
@@ -44,6 +46,7 @@ pub const DEFAULTS: Values = Values {
     boiler_water_conductivity: 0.7,
     waste_barrel_process_ticks: 20,
     waste_barrel_decay_amount: 1,
+    portable_teleporter_delay: 0,
 };
 
 static VALUES: RwLock<Values> = RwLock::new(DEFAULTS);
@@ -55,7 +58,7 @@ pub fn get() -> Values {
 
 /// (key, label, min, max, step, default) of each setting, in `Values`' order. The sliders keep
 /// Mekanism's bounds where a slider can (the barrel's ticks and amount stop at 1,200 and 1,000).
-const SPECS: [(&str, &str, f64, f64, f64, f64); 11] = [
+const SPECS: [(&str, &str, f64, f64, f64, f64); 12] = [
     ("radiation_chunk_check_radius", "Radiation reach, in chunks (server)", 1.0, 100.0, 1.0, 5.0),
     ("radiation_source_decay_rate", "Radiation source decay rate (server)", 0.0, 1.0, 0.0001, 0.9995),
     ("radiation_target_decay_rate", "Radiation dose decay rate (server)", 0.0, 1.0, 0.0001, 0.9995),
@@ -67,6 +70,7 @@ const SPECS: [(&str, &str, f64, f64, f64, f64); 11] = [
     ("boiler_water_conductivity", "Boiler water conductivity (server)", 0.01, 1.0, 0.01, 0.7),
     ("waste_barrel_process_ticks", "Waste barrel ticks per decay (server)", 1.0, 1_200.0, 1.0, 20.0),
     ("waste_barrel_decay_amount", "Waste barrel decay per step, mB (server)", 0.0, 1_000.0, 1.0, 1.0),
+    ("portable_teleporter_delay", "Portable teleporter delay, in ticks (server)", 0.0, 6_000.0, 1.0, 0.0),
 ];
 
 /// The values from settings' stored texts (`read(key)`), each clamped to its range; a missing
@@ -88,6 +92,7 @@ pub fn parse(read: impl Fn(&str) -> Option<String>) -> Values {
         boiler_water_conductivity: n[8],
         waste_barrel_process_ticks: n[9].round() as i32,
         waste_barrel_decay_amount: n[10].round() as u64,
+        portable_teleporter_delay: n[11].round() as i32,
     }
 }
 

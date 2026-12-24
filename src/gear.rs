@@ -614,7 +614,7 @@ static PARTICLES: OnceLock<[mod_api::ParticleKey; 3]> = OnceLock::new();
 static FLAMETHROWER: OnceLock<ItemKey> = OnceLock::new();
 static FX_RANDOM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0x2545_F491_4F6C_DD1D);
 
-fn fx_random() -> f64 {
+pub(crate) fn fx_random() -> f64 {
     use std::sync::atomic::Ordering;
     let mut x = FX_RANDOM.load(Ordering::Relaxed);
     x ^= x << 13;

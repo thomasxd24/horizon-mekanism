@@ -83,7 +83,7 @@ pub fn color_of(key: &crate::entangloporter::Key) -> usize {
     }
 }
 
-fn set_color(key: &crate::entangloporter::Key, color: usize) {
+pub(crate) fn set_color(key: &crate::entangloporter::Key, color: usize) {
     let mut c = crate::world_data::section(COLOR_SECTION).unwrap_or_default();
     c.insert(key.encode().as_str().into(), Tag::Byte(color as i8));
     crate::world_data::set_section(COLOR_SECTION, c);
@@ -412,7 +412,7 @@ pub(crate) const DATA: usize = D_REDSTONE + 1;
 const COLOR_BUTTON: [f32; 4] = [138.0, 116.0, 18.0, 18.0];
 /// Saved portal for clients: frame side (index in `DIRECTIONS`), turned, RGB.
 const PORTAL: &str = "portal";
-const KIND: &str = "teleporter";
+pub(crate) const KIND: &str = "teleporter";
 const PANEL: crate::frequencies::Panel = crate::frequencies::Panel { at: [8.0, 14.0] };
 static PUBLIC: Mutex<bool> = Mutex::new(true);
 
@@ -624,13 +624,7 @@ impl mod_api::BlockEntityPart for Teleporter {
         PANEL.draw(host, draw, event.origin, ID, &PUBLIC, &d[D_FREQ..]);
         let energy = crate::machine::join_data(d[0], d[1]) as f32;
         crate::gui::power_bar(draw, [ox + 160.0, oy + 86.0, 8.0, 48.0], energy / CAPACITY as f32);
-        let key = match d[2] {
-            1 => "teleporter.mekanism.ready",
-            2 => "teleporter.mekanism.no_frame",
-            3 => "teleporter.mekanism.no_destination",
-            4 => "teleporter.mekanism.needs_energy",
-            _ => "frequency.mekanism.none",
-        };
+        let key = status_key(d[2]);
         let text = host.translate(key).unwrap_or_else(|| key.to_owned());
         let lines = [crate::frequencies::current_line(host, &d[D_FREQ..]), text];
         crate::mb_screen::inner_screen(draw, [ox + 30.0, oy + 86.0, 126.0, 26.0], &lines, 0.8);
@@ -653,10 +647,21 @@ fn spec() -> crate::machine_screen::Spec {
     crate::machine_screen::Spec { title_y: 4.0, inventory_label: [8.0, 127.0], ..crate::machine_screen::Spec::single("teleporter", 0, slot::UPGRADE, false) }
 }
 
+/// The lang key of a [`Status`] number.
+pub(crate) fn status_key(status: i32) -> &'static str {
+    match status {
+        1 => "teleporter.mekanism.ready",
+        2 => "teleporter.mekanism.no_frame",
+        3 => "teleporter.mekanism.no_destination",
+        4 => "teleporter.mekanism.needs_energy",
+        _ => "frequency.mekanism.none",
+    }
+}
+
 /// The frequency a portable teleporter was linked to.
 pub const LINK: &str = "mekanism:frequency_link";
 
-struct Link;
+pub(crate) struct Link;
 impl mod_api::Component for Link {
     type Value = String;
     fn id(&self) -> &str {
@@ -676,15 +681,94 @@ impl mod_api::Component for Link {
 /// The portable teleporter (`ItemPortableTeleporter`, `PacketPortableTeleporterTeleport`).
 struct Portable;
 
-fn set_held(host: &mut dyn ServerHost, player: mod_api::PlayerRef, hand: mod_api::Hand, stack: ItemStack) {
+pub(crate) fn set_held(host: &mut dyn ServerHost, player: mod_api::PlayerRef, hand: mod_api::Hand, stack: ItemStack) {
     if let Some(living) = host.living(player.entity()) {
         let _ = living.set_hand_item(host, hand, Some(stack));
     }
 }
 
+/// `TeleporterFrequency.getActiveCoords`: the teleporters on `freq` that ticked within the last
+/// second (an unloaded one is left out).
+pub(crate) fn active(host: &dyn Host, player: mod_api::PlayerRef, freq: &str) -> Vec<Place> {
+    let now = player.level(host).and_then(|l| l.game_time(host)).unwrap_or(0);
+    FREQUENCIES.lock().unwrap().get(freq).map_or_else(Vec::new, |list| list.iter().filter(|(_, t)| now - **t <= 20).map(|(p, _)| p.clone()).collect())
+}
+
+/// Where a portable teleporter would send its player, and for how much energy.
+pub(crate) struct Target {
+    from: Place,
+    at: [f64; 3],
+    dest: Place,
+    pub cost: i64,
+}
+
+/// The nearest teleporter on `freq` for `player` (`getClosestCoords`, `calculateEnergyCost`;
+/// free outside survival and adventure).
+pub(crate) fn portable_target(host: &dyn Host, player: mod_api::PlayerRef, freq: &str) -> Option<Target> {
+    let dim = player.dimension(host)?.to_string();
+    let at = player.entity().position(host)?;
+    let from: Place = (dim, at.map(|v| v.floor() as i32));
+    let dest = closest(&from, active(host, player, freq).iter())?;
+    let scales = if dest.0 == from.0 {
+        None
+    } else {
+        let scale = |l: LevelRef| l.dimension_type(host).map_or(1.0, |t| t.coordinate_scale);
+        Some((scale(player.level(host)?), scale(host.level(&dest.0)?)))
+    };
+    let playing = !matches!(player.game_mode(host), Some(mod_api::GameMode::Creative | mod_api::GameMode::Spectator));
+    let cost = if playing { cost_with(PORTABLE_COSTS, at, dest.1, scales, 0) } else { 0 };
+    Some(Target { from, at, dest, cost })
+}
+
+/// `PacketPortableTeleporterTeleport.handle`: sends `player` to the nearest teleporter on
+/// `freq`, paid from `stack` (in `hand`).
+pub(crate) fn portable_jump(host: &mut dyn ServerHost, player: mod_api::PlayerRef, hand: mod_api::Hand, stack: &ItemStack, freq: &str) -> Option<()> {
+    let Target { from, at, dest, cost } = portable_target(&*host, player, freq)?;
+    let entity = player.entity();
+    let level = player.level(&*host)?;
+    let dest_level = host.level(&dest.0)?;
+    if dest_level.block_state(&*host, dest.1)?.block().id(&*host) != ID {
+        return None;
+    }
+    let stored = crate::energy_items::stored(stack).unwrap_or(0);
+    if stored < cost {
+        return None;
+    }
+    let dest_frame = frame_in(&*host, dest_level, dest.1);
+    let to = add(dest.1, target_offset(dest_frame), 1);
+    let target = [f64::from(to[0]) + 0.5, f64::from(to[1]), f64::from(to[2]) + 0.5];
+    let rotation = arrival_yaw(dest_frame).map(|yaw| [yaw, entity.rotation(&*host).map_or(0.0, |r| r[1])]);
+    if entity.is_passenger(&*host).unwrap_or(false) {
+        let _ = entity.stop_riding(host);
+    }
+    let moved = if dest.0 == from.0 { entity.teleport_to(host, target, rotation) } else { entity.teleport_to_level(host, &dest.0, target, rotation) };
+    if !moved {
+        return None;
+    }
+    // `PacketPortalFX(player.blockPosition())`: where the player left.
+    crate::portal_fx::send(host, level, from.1, [0, 1, 0]);
+    {
+        let mut arrivals = ARRIVALS.lock().unwrap();
+        let theirs = arrivals.entry(dest.clone()).or_default();
+        theirs.entities.insert(entity.id());
+        theirs.delay = DELAY;
+    }
+    if cost > 0 {
+        set_held(host, player, hand, crate::energy_items::with_stored(stack, stored - cost));
+    }
+    if dest.0 != from.0 || (0..3).map(|i| (at[i] - target[i]).powi(2)).sum::<f64>() >= 25.0 {
+        let _ = level.play_sound(host, "minecraft:entity.player.teleport", at, mod_api::SoundSource::Players, 1.0, 1.0);
+    }
+    let _ = dest_level.play_sound(host, "minecraft:entity.player.teleport", target, mod_api::SoundSource::Players, 1.0, 1.0);
+    // `sendTeleportParticles`: where the player arrived.
+    crate::portal_fx::send(host, dest_level, to, particle_side(dest_frame));
+    Some(())
+}
+
 #[mod_api::horizon_part]
 impl mod_api::ItemPart for Portable {
-    /// Used on a teleporter: takes its frequency.
+    /// Used on a teleporter (sneaking, as its screen opens otherwise): takes its frequency, when
+    /// the player may use it. The only way to one named by the item in the teleporter's slot.
     fn use_on(&self, host: mod_api::HostSide<'_>, event: &mut mod_api::UseOnEvent<'_>) -> Option<mod_api::InteractionResult> {
         let mod_api::HostSide::Server(host) = host else { return None };
         let player = host.player(event.player)?;
@@ -696,6 +780,9 @@ impl mod_api::ItemPart for Portable {
         let nbt = entity.data(&*host).unwrap_or_default();
         let item = entity.item_slot(&*host, slot::FREQUENCY as u32).ok().flatten();
         let freq = linked(&*host, &nbt, item.as_ref())?;
+        if !crate::portable_teleporter::may_use(&freq, event.player) {
+            return None;
+        }
         let shown = match crate::frequencies::of(&nbt) {
             Some(k) => k.name,
             None => freq.split('|').next().unwrap_or_default().to_owned(),
@@ -707,59 +794,12 @@ impl mod_api::ItemPart for Portable {
         Some(mod_api::InteractionResult::Success)
     }
 
-    /// Used in the air: goes to the nearest teleporter on its frequency, paid from its energy.
+    /// Used in the air: opens its screen (`getContainerType()::tryOpenGui`).
     fn use_item(&self, host: mod_api::HostSide<'_>, event: &mut mod_api::UseItemEvent<'_>) -> Option<mod_api::InteractionResult> {
-        let mod_api::HostSide::Server(host) = host else { return None };
+        let mod_api::HostSide::Server(host) = host else { return Some(mod_api::InteractionResult::Consume) };
         let player = host.player(event.player)?;
-        let freq = event.stack.get(&Link)?;
-        let entity = player.entity();
-        let dim = host.dimension().to_owned();
-        let at = entity.position(&*host)?;
-        let here: Place = (dim.clone(), at.map(|v| v.floor() as i32));
-        let dest = {
-            let all = FREQUENCIES.lock().unwrap();
-            closest(&here, all.get(&freq)?.keys())?
-        };
-        let level = player.level(&*host)?;
-        let dest_level = host.level(&dest.0)?;
-        let scales = (dest.0 != dim).then(|| {
-            let scale = |l: LevelRef| l.dimension_type(&*host).map_or(1.0, |t| t.coordinate_scale);
-            (scale(level), scale(dest_level))
-        });
-        let playing = !matches!(player.game_mode(&*host), Some(mod_api::GameMode::Creative | mod_api::GameMode::Spectator));
-        let cost = if playing { cost_with(PORTABLE_COSTS, at, dest.1, scales, 0) } else { 0 };
-        let held = crate::energy_items::stored(event.stack).unwrap_or(0);
-        if held < cost {
-            return Some(mod_api::InteractionResult::Fail);
-        }
-        let dest_frame = frame_in(&*host, dest_level, dest.1);
-        let to = add(dest.1, target_offset(dest_frame), 1);
-        let target = [f64::from(to[0]) + 0.5, f64::from(to[1]), f64::from(to[2]) + 0.5];
-        let rotation = arrival_yaw(dest_frame).map(|yaw| [yaw, entity.rotation(&*host).map_or(0.0, |r| r[1])]);
-        if entity.is_passenger(&*host).unwrap_or(false) {
-            let _ = entity.stop_riding(host);
-        }
-        let left = at.map(|v| v.floor() as i32);
-        let moved = if dest.0 == dim { entity.teleport_to(host, target, rotation) } else { entity.teleport_to_level(host, &dest.0, target, rotation) };
-        if !moved {
-            return Some(mod_api::InteractionResult::Fail);
-        }
-        // `PacketPortalFX(player.blockPosition())`: where the player left.
-        crate::portal_fx::send(host, level, left, [0, 1, 0]);
-        {
-            let mut arrivals = ARRIVALS.lock().unwrap();
-            let theirs = arrivals.entry(dest.clone()).or_default();
-            theirs.entities.insert(entity.id());
-            theirs.delay = DELAY;
-        }
-        if cost > 0 {
-            set_held(host, player, event.hand, crate::energy_items::with_stored(event.stack, held - cost));
-        }
-        if dest.0 != dim || (0..3).map(|i| (at[i] - target[i]).powi(2)).sum::<f64>() >= 25.0 {
-            let _ = level.play_sound(host, "minecraft:entity.player.teleport", at, mod_api::SoundSource::Players, 1.0, 1.0);
-        }
-        let _ = dest_level.play_sound(host, "minecraft:entity.player.teleport", target, mod_api::SoundSource::Players, 1.0, 1.0);
-        Some(mod_api::InteractionResult::Success)
+        crate::portable_teleporter::open(host, player, event.hand)?;
+        Some(mod_api::InteractionResult::SuccessServer)
     }
 }
 

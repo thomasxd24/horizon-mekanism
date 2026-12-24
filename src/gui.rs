@@ -755,7 +755,8 @@ mod tests {
                 // The portable dashboard's title row holds its search field (`qio::dashboard_labels`).
                 let titled = shared.iter().any(|s| text.contains(s)) || text.contains("gui::title(") || text.contains("draw.text(&title") || file == "portable_qio.rs";
                 // `GuiModuleTweaker` draws no inventory label (only `renderTitleTextWithOffset`).
-                let labelled = shared.iter().any(|s| text.contains(s)) || text.contains("inventory_label(") || text.contains("\"container.inventory\"") || text.contains("dashboard_labels(") || file == "tweaker.rs";
+                // `GuiPortableTeleporter` shows no inventory at all (`IEmptyContainer`).
+                let labelled = shared.iter().any(|s| text.contains(s)) || text.contains("inventory_label(") || text.contains("\"container.inventory\"") || text.contains("dashboard_labels(") || file == "tweaker.rs" || file == "portable_teleporter.rs";
                 assert!(titled, "{file} declares a screen but draws no title");
                 assert!(labelled, "{file} declares a screen but draws no inventory label");
             }

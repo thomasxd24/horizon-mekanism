@@ -135,6 +135,7 @@ mod settings;
 mod server_config;
 mod networks;
 mod portable_qio;
+mod portable_teleporter;
 mod portal_fx;
 mod balloons;
 mod readers;
@@ -238,6 +239,7 @@ impl Hooks for Mekanism {
         weapons::register(r);
         readers::register(r);
         portable_qio::register(r);
+        portable_teleporter::register(r);
         balloons::register(r);
         walkie::register(r);
         oredictionificator::register(r);
@@ -255,6 +257,7 @@ impl Hooks for Mekanism {
                 (oredictionificator::ID, oredictionificator::add_filter),
                 (miner_config::ID, miner_config::text),
                 (portable_qio::ID, portable_qio::set_search),
+                (portable_teleporter::ID, portable_teleporter::set_frequency),
                 (sorter::ID, sorter::set_filter_text),
                 (teleporter::ID, teleporter::set_frequency),
                 (qio::DRIVE_ARRAY, qio::set_frequency),
@@ -382,6 +385,7 @@ impl Hooks for Mekanism {
             laser::tick(host);
             obsidian_tnt::tick(host);
             portable_qio::tick(host);
+            portable_teleporter::tick(host);
         }
     }
 
@@ -393,6 +397,7 @@ impl Hooks for Mekanism {
 
     fn menu_closed(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuClosedEvent) {
         portable_qio::closed(host, event);
+        portable_teleporter::closed(event);
         personal::closed(event);
         miner_config::closed(event);
     }
@@ -531,6 +536,7 @@ impl Hooks for Mekanism {
         settings::client_tick(host);
         tweaker::client_tick(host);
         gear::client_tick(host);
+        portable_teleporter::client_tick(host);
         gear_sound::end_tick(&*host);
         text_input::client_tick(host);
         security_tab::client_tick(host);
