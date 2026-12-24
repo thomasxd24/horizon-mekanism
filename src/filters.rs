@@ -228,12 +228,6 @@ impl Window {
         if self.rows > 9 { 17.0 } else { 22.0 }
     }
 
-    /// The room at row `i`'s end for the screen's own controls.
-    pub fn extra_at(&self, i: usize) -> [f32; 4] {
-        let [x, y0, ..] = self.frame();
-        [x + 158.0, y0 + 18.0 + self.pitch() * i as f32, self.extra - 4.0, 14.0]
-    }
-
     fn extra_rows(&self) -> usize {
         usize::from(self.requires)
     }

@@ -325,6 +325,31 @@ STRUCTURES.update({
         (p, b, s, be(b, [item(0, "minecraft:cobblestone", 5)]) if p == (3, 0, 0) else be(b) if p == (0, 0, 0) else d)
         for p, b, s, d in shell((4, 3, 3), "mekanism:induction_casing", {(1, 1, 1): "mekanism:basic_induction_cell", (2, 1, 1): "mekanism:basic_induction_provider"})
     ],
+    # A sorter saved with twelve filter rows: cobblestone in the first filter slot, gravel by tag
+    # in the last. Both go on; dirt stays.
+    "sorter_legacy_filters": [
+        ((0, 0, 0), "minecraft:chest", {"facing": "north"}, {"id": "minecraft:chest", "Items": [item(0, "minecraft:dirt", 5), item(1, "minecraft:cobblestone", 7)]}),
+        ((1, 0, 0), "mekanism:logistical_sorter", {"facing": "east"},
+         be("mekanism:logistical_sorter", [item(0, "minecraft:cobblestone")], filter_colors=ByteArray([255] * 12), size_min=ByteArray([0] * 12), size_max=ByteArray([4] + [0] * 11))),
+        ((2, 0, 0), "minecraft:chest", {"facing": "north"}, {"id": "minecraft:chest", "Items": []}),
+    ],
+    # Fourteen filters, more than the twelve there used to be: only the last names the gravel;
+    # the one naming dirt is off, and so is the exact sword's match for a damaged one.
+    "sorter_filter_list": [
+        ((0, 0, 0), "minecraft:chest", {"facing": "north"}, {"id": "minecraft:chest", "Items": [
+            item(0, "minecraft:dirt", 5), item(1, "minecraft:gravel", 7), item(2, "minecraft:iron_sword", 1, {"minecraft:damage": Int(5)}),
+            item(3, "minecraft:iron_axe", 1, {"minecraft:damage": Int(5)}), item(4, "minecraft:iron_pickaxe", 1, {"minecraft:damage": Int(5)})]}),
+        ((1, 0, 0), "mekanism:logistical_sorter", {"facing": "east"},
+         be("mekanism:logistical_sorter", sorter_filters=[
+             {"type": Byte(0), "item": '{id:"minecraft:dirt",count:1}', "text": "", "enabled": Byte(0)},
+             {"type": Byte(0), "item": '{id:"minecraft:iron_sword",count:1}', "text": "", "enabled": Byte(1)},
+             {"type": Byte(0), "item": '{id:"minecraft:iron_axe",count:1}', "text": "", "enabled": Byte(1), "fuzzy": Byte(1)},
+             {"type": Byte(0), "item": '{id:"minecraft:iron_pickaxe",count:1,components:{"minecraft:damage":5}}', "text": "", "enabled": Byte(1)},
+             *({"type": Byte(1), "item": "", "text": f"c:nothing_{i}", "enabled": Byte(1)} for i in range(9)),
+             {"type": Byte(0), "item": '{id:"minecraft:gravel",count:1}', "text": "", "enabled": Byte(1), "size": Byte(1), "min": Int(2), "max": Int(5)},
+         ])),
+        ((2, 0, 0), "minecraft:chest", {"facing": "north"}, {"id": "minecraft:chest", "Items": []}),
+    ],
     # A matrix forms only with a cell and a provider inside (`MatrixValidator.postcheck`).
     "induction_matrix": shell((4, 3, 3), "mekanism:induction_casing", {(1, 1, 1): "mekanism:basic_induction_cell", (2, 1, 1): "mekanism:basic_induction_provider"}),
     # 5 GJ (past 2^32 J) in an ultimate cell, kept in the lowest corner (`matrix_energy`), with

@@ -127,6 +127,7 @@ mod stabilizer;
 mod liquifier;
 mod security;
 mod sorter;
+mod sorter_filters;
 mod walkie;
 mod mob_gear;
 mod fluid_tank_item;
@@ -141,6 +142,7 @@ mod settings;
 mod server_config;
 mod networks;
 mod portable_qio;
+mod portable_teleporter;
 mod portal_fx;
 mod baby_mobs;
 mod balloons;
@@ -253,6 +255,7 @@ impl Hooks for Mekanism {
         weapons::register(r);
         readers::register(r);
         portable_qio::register(r);
+        portable_teleporter::register(r);
         balloons::register(r);
         flame::register(r);
         walkie::register(r);
@@ -271,7 +274,7 @@ impl Hooks for Mekanism {
                 (oredictionificator::ID, oredictionificator::add_filter),
                 (miner_config::ID, miner_config::text),
                 (portable_qio::ID, portable_qio::set_search),
-                (sorter::ID, sorter::set_filter_text),
+                (portable_teleporter::ID, portable_teleporter::set_frequency),
                 (teleporter::ID, teleporter::set_frequency),
                 (qio::DRIVE_ARRAY, qio::set_frequency),
                 (qio::DASHBOARD, qio::set_frequency),
@@ -406,6 +409,7 @@ impl Hooks for Mekanism {
             laser::tick(host);
             obsidian_tnt::tick(host);
             portable_qio::tick(host);
+            portable_teleporter::tick(host);
         }
     }
 
@@ -417,6 +421,7 @@ impl Hooks for Mekanism {
 
     fn menu_closed(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuClosedEvent) {
         portable_qio::closed(host, event);
+        portable_teleporter::closed(event);
         personal::closed(event);
         miner_config::closed(event);
         matrix_stats::closed(event);
@@ -582,8 +587,10 @@ impl Hooks for Mekanism {
         tweaker::client_tick(host);
         gear::client_tick(host);
         flame::client_tick(host);
+        portable_teleporter::client_tick(host);
         gear_sound::end_tick(&*host);
         text_input::client_tick(host);
+        sorter_filters::client_tick(host);
         security_tab::client_tick(host);
         machine_screen::client_tick(host);
         dropper::client_tick(host);
@@ -724,6 +731,7 @@ impl Hooks for Mekanism {
         station::closed();
         security_tab::closed();
         machine_screen::closed();
+        sorter_filters::closed();
     }
 
     fn screen_key_released_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenKeyReleasedPreEvent<'_>) -> Flow {
@@ -731,7 +739,13 @@ impl Hooks for Mekanism {
     }
 
     fn screen_mouse_scrolled_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> Flow {
+<<<<<<< ours
         if machine_screen::scrolled(host, event) == Flow::Cancel || fission::scrolled(event) == Flow::Cancel || miner_config::scrolled(event) == Flow::Cancel || tweaker::scrolled(host, event) == Flow::Cancel || station::scrolled(event) == Flow::Cancel {
+||||||| base
+        if fission::scrolled(event) == Flow::Cancel || miner_config::scrolled(event) == Flow::Cancel {
+=======
+        if fission::scrolled(event) == Flow::Cancel || miner_config::scrolled(event) == Flow::Cancel || sorter_filters::scrolled(event) == Flow::Cancel {
+>>>>>>> theirs
             return Flow::Cancel;
         }
         seismic::scrolled(host, event)

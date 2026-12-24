@@ -160,7 +160,7 @@ pub fn from_legacy(rows: &[Filter], items: &[String], replaces: &[String]) -> Ve
 }
 
 /// `FilterManager`'s moves: `to` is -2 top, -1 up, 1 down, 2 bottom.
-pub fn move_filter(filters: &mut Vec<MinerFilter>, index: usize, to: i32) {
+pub fn move_filter<T>(filters: &mut Vec<T>, index: usize, to: i32) {
     if index >= filters.len() {
         return;
     }
@@ -183,55 +183,55 @@ pub fn item_stack(host: &dyn Host, id: &str) -> Option<ItemStack> {
 
 // ---- Layout (`GuiFilterHolder`, 276 × 254) -------------------------------------------------
 
-const W: f32 = 276.0;
-const H: f32 = 254.0;
-const INV: [f32; 2] = [58.0, 172.0];
+pub(crate) const W: f32 = 276.0;
+pub(crate) const H: f32 = 254.0;
+pub(crate) const INV: [f32; 2] = [58.0, 172.0];
 const BACK: [f32; 4] = [5.0, 5.0, 11.0, 11.0];
-const LEFT_SCREEN: [f32; 4] = [9.0, 17.0, 85.0, 140.0];
+pub(crate) const LEFT_SCREEN: [f32; 4] = [9.0, 17.0, 85.0, 140.0];
 const FIELDS: [[f32; 4]; 3] = [[13.0, 45.0, 38.0, 11.0], [13.0, 71.0, 38.0, 11.0], [13.0, 98.0, 38.0, 11.0]];
 /// The inverse switch (`GuiDigitalSwitch`, `LEFT_ICON`: icon left, switch 15 in).
 const INVERSE: [f32; 4] = [10.0, 115.0, 30.0, 16.0];
 const INVERSE_SLOT: [f32; 4] = [13.0, 135.0, 18.0, 18.0];
 const INVERSE_REQUIRES: [f32; 4] = [35.0, 137.0, 14.0, 14.0];
-const HOLDER: [f32; 4] = [95.0, 17.0, 158.0, 118.0];
-const NEW_BORDER: [f32; 4] = [95.0, 135.0, 158.0, 22.0];
-const NEW_BUTTON: [f32; 4] = [96.0, 136.0, 156.0, 20.0];
-const SCROLL: [f32; 4] = [253.0, 17.0, 6.0, 140.0];
+pub(crate) const HOLDER: [f32; 4] = [95.0, 17.0, 158.0, 118.0];
+pub(crate) const NEW_BORDER: [f32; 4] = [95.0, 135.0, 158.0, 22.0];
+pub(crate) const NEW_BUTTON: [f32; 4] = [96.0, 136.0, 156.0, 20.0];
+pub(crate) const SCROLL: [f32; 4] = [253.0, 17.0, 6.0, 140.0];
 /// Filters shown at once (`GuiFilterHolder.FILTER_COUNT`) and a button's height.
-const ROWS: usize = 4;
+pub(crate) const ROWS: usize = 4;
 const ROW_H: f32 = 29.0;
 /// The filter select window (152 × 90, 20 down, centred) and the filter window (173 × 90, 30
 /// down, centred).
-const SELECT: [f32; 4] = [62.0, 20.0, 152.0, 90.0];
+pub(crate) const SELECT: [f32; 4] = [62.0, 20.0, 152.0, 90.0];
 const EDIT: [f32; 4] = [51.0, 30.0, 173.0, 90.0];
 
-fn add(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+pub(crate) fn add(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     [a[0] + b[0], a[1] + b[1], b[2], b[3]]
 }
 
-fn row(i: usize) -> [f32; 4] {
+pub(crate) fn row(i: usize) -> [f32; 4] {
     [96.0, 18.0 + ROW_H * i as f32, 156.0, ROW_H]
 }
 
 /// A filter button's parts: its slot, on/off radio, up and down arrows (`MovableFilterButton`).
-fn row_parts(i: usize) -> [[f32; 4]; 4] {
+pub(crate) fn row_parts(i: usize) -> [[f32; 4]; 4] {
     let r = row(i);
     [[r[0] + 2.0, r[1] + 2.0, 18.0, 18.0], [r[0] + r[2] - 8.0 - 17.0, r[1] + 10.0, 8.0, 8.0], [r[0] + r[2] - 14.0, r[1] + 6.0, 11.0, 7.0], [r[0] + r[2] - 14.0, r[1] + 15.0, 11.0, 7.0]]
 }
 
-fn select_button(i: usize) -> [f32; 4] {
+pub(crate) fn select_button(i: usize) -> [f32; 4] {
     add(SELECT, [12.0, 19.0 + 20.0 * i as f32, 128.0, 20.0])
 }
 
-const CLOSE: [f32; 4] = [6.0, 6.0, 8.0, 8.0];
-const EDIT_BACK: [f32; 4] = [6.0, 6.0, 11.0, 11.0];
-const EDIT_SLOT: [f32; 4] = [7.0, 18.0, 18.0, 18.0];
-const EDIT_SCREEN: [f32; 4] = [29.0, 18.0, 116.0, 42.0];
+pub(crate) const CLOSE: [f32; 4] = [6.0, 6.0, 8.0, 8.0];
+pub(crate) const EDIT_BACK: [f32; 4] = [6.0, 6.0, 11.0, 11.0];
+pub(crate) const EDIT_SLOT: [f32; 4] = [7.0, 18.0, 18.0, 18.0];
+pub(crate) const EDIT_SCREEN: [f32; 4] = [29.0, 18.0, 116.0, 42.0];
 const EDIT_DELETE: [f32; 4] = [25.0, 62.0, 60.0, 20.0];
 const EDIT_SAVE: [f32; 4] = [87.0, 62.0, 60.0, 20.0];
 const EDIT_REPLACE: [f32; 4] = [148.0, 18.0, 18.0, 18.0];
 const EDIT_REQUIRES: [f32; 4] = [148.0, 45.0, 14.0, 14.0];
-const EDIT_TEXT: [f32; 4] = [31.0, 46.0, 112.0, 12.0];
+pub(crate) const EDIT_TEXT: [f32; 4] = [31.0, 46.0, 112.0, 12.0];
 
 /// Menu buttons.
 mod button {
@@ -829,14 +829,14 @@ fn yes_no(host: &dyn ClientHost, b: bool) -> String {
 }
 
 /// `TranslationButton`: Mekanism's button frame with its label centred.
-fn text_button(draw: &mut dyn DrawContext, r: [f32; 4], label: &str, active: bool) {
+pub(crate) fn text_button(draw: &mut dyn DrawContext, r: [f32; 4], label: &str, active: bool) {
     crate::gui::button_frame(draw, r, active);
     let w = draw.text_width(label);
     draw.text(label, [r[0] + (r[2] - w) / 2.0, r[1] + (r[3] - 8.0) / 2.0], if active { 0xFF_FF_FF_FF } else { 0xFF_A0_A0_A0 }, true);
 }
 
 /// `GuiTextField` with the digital border: `text` (with a cursor while focused).
-fn text_field(draw: &mut dyn DrawContext, r: [f32; 4], text: &str, focused: bool) {
+pub(crate) fn text_field(draw: &mut dyn DrawContext, r: [f32; 4], text: &str, focused: bool) {
     draw.fill(r, if focused { 0xFF_3C_FE_9A } else { 0xFF_1F_6B_45 });
     draw.fill([r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], 0xFF_0B_1B_12);
     draw.text_scaled(text, [r[0] + 3.0, r[1] + (r[3] - 6.0) / 2.0], 0xFF_3C_FE_9A, false, 0.75);
@@ -874,13 +874,13 @@ fn toggle(draw: &mut dyn DrawContext, r: [f32; 4], on: bool) {
     draw.sprite("mekanism:button/exclamation", [0.0, 0.0, 16.0, 16.0], [r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], None);
 }
 
-fn close_button(draw: &mut dyn DrawContext, r: [f32; 4]) {
+pub(crate) fn close_button(draw: &mut dyn DrawContext, r: [f32; 4]) {
     if !draw.sprite("mekanism:button/close", [0.0, 0.0, 12.0, 12.0], r, None) {
         draw.text("x", [r[0] + 1.0, r[1]], crate::gui::TEXT, false);
     }
 }
 
-fn centred(draw: &mut dyn DrawContext, text: &str, x: f32, w: f32, y: f32) {
+pub(crate) fn centred(draw: &mut dyn DrawContext, text: &str, x: f32, w: f32, y: f32) {
     let tw = draw.text_width(text);
     draw.text(text, [x + (w - tw) / 2.0, y], crate::gui::TEXT, false);
 }
