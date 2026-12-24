@@ -188,7 +188,8 @@ pub mod data {
     pub const CHEMICAL_MAX: usize = 7;
     /// What the tank holds (`chemical::resource_index`); clients take its tint from it.
     pub const CHEMICAL_ID: usize = 8;
-    pub const CHEMICAL_UNUSED: usize = 9;
+    /// Why it doesn't run (`machines::warn`).
+    pub const ISSUES: usize = 9;
     pub const COUNT: usize = 10;
 }
 
