@@ -753,6 +753,15 @@ impl mod_api::BlockEntityPart for Transporter {
         // A diversion transporter's arms follow its redstone (`onNeighborBlockChange`): clients
         // are told the sides as they act now.
         if let Some(shown) = shown_sides(&nbt, &sides) {
+            let mut old = Compound::new();
+            old.insert("connections".into(), nbt.get(&SHOWN.into()).cloned().unwrap_or_else(|| connections_tag(&[Connection::Normal; 6])));
+            let old = connections(&old);
+            for (i, side) in Direction::ALL.into_iter().enumerate() {
+                // The transporter beside loses or gets back its arm toward this side.
+                if (old[i] == Connection::None) != (sides[i] == Connection::None) {
+                    crate::transmitter_model::touch_neighbour(host, level, pos, side);
+                }
+            }
             nbt.insert(SHOWN.into(), shown);
             changed = true;
         }
@@ -923,7 +932,7 @@ impl mod_api::BlockEntityPart for Transporter {
         let drawn = crate::transmitter_model::submit(host, event, color_of(&event.entity.nbt));
         let nbt = &event.entity.nbt;
         let view = match nbt.get(&"view".into()) {
-            Some(Tag::List(view)) if !view.is_empty() => view,
+            Some(Tag::List(view)) if !view.is_empty() && crate::transmitter_model::contents_drawn() => view,
             _ => {
                 // Nothing moving: what was drawn stays until the block entity changes.
                 if drawn {
@@ -1020,6 +1029,7 @@ pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], hit: &mod_api::BlockH
     let _ = entity.merge_data(host, patch);
     // Clients draw the side's new arm.
     level.send_block_updated(host, pos);
+    crate::transmitter_model::touch_neighbour(host, level, pos, side);
     let mode = types[i].name();
     let _ = host.commands().run_command(&format!(
         "title {name} actionbar {{\"translate\":\"configurator.mekanism.mode_change\",\"with\":[{{\"translate\":\"connection.mekanism.{mode}\"}}]}}"
