@@ -312,6 +312,10 @@ impl Hooks for Mekanism {
         mekasuit::jump_velocity(context, event);
     }
 
+    fn living_visibility(&self, host: &dyn mod_api::Host, event: &mut mod_api::LivingVisibilityEvent) {
+        mekasuit::visibility(host, event);
+    }
+
     fn living_fluid_travel(&self, context: &dyn mod_api::LoopContext, event: &mut mod_api::LivingFluidTravelEvent<'_>) {
         mekasuit::fluid_travel(context, event);
     }
