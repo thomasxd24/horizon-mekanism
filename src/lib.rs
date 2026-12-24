@@ -97,6 +97,7 @@ mod obsidian_tnt;
 mod radiation;
 mod disassembler;
 mod qio;
+mod qio_select;
 mod alloys;
 mod gui;
 mod laser;
@@ -760,6 +761,7 @@ impl Hooks for Mekanism {
         machine_screen::closed();
         sorter_filters::closed();
         frequencies::closed();
+        qio_select::closed();
     }
 
     fn screen_key_released_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenKeyReleasedPreEvent<'_>) -> Flow {

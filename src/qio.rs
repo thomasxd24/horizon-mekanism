@@ -326,7 +326,7 @@ pub fn remove(host: &mut dyn ServerHost, freq: &str, item: &Compound, count: u64
 
 /// The frequency a QIO block is on: its named one, else its frequency slot's item.
 fn freq_in(host: &dyn Host, nbt: &Compound, items: &[Option<ItemStack>], slot: usize) -> Option<String> {
-    if let Some(k) = crate::frequencies::of(nbt) {
+    if let Some(k) = crate::frequencies::of(nbt).filter(|k| !crate::frequencies::deleted(KIND, k)) {
         return Some(crate::frequencies::link(&k));
     }
     items.get(slot)?.as_ref().map(|s| crate::teleporter::frequency(host, s))
@@ -507,12 +507,14 @@ fn read_list(q: &[char], i: &mut usize) -> Option<Vec<String>> {
 
 use crate::filters::item_tags;
 
-/// Writes the frequency window's data at `at` while someone has the screen open.
+/// Every tick: the block's colour, and the frequency window's data at `at` while someone has the
+/// screen open.
 fn window(host: &dyn ServerHost, fields: &mut mod_api::item::containers::ModBlockEntityFields, pos: [i32; 3], at: usize) {
     let viewed = crate::mb_screen::viewed(host.dimension(), pos);
     crate::frequencies::prune(KIND, &mut fields.nbt, viewed);
+    crate::qio_select::update_block(&mut fields.nbt);
     if viewed {
-        let d = crate::frequencies::window_data(KIND, &fields.nbt, crate::frequencies::owner(&fields.nbt), pos);
+        let d = crate::qio_select::window_data(&fields.nbt, crate::frequencies::owner(&fields.nbt), pos, &|p| crate::frequencies::player_name(host, p));
         fields.data[at..at + crate::frequencies::WINDOW_DATA].copy_from_slice(&d);
     }
 }
@@ -520,15 +522,15 @@ fn window(host: &dyn ServerHost, fields: &mut mod_api::item::containers::ModBloc
 fn press(event: &mut mod_api::MenuButtonEvent<'_>) -> bool {
     let mut fields = (*event.entity).clone();
     let owner = crate::frequencies::owner(&fields.nbt);
-    if crate::frequencies::press(KIND, &mut fields.nbt, event.context.id, event.context.player, owner) {
+    if crate::qio_select::press(&mut fields.nbt, event.context.id, event.context.player, owner) {
         *event.entity = fields;
         return true;
     }
     false
 }
 
-fn window_of(id: &'static str) -> crate::frequencies::Window {
-    crate::frequencies::Window { menu: id, width: 176.0 }
+fn window_of(id: &'static str) -> crate::qio_select::Window {
+    crate::qio_select::Window { menu: id, width: 176.0 }
 }
 
 fn resize(fields: &mut mod_api::item::containers::ModBlockEntityFields, slots: usize, data: usize) {
@@ -725,6 +727,7 @@ impl mod_api::BlockEntityPart for DriveArray {
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        window_of(DRIVE_ARRAY).tooltip(host, event.at, event.data.get(ARRAY_OWN..).unwrap_or_default(), event.lines);
         let d = event.data;
         // The bars' tooltips, only with a frequency.
         if d.len() < ARRAY_DATA || d[ARRAY_OWN + 6] == 0 && join(d, 2) == 0 {
@@ -738,7 +741,7 @@ impl mod_api::BlockEntityPart for DriveArray {
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        window_of(DRIVE_ARRAY).click(event.at, event.data.get(ARRAY_OWN..).unwrap_or_default())
+        window_of(DRIVE_ARRAY).click(event.at, event.right, event.data.get(ARRAY_OWN..).unwrap_or_default())
     }
 
     fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
@@ -872,6 +875,12 @@ const SEARCH_FIELD: [f32; 4] = [30.0, 4.0, 66.0, 12.0];
 pub const SORT_BUTTON: i32 = 2;
 pub const DIRECTION_BUTTON: i32 = 3;
 pub const WINDOW_BUTTON: i32 = 4;
+/// Server buttons: 730 + i sorts by type i (picked in the dropdown [`SORT_BUTTON`] opens).
+const SORT_PICK: i32 = 730;
+/// The sort type `id` picks.
+pub fn picked_sort(id: i32) -> Option<usize> {
+    usize::try_from(id - SORT_PICK).ok().filter(|i| *i < SORTS.len())
+}
 /// Right of the crafting result: the window tabs in a row, "Sort:" under them, then the buttons.
 pub const SORT_RECT: [f32; 4] = [122.0, 166.0, 34.0, 12.0];
 pub const DIRECTION_RECT: [f32; 4] = [157.0, 166.0, 12.0, 12.0];
@@ -1059,13 +1068,12 @@ impl mod_api::BlockEntityPart for Dashboard {
 
     fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let id = event.context.id;
-        if matches!(id, SORT_BUTTON | DIRECTION_BUTTON) || (WINDOW_BUTTON..WINDOW_BUTTON + CRAFTING_WINDOWS as i32).contains(&id) {
+        if id == DIRECTION_BUTTON || picked_sort(id).is_some() || (WINDOW_BUTTON..WINDOW_BUTTON + CRAFTING_WINDOWS as i32).contains(&id) {
             let mut fields = (*event.entity).clone();
             resize(&mut fields, DASH_SLOTS, DASH_DATA);
             match id {
-                SORT_BUTTON => {
-                    let next = (nbt_int(&fields.nbt, "sort") + 1).rem_euclid(SORTS.len() as i32);
-                    fields.nbt.insert("sort".into(), Tag::Int(next));
+                _ if picked_sort(id).is_some() => {
+                    fields.nbt.insert("sort".into(), Tag::Int(id - SORT_PICK));
                 }
                 DIRECTION_BUTTON => {
                     let now = nbt_int(&fields.nbt, "descending") != 0;
@@ -1231,30 +1239,29 @@ impl mod_api::BlockEntityPart for Dashboard {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
+        screen_opened();
         let rows = rows_now();
         BLOCK_ROWS.store(rows, Ordering::Relaxed);
         let up = lift(rows);
         Some(Screen { width: 176.0, height: DASH_H - up, slots: crate::machine::screen_slots(dash_slots(rows)), inventory_y: DASH_INV_Y - up, inventory_x: 8.0, own_background: true, own_labels: true, ..Default::default() })
     }
 
-    fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
+    fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
         if SEARCHING.with(|s| s.replace(false)) {
             crate::text_input::set_focus(DASHBOARD, false);
             crate::text_input::set_prefix(DASHBOARD, "");
         }
-        if let Some(b) = window_of(DASHBOARD).click(event.at, event.data.get(DASH_OWN..).unwrap_or_default()) {
+        if let Some(b) = window_of(DASHBOARD).click(event.at, event.right, event.data.get(DASH_OWN..).unwrap_or_default()) {
             return Some(b);
         }
         if crate::mb_screen::inside(event.at, SEARCH_FIELD) {
             SEARCHING.with(|s| s.set(true));
-            crate::text_input::set_prefix(DASHBOARD, SEARCH_PREFIX);
-            crate::text_input::set_rules(DASHBOARD, 2 * crate::filters::TEXT_SLOTS, crate::frequencies::valid_char);
-            crate::text_input::set_focus(DASHBOARD, true);
+            focus_search(DASHBOARD);
             return Some(crate::sides::button::NOTHING);
         }
         let rows = BLOCK_ROWS.load(Ordering::Relaxed);
         let [x, y] = event.at;
-        if let Some(b) = sort_and_window_click([x, y + lift(rows)]) {
+        if let Some(b) = controls_click(host, event.at, rows) {
             return Some(b);
         }
         if !(4.0..16.0).contains(&y) {
@@ -1269,6 +1276,8 @@ impl mod_api::BlockEntityPart for Dashboard {
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         let d = event.data;
         if d.len() >= DASH_DATA {
+            window_of(DASHBOARD).tooltip(host, event.at, &d[DASH_OWN..], event.lines);
+            auto_focus_tooltip(host, event.at, event.lines);
             let at = [event.at[0], event.at[1] + lift(BLOCK_ROWS.load(Ordering::Relaxed))];
             sort_and_window_tooltip(host, at, d[DASH_SORT], d[DASH_DESCENDING] != 0, event.lines);
         }
@@ -1296,6 +1305,13 @@ impl mod_api::BlockEntityPart for Dashboard {
         // The search field (`GuiQIOItemViewer`), then the crafting arrow.
         let pos: [i32; 3] = std::array::from_fn(|i| (d[DASH_OWN + 2 * i] << 16) | (d[DASH_OWN + 2 * i + 1] & 0xFFFF));
         crate::text_input::attach(DASHBOARD, pos, 2 * crate::filters::TEXT_SLOTS, crate::frequencies::valid_char);
+        if let Some(focus) = opening(host) {
+            SEARCHING.with(|s| s.set(focus));
+            if focus {
+                focus_search(DASHBOARD);
+            }
+        }
+        auto_focus_tab(host, draw, event.origin);
         let f = [ox + SEARCH_FIELD[0], oy + SEARCH_FIELD[1], SEARCH_FIELD[2], SEARCH_FIELD[3]];
         let searching = SEARCHING.with(std::cell::Cell::get);
         draw.fill(f, if searching { 0xFF_FF_FF_FF } else { 0xFF_A0_A0_A0 });
@@ -1319,8 +1335,8 @@ impl mod_api::BlockEntityPart for Dashboard {
         let types = host.translate("qio.mekanism.types").unwrap_or_else(|| "Types".into());
         draw.text_scaled(&format!("{items}: {} / {}", join(d, 2), join(d, 4)), [ox + 8.0, low[1] + 116.0], 0xFF_40_40_40, false, 0.7);
         draw.text_scaled(&format!("{types}: {} / {}", d[6], d[7]), [ox + 8.0, low[1] + 124.0], 0xFF_40_40_40, false, 0.7);
-        draw_sort_and_windows(host, draw, low, d[DASH_SORT], d[DASH_DESCENDING] != 0, d[DASH_WINDOW]);
         dashboard_labels(host, draw, low);
+        draw_sort_and_windows(host, draw, low, d[DASH_SORT], d[DASH_DESCENDING] != 0, d[DASH_WINDOW]);
         window_of(DASHBOARD).draw(host, draw, event.origin, &d[DASH_OWN..]);
     }
 }
@@ -1333,6 +1349,96 @@ pub fn dashboard_labels(host: &dyn mod_api::ClientHost, draw: &mut dyn mod_api::
     let label = host.translate("container.inventory").unwrap_or_else(|| "Inventory".into());
     // The grid's frames end at 189 and the inventory's begin at 197.
     crate::gui::inventory_label(draw, origin, &label, [8.0, DASH_INV_Y - 8.0]);
+}
+
+/// The dashboards' auto focus tab (`GuiToggleClientConfigTab` at y 6, on the right).
+const AUTO_FOCUS_TAB: [f32; 4] = [176.0, 6.0, 26.0, 18.0];
+/// A dashboard was opened (or resized) and not drawn since.
+static OPENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+thread_local! {
+    /// The sort type dropdown is open (`GuiDropdown.isOpen`).
+    static DROPDOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn auto_focus(host: &dyn Host) -> bool {
+    host.setting(crate::MOD_ID, crate::settings::QIO_AUTO_FOCUS).is_none_or(|v| v != "false")
+}
+
+/// A dashboard's screen is made.
+pub fn screen_opened() {
+    OPENING.store(true, Ordering::Relaxed);
+}
+
+/// On a dashboard's first draw: whether its search field takes the typing (`setInitialFocus`).
+pub fn opening(host: &dyn mod_api::ClientHost) -> Option<bool> {
+    if !OPENING.swap(false, Ordering::Relaxed) {
+        return None;
+    }
+    DROPDOWN.set(false);
+    Some(auto_focus(host))
+}
+
+/// Gives the typing to `menu`'s search field.
+pub fn focus_search(menu: &'static str) {
+    crate::text_input::set_prefix(menu, SEARCH_PREFIX);
+    crate::text_input::set_rules(menu, 2 * crate::filters::TEXT_SLOTS, crate::frequencies::valid_char);
+    crate::text_input::set_focus(menu, true);
+}
+
+pub fn auto_focus_tab(host: &dyn mod_api::ClientHost, draw: &mut dyn mod_api::DrawContext, origin: [f32; 2]) {
+    let [x, y, w, h] = AUTO_FOCUS_TAB;
+    let r = [origin[0] + x, origin[1] + y, w, h];
+    crate::mb_screen::panel(draw, r);
+    let on = auto_focus(host);
+    let sprite = if on { "mekanism:button/searchbar_autofocus_on" } else { "mekanism:button/searchbar_autofocus_off" };
+    if !draw.sprite(sprite, [0.0, 0.0, 12.0, 12.0], [r[0] + 7.0, r[1] + 3.0, 12.0, 12.0], None) {
+        draw.text("S", [r[0] + 10.0, r[1] + 5.0], if on { 0xFF_20_80_20 } else { 0xFF_40_40_40 }, false);
+    }
+}
+
+/// The tab's tooltip says what a click on it will do, as `GuiQIOItemViewer` has it.
+pub fn auto_focus_tooltip(host: &dyn mod_api::ClientHost, at: [f32; 2], lines: &mut Vec<String>) {
+    if crate::mb_screen::inside(at, AUTO_FOCUS_TAB) {
+        let key = if auto_focus(host) { "qio.mekanism.search.focus.manual" } else { "qio.mekanism.search.focus.auto" };
+        lines.push(crate::mb_screen::tr(host, key, &[]));
+    }
+}
+
+/// The open dropdown's option `i`: above its button, clear of the inventory's slots (Mekanism
+/// opens it downward, over them).
+fn sort_option(i: usize) -> [f32; 4] {
+    let [x, y, w, _] = SORT_RECT;
+    [x, y - 8.0 * (SORTS.len() - i) as f32, w, 8.0]
+}
+
+/// What a click at `at` does with the dropdown `open`: the server button, and whether it is open
+/// after (`GuiDropdown.onClick`: an option or anywhere else closes it).
+fn dropdown_click(at: [f32; 2], open: bool) -> (Option<i32>, bool) {
+    if open && let Some(i) = (0..SORTS.len()).find(|&i| crate::mb_screen::inside(at, sort_option(i))) {
+        return (Some(SORT_PICK + i as i32), false);
+    }
+    match sort_and_window_click(at) {
+        Some(SORT_BUTTON) => (Some(crate::sides::button::NOTHING), !open),
+        other => (other, false),
+    }
+}
+
+/// A click on the controls both dashboards share: the auto focus tab, the sort type dropdown and
+/// direction, the crafting window tabs. The dropdown and the direction beep on
+/// (`playDownSound`: `BEEP_ON` whichever way they go).
+pub fn controls_click(host: &dyn mod_api::ClientHost, at: [f32; 2], rows: usize) -> Option<i32> {
+    if crate::mb_screen::inside(at, AUTO_FOCUS_TAB) {
+        host.set_setting(crate::MOD_ID, crate::settings::QIO_AUTO_FOCUS, if auto_focus(host) { "false" } else { "true" });
+        return Some(crate::sides::button::NOTHING);
+    }
+    let was = DROPDOWN.get();
+    let (button, open) = dropdown_click([at[0], at[1] + lift(rows)], was);
+    DROPDOWN.set(open);
+    if open != was && button.is_some() || button == Some(DIRECTION_BUTTON) {
+        crate::gui::beep(host, true);
+    }
+    button
 }
 
 /// A click on the sort buttons or a crafting window tab (both dashboards).
@@ -1349,7 +1455,9 @@ pub fn sort_and_window_click(at: [f32; 2]) -> Option<i32> {
 /// The sort buttons' and tabs' tooltips: the sort type's description, the direction's.
 pub fn sort_and_window_tooltip(host: &dyn mod_api::ClientHost, at: [f32; 2], sort: i32, descending: bool, lines: &mut Vec<String>) {
     let tr = |k: &str| host.translate(k).unwrap_or_else(|| k.to_owned());
-    if crate::mb_screen::inside(at, SORT_RECT) {
+    if DROPDOWN.get() && let Some(i) = (0..SORTS.len()).find(|&i| crate::mb_screen::inside(at, sort_option(i))) {
+        lines.push(tr(SORTS[i].1));
+    } else if crate::mb_screen::inside(at, SORT_RECT) {
         lines.push(tr(SORTS[(sort.max(0) as usize).min(SORTS.len() - 1)].1));
     } else if crate::mb_screen::inside(at, DIRECTION_RECT) {
         lines.push(tr(if descending { "qio.mekanism.sort_descending_desc" } else { "qio.mekanism.sort_ascending_desc" }));
@@ -1382,6 +1490,13 @@ pub fn draw_sort_and_windows(host: &dyn mod_api::ClientHost, draw: &mut dyn mod_
         crate::gui::button_frame(draw, r, i as i32 != window);
         let n = (i + 1).to_string();
         draw.text(&n, [r[0] + 4.0, r[1] + 3.0], if i as i32 == window { 0xFF_FF_FF_A0 } else { 0xFF_FF_FF_FF }, true);
+    }
+    if DROPDOWN.get() {
+        for (i, (name, _)) in SORTS.iter().enumerate() {
+            let r = at(sort_option(i));
+            draw.fill(r, if i as i32 == sort { 0xFF_5A_5A_5A } else { 0xFF_20_20_20 });
+            draw.text_scaled(&tr(name), [r[0] + 2.0, r[1] + 1.0], 0xFF_FF_FF_FF, false, 0.7);
+        }
     }
 }
 
@@ -1707,7 +1822,7 @@ impl mod_api::BlockEntityPart for Mover {
         if self.export && crate::mb_screen::inside(event.at, IO_RR_TOGGLE) {
             return Some(IO_RR_BUTTON);
         }
-        window_of(id).click(event.at, event.data)
+        window_of(id).click(event.at, event.right, event.data)
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
@@ -1715,6 +1830,7 @@ impl mod_api::BlockEntityPart for Mover {
         if self.export && crate::mb_screen::inside(event.at, IO_RR_TOGGLE) {
             event.lines.push(host.translate("qio.mekanism.exporter.round_robin.description").unwrap_or_default());
         }
+        window_of(id).tooltip(host, event.at, event.data, event.lines);
         io_window(id).tooltip(host, event.data.get(IO_FILTER_DATA..).unwrap_or_default(), event.at, event.lines);
         if let Some(&v) = event.data.get(IO_REDSTONE) {
             event.lines.extend(crate::machine_screen::tooltip(host, &io_spec(self.export), 0, 0, 0, event.at, crate::redstone::shown(v)));
@@ -1987,7 +2103,7 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        if let Some(b) = window_of(REDSTONE_ADAPTER).click(event.at, event.data) {
+        if let Some(b) = window_of(REDSTONE_ADAPTER).click(event.at, event.right, event.data) {
             return Some(b);
         }
         if crate::mb_screen::inside(event.at, RA_FIELD) {
@@ -2008,6 +2124,7 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
+        window_of(REDSTONE_ADAPTER).tooltip(host, event.at, event.data, event.lines);
         if crate::mb_screen::inside(event.at, RA_TOGGLE) {
             event.lines.push(crate::mb_screen::tr(host, "redstone_adapter.mekanism.toggle_signal", &[]));
         } else if crate::mb_screen::inside(event.at, RA_FUZZY_BUTTON) {
@@ -2151,6 +2268,13 @@ mod tests {
 
     #[test]
     fn crafting_windows_swap_through_the_shown_grid() {
+        // The sort button opens the dropdown; an option picks and closes, a click elsewhere closes.
+        let mid = |r: [f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+        assert_eq!(dropdown_click(mid(SORT_RECT), false), (Some(crate::sides::button::NOTHING), true));
+        assert_eq!(dropdown_click(mid(sort_option(2)), true), (Some(SORT_PICK + 2), false));
+        assert_eq!(dropdown_click(mid(sort_option(2)), false), (None, false));
+        assert_eq!(dropdown_click([1.0, 1.0], true), (None, false));
+        assert_eq!((picked_sort(SORT_PICK + 3), picked_sort(SORT_PICK + 4), picked_sort(2)), (Some(3), None, None));
         assert_eq!(dash_slots(MAX_ROWS).len(), DASH_SLOTS);
         // Stand-ins: a window's grid is told apart by which slots hold something.
         let mark = |n: usize| -> Vec<Option<u8>> { (0..9).map(|i| (i == n).then_some(1)).collect() };

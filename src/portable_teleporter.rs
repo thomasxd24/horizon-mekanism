@@ -24,7 +24,7 @@ const W: f32 = 176.0;
 const H: f32 = 172.0;
 const OFF: [f32; 2] = [-10_000.0, -10_000.0];
 const PANEL: crate::frequencies::Panel = crate::frequencies::Panel { at: [8.0, 14.0] };
-const STATUS: [f32; 4] = [8.0, 90.0, 126.0, 26.0];
+const STATUS: [f32; 4] = [8.0, 90.0, 126.0, 29.0];
 const COLOR_BUTTON: [f32; 4] = [138.0, 92.0, 18.0, 18.0];
 const POWER: [f32; 4] = [160.0, 88.0, 8.0, 54.0];
 /// `GuiPortableTeleporter`'s teleport button.
@@ -216,7 +216,7 @@ fn send(host: &mut dyn ServerHost, uuid: u128) {
         status: status_of(&*host, player, link.as_deref(), energy) as i32,
         color: key.as_ref().map_or(-1, |k| teleporter::color_of(k) as i32),
         item,
-        freq: crate::frequencies::menu_data(teleporter::KIND, &nbt, uuid),
+        freq: crate::frequencies::menu_data(teleporter::KIND, &nbt, uuid, &|p| crate::frequencies::player_name(&*host, p)),
     };
     {
         let mut all = OPEN.lock().unwrap();
@@ -397,7 +397,11 @@ impl mod_api::MenuPart for Screen {
         let Some(info) = shown else { return };
         PANEL.draw(host, draw, event.origin, ID, &info.freq);
         let name = if info.item.is_empty() { crate::frequencies::current_line(host, &info.freq) } else { info.item.clone() };
-        crate::mb_screen::inner_screen(draw, at(STATUS), &[name, crate::mb_screen::tr(host, teleporter::status_key(info.status), &[])], 0.8);
+        let mut lines = vec![name, crate::mb_screen::tr(host, teleporter::status_key(info.status), &[])];
+        if info.item.is_empty() {
+            lines.push(crate::frequencies::owner_line(host, &info.freq));
+        }
+        crate::mb_screen::inner_screen(draw, at(STATUS), &lines, 0.8);
         let ready = info.status == Status::Ready as i32;
         if !ready {
             draw.fill([ox + STATUS[0] + 1.0, oy + STATUS[1] + 12.0, 2.0, 8.0], 0xFF_FF_55_55);

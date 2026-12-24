@@ -312,6 +312,8 @@ pub fn register_block_tints(event: &mut mod_api::RegisterBlockTintSourcesEvent<'
         let argb = 0xFF00_0000 | crate::visuals::tier_color(tier);
         event.sources.register(vec![mod_api::VanillaTint::Constant(argb).into()], vec![format!("mekanism:{tier}_fluid_tank")]);
     }
+    let qio = [crate::qio::DRIVE_ARRAY, crate::qio::DASHBOARD, crate::qio::IMPORTER, crate::qio::EXPORTER, crate::qio::REDSTONE_ADAPTER];
+    event.sources.register(vec![mod_api::TintLayer::Source(std::sync::Arc::new(crate::qio_select::BlockTint))], qio.map(str::to_owned).to_vec());
 }
 
 /// Item model select properties answered here: the geiger counter's `ClientRadiationScale` and

@@ -485,7 +485,7 @@ impl mod_api::BlockEntityPart for Teleporter {
                 fields.data[D_POS + 2 * i + 1] = v & 0xFFFF;
             }
             let owner = crate::frequencies::owner(&fields.nbt);
-            fields.data[D_FREQ..D_COLOR].copy_from_slice(&crate::frequencies::menu_data(KIND, &fields.nbt, owner));
+            fields.data[D_FREQ..D_COLOR].copy_from_slice(&crate::frequencies::menu_data(KIND, &fields.nbt, owner, &|p| crate::frequencies::player_name(&*host, p)));
             fields.data[D_COLOR] = if named.is_some() { color as i32 } else { -1 };
             fields.data[D_REDSTONE] = crate::redstone::data(&fields.nbt);
         }
@@ -630,8 +630,8 @@ impl mod_api::BlockEntityPart for Teleporter {
         crate::gui::power_bar(draw, [ox + 160.0, oy + 86.0, 8.0, 48.0], energy / capacity() as f32);
         let key = status_key(d[2]);
         let text = host.translate(key).unwrap_or_else(|| key.to_owned());
-        let lines = [crate::frequencies::current_line(host, &d[D_FREQ..]), text];
-        crate::mb_screen::inner_screen(draw, [ox + 30.0, oy + 86.0, 126.0, 26.0], &lines, 0.8);
+        let lines = [crate::frequencies::current_line(host, &d[D_FREQ..]), text, crate::frequencies::owner_line(host, &d[D_FREQ..])];
+        crate::mb_screen::inner_screen(draw, [ox + 30.0, oy + 86.0, 126.0, 29.0], &lines, 0.8);
         if d[2] != 1 {
             draw.fill([ox + 31.0, oy + 98.0, 2.0, 8.0], 0xFF_FF_55_55);
         }
