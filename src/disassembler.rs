@@ -20,7 +20,6 @@ use crate::config::gear as config;
 pub fn weapon_usage() -> i64 {
     config::DISASSEMBLER_ENERGY_USAGE_WEAPON.get()
 }
-pub const SLOW_CHANCE: f64 = 0.5;
 pub const ATTACK_SPEED: f64 = -2.4;
 
 /// `DisassemblerMode`, without vein mining (off by default).
@@ -35,6 +34,15 @@ pub enum Mode {
 impl Mode {
     pub const ALL: [Mode; 4] = [Mode::Normal, Mode::Slow, Mode::Fast, Mode::Off];
 
+    /// `isEnabled`: `disassemblerSlowMode` and `disassemblerFastMode` can turn a mode off.
+    pub fn enabled(self) -> bool {
+        match self {
+            Mode::Slow => config::DISASSEMBLER_SLOW_MODE.get(),
+            Mode::Fast => config::DISASSEMBLER_FAST_MODE.get(),
+            Mode::Normal | Mode::Off => true,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Mode::Normal => "normal",
@@ -45,7 +53,7 @@ impl Mode {
     }
 
     pub fn parse(s: &str) -> Mode {
-        Mode::ALL.into_iter().find(|m| m.name() == s).unwrap_or(Mode::Normal)
+        Mode::ALL.into_iter().find(|m| m.name() == s && m.enabled()).unwrap_or(Mode::Normal)
     }
 
     pub fn efficiency(self) -> f32 {
@@ -65,10 +73,11 @@ impl Mode {
         }
     }
 
-    /// `adjust`: the next mode, wrapping.
+    /// `adjust`: the next enabled mode, wrapping.
     pub fn adjust(self, shift: i32) -> Mode {
-        let i = Mode::ALL.iter().position(|m| *m == self).unwrap_or(0) as i32;
-        Mode::ALL[(i + shift).rem_euclid(Mode::ALL.len() as i32) as usize]
+        let on: Vec<Mode> = Mode::ALL.into_iter().filter(|m| m.enabled()).collect();
+        let i = on.iter().position(|m| *m == self).unwrap_or(0) as i32;
+        on[(i + shift).rem_euclid(on.len() as i32) as usize]
     }
 }
 
@@ -159,7 +168,7 @@ pub fn destroyed(host: &mut dyn ServerHost, hardness: f32, roll: f64) {
         return;
     }
     let m = mode(&stack);
-    if m == Mode::Off || (m == Mode::Slow && roll >= SLOW_CHANCE) {
+    if m == Mode::Off || (m == Mode::Slow && roll >= config::DISASSEMBLER_SLOW_ENERGY_CHANCE.get()) {
         return;
     }
     let held = energy(&stack);
@@ -252,6 +261,7 @@ mod tests {
         assert_eq!(Mode::Normal.adjust(1), Mode::Slow);
         assert_eq!(Mode::Off.adjust(1), Mode::Normal);
         assert_eq!(Mode::Normal.adjust(-1), Mode::Off);
+        assert!(Mode::ALL.iter().all(|m| m.enabled() && Mode::parse(m.name()) == *m));
         assert_eq!(Mode::parse("fast"), Mode::Fast);
         assert_eq!(Mode::parse("vein"), Mode::Normal);
         assert_eq!([Mode::Normal, Mode::Slow, Mode::Fast, Mode::Off].map(Mode::efficiency), [20.0, 8.0, 128.0, 0.0]);

@@ -618,7 +618,7 @@ pub fn key_pressed(host: &dyn ClientHost, event: &mut mod_api::ScreenKeyPressedP
             update_preview();
         } else if event.key == "key.keyboard.v" && event.modifiers & 2 != 0 {
             // GLFW's control bit.
-            if let Some(text) = host.clipboard_text() {
+            if let Some(text) = crate::text_input::clipboard(host) {
                 COLOR.with_borrow_mut(|c| {
                     if let Some((_, w)) = c.as_mut() {
                         w.paste(&text);

@@ -129,6 +129,16 @@ pub fn set_text(menu: &'static str, text: &str) {
     });
 }
 
+/// The clipboard's text while a key is handled. A wasm build's host has no clipboard.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn clipboard(host: &dyn ClientHost) -> Option<String> {
+    host.clipboard_text()
+}
+#[cfg(target_arch = "wasm32")]
+pub fn clipboard(_: &dyn ClientHost) -> Option<String> {
+    None
+}
+
 fn focused_on(menu: Option<&str>) -> bool {
     with(|f| f.focused && f.menu.is_some() && f.menu == menu)
 }

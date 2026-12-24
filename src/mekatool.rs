@@ -34,16 +34,38 @@ pub fn base_efficiency() -> f32 {
 /// `mekaToolEnergyUsage`, `...Fast`, `...SuperFast`, `...Extreme`, `...Silk`,
 /// `mekaToolSlowEnergyChance`, `...Teleport`, `...Hoe`/`Shovel`/`Axe`, `mekaToolMaxTeleportReach`,
 /// `disassemblerMiningCount`.
-pub const USAGE: [i64; 6] = [0, 1, 1, 5, 10, 15];
 use crate::config::gear as config;
+pub fn usage(mode: usize) -> i64 {
+    match mode {
+        0 => 0,
+        1 | 2 => config::MEKATOOL_ENERGY_USAGE.get(),
+        3 => config::MEKATOOL_ENERGY_USAGE_FAST.get(),
+        4 => config::MEKATOOL_ENERGY_USAGE_SUPER_FAST.get(),
+        _ => config::MEKATOOL_ENERGY_USAGE_EXTREME.get(),
+    }
+}
 pub fn silk_usage() -> i64 {
     config::MEKATOOL_ENERGY_USAGE_SILK.get()
 }
-pub const FARM_USAGE: i64 = 1;
+/// What the farming unit's use costs as this vanilla tool.
+fn farm_usage(tool: &str) -> i64 {
+    match tool {
+        t if t.ends_with("_hoe") => config::MEKATOOL_ENERGY_USAGE_HOE.get(),
+        t if t.ends_with("_shovel") => config::MEKATOOL_ENERGY_USAGE_SHOVEL.get(),
+        _ => config::MEKATOOL_ENERGY_USAGE_AXE.get(),
+    }
+}
 /// `mekaToolEnergyUsageShearEntity`, `mekaToolEnergyUsageShearTrim`.
-pub const SHEAR_ENTITY_USAGE: i64 = 1;
-pub const SHEAR_TRIM_USAGE: i64 = 1;
-pub const VEIN_COUNT: usize = 128;
+pub fn shear_entity_usage() -> i64 {
+    config::MEKATOOL_ENERGY_USAGE_SHEAR_ENTITY.get()
+}
+pub fn shear_trim_usage() -> i64 {
+    config::MEKATOOL_ENERGY_USAGE_SHEAR_TRIM.get()
+}
+/// `disassemblerMiningCount`, which `ModuleVeinMiningUnit` reads too.
+pub fn vein_count() -> usize {
+    config::DISASSEMBLER_MINING_COUNT.get() as usize
+}
 const ORE_TAG: &str = "mekanism:atomic_disassembler_ore";
 
 /// Set while the tool breaks the extra blocks itself, so their breaks aren't billed again.
@@ -70,7 +92,7 @@ pub fn destroy_speed(c: &Container, energy: i64, hardness: f32) -> f32 {
         }
         energy -= silk_usage();
     }
-    let required = destroy_energy(USAGE[mode], hardness);
+    let required = destroy_energy(usage(mode), hardness);
     if energy < required {
         return base_efficiency() * energy.max(0) as f32 / required.max(1) as f32;
     }
@@ -109,7 +131,7 @@ pub fn blast_plane(pos: [i32; 3], face: BlockFace, r: i32) -> Vec<[i32; 3]> {
 /// distance, up to `initial + 128 per kind` blocks. `same(a, b)` says whether `b` holds the block
 /// at `a`; `ore(p)` whether the block at `p` is an ore.
 pub fn vein(initial: &[[i32; 3]], kinds: usize, extended: u32, mut same: impl FnMut([i32; 3], [i32; 3]) -> bool, mut ore: impl FnMut([i32; 3]) -> bool) -> Vec<([i32; 3], u32)> {
-    let max = initial.len() + VEIN_COUNT * kinds;
+    let max = initial.len() + vein_count() * kinds;
     let mut found: Vec<([i32; 3], u32)> = Vec::new();
     let mut seen: BTreeSet<[i32; 3]> = initial.iter().copied().collect();
     let mut layer: Vec<[i32; 3]> = initial.to_vec();
@@ -264,12 +286,12 @@ pub fn destroyed(host: &mut dyn ServerHost, pos: [i32; 3], hardness: f32, roll: 
             return;
         }
         held -= silk;
-        let required = destroy_energy(USAGE[mode], hardness);
+        let required = destroy_energy(usage(mode), hardness);
         if mode != 1 || roll < config::MEKATOOL_SLOW_ENERGY_CHANCE.get() {
             held -= required.min(held);
         }
     }
-    let base = USAGE[mode];
+    let base = usage(mode);
     if !creative && held >= destroy_energy(base, hardness) + silk {
         held = area(host, player, pos, &c, base, silk, held, roll);
     }
@@ -371,7 +393,7 @@ fn area(host: &mut dyn ServerHost, player: PlayerRef, pos: [i32; 3], c: &Contain
     let mined = LAST_MINED.lock().unwrap().take().filter(|(_, at)| *at == pos).map(|(k, _)| k);
     let found: Vec<([i32; 3], u32)> = match vein_unit {
         Some(m) => {
-            let extended = if m.flag("extended_mode") { modules::MINING_RANGE[m.choice("mining_range")] as u32 } else { 0 };
+            let extended = if config::MEKATOOL_EXTENDED_MINING.get() && m.flag("extended_mode") { modules::MINING_RANGE[m.choice("mining_range")] as u32 } else { 0 };
             let start = if blocks.is_empty() { vec![pos] } else { blocks.clone() };
             let mut kind_at: BTreeMap<[i32; 3], Option<mod_api::BlockKey>> = BTreeMap::new();
             let mut kind = |p: [i32; 3]| -> Option<mod_api::BlockKey> {
@@ -512,8 +534,8 @@ fn farm(host: &mut dyn ServerHost, event: &mod_api::UseOnEvent<'_>, c: &Containe
     let level = player.level(&*host)?;
     let creative = player.is_creative(&*host).unwrap_or(false);
     let mut held = energy(event.stack);
-    let usage = if creative { 0 } else { FARM_USAGE };
     for (i, key) in FARM_KEYS.get()?.iter().enumerate() {
+        let usage = if creative { 0 } else { farm_usage(FARM_TOOLS[i]) };
         let tool = ItemStack::of(*key);
         let Some(first) = level.block_transform(&*host, player, event.hand, &tool, event.pos, event.hit) else { continue };
         let cost = usage * i64::from(first.durability.max(1));
@@ -616,7 +638,7 @@ pub fn can_perform(c: &Container, energy: i64, ability: &str) -> Option<bool> {
         let mode = excavation(c);
         let silk = if c.enabled("mekanism:silk_touch_unit").is_some() { silk_usage() } else { 0 };
         return Some(match ability {
-            "shears_disarm" | "shears_dig" => mode != 0 && energy >= destroy_energy(USAGE[mode], 0.0) + silk,
+            "shears_disarm" | "shears_dig" => mode != 0 && energy >= destroy_energy(usage(mode), 0.0) + silk,
             "shears_trim" => energy >= 1,
             _ => true,
         });
@@ -681,7 +703,7 @@ impl mod_api::ItemPart for MekaTool {
         let min = front.map(f64::from);
         let max = min.map(|v| v + 1.0);
         let held = energy(event.stack);
-        if let Some(cost) = shear_cost(false, held, SHEAR_ENTITY_USAGE) {
+        if let Some(cost) = shear_cost(false, held, shear_entity_usage()) {
             for e in level.entities_in(&*host, min, max).unwrap_or_default() {
                 if host.mob(e).is_some_and(|m| m.shear(host)) {
                     return Some((Some(crate::energy_items::with_stored(event.stack, held - cost)), 1000));
@@ -746,7 +768,7 @@ fn trim(host: &mut dyn ServerHost, event: &mod_api::UseOnEvent<'_>, c: &Containe
     let cut = level.block_transform(&*host, player, event.hand, &shears, event.pos, event.hit)?;
     let held = energy(event.stack);
     let creative = player.is_creative(&*host).unwrap_or(false);
-    let cost = shear_cost(creative, held, SHEAR_TRIM_USAGE)?;
+    let cost = shear_cost(creative, held, shear_trim_usage())?;
     let flags = mod_api::BlockUpdateFlags::NEIGHBORS | mod_api::BlockUpdateFlags::CLIENTS;
     if level.set_block(host, event.pos, cut.state, flags) != Ok(true) {
         return None;
@@ -771,7 +793,7 @@ pub fn shearing_entity(host: &mut dyn ServerHost, event: &mut mod_api::PlayerShe
         return;
     }
     let held = energy(&stack);
-    match shear_cost(player.is_creative(&*host).unwrap_or(false), held, SHEAR_ENTITY_USAGE) {
+    match shear_cost(player.is_creative(&*host).unwrap_or(false), held, shear_entity_usage()) {
         None => event.cancelled = true,
         Some(0) => {}
         Some(cost) => {
@@ -821,9 +843,9 @@ mod tests {
 
     #[test]
     fn shearing_costs_a_joule_outside_creative() {
-        assert_eq!(shear_cost(false, 5, SHEAR_ENTITY_USAGE), Some(1));
-        assert_eq!(shear_cost(false, 0, SHEAR_ENTITY_USAGE), None);
-        assert_eq!(shear_cost(true, 0, SHEAR_TRIM_USAGE), Some(0));
+        assert_eq!(shear_cost(false, 5, shear_entity_usage()), Some(1));
+        assert_eq!(shear_cost(false, 0, shear_entity_usage()), None);
+        assert_eq!(shear_cost(true, 0, shear_trim_usage()), Some(0));
     }
 
     #[test]

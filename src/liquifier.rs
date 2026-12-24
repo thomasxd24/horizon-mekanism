@@ -409,10 +409,11 @@ impl ResourceHandler<FluidResource> for CanteenTank {
         if !Self::paste(resource, &*host) {
             return 0;
         }
-        self.0.insert(host, tx, i, resource, amount)
+        // `canteenTransferRate`. Adapted: per transfer, not summed over the tick.
+        self.0.insert(host, tx, i, resource, amount.min(crate::config::gear::CANTEEN_TRANSFER_RATE.get() as u32))
     }
     fn extract(&self, host: &mut dyn ServerHost, tx: &Transaction, i: usize, resource: &FluidResource, amount: u32) -> u32 {
-        self.0.extract(host, tx, i, resource, amount)
+        self.0.extract(host, tx, i, resource, amount.min(crate::config::gear::CANTEEN_TRANSFER_RATE.get() as u32))
     }
 }
 

@@ -392,7 +392,7 @@ pub fn register(r: &mut dyn mod_api::Registrar) {
     let _ = TOKEN.set(token);
     let key = r.item_key("mekanism:gauge_dropper");
     r.item_part(key, GaugeDropper);
-    crate::chem_items::add(key, None, CAPACITY);
+    crate::chem_items::add(key, None, CAPACITY, &crate::config::gear::GAUGE_DROPPED_TRANSFER_RATE);
     r.item_capability(&mod_api::ITEM_FLUIDS, "mekanism:gauge_dropper", |_, place: &ItemPlace| {
         let id = mod_api::ComponentId::new(FLUID)?;
         Some(Box::new(DropperTank(mod_api::ItemComponentFluidTank::new(place.clone(), id, CAPACITY as u32), place.clone())) as Box<dyn ResourceHandler<FluidResource>>)

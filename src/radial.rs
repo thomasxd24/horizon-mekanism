@@ -150,7 +150,8 @@ fn entries(host: &dyn ClientHost, stack: &ItemStack, module: Option<(&str, &str)
         }
         crate::disassembler::ID => {
             let now = crate::disassembler::mode(stack);
-            crate::disassembler::Mode::ALL.iter().enumerate().map(|(i, m)| own(tr(host, &format!("radial.mekanism.excavation_speed.{}", m.name())), i, *m == now, Some(disassembler_icon(m.name())))).collect()
+            let modes = crate::disassembler::Mode::ALL.iter().enumerate().filter(|(_, m)| m.enabled());
+            modes.map(|(i, m)| own(tr(host, &format!("radial.mekanism.excavation_speed.{}", m.name())), i, *m == now, Some(disassembler_icon(m.name())))).collect()
         }
         crate::weapons::FLAMETHROWER => {
             let now = component(stack, crate::weapons::FLAMETHROWER_MODE).unwrap_or_else(|| "combat".into());
@@ -340,7 +341,7 @@ fn apply(host: &mut dyn ServerHost, player: PlayerRef, pick: &RadialPick) -> Opt
             format!("{{\"translate\":\"configurator.mekanism.configure_state\",\"color\":\"gray\",\"with\":[{}]}}", crate::configurator::mode_json(m))
         }
         crate::disassembler::ID => {
-            let m = *crate::disassembler::Mode::ALL.get(v)?;
+            let m = *crate::disassembler::Mode::ALL.get(v).filter(|m| m.enabled())?;
             patch.insert(crate::disassembler::MODE.into(), Tag::String(m.name().into()));
             format!("{{\"translate\":\"radial.mekanism.excavation_speed.{}\",\"color\":\"dark_purple\"}}", m.name())
         }

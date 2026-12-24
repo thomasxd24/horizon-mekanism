@@ -284,6 +284,8 @@ pub fn wired(e: &Entry) -> bool {
 
 /// `GeneralConfig`'s options read here (`settings.rs` and `server_config.rs` hold older ones).
 const GENERAL: &[&str] = &[
+    "prefilled.fluidTanks",
+    "prefilled.chemicalTanks",
     "energy_conversion.maxEnergyPerSteam",
     "maxUpgradeMultiplier",
     "maxSolarNeutronActivatorRate",
@@ -322,10 +324,36 @@ const GENERAL: &[&str] = &[
 ];
 
 /// `ClientConfig`'s options read here.
-const CLIENT: &[&str] = &["rendering.energyColor", "rendering.berRange"];
+const CLIENT: &[&str] = &[
+    "rendering.energyColor",
+    "rendering.berRange",
+    "rendering.particle.machineEffects",
+    "rendering.particle.radiationParticleRadius",
+    "rendering.particle.radiationParticleCount",
+];
 
 /// `GearConfig`'s options read here.
 const GEAR: &[&str] = &[
+    "jetpack.fillRate",
+    "scuba_tank.fillRate",
+    "flamethrower.fillRate",
+    "canteen.transferRate",
+    "gauge_dropper.transferRate",
+    "atomic_disassembler.slowMode",
+    "atomic_disassembler.fastMode",
+    "atomic_disassembler.slowEnergyChance",
+    "atomic_disassembler.miningCount",
+    "mekatool.extendedMining",
+    "mekatool.energy_usage.normal",
+    "mekatool.energy_usage.fast",
+    "mekatool.energy_usage.super_fast",
+    "mekatool.energy_usage.extreme",
+    "mekatool.energy_usage.weapon",
+    "mekatool.energy_usage.hoe",
+    "mekatool.energy_usage.shovel",
+    "mekatool.energy_usage.axe",
+    "mekatool.energy_usage.shearEntity",
+    "mekatool.energy_usage.shearTrim",
     "jetpack.capacity",
     "scuba_tank.capacity",
     "flamethrower.capacity",
@@ -431,6 +459,19 @@ pub fn refresh(host: &dyn Host) {
 
 /// `MekanismTileEntityRenderer.getViewDistance`: `berRange`. Horizon asks each block once.
 struct BerRange;
+
+static CLIENT_TICKS: AtomicU32 = AtomicU32::new(0);
+
+/// Reads the client options (`ClientConfig`) once a second, also while playing on a server.
+pub fn refresh_client(host: &dyn mod_api::ClientHost) {
+    if CLIENT_TICKS.fetch_add(1, Ordering::Relaxed).is_multiple_of(20) {
+        each_wired(&mut |e| {
+            if e.file == File::Client {
+                e.read(host.setting(crate::MOD_ID, &e.key()).as_deref());
+            }
+        });
+    }
+}
 
 #[mod_api::horizon_part]
 impl mod_api::BlockPart for BerRange {}

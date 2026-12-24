@@ -617,6 +617,7 @@ impl Hooks for Mekanism {
         alarm::client_tick(&*host);
         looks::client_tick(&*host);
         radiation::client_tick(host);
+        config::refresh_client(&*host);
     }
 
     fn register_particle_providers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterParticleProvidersEvent<'_>) {
