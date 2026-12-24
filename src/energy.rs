@@ -101,21 +101,15 @@ pub struct CubeTier {
     pub output: i64,
 }
 
-pub const ENERGY_CUBES: [CubeTier; 5] = [
-    CubeTier { name: "basic", capacity: 5_000, output: 500 },
-    CubeTier { name: "advanced", capacity: 10_000, output: 1_000 },
-    CubeTier { name: "elite", capacity: 25_000, output: 2_500 },
-    CubeTier { name: "ultimate", capacity: 75_000, output: i32::MAX as i64 },
-    CubeTier { name: "creative", capacity: i64::MAX, output: i32::MAX as i64 },
-];
+pub fn energy_cubes() -> [CubeTier; 5] {
+    use crate::config::{TIERS, tiers};
+    std::array::from_fn(|i| CubeTier { name: TIERS[i], capacity: tiers::ENERGY_CUBE_CAPACITY[i].get(), output: tiers::ENERGY_CUBE_OUTPUT[i].get() })
+}
 
 /// Universal cable tiers (`CableTier`): joules a cable carries each tick.
-pub const CABLE_CAPACITY: [(&str, i64); 4] = [
-    ("basic", 8_000),
-    ("advanced", 128_000),
-    ("elite", 1_024_000),
-    ("ultimate", 8_192_000),
-];
+pub fn cable_capacity() -> [(&'static str, i64); 4] {
+    std::array::from_fn(|i| (crate::config::TIERS[i], crate::config::tiers::CABLE_CAPACITY[i].get()))
+}
 
 /// Splits `amount` over `targets` receivers as evenly as possible (Mekanism's
 /// `EnergyAcceptorTarget` splitting): the first `amount % targets` get one more.

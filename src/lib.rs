@@ -43,6 +43,7 @@ pub(crate) fn own_block_part<P: mod_api::BlockPart>(
 pub mod chem_engine;
 pub mod chem_recipe;
 pub mod chemical;
+pub mod config;
 pub mod energy;
 pub mod energy_items;
 mod boiler;
@@ -173,6 +174,8 @@ struct Mekanism;
 impl Hooks for Mekanism {
     fn register(&self, r: &mut dyn Registrar, ctx: &RegistrationContext) {
         game_tests::set_enabled(ctx.game_tests_enabled());
+        // First: what's declared below is sized by the options.
+        config::register(r);
         // Mekanism's recipe types: registered so their recipes load; the machines read the
         // JSON themselves (`recipe.rs`). Each type is its own serializer, as in Mekanism.
         for kind in generated::RECIPE_TYPES {
@@ -377,6 +380,7 @@ impl Hooks for Mekanism {
     fn server_tick(&self, host: &mut dyn ServerHost, event: &mut ServerTickEvent<'_>) {
         if let ServerTickPhase::ServerTickEnd { world_running: true } = event.phase {
             server_config::refresh(&*host);
+            config::refresh(&*host);
             fission::tick_meltdowns(host);
             stabilizer::tick(host);
             laser::tick(host);

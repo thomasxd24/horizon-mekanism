@@ -18,7 +18,9 @@ pub const ID: &str = "mekanism:electric_pump";
 /// Ticks one block takes (`BASE_TICKS_REQUIRED`).
 pub const BASE_TICKS: u32 = 19;
 /// FE a tick (`UsageConfig.electricPump`).
-pub const BASE_USAGE: u32 = 2;
+pub fn base_usage() -> u32 {
+    crate::config::usage::ELECTRIC_PUMP.get() as u32
+}
 /// The tank, mB (`MAX_FLUID`).
 pub const TANK: u32 = 10_000;
 /// mB a tick pushed up, times one more than the speed upgrades (`BASE_OUTPUT_RATE`).
@@ -270,9 +272,9 @@ impl mod_api::BlockEntityPart for Pump {
         let mut tank = tanks::read_fluids(&fields.nbt, &[TANK]).remove(0);
         let upgrades: Upgrades = crate::machines::upgrades_in(&fields.items, slot::UPGRADES, &*host);
         let filter = filter_in(&*host, &fields.items);
-        let per_tick = energy::energy_per_tick(BASE_USAGE, &upgrades);
+        let per_tick = energy::energy_per_tick(base_usage(), &upgrades);
         let ticks = energy::ticks_required(BASE_TICKS, &upgrades);
-        let cap = energy::max_energy(BASE_USAGE, BASE_TICKS, 1, &upgrades);
+        let cap = energy::max_energy(base_usage(), BASE_TICKS, 1, &upgrades);
         state.energy = state.energy.clamp(0, cap);
         crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut state.energy, cap);
         fill_container(&*host, &mut fields.items, &mut tank);
@@ -342,15 +344,15 @@ impl mod_api::BlockEntityPart for Pump {
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        crate::pump_screen::click(&crate::pump_screen::spec(ID, BASE_USAGE), event)
+        crate::pump_screen::click(&crate::pump_screen::spec(ID, base_usage()), event)
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
-        crate::pump_screen::tooltip(host, &crate::pump_screen::spec(ID, BASE_USAGE), event);
+        crate::pump_screen::tooltip(host, &crate::pump_screen::spec(ID, base_usage()), event);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
-        crate::pump_screen::draw(host, crate::pump_screen::spec(ID, BASE_USAGE), false, event);
+        crate::pump_screen::draw(host, crate::pump_screen::spec(ID, base_usage()), false, event);
     }
 }
 
@@ -369,7 +371,7 @@ pub fn register(r: &mut dyn Registrar) {
             ..Default::default()
         },
     );
-    let most = energy::clamp_i32(energy::max_energy(BASE_USAGE, BASE_TICKS, 1, &Upgrades { speed: energy::MAX_UPGRADES, ..Default::default() }));
+    let most = energy::clamp_i32(energy::max_energy(base_usage(), BASE_TICKS, 1, &Upgrades { speed: energy::MAX_UPGRADES, ..Default::default() }));
     // Mekanism takes energy from the back only. Declared faces are fixed per block, not turned
     // with it; a per-side `block_entity_capability_before_game` provider could do it (B14).
     r.block_energy(&block, ModEnergyBuffer { capacity: most, max_insert: most, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });
@@ -471,7 +473,7 @@ mod tests {
 
     #[test]
     fn the_pump_uses_the_sources_values() {
-        assert_eq!(energy::energy_per_tick(BASE_USAGE, &Upgrades::default()), 2);
+        assert_eq!(energy::energy_per_tick(base_usage(), &Upgrades::default()), 2);
         assert_eq!(energy::ticks_required(BASE_TICKS, &Upgrades::default()), 19);
         assert_eq!(BASE_OUTPUT * (Upgrades { speed: 8, ..Default::default() }.speed + 1), 2_304);
     }

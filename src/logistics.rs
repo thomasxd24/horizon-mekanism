@@ -15,31 +15,31 @@ use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, BlockKey, Compound, Direction, Host, LevelRef, LevelSide, ModFluidTanks, Registrar,
     ServerHost,
 };
+use crate::config::{TIERS, tiers};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 /// Tube tiers: mB a tube holds and passes on each tick (`assumed`, PORT.md).
-pub const TUBES: [(&str, u64); 4] = [("basic", 4_000), ("advanced", 16_000), ("elite", 256_000), ("ultimate", 1_024_000)];
+pub fn tubes() -> [(&'static str, u64); 4] {
+    std::array::from_fn(|i| (TIERS[i], tiers::TUBE_CAPACITY[i].get() as u64))
+}
 /// Tube tiers' transfer rate, which is what a pull arm takes a tick (`TubeTier`).
-pub const TUBE_PULL: [u64; 4] = [750, 2_000, 64_000, 256_000];
+pub fn tube_pull() -> [u64; 4] {
+    std::array::from_fn(|i| tiers::TUBE_PULL[i].get() as u64)
+}
 /// Pipe tiers: mB a pipe holds, and mB it passes on each tick (Mekanism wiki, Mechanical Pipe).
-pub const PIPES: [(&str, u32, u32); 4] = [("basic", 2_000, 250), ("advanced", 8_000, 1_000), ("elite", 32_000, 8_000), ("ultimate", 128_000, 32_000)];
+pub fn pipes() -> [(&'static str, u32, u32); 4] {
+    std::array::from_fn(|i| (TIERS[i], tiers::PIPE_CAPACITY[i].fluid_amount(), tiers::PIPE_PULL[i].fluid_amount()))
+}
 /// Chemical tank tiers: capacity and output per tick, mB (Mekanism wiki, Chemical Tanks).
-pub const CHEMICAL_TANKS: [(&str, u64, u64); 5] = [
-    ("basic", 64_000, 1_000),
-    ("advanced", 256_000, 16_000),
-    ("elite", 1_024_000, 128_000),
-    ("ultimate", 8_192_000, 512_000),
-    ("creative", u64::MAX / 2, u64::MAX / 2),
-];
+pub fn chemical_tanks() -> [(&'static str, u64, u64); 5] {
+    let output = |i: usize| if i == 4 { i64::MAX } else { tiers::CHEMICAL_TANK_OUTPUT[i].get() };
+    std::array::from_fn(|i| (TIERS[i], tiers::CHEMICAL_TANK_CAPACITY[i].get() as u64, output(i) as u64))
+}
 /// Fluid tank tiers: capacity and output per tick, mB (`assumed`, PORT.md).
-pub const FLUID_TANKS: [(&str, u32, u32); 5] = [
-    ("basic", 32_000, 1_000),
-    ("advanced", 64_000, 4_000),
-    ("elite", 128_000, 16_000),
-    ("ultimate", 256_000, 64_000),
-    ("creative", i32::MAX as u32, i32::MAX as u32),
-];
+pub fn fluid_tanks() -> [(&'static str, u32, u32); 5] {
+    std::array::from_fn(|i| (TIERS[i], tiers::FLUID_TANK_CAPACITY[i].fluid_amount(), tiers::FLUID_TANK_OUTPUT[i].fluid_amount()))
+}
 
 static TUBE_BLOCKS: OnceLock<Vec<BlockKey>> = OnceLock::new();
 static PIPE_BLOCKS: OnceLock<Vec<BlockKey>> = OnceLock::new();
@@ -642,28 +642,28 @@ pub fn register(r: &mut dyn Registrar) {
     let mut tubes = Vec::new();
     let mut pipes = Vec::new();
     let mut holders: Vec<(String, Kind)> = Vec::new();
-    for ((tier, capacity), pull) in TUBES.into_iter().zip(TUBE_PULL) {
+    for ((tier, capacity), pull) in self::tubes().into_iter().zip(tube_pull()) {
         let id = format!("mekanism:{tier}_pressurized_tube");
         let block = r.block_key(&id);
         tubes.push(block);
         networks::add_member(Medium::Chemical, block, networks::Spec { capacity, pull });
         holders.push((id, Kind::Tube { capacity }));
     }
-    for (tier, capacity, rate) in PIPES {
+    for (tier, capacity, rate) in self::pipes() {
         let id = format!("mekanism:{tier}_mechanical_pipe");
         let block = r.block_key(&id);
         pipes.push(block);
         networks::add_member(Medium::Fluid, block, networks::Spec { capacity: u64::from(capacity), pull: u64::from(rate) });
         holders.push((id, Kind::Pipe { capacity }));
     }
-    for (tier, capacity, rate) in CHEMICAL_TANKS {
+    for (tier, capacity, rate) in chemical_tanks() {
         let id = format!("mekanism:{tier}_chemical_tank");
         // The tank as an item fills and empties in chemical slots (`ItemBlockChemicalTank`).
         crate::chem_items::add_tank(r.item_key(&id), capacity, tier == "creative");
         holders.push((id, Kind::ChemicalTank { capacity, rate, creative: tier == "creative" }));
     }
     let mut fluid_tanks = Vec::new();
-    for (tier, capacity, rate) in FLUID_TANKS {
+    for (tier, capacity, rate) in self::fluid_tanks() {
         let id = format!("mekanism:{tier}_fluid_tank");
         let block = r.block_key(&id);
         fluid_tanks.push((block, capacity));
@@ -744,16 +744,16 @@ mod tests {
     #[test]
     fn tiers_name_mekanism_blocks() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/mekanism/horizon/block");
-        for (t, ..) in TUBES {
+        for (t, ..) in tubes() {
             assert!(root.join(format!("{t}_pressurized_tube.json")).exists());
         }
-        for (t, ..) in PIPES {
+        for (t, ..) in pipes() {
             assert!(root.join(format!("{t}_mechanical_pipe.json")).exists());
         }
-        for (t, ..) in CHEMICAL_TANKS {
+        for (t, ..) in chemical_tanks() {
             assert!(root.join(format!("{t}_chemical_tank.json")).exists());
         }
-        for (t, ..) in FLUID_TANKS {
+        for (t, ..) in fluid_tanks() {
             assert!(root.join(format!("{t}_fluid_tank.json")).exists());
         }
     }

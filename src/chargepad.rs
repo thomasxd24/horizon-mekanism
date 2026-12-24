@@ -10,9 +10,13 @@
 use mod_api::{BlockEntityEvent, BlockEntityTickEvent, Compound, Host, LevelSide, ModEnergyBuffer, Registrar, ServerHost, Tag};
 
 /// `usage.chargepad`: the most one target gets a tick.
-pub const USAGE: i64 = 1_024;
+pub fn usage() -> i64 {
+    crate::config::usage::CHARGE_PAD.get()
+}
 /// `AttributeEnergy.getStorage`: four ticks of use.
-pub const STORAGE: i64 = USAGE * 4;
+pub fn storage() -> i64 {
+    usage() * 4
+}
 
 /// What a charge plan gives each item in turn: up to `per_target` into the first that takes
 /// any, limited by what the pad holds. Returns the slot charged and the amount.
@@ -44,7 +48,7 @@ impl mod_api::BlockEntityPart for Chargepad {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         let Some(level) = host.level(host.dimension()) else { return };
         let pos = event.pos;
-        let mut stored = crate::power::energy_of(&event.entity.nbt).clamp(0, STORAGE);
+        let mut stored = crate::power::energy_of(&event.entity.nbt).clamp(0, storage());
         let mut active = false;
         if stored > 0 {
             let min = [f64::from(pos[0]), f64::from(pos[1]), f64::from(pos[2])];
@@ -60,9 +64,9 @@ impl mod_api::BlockEntityPart for Chargepad {
                 let Some(slots) = player.inventory_slots(&*host) else { continue };
                 let wants: Vec<(u32, i64)> = slots
                     .iter()
-                    .map(|(slot, stack)| (*slot, crate::energy_items::charge(&*host, stack, USAGE).0))
+                    .map(|(slot, stack)| (*slot, crate::energy_items::charge(&*host, stack, usage()).0))
                     .collect();
-                let Some((slot, amount)) = plan(stored, USAGE, &wants) else { continue };
+                let Some((slot, amount)) = plan(stored, usage(), &wants) else { continue };
                 let Some((_, stack)) = slots.iter().find(|(s, _)| *s == slot) else { continue };
                 let (went, charged) = crate::energy_items::charge(&*host, stack, amount);
                 if went > 0 && player.set_inventory_slot(host, slot, Some(charged)).is_ok() {
@@ -96,7 +100,7 @@ pub fn register(r: &mut dyn Registrar) {
     let block = r.block_key("mekanism:chargepad");
     r.block_energy(
         &block,
-        ModEnergyBuffer { capacity: STORAGE as i32, max_insert: STORAGE as i32, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() },
+        ModEnergyBuffer { capacity: crate::energy::clamp_i32(storage()), max_insert: crate::energy::clamp_i32(storage()), max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() },
     );
     let kind = r.block_entity_type(&crate::mek_id("chargepad")).blocks(&["mekanism:chargepad"]).build();
     r.block_entity_part(&kind, Chargepad).expect("mekanism chargepad type");
@@ -109,13 +113,13 @@ mod tests {
 
     #[test]
     fn one_item_a_tick_gets_up_to_the_usage() {
-        assert_eq!(STORAGE, 4_096);
+        assert_eq!(storage(), 4_096);
         // The first item with room gets the most one target may take a tick.
-        assert_eq!(plan(4_096, USAGE, &[(0, 0), (3, 5_000), (7, 10)]), Some((3, 1_024)));
+        assert_eq!(plan(4_096, usage(), &[(0, 0), (3, 5_000), (7, 10)]), Some((3, 1_024)));
         // Limited by what the pad holds and by the item's room.
-        assert_eq!(plan(100, USAGE, &[(3, 5_000)]), Some((3, 100)));
-        assert_eq!(plan(4_096, USAGE, &[(3, 12)]), Some((3, 12)));
-        assert_eq!(plan(0, USAGE, &[(3, 12)]), None);
-        assert_eq!(plan(4_096, USAGE, &[(0, 0)]), None);
+        assert_eq!(plan(100, usage(), &[(3, 5_000)]), Some((3, 100)));
+        assert_eq!(plan(4_096, usage(), &[(3, 12)]), Some((3, 12)));
+        assert_eq!(plan(0, usage(), &[(3, 12)]), None);
+        assert_eq!(plan(4_096, usage(), &[(0, 0)]), None);
     }
 }

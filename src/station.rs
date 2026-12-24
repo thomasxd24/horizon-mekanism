@@ -23,8 +23,12 @@ pub const ID: &str = "mekanism:modification_station";
 /// `BASE_TICKS_REQUIRED` and `UsageConfig.modificationStation`; the buffer holds one operation
 /// (`MachineEnergyContainer`).
 pub const TICKS: i32 = 10;
-pub const USAGE: i64 = 10;
-pub const CAPACITY: i64 = USAGE * TICKS as i64;
+pub fn usage() -> i64 {
+    crate::config::usage::MODIFICATION_STATION.get()
+}
+pub fn capacity() -> i64 {
+    usage() * i64::from(TICKS)
+}
 /// The most modules one item takes (a chestplate: ten kinds).
 pub const ROWS: usize = 10;
 
@@ -143,7 +147,7 @@ fn energy_of(nbt: &Compound) -> i64 {
         Some(Tag::Int(v)) => i64::from(*v),
         _ => 0,
     }
-    .clamp(0, CAPACITY)
+    .clamp(0, capacity())
 }
 
 fn int_of(nbt: &Compound, key: &str) -> i32 {
@@ -164,11 +168,11 @@ pub fn install_step(module: &mut Option<ItemStack>, container: &mut Option<ItemS
         return false;
     };
     let mut c = Container::of(holder);
-    if *energy < USAGE || !c.can_install(kind, &id) {
+    if *energy < usage() || !c.can_install(kind, &id) {
         *progress = 0;
         return false;
     }
-    *energy -= USAGE;
+    *energy -= usage();
     *progress += 1;
     if *progress < TICKS {
         return false;
@@ -209,7 +213,7 @@ impl mod_api::BlockEntityPart for Station {
         fields.data.resize(fields.data.len().max(data::COUNT), 0);
         let mut energy = energy_of(&fields.nbt);
         let mut progress = int_of(&fields.nbt, "progress");
-        crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut energy, CAPACITY);
+        crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut energy, capacity());
         // `if (canFunction())`: held by redstone, the progress stays where it is.
         if crate::redstone::check_here(&*host, event.pos, &mut fields.nbt) {
             let (head, tail) = fields.items.split_at_mut(slot::CONTAINER);
@@ -309,7 +313,7 @@ impl mod_api::BlockEntityPart for Station {
         draw.fill([ox + 13.0, oy + 38.0, 6.0, 22.0], 0xFF_37_37_37);
         draw.fill([ox + 13.0, oy + 38.0, 6.0, 22.0 * p], 0xFF_3C_FE_9A);
         let energy = crate::machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]) as f32;
-        crate::gui::power_bar(draw, [ox + 13.0, oy + 82.0, 6.0, 40.0], energy / CAPACITY as f32);
+        crate::gui::power_bar(draw, [ox + 13.0, oy + 82.0, 6.0, 40.0], energy / capacity() as f32);
         // The module list.
         draw.fill([ox + 29.0, oy + 17.0, 141.0, 82.0], 0xFF_1A_2A_1A);
         let rows: Vec<_> = (0..ROWS).map_while(|i| unpack(&d[data::ROWS + 4 * i..data::ROWS + 4 * i + 4])).collect();
@@ -371,7 +375,7 @@ pub fn register(r: &mut dyn Registrar) {
             ..Default::default()
         },
     );
-    let cap = CAPACITY as i32;
+    let cap = crate::energy::clamp_i32(capacity());
     // Energy in through every face but the front (`MachineEnergyContainer.input`, back only in
     // Mekanism's bounding layout; the station's other faces are its bounding blocks).
     let mut faces = [true; 6];

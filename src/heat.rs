@@ -45,12 +45,17 @@ pub struct Spec {
 
 /// Thermodynamic conductor tiers: inverse conduction, heat capacity, inverse insulation
 /// (`ConductorTier`).
-pub const CONDUCTORS: [(&str, Spec); 4] = [
-    ("basic", Spec { capacity: 1.0, inverse_conduction: 5.0, inverse_insulation: 10.0 }),
-    ("advanced", Spec { capacity: 1.0, inverse_conduction: 5.0, inverse_insulation: 400.0 }),
-    ("elite", Spec { capacity: 1.0, inverse_conduction: 5.0, inverse_insulation: 8_000.0 }),
-    ("ultimate", Spec { capacity: 1.0, inverse_conduction: 5.0, inverse_insulation: 100_000.0 }),
-];
+pub fn conductors() -> [(&'static str, Spec); 4] {
+    use crate::config::{TIERS, tiers};
+    std::array::from_fn(|i| {
+        let spec = Spec {
+            capacity: tiers::CONDUCTOR_HEAT_CAPACITY[i].get(),
+            inverse_conduction: tiers::CONDUCTOR_INVERSE_CONDUCTION[i].get(),
+            inverse_insulation: tiers::CONDUCTOR_INSULATION[i].get(),
+        };
+        (TIERS[i], spec)
+    })
+}
 
 /// Both heaters (`TileEntityResistiveHeater`, `TileEntityFuelwoodHeater`).
 pub const HEATER: Spec = Spec { capacity: 100.0, inverse_conduction: 5.0, inverse_insulation: 10.0 };
@@ -734,7 +739,7 @@ pub fn is_conductor(block: BlockKey) -> bool {
 
 pub fn register(r: &mut dyn Registrar) {
     let _ = BUCKETS.set((r.item_key("minecraft:bucket"), r.item_key("minecraft:lava_bucket")));
-    let mut holders: Vec<(String, Kind)> = CONDUCTORS.iter().map(|(t, s)| (format!("mekanism:{t}_thermodynamic_conductor"), Kind::Conductor(*s))).collect();
+    let mut holders: Vec<(String, Kind)> = conductors().iter().map(|(t, s)| (format!("mekanism:{t}_thermodynamic_conductor"), Kind::Conductor(*s))).collect();
     let _ = CONDUCTOR_BLOCKS.set(holders.iter().map(|(id, _)| r.block_key(id)).collect());
     holders.push(("mekanism:resistive_heater".into(), Kind::Resistive));
     holders.push(("mekanism:fuelwood_heater".into(), Kind::Fuelwood));
@@ -780,7 +785,7 @@ pub fn register(r: &mut dyn Registrar) {
 mod tests {
     use super::*;
 
-    const BASIC: Spec = CONDUCTORS[0].1;
+    const BASIC: Spec = Spec { capacity: 1.0, inverse_conduction: 5.0, inverse_insulation: 10.0 };
 
     #[test]
     fn plains_air_is_300_kelvin_and_deserts_are_warmer() {
@@ -818,7 +823,8 @@ mod tests {
     #[test]
     fn insulation_keeps_heat_in() {
         let mut basic = Capacitor::at(BASIC, 1_000.0);
-        let mut ultimate = Capacitor::at(CONDUCTORS[3].1, 1_000.0);
+        assert_eq!(conductors()[0].1, BASIC);
+        let mut ultimate = Capacitor::at(conductors()[3].1, 1_000.0);
         simulate(&mut basic, &[], AMBIENT);
         simulate(&mut ultimate, &[], AMBIENT);
         // Basic: 6 × 700 / 10,015 lost; ultimate: 6 × 700 / 110,005.

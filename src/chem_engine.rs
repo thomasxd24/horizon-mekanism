@@ -340,13 +340,20 @@ pub fn base_ticks<I, O>(def: &ChemDef, recipe: &ChemRecipe<I, O>) -> Option<u32>
     }
 }
 
+impl ChemDef {
+    /// The machine's `UsageConfig` option (`base_usage` is its default).
+    pub fn usage(&self) -> u32 {
+        crate::config::machine_usage(self.id, self.base_usage)
+    }
+}
+
 /// Joules a running tick costs for `recipe`: the machine's upgraded usage, plus a reaction's
 /// own `energy_required` each tick, times a separation's `energy_multiplier`.
 pub fn energy_per_tick<I, O>(def: &ChemDef, recipe: &ChemRecipe<I, O>, upgrades: &Upgrades) -> i64 {
     if def.power == Power::Sun {
         return 0;
     }
-    let base = energy::energy_per_tick(def.base_usage, upgrades);
+    let base = energy::energy_per_tick(def.usage(), upgrades);
     match recipe {
         ChemRecipe::Reaction { energy_required, .. } => base + (*energy_required).min(i64::MAX as u64 / 2) as i64,
         ChemRecipe::FluidToChemicals { energy_multiplier, .. } => (base as f64 * energy_multiplier).ceil() as i64,
@@ -506,7 +513,7 @@ mod tests {
         const PRC: ChemDef = ChemDef {
             id: "mekanism:pressurized_reaction_chamber",
             recipe_types: &["mekanism:reaction"],
-            base_usage: 5,
+            base_usage: 2,
             timing: Timing::Ticks(100),
             power: Power::Electric,
             layout: Layout { item_in: Some(0), item_out: Some(1), energy: Some(2), upgrades: [3, 4], slots: 5, chems: &[1000, 1000], chem_in: &[0], chem_out: &[1], fluids: &[1000], fluid_in: Some(0), fluid_out: None },
@@ -530,7 +537,7 @@ mod tests {
         assert_eq!(i.items[1], Some(S("substrate", 1)));
         assert_eq!((i.chems[0].amount, i.chems[1].amount, i.fluids[0].amount), (900, 300, 990));
         assert_eq!(base_ticks(&PRC, &r), Some(100));
-        assert_eq!(energy_per_tick(&PRC, &r, &Upgrades::default()), 7);
+        assert_eq!(energy_per_tick(&PRC, &r, &Upgrades::default()), 4);
         // One bio fuel left is not enough.
         assert_eq!(possible(&PRC, &r, &i, &W, Rotary::Condensentrate, 1), 0);
     }

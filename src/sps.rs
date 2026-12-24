@@ -47,7 +47,9 @@ pub const INPUT_CAPACITY: u64 = INPUT_PER_ANTIMATTER * 2;
 /// `spsOutputTankCapacity`.
 pub const OUTPUT_CAPACITY: u64 = 1_000;
 /// `MekanismConfig.storage.spsPort`.
-pub const PORT_BUFFER: i32 = 1_000_000_000;
+pub fn port_buffer() -> i32 {
+    crate::energy::clamp_i32(crate::config::storage::SPS_PORT.get())
+}
 const POLONIUM: &str = "mekanism:polonium";
 const ANTIMATTER: &str = "mekanism:antimatter";
 
@@ -764,7 +766,7 @@ pub fn register(r: &mut dyn Registrar) {
     let _ = KEYS.set(Keys { casing, port, glass, coil, air });
     r.block_energy(
         &port,
-        ModEnergyBuffer { capacity: PORT_BUFFER, max_insert: PORT_BUFFER, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() },
+        ModEnergyBuffer { capacity: port_buffer(), max_insert: port_buffer(), max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() },
     );
     for (name, block) in [("sps_casing", casing), ("sps_port", port)] {
         let id = format!("mekanism:{name}");

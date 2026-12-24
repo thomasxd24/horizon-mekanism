@@ -50,13 +50,13 @@ mod tests {
             (crate::portable_qio::ID.into(), crate::portable_qio::SLOTS, 0),
             (crate::miner_config::ID.into(), crate::miner_config::SLOTS, 0),
         ];
-        for cube in crate::energy::ENERGY_CUBES {
+        for cube in crate::energy::energy_cubes() {
             out.push((format!("mekanism:{}_energy_cube", cube.name), crate::power::cube_slot::COUNT, crate::power::CUBE_DATA));
         }
         for g in ["solar_generator", "advanced_solar_generator", "wind_generator"] {
             out.push((format!("mekanismgenerators:{g}"), 2, crate::power::GEN_DATA));
         }
-        for (tier, _, _) in crate::logistics::CHEMICAL_TANKS {
+        for (tier, _, _) in crate::logistics::chemical_tanks() {
             out.push((format!("mekanism:{tier}_chemical_tank"), crate::logistics::tank_slot::COUNT, crate::logistics::TANK_DATA));
         }
         out

@@ -1,0 +1,375 @@
+//! Mekanism's config options as settings (Options > Mods > Mekanism, or a dedicated server's data
+//! folder), from the table `tools/gen_config.py` reads out of Mekanism's config classes: the same
+//! defaults, the same ranges, the comments as tooltips.
+//!
+//! The code reads the cached values (`usage::LASER.get()`). The world's side fills them once a
+//! second ([`refresh`]), so a change needs no restart unless [`Entry::restart`] says so.
+//! In tests they are Mekanism's defaults.
+//!
+//! Only options the code reads are settings ([`wired`]): the table holds the others too, but one
+//! that changes nothing isn't shown.
+//!
+//! Adapted: a setting's row is a slider, which stops at 100 times the default where Mekanism
+//! allows numbers up to 2^63; the client doesn't get a dedicated server's values, so its bars are
+//! drawn with its own.
+
+use mod_api::{Host, Registrar, SettingSpec};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+/// The config file (class) of an option.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum File {
+    General,
+    Usage,
+    Storage,
+    Gear,
+    Tiers,
+    World,
+    Client,
+    Startup,
+}
+
+impl File {
+    const fn prefix(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::Usage => "usage",
+            Self::Storage => "storage",
+            Self::Gear => "gear",
+            Self::Tiers => "tiers",
+            Self::World => "world",
+            Self::Client => "client",
+            Self::Startup => "startup",
+        }
+    }
+}
+
+/// An option's default and range.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    Bool(bool),
+    Int { default: i64, min: i64, max: i64 },
+    Float { default: f64, min: f64, max: f64 },
+    Color(u32),
+    Choice(usize, &'static [&'static str]),
+    List(&'static [&'static str]),
+}
+
+/// One option: where Mekanism keeps it, its default and range, and its current value.
+pub struct Entry {
+    pub file: File,
+    /// Mekanism's path in that file (`teleporter.base`).
+    pub path: &'static str,
+    pub kind: Kind,
+    pub comment: &'static str,
+    /// The value's bits: an `i64`, an `f64`, or a small number.
+    bits: AtomicU64,
+}
+
+impl Entry {
+    const fn new(file: File, path: &'static str, kind: Kind, comment: &'static str) -> Self {
+        let bits = match kind {
+            Kind::Bool(on) => on as u64,
+            Kind::Int { default, .. } => default as u64,
+            Kind::Float { default, .. } => default.to_bits(),
+            Kind::Color(c) => c as u64,
+            Kind::Choice(at, _) => at as u64,
+            Kind::List(_) => 0,
+        };
+        Self { file, path, kind, comment, bits: AtomicU64::new(bits) }
+    }
+
+    /// The setting's key: the file and Mekanism's path in snake case (`usage.digital_miner`).
+    pub fn key(&self) -> String {
+        let mut key = format!("{}.", self.file.prefix());
+        let mut before = '.';
+        for c in self.path.chars() {
+            if c.is_ascii_uppercase() && (before.is_ascii_lowercase() || before.is_ascii_digit()) {
+                key.push('_');
+            }
+            key.push(c.to_ascii_lowercase());
+            before = c;
+        }
+        key
+    }
+
+    /// The row's label: the path's words (`Teleporter: dimension penalty`).
+    fn label(&self) -> String {
+        let key = self.key();
+        let words = key.split_once('.').map_or("", |(_, path)| path).replace('.', ": ").replace('_', " ");
+        let mut chars = words.chars();
+        chars.next().map_or(String::new(), |c| c.to_uppercase().chain(chars).collect())
+    }
+
+    /// Takes a stored text, clamped to Mekanism's range; an unreadable one is the default.
+    pub fn read(&self, stored: Option<&str>) {
+        let text = stored.map(str::trim);
+        let number = || text.and_then(|t| t.parse::<f64>().ok()).filter(|v| v.is_finite());
+        let bits = match self.kind {
+            Kind::Bool(default) => crate::settings::parse(text, default) as u64,
+            Kind::Int { default, min, max } => {
+                // Whole numbers first: past 2^53 an `f64` would round them.
+                let v = text.and_then(|t| t.parse::<i64>().ok()).or_else(|| number().map(|v| v.round() as i64));
+                v.unwrap_or(default).clamp(min, max) as u64
+            }
+            Kind::Float { default, min, max } => number().unwrap_or(default).clamp(min, max).to_bits(),
+            Kind::Choice(default, options) => number().map(|v| v as usize).filter(|at| *at < options.len()).unwrap_or(default) as u64,
+            Kind::Color(_) | Kind::List(_) => return,
+        };
+        self.bits.store(bits, Ordering::Relaxed);
+    }
+
+    /// The setting's row; `None` for a kind a settings page has no row for.
+    fn spec(&self) -> Option<SettingSpec> {
+        let (key, label) = (self.key(), self.label());
+        let spec = match self.kind {
+            Kind::Bool(default) => SettingSpec::toggle(key, label, default),
+            Kind::Int { default, min, max } => {
+                let most = max.min(default.saturating_mul(100).max(100));
+                SettingSpec::range(key, label, min as f64, most as f64, 1.0, default as f64)
+            }
+            Kind::Float { default, min, max } => {
+                let most = max.min((default * 100.0).max(1.0));
+                SettingSpec::range(key, label, min, most, ((most - min) / 10_000.0).min(0.01), default)
+            }
+            Kind::Choice(default, options) => SettingSpec::choice(key, label, options.iter().copied(), default),
+            Kind::Color(default) => SettingSpec::color(key, label, default),
+            Kind::List(_) => return None,
+        };
+        let restart = if self.restart() { " Restart the game or server after a change." } else { "" };
+        Some(spec.tooltip(format!("{}{restart}", self.comment)))
+    }
+
+    /// Whether part of what it sets is declared once, while the game starts: a block's energy
+    /// buffer (`Registrar::block_energy`) can't change afterwards.
+    pub fn restart(&self) -> bool {
+        match self.file {
+            File::Usage => !self.path.starts_with("teleporter."),
+            // The tiers' numbers are kept by block when the holders are declared.
+            File::Storage | File::Tiers => true,
+            _ => RESTART.iter().any(|(file, path)| *file == self.file && *path == self.path),
+        }
+    }
+}
+
+/// The other files' options that size something declared once.
+const RESTART: &[(File, &str)] = &[(File::General, "digital_miner.silkMultiplier")];
+
+pub struct Bool(pub Entry);
+pub struct Int(pub Entry);
+pub struct Float(pub Entry);
+pub struct Color(pub Entry);
+pub struct Choice(pub Entry);
+pub struct List(pub Entry);
+
+impl Bool {
+    const fn new(file: File, path: &'static str, default: bool, comment: &'static str) -> Self {
+        Self(Entry::new(file, path, Kind::Bool(default), comment))
+    }
+    pub fn get(&self) -> bool {
+        self.0.bits.load(Ordering::Relaxed) != 0
+    }
+}
+
+impl Int {
+    const fn new(file: File, path: &'static str, default: i64, min: i64, max: i64, comment: &'static str) -> Self {
+        Self(Entry::new(file, path, Kind::Int { default, min, max }, comment))
+    }
+    pub fn get(&self) -> i64 {
+        self.0.bits.load(Ordering::Relaxed) as i64
+    }
+    /// Adapted: a fluid amount is 32-bit in the game, Mekanism's options go to 2^63.
+    pub fn fluid_amount(&self) -> u32 {
+        crate::energy::clamp_i32(self.get()) as u32
+    }
+}
+
+/// `BaseTier`'s names, in the order of [`tiers`]' arrays.
+pub const TIERS: [&str; 5] = ["basic", "advanced", "elite", "ultimate", "creative"];
+
+impl Float {
+    const fn new(file: File, path: &'static str, default: f64, min: f64, max: f64, comment: &'static str) -> Self {
+        Self(Entry::new(file, path, Kind::Float { default, min, max }, comment))
+    }
+    pub fn get(&self) -> f64 {
+        f64::from_bits(self.0.bits.load(Ordering::Relaxed))
+    }
+}
+
+impl Color {
+    const fn new(file: File, path: &'static str, default: u32, comment: &'static str) -> Self {
+        Self(Entry::new(file, path, Kind::Color(default), comment))
+    }
+}
+
+impl Choice {
+    const fn new(file: File, path: &'static str, default: usize, options: &'static [&'static str], comment: &'static str) -> Self {
+        Self(Entry::new(file, path, Kind::Choice(default, options), comment))
+    }
+}
+
+impl List {
+    const fn new(file: File, path: &'static str, default: &'static [&'static str], comment: &'static str) -> Self {
+        Self(Entry::new(file, path, Kind::List(default), comment))
+    }
+}
+
+/// `VerticalAnchor`'s kinds and `HeightShape`, as `WorldConfig` names them.
+const ANCHORS: [&str; 3] = ["ABSOLUTE", "ABOVE_BOTTOM", "BELOW_TOP"];
+const SHAPES: [&str; 2] = ["TRAPEZOID", "UNIFORM"];
+
+/// `WorldConfig.OreVeinConfig`: one vein of an ore.
+pub struct OreVein {
+    /// The placed feature.
+    pub feature: &'static str,
+    pub ore_generates: &'static Bool,
+    pub generates: Bool,
+    pub per_chunk: Int,
+    pub max_size: Int,
+    pub air_discard: Float,
+    pub shape: Choice,
+    pub plateau: Int,
+    pub min: (Choice, Int),
+    pub max: (Choice, Int),
+}
+
+impl OreVein {
+    fn each(&'static self, f: &mut dyn FnMut(&'static Entry)) {
+        for e in [&self.generates.0, &self.per_chunk.0, &self.max_size.0, &self.air_discard.0, &self.shape.0, &self.plateau.0, &self.min.0.0, &self.min.1.0, &self.max.0.0, &self.max.1.0] {
+            f(e);
+        }
+    }
+}
+
+#[allow(dead_code)] // the whole of Mekanism's config; `wired` names what the port reads
+mod table {
+    use super::{ANCHORS, Bool, Choice, Color, Entry, File, Float, Int, List, OreVein, SHAPES};
+    include!("generated/config.rs");
+}
+pub use table::*;
+
+/// Whether the code reads this option through [`table`], which is what makes it a setting.
+pub fn wired(e: &Entry) -> bool {
+    match e.file {
+        // The chemical a machine uses is spread evenly here (`energy::constant_use`), not drawn
+        // from a Poisson distribution, so there is nothing to turn off.
+        File::Usage => e.path != "randomizedConsumption",
+        // A creative chemical tank gives without a limit here.
+        File::Tiers => e.path != "chemical_tanks.creativeOutput",
+        File::Storage => true,
+        File::General => GENERAL.contains(&e.path),
+        _ => false,
+    }
+}
+
+/// `GeneralConfig`'s options read here (`settings.rs` and `server_config.rs` hold older ones).
+const GENERAL: &[&str] = &["digital_miner.silkMultiplier", "digital_miner.ticksPerMine"];
+
+fn each_wired(f: &mut dyn FnMut(&'static Entry)) {
+    each(&mut |e| {
+        if wired(e) {
+            f(e);
+        }
+    });
+}
+
+/// `MekanismConfig.usage`'s value for a machine by its block's name; `base` for one without.
+pub fn machine_usage(id: &str, base: u32) -> u32 {
+    let option = match id.strip_prefix("mekanism:").unwrap_or(id) {
+        "enrichment_chamber" => &usage::ENRICHMENT_CHAMBER,
+        "osmium_compressor" => &usage::OSMIUM_COMPRESSOR,
+        "combiner" => &usage::COMBINER,
+        "crusher" => &usage::CRUSHER,
+        "metallurgic_infuser" => &usage::METALLURGIC_INFUSER,
+        "purification_chamber" => &usage::PURIFICATION_CHAMBER,
+        "energized_smelter" => &usage::ENERGIZED_SMELTER,
+        "chemical_injection_chamber" => &usage::CHEMICAL_INJECTION_CHAMBER,
+        "precision_sawmill" => &usage::PRECISION_SAWMILL,
+        "rotary_condensentrator" => &usage::ROTARY_CONDENSENTRATOR,
+        "chemical_oxidizer" => &usage::CHEMICAL_OXIDIZER,
+        "chemical_infuser" => &usage::CHEMICAL_INFUSER,
+        "chemical_dissolution_chamber" => &usage::CHEMICAL_DISSOLUTION_CHAMBER,
+        "chemical_washer" => &usage::CHEMICAL_WASHER,
+        "chemical_crystallizer" => &usage::CHEMICAL_CRYSTALLIZER,
+        "pressurized_reaction_chamber" => &usage::PRESSURIZED_REACTION_BASE,
+        "isotopic_centrifuge" => &usage::ISOTOPIC_CENTRIFUGE,
+        "antiprotonic_nucleosynthesizer" => &usage::ANTIPROTONIC_NUCLEOSYNTHESIZER,
+        "pigment_extractor" => &usage::PIGMENT_EXTRACTOR,
+        "pigment_mixer" => &usage::PIGMENT_MIXER,
+        "painting_machine" => &usage::PAINTING_MACHINE,
+        _ => return base,
+    };
+    option.get() as u32
+}
+
+static TICKS: AtomicU32 = AtomicU32::new(0);
+
+/// Reads the settings where the world runs, once a second (called every server tick).
+pub fn refresh(host: &dyn Host) {
+    if TICKS.fetch_add(1, Ordering::Relaxed).is_multiple_of(20) {
+        each_wired(&mut |e| e.read(host.setting(crate::MOD_ID, &e.key()).as_deref()));
+    }
+}
+
+pub fn register(r: &mut dyn Registrar) {
+    each_wired(&mut |e| {
+        e.read(stored(&e.key()).as_deref());
+        if let Some(spec) = e.spec() {
+            let _ = r.register_setting(spec);
+        }
+    });
+}
+
+/// A setting's stored text while the game starts, when no `Host` can be asked yet: Horizon keeps
+/// one file per key in the mod's data folder, under the game folder it runs in.
+///
+/// Adapted: `Registrar` has no `setting`; where the folder is elsewhere, buffers declared at
+/// start keep Mekanism's default size.
+fn stored(key: &str) -> Option<String> {
+    std::fs::read_to_string(std::path::Path::new("horizon-mods/.horizon-mod-data").join(crate::MOD_ID).join(key)).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_setting_is_accepted_once() {
+        let mut keys = std::collections::BTreeSet::new();
+        each_wired(&mut |e| {
+            let spec = e.spec().expect("a wired option has a row");
+            assert!(spec.check().is_ok(), "{}: {:?}", e.key(), spec.check());
+            assert!(keys.insert(e.key()), "{} twice", e.key());
+        });
+        assert!(keys.contains("usage.teleporter.dimension_penalty"));
+        for key in &keys {
+            assert!(!keys.iter().any(|k| k.starts_with(&format!("{key}."))), "{key} is a prefix of another");
+        }
+    }
+
+    #[test]
+    fn a_stored_value_is_clamped_to_mekanisms_range() {
+        let int = Int::new(File::Usage, "a.bC", 5, 0, i64::MAX, "");
+        assert_eq!((int.0.key().as_str(), int.get()), ("usage.a.b_c", 5));
+        for (text, value) in [("12", 12), ("7.0", 7), ("-3", 0), ("9223372036854775807", i64::MAX), ("nonsense", 5)] {
+            int.0.read(Some(text));
+            assert_eq!(int.get(), value, "{text}");
+        }
+        int.0.read(None);
+        assert_eq!(int.get(), 5);
+        let float = Float::new(File::Gear, "x", 0.5, 0.0, 1.0, "");
+        float.0.read(Some("4"));
+        assert_eq!(float.get(), 1.0);
+    }
+
+    /// The machine tables' own numbers are the config's defaults.
+    #[test]
+    fn machine_usages_default_to_the_tables() {
+        for m in crate::machine::MACHINES {
+            assert_eq!(machine_usage(m.id, m.base_usage), m.base_usage, "{}", m.id);
+        }
+        for m in crate::chem_machines::CHEM_MACHINES {
+            assert_eq!(m.usage(), m.base_usage, "{}", m.id);
+        }
+    }
+}

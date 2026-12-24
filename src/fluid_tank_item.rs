@@ -313,7 +313,7 @@ pub fn register(r: &mut dyn Registrar) {
         r.item_part(item, BucketFluid(key));
     }
     let mut tanks = Vec::new();
-    for (tier, capacity, _) in crate::logistics::FLUID_TANKS {
+    for (tier, capacity, _) in crate::logistics::fluid_tanks() {
         let id = format!("mekanism:{tier}_fluid_tank");
         let key = r.item_key(&id);
         let creative = tier == "creative";

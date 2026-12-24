@@ -271,9 +271,9 @@ pub fn walk(start: [i32; 3], same: impl Fn([i32; 3]) -> bool, acceptor: impl Fn(
 pub fn capacity_of(id: &str, fam: usize) -> u64 {
     let tier = id.split_once(':').map_or(id, |(_, p)| p).split('_').next().unwrap_or("");
     match fam {
-        0 => crate::energy::CABLE_CAPACITY.iter().find(|(t, _)| *t == tier).map_or(0, |(_, c)| *c as u64),
-        1 => crate::logistics::PIPES.iter().find(|(t, ..)| *t == tier).map_or(0, |(_, c, _)| u64::from(*c)),
-        2 => crate::logistics::TUBES.iter().find(|(t, _)| *t == tier).map_or(0, |(_, c)| *c),
+        0 => crate::energy::cable_capacity().iter().find(|(t, _)| *t == tier).map_or(0, |(_, c)| *c as u64),
+        1 => crate::logistics::pipes().iter().find(|(t, ..)| *t == tier).map_or(0, |(_, c, _)| u64::from(*c)),
+        2 => crate::logistics::tubes().iter().find(|(t, _)| *t == tier).map_or(0, |(_, c)| *c),
         _ => 0,
     }
 }

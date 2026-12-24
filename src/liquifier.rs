@@ -27,7 +27,10 @@ pub const PASTE: &str = "mekanism:nutritional_paste";
 /// The canteen's component: `{id, amount}` as Horizon's item fluid tanks keep it.
 pub const COMPONENT: &str = "mekanism:canteen_fluid";
 pub const BASE_TICKS: u32 = 100;
-pub const BASE_USAGE: u32 = 8;
+/// `UsageConfig.nutritionalLiquifier`.
+pub fn base_usage() -> u32 {
+    crate::config::usage::NUTRITIONAL_LIQUIFIER.get() as u32
+}
 pub const TANK: u32 = 10_000;
 /// `GeneralConfig.nutritionalPasteMBPerFood`, `nutritionalPasteSaturation`.
 pub const PER_FOOD: u32 = 50;
@@ -70,7 +73,7 @@ mod warn {
 fn spec() -> crate::machine_screen::Spec {
     crate::machine_screen::Spec {
         id: "nutritional_liquifier",
-        base_usage: BASE_USAGE,
+        base_usage: base_usage(),
         upgrades: slot::UPGRADES,
         width: 176.0,
         title_y: 6.0,
@@ -191,9 +194,9 @@ impl mod_api::BlockEntityPart for Liquifier {
         let mut state = State::read(&fields.nbt);
         let mut tank = tanks::read_fluids(&fields.nbt, &[TANK]).remove(0);
         let upgrades = crate::machines::installed_upgrades(&fields.items, slot::UPGRADES, &mut fields.nbt, &*host);
-        let per_tick = energy::energy_per_tick(BASE_USAGE, &upgrades);
+        let per_tick = energy::energy_per_tick(base_usage(), &upgrades);
         let ticks = energy::ticks_required(BASE_TICKS, &upgrades);
-        let cap = energy::max_energy(BASE_USAGE, BASE_TICKS, 1, &upgrades);
+        let cap = energy::max_energy(base_usage(), BASE_TICKS, 1, &upgrades);
         state.energy = state.energy.clamp(0, cap);
         crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut state.energy, cap);
         if tank.amount > 0
@@ -495,7 +498,7 @@ pub fn register(r: &mut dyn Registrar) {
             ..Default::default()
         },
     );
-    let most = energy::clamp_i32(energy::max_energy(BASE_USAGE, BASE_TICKS, 1, &Upgrades { speed: energy::MAX_UPGRADES, ..Default::default() }));
+    let most = energy::clamp_i32(energy::max_energy(base_usage(), BASE_TICKS, 1, &Upgrades { speed: energy::MAX_UPGRADES, ..Default::default() }));
     r.block_energy(&block, ModEnergyBuffer { capacity: most, max_insert: most, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });
     let mut fluids = ModFluidTanks::default();
     fluids.tanks = vec![TANK as i32];

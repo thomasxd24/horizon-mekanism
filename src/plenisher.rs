@@ -19,7 +19,10 @@ use std::collections::HashSet;
 
 pub const ID: &str = "mekanism:fluidic_plenisher";
 pub const BASE_TICKS: u32 = 20;
-pub const BASE_USAGE: u32 = 2;
+/// `UsageConfig.fluidicPlenisher`.
+pub fn base_usage() -> u32 {
+    crate::config::usage::FLUIDIC_PLENISHER.get() as u32
+}
 pub const TANK: u32 = 10_000;
 pub const MAX_NODES: usize = 4_000;
 pub const BUCKET: u32 = 1_000;
@@ -248,9 +251,9 @@ impl mod_api::BlockEntityPart for Plenisher {
         let mut state = State::read(&fields.nbt);
         let mut tank = tanks::read_fluids(&fields.nbt, &[TANK]).remove(0);
         let upgrades: Upgrades = crate::machines::upgrades_in(&fields.items, slot::UPGRADES, &*host);
-        let per_tick = energy::energy_per_tick(BASE_USAGE, &upgrades);
+        let per_tick = energy::energy_per_tick(base_usage(), &upgrades);
         let ticks = energy::ticks_required(BASE_TICKS, &upgrades);
-        let cap = energy::max_energy(BASE_USAGE, BASE_TICKS, 1, &upgrades);
+        let cap = energy::max_energy(base_usage(), BASE_TICKS, 1, &upgrades);
         state.energy = state.energy.clamp(0, cap);
         crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut state.energy, cap);
         // `fillTankFromSlot`: a container's fluid goes in when it is placeable and fits.
@@ -322,15 +325,15 @@ impl mod_api::BlockEntityPart for Plenisher {
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        crate::pump_screen::click(&crate::pump_screen::spec(ID, BASE_USAGE), event)
+        crate::pump_screen::click(&crate::pump_screen::spec(ID, base_usage()), event)
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
-        crate::pump_screen::tooltip(host, &crate::pump_screen::spec(ID, BASE_USAGE), event);
+        crate::pump_screen::tooltip(host, &crate::pump_screen::spec(ID, base_usage()), event);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
-        crate::pump_screen::draw(host, crate::pump_screen::spec(ID, BASE_USAGE), true, event);
+        crate::pump_screen::draw(host, crate::pump_screen::spec(ID, base_usage()), true, event);
     }
 }
 
@@ -348,7 +351,7 @@ pub fn register(r: &mut dyn Registrar) {
             ..Default::default()
         },
     );
-    let most = energy::clamp_i32(energy::max_energy(BASE_USAGE, BASE_TICKS, 1, &Upgrades { speed: energy::MAX_UPGRADES, ..Default::default() }));
+    let most = energy::clamp_i32(energy::max_energy(base_usage(), BASE_TICKS, 1, &Upgrades { speed: energy::MAX_UPGRADES, ..Default::default() }));
     r.block_energy(&block, ModEnergyBuffer { capacity: most, max_insert: most, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });
     // The tank fills from the top (`RelativeSide.TOP`).
     let mut fluids = ModFluidTanks::default();

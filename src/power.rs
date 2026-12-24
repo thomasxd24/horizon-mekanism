@@ -5,7 +5,7 @@
 //! `ENERGY` capability reads and fills, so Mekanism's blocks and other mods' meet through it.
 //! Cables join networks that share one buffer, as Mekanism's (`networks.rs`).
 
-use crate::energy::{self, ENERGY_CUBES};
+use crate::energy::{self, energy_cubes};
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, BlockKey, Compound, Direction, Host, HostTransaction, LevelRef, LevelSide,
     ModEnergyBuffer, Registrar, ServerHost, Tag, ENERGY_LONG,
@@ -795,14 +795,14 @@ fn wind_multiplier(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> f64 {
 pub fn register(r: &mut dyn Registrar) {
     let _ = LAVA.set(r.block_key("minecraft:lava"));
     let mut holders: Vec<(String, &'static str, HolderKind, i64)> = Vec::new();
-    for (tier, rate) in energy::CABLE_CAPACITY {
+    for (tier, rate) in energy::cable_capacity() {
         let id = format!("mekanism:{tier}_universal_cable");
         let capacity = rate.max(0) as u64;
         // `UniversalCable.pullFromAcceptors` pulls up to the network's room, not a tier rate.
         crate::networks::add_member(crate::networks::Medium::Energy, r.block_key(&id), crate::networks::Spec { capacity, pull: capacity });
         holders.push((id, "universal_cable", HolderKind::Cable, rate));
     }
-    for cube in ENERGY_CUBES {
+    for cube in energy_cubes() {
         let id = format!("mekanism:{}_energy_cube", cube.name);
         let creative = cube.name == "creative";
         holders.push((id, "energy_cube", HolderKind::Cube { output: cube.output, creative }, cube.capacity));
