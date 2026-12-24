@@ -146,7 +146,7 @@ def welcome_board(h):
         (24, 4): ["Welcome to the", "Mekanism:", "Horizon Edition", "showcase v2"],
         (26, 4): ["Registry name:", "Mekanism: Hori-", "zon Edition", ""],
         (28, 4): ["Registry id:", "mekanism_", "horizon", f"version {v}"],
-        (30, 4): ["Built for", "Minecraft 26.3", "on Horizon", hz],
+        (30, 4): ["Built for", "Minecraft 26.4.1", "on Horizon", hz],
         (32, 4): ["Port of", "Mekanism 10.8", "by Aidan Brady", "& co. (MIT)"],
         (24, 3): ["Found a bug?", "Open an issue", "on GitHub with", "latest.log"],
         (26, 3): ["github.com/", "thomasxd24/", "horizon-", "mekanism"],

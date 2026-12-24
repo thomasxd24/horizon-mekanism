@@ -1,5 +1,6 @@
 """Prints the steps `screens.ps1` runs: every block with a screen, opened and pictured, then the
-entities and worn gear. usage: screens.py [blocks|entities|gear]... (all by default)"""
+entities and worn gear. usage: screens.py [blocks|windows|entities|gear]... (all by default), or
+blocks by name: screens.py block:crusher block:miner"""
 import sys
 
 AT = (400, 70, 400)
@@ -29,6 +30,8 @@ def arena():
     yield f"command fill {x - 12} {y - 1} {z - 12} {x + 12} {y - 1} {z + 12} minecraft:smooth_stone"
     yield "command time set 6000"
     yield "command gamerule minecraft:advance_time false"
+    yield "command gamerule minecraft:send_command_feedback false"
+    yield "command gamerule minecraft:announce_advancements false"
     yield f"tp {x + 0.5} {y} {z + 0.5}"
     yield "wait 20"
 
@@ -44,6 +47,39 @@ def blocks():
             yield "close"
             yield f"command fill {x - 2} {y} {z + 1} {x + 2} {y + 5} {z + 4} minecraft:air"
             yield "command kill @e[type=item]"
+
+
+def opened(block, clicks, name, data=""):
+    """`block` opened, then clicked at panel positions of a 176 wide, `h` high panel at GUI scale 3."""
+    x, y, z = AT
+    yield f"command setblock {x} {y} {z + 2} {block}{data}"
+    yield "wait 10"
+    yield f"interact {x} {y} {z + 2}"
+    yield "wait 5"
+    for i, (px, py, h) in enumerate(clicks):
+        yield f"click-at {(427 - 176) // 2 + px} {(240 - h) // 2 + py}"
+        yield "wait 10"
+    yield f"shot win_{name}"
+    yield "close"
+    yield "close"
+    yield f"command fill {x - 2} {y} {z + 1} {x + 2} {y + 5} {z + 4} minecraft:air"
+
+
+def windows():
+    x, y, z = AT
+    yield from opened("mekanism:crusher", [(189, 19, 166)], "upgrades")
+    yield from opened("mekanism:crusher", [(-13, 19, 166)], "side_config")
+    yield from opened("mekanism:crusher", [(-13, 47, 166)], "transporter_config")
+    yield from opened("mekanism:qio_drive_array", [(189, 49, 204)], "qio_frequency")
+    yield from opened("mekanism:oredictionificator", [(60, 86, 210)], "oredict_filter")
+    # The miner covers a 3 by 4 by 3 space: opened from further back.
+    yield f"command setblock {x} {y} {z + 4} mekanism:digital_miner"
+    yield "wait 20"
+    yield f"tp {x + 0.5} {y} {z + 0.5}"
+    yield f"interact {x} {y + 1} {z + 3}"
+    yield "shot win_miner"
+    yield "close"
+    yield f"command fill {x - 3} {y} {z + 1} {x + 3} {y + 6} {z + 8} minecraft:air"
 
 
 def entities():
@@ -77,7 +113,10 @@ def gear():
     for slot, item in (("head", "mekasuit_helmet"), ("chest", "mekasuit_bodyarmor"), ("legs", "mekasuit_pants"), ("feet", "mekasuit_boots")):
         yield f"command item replace entity @s armor.{slot} with mekanism:{item}"
     yield "command item replace entity @s weapon.mainhand with mekanism:meka_tool"
-    yield f"camera pose {x + 0.5} {y + 1.5} {z + 4.0} 180 5"
+    # Third person, from the front (F5 twice).
+    yield "key f5 tap"
+    yield "wait 5"
+    yield "key f5 tap"
     yield "shot gear_mekasuit"
     yield "command item replace entity @s armor.head with mekanism:scuba_mask"
     yield "command item replace entity @s armor.chest with mekanism:jetpack"
@@ -85,6 +124,8 @@ def gear():
     yield "command item replace entity @s armor.feet with mekanism:free_runners"
     yield "command item replace entity @s weapon.offhand with mekanismtools:steel_shield"
     yield "shot gear_jetpack"
+    yield "key f5 tap"
+    yield "wait 5"
     yield "camera off"
     yield "command item replace entity @s weapon.offhand with minecraft:air"
     for item in ("portable_teleporter", "portable_qio_dashboard", "dictionary"):
@@ -95,7 +136,12 @@ def gear():
         yield "close"
 
 
-PARTS = {"blocks": blocks, "entities": entities, "gear": gear}
+PARTS = {"blocks": blocks, "windows": windows, "entities": entities, "gear": gear}
 if __name__ == "__main__":
-    for part in [arena] + [PARTS[p] for p in sys.argv[1:] or PARTS]:
+    named = [a[6:] for a in sys.argv[1:] if a.startswith("block:")]
+    if named:
+        MACHINES[:] = [n for n in MACHINES if n in named]
+        GENERATORS[:] = [n for n in GENERATORS if n in named]
+    parts = [a for a in sys.argv[1:] if a in PARTS] or (["blocks"] if named else list(PARTS))
+    for part in [arena] + [PARTS[p] for p in parts]:
         print("\n".join(part()))

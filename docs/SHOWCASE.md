@@ -13,7 +13,7 @@ Download: the `showcase-world-v2` release
 ## Install
 
 1. Install the mod in a Horizon instance (README, "Install"); the world was built with the mod
-   at the release's commit and Horizon `c666da0` (Minecraft 26.3).
+   at the release's commit and Horizon `4d72ee1` (Minecraft 26.4.1).
 2. Unzip `mekanism-showcase-world.zip` into the instance's `saves` folder, so that
    `saves/Mekanism Showcase/level.dat` exists. On Windows that is
    `%APPDATA%\horizon\instances\<instance>\saves`.

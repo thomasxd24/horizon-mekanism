@@ -17,7 +17,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Hmod,
     [Parameter(Mandatory = $true)][string]$Structures,
     [Parameter(Mandatory = $true)][string]$Out,
-    [string]$HorizonCommit = "c666da0",
+    [string]$HorizonCommit = "4d72ee1",
     [string]$Instance = "mekanism-showcase",
     [string]$InstallInstance = "",
     [string]$WorldTitle = "Mekanism Showcase",
