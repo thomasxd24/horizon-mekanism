@@ -190,6 +190,16 @@ pub const TESTS: &[Test] = &[
         ],
         known_failure: None,
     },
+    Test {
+        id: "system/transporter_long_line",
+        structure: "transporter_long_line",
+        setup_ticks: 160,
+        checks: &[
+            Check::NoItem { pos: [0, 0, 0], item: "minecraft:cobblestone" },
+            Check::AnyItem { pos: [25, 0, 0], item: "minecraft:cobblestone", min: 4 },
+        ],
+        known_failure: None,
+    },
     Test { id: "multiblock/dynamic_tank", structure: "dynamic_tank", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::DynamicTank }], known_failure: None },
     Test { id: "multiblock/induction_matrix", structure: "induction_matrix", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::InductionMatrix }], known_failure: None },
     // 5 GJ in an ultimate cell's matrix, past 2³² J: its port answers the whole amount through

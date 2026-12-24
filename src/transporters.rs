@@ -13,20 +13,22 @@
 //! 1,000), ties going to the shorter path.
 //!
 //! There is no network object: a stack's path is worked out over the transporters reachable
-//! from where it is, and each transporter keeps its stacks in its block entity's `transit` list,
-//! handing them to the next one's list. Clients get each stack's item, progress and direction
+//! from where it is (`transporter_paths` keeps what a search found until a block changes), and
+//! each transporter keeps its stacks in its block entity's `transit` list, handing them to the
+//! next one's list. A stack nothing takes, not even its home, wanders the line until something
+//! does (`TransporterPathfinder.IdlePath`). Clients get each stack's item, progress and direction
 //! when the list changes and move it along between updates.
 
 use crate::heat;
 use crate::machine::Stack;
 use crate::transfer;
+use crate::transporter_paths::{self as paths, add_flight, drop_flight, record_flights, Seen, Tree};
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, BlockKey, BlockSide, Compound, Direction, Host, HostTransaction, InteractionResult,
     ItemDisplayContext, ItemResource, ItemStack, LevelRef, LevelSide, Registrar, ResourceHandler, ServerHost, Tag, Transaction,
     ITEMS,
 };
-use std::collections::{BinaryHeap, HashMap};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 /// A transmitter side's mode, which the configurator steps through (`ConnectionType`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,7 +169,7 @@ pub fn pull_delay(failures: u32) -> i32 {
 }
 
 /// A transporter as a path search sees it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Node {
     pub cost: u64,
     pub sides: [Connection; 6],
@@ -246,64 +248,33 @@ fn between(from: [i32; 3], to: [i32; 3]) -> Option<Direction> {
     Direction::ALL.into_iter().find(|d| offset(from, *d) == to)
 }
 
-/// Every block next to the transporters reachable from `start` (at most `limit` transporters),
-/// cheapest first, then shortest (`TransporterPathfinder`: a path's score is the cost of the
-/// transporters after the start, plus one block to the destination). `node` says what is a
-/// transporter. Two transporters join where neither side is `none` and their paints agree; a
-/// stack painted `color` crosses only unpainted transporters and those of its colour.
-pub fn routes(start: [i32; 3], limit: usize, color: Option<u8>, mut node: impl FnMut([i32; 3]) -> Option<Node>) -> Vec<Route> {
-    let Some(first) = node(start) else { return Vec::new() };
-    let mut nodes: HashMap<[i32; 3], Node> = HashMap::new();
-    nodes.insert(start, first);
-    let mut best: HashMap<[i32; 3], (u64, Option<[i32; 3]>)> = HashMap::new();
-    best.insert(start, (0, None));
-    let mut open = BinaryHeap::new();
-    open.push(std::cmp::Reverse((0u64, 0usize, start)));
-    let mut done: Vec<[i32; 3]> = Vec::new();
-    let mut out = Vec::new();
-    while let Some(std::cmp::Reverse((cost, len, at))) = open.pop() {
-        if done.contains(&at) || best.get(&at).is_some_and(|b| b.0 < cost) {
-            continue;
+/// The way a stack nothing takes wanders from `start`, and the side it wanders towards
+/// (`TransporterPathfinder.IdlePath`): straight on in `dir` while it can, else straight along
+/// the first other side with a transporter, turning back only as a last resort. With no
+/// transporter around, towards any connected side but the one it moves to (`moving`). `None`
+/// when no side is connected.
+pub fn idle_path(start: [i32; 3], dir: Option<Direction>, moving: Direction, color: Option<u8>, mut node: impl FnMut([i32; 3]) -> Option<Node>) -> Option<(Vec<[i32; 3]>, Direction)> {
+    let first = node(start)?;
+    let mut step = |from: Node, at: [i32; 3], side: Direction| {
+        node(offset(at, side)).filter(|n| {
+            from.sides[side_index(side)] != Connection::None && n.sides[side_index(side.opposite())] != Connection::None && passes(n.color, color) && colors_join(from.color, n.color)
+        })
+    };
+    let back = dir.map(Direction::opposite);
+    let ahead = dir.into_iter().chain(Direction::ALL.into_iter().filter(|d| Some(*d) != back)).chain(back);
+    for side in ahead {
+        let (mut path, mut from) = (vec![start], first);
+        while let Some(n) = step(from, path[path.len() - 1], side) {
+            path.push(offset(path[path.len() - 1], side));
+            from = n;
         }
-        done.push(at);
-        if done.len() > limit {
-            break;
-        }
-        let here = nodes[&at];
-        for side in Direction::ALL {
-            let mode = here.sides[side_index(side)];
-            if mode == Connection::None {
-                continue;
-            }
-            let next = offset(at, side);
-            let known = nodes.get(&next).copied().or_else(|| node(next));
-            match known {
-                Some(n) => {
-                    nodes.insert(next, n);
-                    if n.sides[side_index(side.opposite())] == Connection::None || !passes(n.color, color) || !colors_join(here.color, n.color) {
-                        continue;
-                    }
-                    let c = cost + n.cost;
-                    if best.get(&next).is_none_or(|b| c < b.0) {
-                        best.insert(next, (c, Some(at)));
-                        open.push(std::cmp::Reverse((c, len + 1, next)));
-                    }
-                }
-                None => {
-                    let mut path = vec![at];
-                    let mut back = best[&at].1;
-                    while let Some(p) = back {
-                        path.push(p);
-                        back = best[&p].1;
-                    }
-                    path.reverse();
-                    out.push(Route { path, dest: next, face: side.opposite(), side: mode, cost: cost + 2 });
-                }
-            }
+        if path.len() > 1 {
+            return Some((path, side));
         }
     }
-    out.sort_by(|a, b| a.cost.cmp(&b.cost).then(a.path.len().cmp(&b.path.len())));
-    out
+    let closest = dir.unwrap_or(moving);
+    let side = Direction::ALL.into_iter().find(|d| *d != closest && first.sides[side_index(*d)] != Connection::None)?;
+    Some((vec![start, offset(start, side)], side))
 }
 
 /// Where a stack is heading.
@@ -333,6 +304,8 @@ pub struct Transit {
     pub origin: Option<[i32; 3]>,
     /// Its paint (`TransporterStack.color`), if any.
     pub color: Option<u8>,
+    /// The side it wanders towards while nothing takes it (`TransporterStack.idleDir`).
+    pub idle: Option<Direction>,
 }
 
 impl Transit {
@@ -342,9 +315,6 @@ impl Transit {
     /// The block it goes to after `pos`.
     pub fn next(&self, pos: [i32; 3]) -> Option<[i32; 3]> {
         let i = self.index(pos)?;
-        if self.heading == Heading::Idle {
-            return None;
-        }
         self.path.get(i + 1).copied()
     }
     /// The block it came into `pos` from.
@@ -356,7 +326,19 @@ impl Transit {
     }
     /// Whether `next(pos)` is its destination rather than a transporter.
     pub fn is_final(&self, pos: [i32; 3]) -> bool {
-        self.index(pos).is_some_and(|i| i + 2 == self.path.len())
+        self.heading != Heading::Idle && self.index(pos).is_some_and(|i| i + 2 == self.path.len())
+    }
+    /// The way it moves through `pos` now (`TransporterStack.getSide`).
+    fn moving(&self, pos: [i32; 3]) -> Direction {
+        let side = if self.progress < 50 { self.prev(pos).and_then(|p| between(p, pos)) } else { self.next(pos).and_then(|n| between(pos, n)) };
+        side.unwrap_or(Direction::Down)
+    }
+    /// It enters the transporter after `pos`: the way behind it is forgotten.
+    fn passed(&mut self, pos: [i32; 3]) {
+        if let Some(i) = self.index(pos) {
+            self.path.drain(..=i);
+            self.origin = Some(pos);
+        }
     }
 
     fn write(&self) -> Compound {
@@ -374,6 +356,9 @@ impl Transit {
         }
         if let Some(color) = self.color {
             c.insert("color".into(), Tag::Byte(color as i8));
+        }
+        if let Some(side) = self.idle {
+            c.insert("idle".into(), Tag::Byte(side_index(side) as i8));
         }
         c
     }
@@ -403,74 +388,26 @@ impl Transit {
             [x, y, z] => Some([*x, *y, *z]),
             _ => None,
         };
-        Some(Self { item: item.clone(), count, progress: int("progress").unwrap_or(0).clamp(0, 100), path, heading, home, origin, color: color_of(c) })
+        let idle = match c.get(&"idle".into()) {
+            Some(Tag::Byte(b)) => usize::try_from(*b).ok().and_then(|i| Direction::ALL.get(i)).copied(),
+            _ => None,
+        };
+        Some(Self { item: item.clone(), count, progress: int("progress").unwrap_or(0).clamp(0, 100), path, heading, home, origin, color: color_of(c), idle })
     }
 }
 
 /// A stack on its way to an inventory: the inventory and its face, the item and how many.
 pub type Flight = (([i32; 3], Direction), Compound, u32);
 
-/// Stacks heading for inventories, by the transporter carrying them and when it last said so
-/// (`TransporterManager`'s reckoning of what is already on its way). Each transporter replaces
-/// its own entry every tick; a transporter handing a stack on adds it to the next one's entry.
-/// Entries older than a tick (unloaded or broken transporters) don't count.
-type Flights = HashMap<(LevelRef, [i32; 3]), (i64, Vec<Flight>)>;
-static FLIGHTS: Mutex<Option<Flights>> = Mutex::new(None);
-
-/// Where `s` is heading, if to an inventory: the inventory and its face toward the line.
+/// Where `s` is heading, if to an inventory or home (`Path.hasTarget`): the inventory and its
+/// face toward the line.
 pub fn flight_of(s: &Transit) -> Option<Flight> {
-    if s.heading != Heading::Dest || s.path.len() < 2 {
+    if s.heading == Heading::Idle || s.path.len() < 2 {
         return None;
     }
     let dest = s.path[s.path.len() - 1];
     let face = between(dest, s.path[s.path.len() - 2])?;
     Some(((dest, face), s.item.clone(), s.count))
-}
-
-fn record_flights(level: LevelRef, pos: [i32; 3], now: i64, list: &[Transit]) {
-    let flights: Vec<Flight> = list.iter().filter_map(flight_of).collect();
-    let mut guard = FLIGHTS.lock().unwrap_or_else(|e| e.into_inner());
-    let map = guard.get_or_insert_with(HashMap::new);
-    if flights.is_empty() {
-        map.remove(&(level, pos));
-    } else {
-        map.insert((level, pos), (now, flights));
-    }
-    // Forget what no transporter has spoken for in a while.
-    if map.len() > 4096 {
-        map.retain(|_, (t, _)| *t + 1 >= now);
-    }
-}
-
-fn add_flight(level: LevelRef, pos: [i32; 3], now: i64, s: &Transit) {
-    let Some(f) = flight_of(s) else { return };
-    let mut guard = FLIGHTS.lock().unwrap_or_else(|e| e.into_inner());
-    let entry = guard.get_or_insert_with(HashMap::new).entry((level, pos)).or_insert((now, Vec::new()));
-    entry.0 = entry.0.max(now);
-    entry.1.push(f);
-}
-
-/// Takes `s`'s own reservation out of `pos`'s entry before it looks for a new way.
-fn drop_flight(level: LevelRef, pos: [i32; 3], s: &Transit) {
-    let Some(f) = flight_of(s) else { return };
-    let mut guard = FLIGHTS.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, list)) = guard.as_mut().and_then(|m| m.get_mut(&(level, pos)))
-        && let Some(i) = list.iter().position(|x| *x == f)
-    {
-        list.remove(i);
-    }
-}
-
-/// What is already on its way to `face` of the inventory at `dest`.
-fn flights_to(level: LevelRef, dest: [i32; 3], face: Direction, now: i64) -> Vec<(Compound, u32)> {
-    let guard = FLIGHTS.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(map) = guard.as_ref() else { return Vec::new() };
-    map.iter()
-        .filter(|((l, _), (t, _))| *l == level && *t + 1 >= now)
-        .flat_map(|(_, (_, list))| list.iter())
-        .filter(|((d, f), _, _)| *d == dest && *f == face)
-        .map(|(_, item, count)| (item.clone(), *count))
-        .collect()
 }
 
 pub fn read_transit(nbt: &Compound) -> Vec<Transit> {
@@ -507,10 +444,16 @@ fn tier_of(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<Tier> {
     KEYS.get()?.iter().find(|(k, _)| *k == block).map(|(_, t)| *t)
 }
 
-/// How many transporters a path search looks through.
-const SEARCH_LIMIT: usize = 4_096;
-/// How many destinations a search tries before giving up.
-const TRIES: usize = 64;
+/// The `block_changed` hook: forgets the paths past the block, and what a transporter there
+/// carried.
+pub fn block_changed(event: &mod_api::BlockChangedEvent) {
+    let (old, new) = (event.old.block(), event.new.block());
+    let pos = [event.pos.x, event.pos.y, event.pos.z];
+    paths::block_changed(pos, old == new);
+    if old != new && KEYS.get().is_some_and(|keys| keys.iter().any(|(k, _)| *k == old)) {
+        paths::carrier_gone(pos);
+    }
+}
 
 /// A ticking transporter: its position, path cost, sides and paint.
 type Ticking = Option<([i32; 3], u64, [Connection; 6], Option<u8>)>;
@@ -532,25 +475,48 @@ fn node_at(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Option<
     Some(Node { cost: tier.cost, sides: sides_now(&*host, level, pos, &data), color: color_of(&data) })
 }
 
+/// What a path search sees at `pos`.
+fn look(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Seen {
+    if let Some(node) = node_at(host, level, pos) {
+        return Seen::Node(node);
+    }
+    // A block entity may offer its inventory later without its block changing, and so may
+    // whatever an unloaded chunk holds.
+    let maybe = level.block(&*host, pos).is_none()
+        || host.block_entity(level, pos).is_some()
+        || Direction::ALL.into_iter().any(|face| level.capability(host, &ITEMS, pos, Some(face)).is_some());
+    if maybe { Seen::Inventory } else { Seen::Nothing }
+}
+
+/// The paths from `start` for a stack painted `color`.
+fn tree(host: &mut dyn ServerHost, level: LevelRef, start: [i32; 3], color: Option<u8>) -> Arc<Tree> {
+    paths::tree(level, start, color, |p| look(host, level, p))
+}
+
 /// How much of `count` of `resource` the inventory at `pos` takes through `face`, tried and
 /// undone. `color` is the stack's paint, checked against the face's input colour; `None` when
-/// forced (sent home).
-fn would_take(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], face: Direction, resource: &ItemResource, count: u32, color: Option<Option<u8>>) -> u32 {
+/// forced (sent home). `predict` counts what is already on its way there first.
+#[allow(clippy::too_many_arguments)]
+fn would_take(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], face: Direction, resource: &ItemResource, count: u32, color: Option<Option<u8>>, predict: bool) -> u32 {
     if let Some(color) = color
         && !crate::sides::accepts_color(host, level, pos, face, color)
     {
         return 0;
     }
     let Some(cap) = level.capability(host, &ITEMS, pos, Some(face)) else { return 0 };
-    // What is already heading there goes in first (`TransporterManager.getPredictedInsert`).
-    let now = level.game_time(&*host).unwrap_or(0);
-    let ahead: Vec<(ItemResource, u32)> = flights_to(level, pos, face, now)
+    // What is already heading there goes in first (`TransporterManager.getPredictedInsert`),
+    // whatever face it enters by, as faces may share slots.
+    let ahead: Vec<(Direction, ItemResource, u32)> = if predict { paths::flights_to(level, pos) } else { Vec::new() }
         .into_iter()
-        .filter_map(|(item, n)| ItemStack::from_nbt(&*host, &item).map(|s| (ItemResource::of(&s), n)))
+        .filter_map(|(f, item, n)| ItemStack::from_nbt(&*host, &item).map(|s| (f, ItemResource::of(&s), n)))
         .collect();
     let tried: Result<(), u32> = host.transaction(|h, tx| {
-        for (r, n) in &ahead {
-            cap.insert_any(h, tx, r, *n);
+        for (f, r, n) in &ahead {
+            let went = cap.insert_any(h, tx, r, *n);
+            // No room even for what is coming, unless it comes to slots this face doesn't reach.
+            if went < *n && (went > 0 || *f == face) {
+                return Err(0);
+            }
         }
         Err(cap.insert_any(h, tx, resource, count))
     });
@@ -564,15 +530,15 @@ fn find_destination(host: &mut dyn ServerHost, level: LevelRef, start: [i32; 3],
 }
 
 /// The inventories next to the line that take at least `min` of the stack, cheapest first: the
-/// first only, or (`all`) every one of the first [`TRIES`] (`TransporterPathfinder.getPaths`).
+/// first only, or (`all`) every one (`TransporterPathfinder.getPaths`).
 #[allow(clippy::too_many_arguments)]
 fn destinations(host: &mut dyn ServerHost, level: LevelRef, start: [i32; 3], resource: &ItemResource, count: u32, home: Option<([i32; 3], Direction)>, color: Option<u8>, min: u32, all: bool) -> Vec<(Route, u32)> {
-    let found = routes(start, SEARCH_LIMIT, color, |p| node_at(host, level, p));
+    let tree = tree(host, level, start, color);
     let mut out = Vec::new();
-    for route in found.into_iter().filter(|r| r.side.can_send() && Some((r.dest, r.face)) != home).take(TRIES) {
-        let took = would_take(host, level, route.dest, route.face, resource, count, Some(color));
+    for end in tree.ends.iter().filter(|e| e.mode.can_send() && Some((e.dest(), e.face())) != home) {
+        let took = would_take(host, level, end.dest(), end.face(), resource, count, Some(color), true);
         if took >= min.max(1) {
-            out.push((route, took));
+            out.push((tree.route(end), took));
             if !all {
                 break;
             }
@@ -598,10 +564,10 @@ pub fn pick_round_robin<T: PartialEq + Copy>(dests: &[T], target: Option<T>) -> 
 
 /// A way back to `home` that takes the stack, through any side not set to `none`.
 fn find_home(host: &mut dyn ServerHost, level: LevelRef, start: [i32; 3], resource: &ItemResource, count: u32, home: ([i32; 3], Direction), color: Option<u8>) -> Option<Route> {
-    let found = routes(start, SEARCH_LIMIT, color, |p| node_at(host, level, p));
-    let route = found.into_iter().find(|r| (r.dest, r.face) == home)?;
+    let tree = tree(host, level, start, color);
+    let end = tree.ends.iter().find(|e| (e.dest(), e.face()) == home)?;
     // Sent home, a stack goes back whatever its colour (`force`).
-    (would_take(host, level, home.0, home.1, resource, count, None) > 0).then_some(route)
+    (would_take(host, level, home.0, home.1, resource, count, None, false) > 0).then(|| tree.route(end))
 }
 
 fn resource_of(host: &dyn Host, s: &Transit) -> Option<(ItemStack, ItemResource)> {
@@ -610,31 +576,40 @@ fn resource_of(host: &dyn Host, s: &Transit) -> Option<(ItemStack, ItemResource)
     Some((stack, resource))
 }
 
-/// A new path for `s` from `pos`: a destination, else home, else waiting (`recalculate`).
-fn recalculate(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], s: &mut Transit) {
+/// A new path for `s` from `pos`: a destination, else home, else wandering (`recalculate`).
+/// False when it can go nowhere at all: it drops out of the line.
+fn recalculate(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], s: &mut Transit) -> bool {
     drop_flight(level, pos, s);
+    let moving = s.moving(pos);
     let Some((_, resource)) = resource_of(&*host, s) else {
         s.path = vec![pos];
         s.heading = Heading::Idle;
-        return;
+        return true;
     };
     if let Some((route, _)) = find_destination(host, level, pos, &resource, s.count, s.home, s.color) {
         s.path = route.path;
         s.path.push(route.dest);
         s.heading = Heading::Dest;
-        return;
+        s.idle = None;
+        add_flight(level, pos, s);
+        return true;
     }
     if let Some(home) = s.home {
         if let Some(route) = find_home(host, level, pos, &resource, s.count, home, s.color) {
             s.path = route.path;
             s.path.push(route.dest);
             s.heading = Heading::Home;
-            return;
+            s.idle = None;
+            add_flight(level, pos, s);
+            return true;
         }
         s.home = None;
     }
-    s.path = vec![pos];
     s.heading = Heading::Idle;
+    let Some((path, side)) = idle_path(pos, s.idle, moving, s.color, |p| node_at(host, level, p)) else { return false };
+    s.path = path;
+    s.idle = Some(side);
+    true
 }
 
 /// Puts `s` into the transporter at `pos`'s list (it has entered it).
@@ -642,14 +617,14 @@ fn hand_to(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], s: Transit
     let Some(entity) = host.block_entity(level, pos) else { return false };
     let Some(data) = entity.data(&*host) else { return false };
     let mut list = read_transit(&data);
-    add_flight(level, pos, level.game_time(&*host).unwrap_or(0), &s);
-    list.push(s);
+    list.push(s.clone());
     let mut patch = Compound::new();
     patch.insert("transit".into(), transit_tag(&list));
     patch.insert("synced".into(), Tag::Long(level.game_time(&*host).unwrap_or(0)));
     if entity.merge_data(host, patch).is_err() {
         return false;
     }
+    add_flight(level, pos, &s);
     level.send_block_updated(host, pos);
     true
 }
@@ -698,7 +673,10 @@ fn try_pull(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], side: Dir
         let item = resource.to_stack(1).and_then(|s| s.to_nbt(&*host))?;
         let mut path = route.path;
         path.push(route.dest);
-        return Some(Some(Transit { item, count: got, progress: 0, path, heading: Heading::Dest, home, origin: Some(source), color }));
+        let s = Transit { item, count: got, progress: 0, path, heading: Heading::Dest, home, origin: Some(source), color, idle: None };
+        // Counted at once: another side may pull for the same inventory this tick.
+        add_flight(level, pos, &s);
+        return Some(Some(s));
     }
     any.then_some(None)
 }
@@ -720,6 +698,21 @@ impl mod_api::BlockEntityPart for Transporter {
         event.ticks = true;
     }
 
+    fn block_entity_on_load(&self, host: mod_api::HostSide, event: &mut mod_api::BlockEntityOnLoadEvent) {
+        if let mod_api::HostSide::Server(host) = host {
+            let list = event.entity.data(&*host).map(|d| read_transit(&d)).unwrap_or_default();
+            paths::loaded(event.level, event.pos, &list);
+        }
+    }
+
+    fn on_chunk_unloaded(&self, host: mod_api::HostSide, event: &mut mod_api::OnChunkUnloadedEvent<'_>) {
+        if let mod_api::HostSide::Server(host) = host
+            && let Some(level) = host.level(host.dimension())
+        {
+            paths::gone(level, event.pos);
+        }
+    }
+
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
         let Some(level) = host.level(host.dimension()) else { return };
         let pos = event.pos;
@@ -730,6 +723,7 @@ impl mod_api::BlockEntityPart for Transporter {
         let mut list = read_transit(&nbt);
         let mut changed = false;
         TICKING.with(|t| t.set(Some((pos, self.0.cost, sides, color))));
+        paths::note(level, pos, Node { cost: self.0.cost, sides, color });
         struct Clear;
         impl Drop for Clear {
             fn drop(&mut self) {
@@ -797,22 +791,29 @@ impl mod_api::BlockEntityPart for Transporter {
                             _ => 0,
                         };
                         changed = true;
+                        drop_flight(level, pos, &s);
                         if went == s.count {
                             continue;
                         }
                         s.count -= went;
+                        add_flight(level, pos, &s);
                     } else if joined(host, level, pos, &sides, next, s.color) {
                         let mut moving = s.clone();
                         moving.progress %= 100;
+                        moving.passed(pos);
                         if hand_to(host, level, next, moving) {
+                            drop_flight(level, pos, &s);
                             changed = true;
                             continue;
                         }
                     }
                     bounced = Some(next);
                 }
-                recalculate(host, level, pos, &mut s);
                 changed = true;
+                if !recalculate(host, level, pos, &mut s) {
+                    drop_stack(host, level, pos, &s);
+                    continue;
+                }
                 // Turned back at the next block, it comes in again from there; otherwise it
                 // starts again from the middle.
                 s.progress = if bounced.is_some() { 0 } else { 50 };
@@ -820,20 +821,33 @@ impl mod_api::BlockEntityPart for Transporter {
                     s.origin = bounced;
                 }
             } else if middle {
-                // Past the middle: make sure the way on is still open.
+                // Past the middle: make sure the way on is still open, and its end still takes it
+                // (`TransporterUtils.canInsert`).
                 let open = match s.next(pos) {
                     None => false,
-                    Some(next) if s.is_final(pos) => between(pos, next).is_some_and(|d| sides[side_index(d)] != Connection::None),
+                    Some(next) if s.is_final(pos) => {
+                        let home = s.heading == Heading::Home;
+                        between(pos, next).is_some_and(|d| {
+                            let mode = sides[side_index(d)];
+                            (if home { mode != Connection::None } else { mode.can_send() })
+                                && resource_of(&*host, &s).is_some_and(|(_, r)| would_take(host, level, next, d.opposite(), &r, s.count, (!home).then_some(s.color), false) > 0)
+                        })
+                    }
+                    // Wandering in a transporter with none around it.
+                    Some(next) if s.heading == Heading::Idle && s.path.len() == 2 && tier_of(&*host, level, next).is_none() => between(pos, next).is_some_and(|d| sides[side_index(d)].can_send()),
                     Some(next) => joined(host, level, pos, &sides, next, s.color),
                 };
                 if !open {
-                    recalculate(host, level, pos, &mut s);
                     changed = true;
+                    if !recalculate(host, level, pos, &mut s) {
+                        drop_stack(host, level, pos, &s);
+                        continue;
+                    }
                 }
             }
             kept.push(s);
         }
-        record_flights(level, pos, level.game_time(&*host).unwrap_or(0), &kept);
+        record_flights(level, pos, &kept);
         nbt.insert("transit".into(), transit_tag(&kept));
         if changed {
             nbt.insert("synced".into(), Tag::Long(level.game_time(&*host).unwrap_or(0)));
@@ -1111,7 +1125,7 @@ pub fn insert_with(
     let Some(item) = resource.to_stack(1).and_then(|s| s.to_nbt(&*host)) else { return 0 };
     let mut path = route.path;
     path.push(route.dest);
-    let s = Transit { item, count: took, progress: 0, path, heading: Heading::Dest, home, origin: Some(source), color };
+    let s = Transit { item, count: took, progress: 0, path, heading: Heading::Dest, home, origin: Some(source), color, idle: None };
     if hand_to(host, level, pos, s) { took } else { 0 }
 }
 
@@ -1158,6 +1172,13 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
+
+    /// Every way out of the network, each open side next to anything counting.
+    fn routes(start: [i32; 3], limit: usize, color: Option<u8>, mut node: impl FnMut([i32; 3]) -> Option<Node>) -> Vec<Route> {
+        let tree = Tree::search(start, limit, color, |p| node(p).map_or(Seen::Inventory, Seen::Node));
+        tree.ends.iter().map(|e| tree.route(e)).collect()
+    }
 
     fn line(map: &HashMap<[i32; 3], Node>) -> impl FnMut([i32; 3]) -> Option<Node> + '_ {
         |p| map.get(&p).copied()
@@ -1253,14 +1274,43 @@ mod tests {
     }
 
     #[test]
+    fn a_stack_nothing_takes_wanders_the_line() {
+        let basic = TRANSPORTERS[0].1;
+        // A line of four going east, and one north of its second.
+        let mut map: HashMap<[i32; 3], Node> = (0..4).map(|x| ([x, 0, 0], node(basic))).collect();
+        map.insert([1, 0, -1], node(basic));
+        let go = |at, dir| idle_path(at, dir, Direction::East, None, line(&map));
+        let east = vec![[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]];
+        assert_eq!(go([0, 0, 0], None), Some((east, Direction::East)));
+        // At the end it turns back; past a junction it goes straight on.
+        assert_eq!(go([3, 0, 0], Some(Direction::East)).unwrap().1, Direction::West);
+        assert_eq!(go([1, 0, 0], Some(Direction::West)), Some((vec![[1, 0, 0], [0, 0, 0]], Direction::West)));
+        // Coming down the branch it takes a side of the line, not the branch again.
+        assert_eq!(go([1, 0, 0], Some(Direction::South)).unwrap().1, Direction::West);
+        // Alone, it bounces between connected sides, and with none it falls out.
+        let mut alone = node(basic);
+        let one = |n: Node, dir| idle_path([0, 0, 0], dir, Direction::Down, None, move |p| (p == [0, 0, 0]).then_some(n));
+        assert_eq!(one(alone, None), Some((vec![[0, 0, 0], [0, 1, 0]], Direction::Up)));
+        assert_eq!(one(alone, Some(Direction::Up)).unwrap().1, Direction::Down);
+        alone.sides = [Connection::None; 6];
+        assert_eq!(one(alone, None), None);
+    }
+
+    #[test]
     fn a_stack_heading_for_an_inventory_reserves_its_face() {
         let mut item = Compound::new();
         item.insert("id".into(), Tag::String("minecraft:cobblestone".into()));
         // Two transporters going east, then the chest east of the second.
-        let mut s = Transit { item: item.clone(), count: 8, progress: 0, path: vec![[0, 0, 0], [1, 0, 0], [2, 0, 0]], heading: Heading::Dest, home: None, origin: None, color: None };
-        assert_eq!(flight_of(&s), Some((([2, 0, 0], Direction::West), item, 8)));
-        // Going home or waiting reserves nothing.
+        let mut s = Transit { item: item.clone(), count: 8, progress: 0, path: vec![[0, 0, 0], [1, 0, 0], [2, 0, 0]], heading: Heading::Dest, home: None, origin: None, color: None, idle: None };
+        let flight = Some((([2, 0, 0], Direction::West), item, 8));
+        assert_eq!(flight_of(&s), flight);
+        // Going home counts too; wandering doesn't.
         s.heading = Heading::Home;
+        assert_eq!(flight_of(&s), flight);
+        // Past a transporter, what is behind it is forgotten.
+        s.passed([0, 0, 0]);
+        assert_eq!((s.path.len(), s.prev([1, 0, 0]), flight_of(&s)), (2, Some([0, 0, 0]), flight));
+        s.heading = Heading::Idle;
         assert_eq!(flight_of(&s), None);
         s.heading = Heading::Dest;
         s.path.truncate(1);
@@ -1276,7 +1326,7 @@ mod tests {
     fn transit_round_trips_through_nbt() {
         let mut item = Compound::new();
         item.insert("id".into(), Tag::String("minecraft:cobblestone".into()));
-        let s = Transit { item, count: 16, progress: 35, path: vec![[0, 1, 2], [1, 1, 2], [2, 1, 2]], heading: Heading::Home, home: Some(([-1, 1, 2], Direction::East)), origin: Some([-1, 1, 2]), color: Some(4) };
+        let s = Transit { item, count: 16, progress: 35, path: vec![[0, 1, 2], [1, 1, 2], [2, 1, 2]], heading: Heading::Home, home: Some(([-1, 1, 2], Direction::East)), origin: Some([-1, 1, 2]), color: Some(4), idle: Some(Direction::West) };
         let back = read_transit(&{
             let mut c = Compound::new();
             c.insert("transit".into(), transit_tag(std::slice::from_ref(&s)));
