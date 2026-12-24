@@ -93,6 +93,7 @@ mod obsidian_tnt;
 mod radiation;
 mod disassembler;
 mod qio;
+mod qio_select;
 mod alloys;
 mod gui;
 mod laser;
@@ -150,6 +151,8 @@ mod text_input;
 mod world_data;
 mod oredictionificator;
 mod chem_items;
+// Its `Window` has no user left: the QIO screens open `qio_select::Window`.
+#[allow(dead_code)]
 mod frequencies;
 mod hud;
 mod helmet_hud;

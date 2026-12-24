@@ -91,6 +91,15 @@ pub fn tag_into(nbt: &Compound, tag: &mut Compound) {
 
 /// [`tag_into`] for a Part's update tag that may be `None`.
 pub fn with_security(nbt: &Compound, tag: Option<Compound>) -> Option<Compound> {
+    // A QIO block's colour, for its tint (`qio_select::BlockTint`).
+    let tag = match nbt.get(&crate::qio_select::BLOCK_COLOR.into()) {
+        Some(c) => {
+            let mut tag = tag.unwrap_or_default();
+            tag.insert(crate::qio_select::BLOCK_COLOR.into(), c.clone());
+            Some(tag)
+        }
+        None => tag,
+    };
     if !nbt.contains_key(&"owner".into()) {
         return tag;
     }
