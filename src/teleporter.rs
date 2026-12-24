@@ -212,7 +212,10 @@ pub fn energy_cost(from: [f64; 3], to: [i32; 3], scales: Option<(f64, f64)>, pas
 /// Base, per-block and other-dimension costs.
 pub type Costs = (i64, f64, i64);
 /// `GearConfig.portableTeleporterBase`, `portableTeleporterDistance`, `portableTeleporterDimensionPenalty`.
-pub const PORTABLE_COSTS: Costs = (100, 1.0, 1_000);
+pub fn portable_costs() -> Costs {
+    use crate::config::gear::{PORTABLE_TELEPORTER_BASE, PORTABLE_TELEPORTER_DIMENSION_PENALTY, PORTABLE_TELEPORTER_DISTANCE};
+    (PORTABLE_TELEPORTER_BASE.get(), PORTABLE_TELEPORTER_DISTANCE.get() as f64, PORTABLE_TELEPORTER_DIMENSION_PENALTY.get())
+}
 /// `GearConfig.portableTeleporterMaxEnergy`.
 pub const PORTABLE_CAPACITY: i64 = 1_000;
 
@@ -729,7 +732,7 @@ impl mod_api::ItemPart for Portable {
             (scale(level), scale(dest_level))
         });
         let playing = !matches!(player.game_mode(&*host), Some(mod_api::GameMode::Creative | mod_api::GameMode::Spectator));
-        let cost = if playing { cost_with(PORTABLE_COSTS, at, dest.1, scales, 0) } else { 0 };
+        let cost = if playing { cost_with(portable_costs(), at, dest.1, scales, 0) } else { 0 };
         let held = crate::energy_items::stored(event.stack).unwrap_or(0);
         if held < cost {
             return Some(mod_api::InteractionResult::Fail);
@@ -860,8 +863,8 @@ mod tests {
 
     #[test]
     fn the_portable_teleporter_pays_its_own_rates() {
-        assert_eq!(cost_with(PORTABLE_COSTS, [0.0, 64.0, 0.0], [0, 64, 100], None, 0), 200);
-        assert_eq!(cost_with(PORTABLE_COSTS, [800.0, 64.0, 0.0], [100, 64, 0], Some((1.0, 8.0)), 0), 1_100);
+        assert_eq!(cost_with(portable_costs(), [0.0, 64.0, 0.0], [0, 64, 100], None, 0), 200);
+        assert_eq!(cost_with(portable_costs(), [800.0, 64.0, 0.0], [100, 64, 0], Some((1.0, 8.0)), 0), 1_100);
     }
 
     #[test]

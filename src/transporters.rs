@@ -17,7 +17,6 @@
 //! handing them to the next one's list. Clients get each stack's item, progress and direction
 //! when the list changes and move it along between updates.
 
-use crate::heat;
 use crate::machine::Stack;
 use crate::transfer;
 use mod_api::{

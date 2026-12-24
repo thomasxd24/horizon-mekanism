@@ -17,11 +17,10 @@ pub const MODE: &str = "mekanism:disassembler_mode";
 /// `disassemblerEnergyUsageWeapon`, `disassemblerMinDamage`, `disassemblerMaxDamage`,
 /// `disassemblerSlowEnergyChance`, `disassemblerAttackSpeed`.
 pub const CAPACITY: i64 = 1_500;
-pub const USAGE: i64 = 1;
-pub const FAST_USAGE: i64 = 5;
-pub const WEAPON_USAGE: i64 = 5;
-pub const MIN_DAMAGE: f64 = 4.0;
-pub const MAX_DAMAGE: f64 = 20.0;
+use crate::config::gear as config;
+pub fn weapon_usage() -> i64 {
+    config::DISASSEMBLER_ENERGY_USAGE_WEAPON.get()
+}
 pub const SLOW_CHANCE: f64 = 0.5;
 pub const ATTACK_SPEED: f64 = -2.4;
 
@@ -61,9 +60,9 @@ impl Mode {
 
     pub fn usage(self) -> i64 {
         match self {
-            Mode::Fast => FAST_USAGE,
+            Mode::Fast => config::DISASSEMBLER_FAST_ENERGY_USAGE.get(),
             Mode::Off => 0,
-            _ => USAGE,
+            _ => config::DISASSEMBLER_ENERGY_USAGE.get(),
         }
     }
 
@@ -93,10 +92,11 @@ pub fn destroy_speed(mode: Mode, energy: i64, hardness: f32) -> f32 {
 
 /// `adjustAttributes`: the hit's damage for the energy held.
 pub fn attack_damage(energy: i64) -> f64 {
-    if energy < WEAPON_USAGE {
-        return MIN_DAMAGE + (MAX_DAMAGE - MIN_DAMAGE) * energy.max(0) as f64 / WEAPON_USAGE as f64;
+    let (least, most) = (config::DISASSEMBLER_MIN_DAMAGE.get() as f64, config::DISASSEMBLER_MAX_DAMAGE.get() as f64);
+    if energy < weapon_usage() {
+        return least + (most - least) * energy.max(0) as f64 / weapon_usage() as f64;
     }
-    MAX_DAMAGE
+    most
 }
 
 struct Raw(&'static str);
@@ -196,7 +196,7 @@ impl mod_api::ItemPart for Disassembler {
         if held <= 0 {
             return;
         }
-        let _ = living.set_hand_item(host, Hand::Main, Some(with_energy(event.stack, held - WEAPON_USAGE.min(held))));
+        let _ = living.set_hand_item(host, Hand::Main, Some(with_energy(event.stack, held - weapon_usage().min(held))));
     }
 
     /// Keeps the hit's damage in step with the energy held.

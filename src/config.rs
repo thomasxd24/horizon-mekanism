@@ -258,12 +258,46 @@ pub fn wired(e: &Entry) -> bool {
         File::Tiers => e.path != "chemical_tanks.creativeOutput",
         File::Storage => true,
         File::General => GENERAL.contains(&e.path),
+        File::Gear => GEAR.contains(&e.path),
         _ => false,
     }
 }
 
 /// `GeneralConfig`'s options read here (`settings.rs` and `server_config.rs` hold older ones).
 const GENERAL: &[&str] = &["digital_miner.silkMultiplier", "digital_miner.ticksPerMine"];
+
+/// `GearConfig`'s options read here.
+const GEAR: &[&str] = &[
+    "atomic_disassembler.energyUsage",
+    "atomic_disassembler.fastEnergyUsage",
+    "atomic_disassembler.energyUsageWeapon",
+    "atomic_disassembler.minDamage",
+    "atomic_disassembler.maxDamage",
+    "electric_bow.energyUsage",
+    "electric_bow.energyUsageFlame",
+    "free_runner.fallEnergyCost",
+    "free_runner.fallDamageReductionRatio",
+    "portable_teleporter.base",
+    "portable_teleporter.distance",
+    "portable_teleporter.dimensionPenalty",
+    "mekatool.baseEfficiency",
+    "mekatool.maxTeleportReach",
+    "mekatool.energy_usage.silk",
+    "mekatool.energy_usage.slowEnergyChance",
+    "mekatool.energy_usage.teleport",
+    "mekasuit.inventoryChargeRate",
+    "mekasuit.damage_absorption.magicDamageReductionRatio",
+    "mekasuit.energy_usage.magicReduce",
+    "mekasuit.energy_usage.jump",
+    "mekasuit.energy_usage.elytra",
+    "mekasuit.energy_usage.energyUsagePotionTick",
+    "mekasuit.energy_usage.sprintBoost",
+    "mekasuit.energy_usage.gravitationalModulation",
+    "mekasuit.energy_usage.visionEnhancement",
+    "mekasuit.energy_usage.hydrostaticRepulsion",
+    "mekasuit.energy_usage.nutritionalInjection",
+    "mekasuit.energy_usage.itemAttraction",
+];
 
 fn each_wired(f: &mut dyn FnMut(&'static Entry)) {
     each(&mut |e| {

@@ -55,17 +55,10 @@ pub const DAMAGE_USAGE: f32 = 1.0;
 /// `mekaSuitEnergyUsageItemAttraction`, `mekaSuitEnergyUsageGravitationalModulation`,
 /// `mekaSuitInventoryChargeRate`, `solarRechargingRate`, `geothermalChargingRate`,
 /// `heatDamageReductionRatio`.
-pub const MAGIC_USAGE: f32 = 1_000.0;
-pub const ELYTRA_USAGE: i64 = 32_000;
-pub const VISION_USAGE: i64 = 500;
-pub const POTION_USAGE: i64 = 40_000;
-pub const ATTRACTION_USAGE: f64 = 250.0;
-pub const GRAVITY_USAGE: i64 = 1_000;
-pub const INVENTORY_CHARGE: i64 = 10_000;
+use crate::config::gear as config;
 pub const SOLAR_RATE: f64 = 500.0;
 /// `mekaSuitEnergyUsageNutritionalInjection`, joules per food point, and
 /// `mekaSuitNutritionalMaxStorage`, the helmet's paste.
-pub const NUTRITION_USAGE: i64 = 20_000;
 /// `ModuleGravitationalModulatingUnit.BOOST_ENERGY_MULTIPLIER`.
 pub const FLIGHT_BOOST_MULTIPLIER: i64 = 4;
 pub const NUTRITION_CAPACITY: u32 = 128_000;
@@ -75,7 +68,7 @@ pub const NUTRITION_CAPACITY: u32 = 128_000;
 pub fn injected(level: i32, paste: u32, energy: i64) -> i32 {
     let missing = (crate::liquifier::MAX_FOOD - level).max(0);
     let by_paste = (paste / crate::liquifier::PER_FOOD) as i32;
-    let by_energy = (energy / NUTRITION_USAGE).min(i64::from(i32::MAX)) as i32;
+    let by_energy = (energy / config::MEKASUIT_ENERGY_USAGE_NUTRITIONAL_INJECTION.get().max(1)).min(i64::from(i32::MAX)) as i32;
     missing.min(by_paste).min(by_energy)
 }
 pub const GEOTHERMAL_RATE: f64 = 10.0;
@@ -84,11 +77,11 @@ pub const HEAT_REDUCTION: f32 = 0.8;
 pub const BREATH_USAGE: i64 = 4;
 /// `mekaSuitEnergyUsageSprintBoost` and `mekaSuitBaseJumpEnergyUsage`, each times 10 times the
 /// boost.
-pub const SPRINT_USAGE: f64 = 100.0;
-pub const JUMP_USAGE: f64 = 1_000.0;
 /// `mekaSuitEnergyUsageHydrostaticRepulsion`: joules a tick the swim boost draws in water, and
 /// what the pants must hold for it to work.
-pub const SWIM_USAGE: i64 = 500;
+pub fn swim_usage() -> i64 {
+    config::MEKASUIT_ENERGY_USAGE_HYDROSTATIC_REPULSION.get()
+}
 /// `ModuleHydrostaticRepulsorUnit.BOOST_STACKS`.
 pub const SWIM_BOOST_UNITS: u8 = 4;
 /// NeoForge's `SWIM_SPEED` (base 1) with the unit's +1 modifier: `LivingEntity.travelInWater`
@@ -102,7 +95,7 @@ pub fn swim_boost(c: &Container) -> bool {
 
 /// `adjustAttributes`: the pants add the swim speed modifier while they hold a tick's joules.
 pub fn swim_boosted(c: &Container, energy: i64) -> bool {
-    swim_boost(c) && energy >= SWIM_USAGE
+    swim_boost(c) && energy >= swim_usage()
 }
 
 /// The fluids `#minecraft:swimmable` holds (water), as the travel hook names them.
@@ -123,7 +116,7 @@ pub fn sprint_boost(boost: f64, on_ground: bool, in_water: bool) -> (f64, i64) {
     if in_water {
         push /= 5.0;
     }
-    (push, (SPRINT_USAGE * 10.0 * boost) as i64)
+    (push, (config::MEKASUIT_ENERGY_USAGE_SPRINT_BOOST.get() as f64 * 10.0 * boost) as i64)
 }
 
 /// `Entity.moveRelative(speed, (0, 0, 1))`: forward along the yaw.
@@ -138,7 +131,7 @@ pub fn jump_boost(boost: f64, sprint_boosting: bool) -> (f64, i64) {
     if boost <= 0.0 {
         return (0.0, 0);
     }
-    let usage = (JUMP_USAGE * 10.0 * boost).ceil() as i64;
+    let usage = (config::MEKASUIT_BASE_JUMP_ENERGY_USAGE.get() as f64 * 10.0 * boost).ceil() as i64;
     (if sprint_boosting { boost.sqrt() } else { boost }, usage)
 }
 
@@ -331,7 +324,7 @@ pub fn damage_absorbed(pieces: &[Piece; 4], amount: f32, armor: Option<f32>) -> 
 pub fn module_absorbs(c: &Container, t: &DamageTags) -> Vec<(f32, f32)> {
     let mut out = Vec::new();
     if c.enabled("mekanism:inhalation_purification_unit").is_some() && t.preventable_magic {
-        out.push((1.0, MAGIC_USAGE));
+        out.push((config::MEKASUIT_MAGIC_DAMAGE_RATIO.get() as f32, config::MEKASUIT_ENERGY_USAGE_MAGIC_REDUCE.get() as f32));
     }
     if let Some(m) = c.enabled("mekanismgenerators:geothermal_generator_unit")
         && t.is_fire
@@ -496,7 +489,7 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
                 }
             }
         }
-        if helmet.enabled("mekanism:vision_enhancement_unit").is_some() && use_energy(&mut energies[0], VISION_USAGE)
+        if helmet.enabled("mekanism:vision_enhancement_unit").is_some() && use_energy(&mut energies[0], config::MEKASUIT_ENERGY_USAGE_VISION_ENHANCEMENT.get())
             && let Some(key) = host.effect_key("minecraft:night_vision") {
                 let current = living.effects(&*host).unwrap_or_default().into_iter().find(|e| e.id == key).map_or(0, |e| e.duration);
                 if current < 220 {
@@ -515,7 +508,7 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
                 if e.duration <= 0 || !wants(e.id.category(&*host)) {
                     continue;
                 }
-                if !use_energy(&mut energies[0], POTION_USAGE) {
+                if !use_energy(&mut energies[0], config::MEKASUIT_ENERGY_USAGE_POTION_TICK.get()) {
                     break;
                 }
                 let left = e.duration - 9;
@@ -547,7 +540,7 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
                 let (level, saturation) = crate::liquifier::eat(food.level, food.saturation, points);
                 let _ = player.set_food_level(host, level);
                 let _ = player.set_saturation(host, saturation);
-                energies[0] -= i64::from(points) * NUTRITION_USAGE;
+                energies[0] -= i64::from(points) * config::MEKASUIT_ENERGY_USAGE_NUTRITIONAL_INJECTION.get();
                 *stack = crate::liquifier::with_paste(stack, paste - points as u32 * crate::liquifier::PER_FOOD);
             }
         }
@@ -570,8 +563,8 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
     // Pants: the hydrostatic repulsor's swim boost draws its joules in water (`tickServer`:
     // `useAllEnergy` with no wearer: all 500 J or none, creative pays too), and works while a
     // tick's are left.
-    if stacks[2].is_some() && swim_boost(&containers[2]) && energies[2] >= SWIM_USAGE && entity.is_in_water(&*host).unwrap_or(false) {
-        energies[2] -= SWIM_USAGE;
+    if stacks[2].is_some() && swim_boost(&containers[2]) && energies[2] >= swim_usage() && entity.is_in_water(&*host).unwrap_or(false) {
+        energies[2] -= swim_usage();
     }
     {
         let mut boosted = SWIM_BOOSTED.lock().unwrap();
@@ -583,21 +576,22 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
     }
     // Bodyarmor: gravitational modulation and charge distribution.
     if stacks[1].is_some() {
-        let flight = containers[1].enabled("mekanism:gravitational_modulating_unit").is_some() && energies[1] >= GRAVITY_USAGE;
+        let gravity_usage = config::MEKASUIT_ENERGY_USAGE_GRAVITATIONAL_MODULATION.get();
+        let flight = containers[1].enabled("mekanism:gravitational_modulating_unit").is_some() && energies[1] >= gravity_usage;
         if !creative && !player.is_spectator(&*host).unwrap_or(false)
             && let Some(mut a) = player.abilities(&*host) {
                 if flight && a.flying {
-                    use_energy(&mut energies[1], GRAVITY_USAGE);
+                    use_energy(&mut energies[1], gravity_usage);
                     // The boost key held: the speed boost costs four times the flight
                     // (`BOOST_ENERGY_MULTIPLIER`); the client pushes itself.
                     if let Some(m) = containers[1].enabled("mekanism:gravitational_modulating_unit")
                         && modules::SPRINT_BOOST[m.choice("speed_boost")] > 0.0
                         && BOOSTING.lock().unwrap().contains(&player.uuid())
                     {
-                        use_energy(&mut energies[1], (FLIGHT_BOOST_MULTIPLIER - 1) * GRAVITY_USAGE);
+                        use_energy(&mut energies[1], (FLIGHT_BOOST_MULTIPLIER - 1) * gravity_usage);
                     }
                 }
-                let allowed = flight && energies[1] >= GRAVITY_USAGE;
+                let allowed = flight && energies[1] >= gravity_usage;
                 if a.may_fly != allowed {
                     a.may_fly = allowed;
                     if !allowed {
@@ -626,7 +620,7 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
     if let Some(m) = containers[3].enabled("mekanism:magnetic_attraction_unit") {
         let range = modules::MAGNET_RANGE[m.choice("range")];
         if range > 0.0 {
-            let usage = (ATTRACTION_USAGE * range).ceil() as i64;
+            let usage = (config::MEKASUIT_ENERGY_USAGE_ITEM_ATTRACTION.get() as f64 * range).ceil() as i64;
             attract(host, player, 4.0 + range, usage, &mut energies[3], creative);
         }
     }
@@ -649,7 +643,7 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
 
 /// `chargeInventory`: up to 10,000 J a tick into the held items, then the rest of the inventory.
 fn charge_held(host: &mut dyn ServerHost, player: PlayerRef, energy: &mut i64) {
-    let mut budget = (*energy).min(INVENTORY_CHARGE);
+    let mut budget = (*energy).min(config::MEKASUIT_INVENTORY_CHARGE_RATE.get());
     if budget <= 0 {
         return;
     }
@@ -718,7 +712,7 @@ impl mod_api::ItemPart for Bodyarmor {
     fn item_can_glide(&self, _: &dyn mod_api::Host, event: &mut mod_api::ItemCanGlideEvent<'_>) -> Option<bool> {
         let c = Container::of(event.stack);
         c.enabled("mekanism:elytra_unit")?;
-        Some(energy(event.stack) >= ELYTRA_USAGE && !hovering(&c, event.stack))
+        Some(energy(event.stack) >= config::MEKASUIT_ELYTRA_ENERGY_USAGE.get() && !hovering(&c, event.stack))
     }
 
     fn item_glide_tick(&self, host: &mut dyn ServerHost, event: &mut mod_api::ItemGlideTickEvent<'_>) -> mod_api::Flow {
@@ -727,7 +721,7 @@ impl mod_api::ItemPart for Bodyarmor {
         }
         if let Some(living) = event.entity {
             let held = energy(event.stack);
-            let _ = living.set_equipment(host, EquipmentSlot::Chest, Some(crate::energy_items::with_stored(event.stack, held - ELYTRA_USAGE.min(held))));
+            let _ = living.set_equipment(host, EquipmentSlot::Chest, Some(crate::energy_items::with_stored(event.stack, held - config::MEKASUIT_ELYTRA_ENERGY_USAGE.get().min(held))));
         }
         mod_api::Flow::Cancel
     }
@@ -861,7 +855,7 @@ fn client_tick(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> Option<
         && player.is_creative(&*host) != Some(true)
     {
         let boost = modules::SPRINT_BOOST[m.choice("speed_boost")];
-        if boost > 0.0 && energy(&chest) >= FLIGHT_BOOST_MULTIPLIER * GRAVITY_USAGE {
+        if boost > 0.0 && energy(&chest) >= FLIGHT_BOOST_MULTIPLIER * config::MEKASUIT_ENERGY_USAGE_GRAVITATIONAL_MODULATION.get() {
             let yaw = host.local_rotation().unwrap_or([0.0, 0.0])[0];
             let v = entity.velocity(&*host)?;
             let f = forward(yaw, boost);
@@ -1078,8 +1072,8 @@ mod tests {
         assert!(!swim_boost(&c), "three units only give water movement efficiency");
         c.install(Kind::Legs, "mekanism:hydrostatic_repulsor_unit", 1);
         assert!(swim_boost(&c), "swim_boost defaults on at four");
-        assert!(swim_boosted(&c, SWIM_USAGE));
-        assert!(!swim_boosted(&c, SWIM_USAGE - 1));
+        assert!(swim_boosted(&c, swim_usage()));
+        assert!(!swim_boosted(&c, swim_usage() - 1));
         assert!(swimmable("minecraft:water") && swimmable("minecraft:flowing_water"));
         assert!(!swimmable("minecraft:lava") && !swimmable("mekanism:heavy_water"));
     }

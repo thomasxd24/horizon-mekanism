@@ -32,8 +32,6 @@ use std::sync::{Mutex, OnceLock};
 
 /// `GearConfig`: free runners' energy, fall cost (J per half heart) and absorbed share.
 pub const FREE_RUNNER_CAPACITY: i64 = 430;
-pub const FALL_ENERGY_COST: f64 = 1.0;
-pub const FALL_DAMAGE_RATIO: f64 = 1.0;
 /// `GearConfig`: jetpack and scuba tank capacity in mB.
 pub const TANK_CAPACITY: u64 = 24_000;
 /// `ItemJetpack.useJetpackFuel`: thrust per mB burnt, one mB a tick.
@@ -284,13 +282,14 @@ pub fn absorb_fall(distance: f64, multiplier: f64, stored: i64) -> Option<(i64, 
     if damage <= 0.0 {
         return None;
     }
-    let amount = damage * FALL_DAMAGE_RATIO;
-    let needed = (FALL_ENERGY_COST * amount).ceil() as i64;
+    let ratio = crate::config::gear::FREE_RUNNER_FALL_DAMAGE_RATIO.get();
+    let amount = damage * ratio;
+    let needed = (crate::config::gear::FREE_RUNNER_FALL_ENERGY_COST.get() as f64 * amount).ceil() as i64;
     let (taken, ratio) = if needed <= 0 {
-        (0, FALL_DAMAGE_RATIO)
+        (0, ratio)
     } else {
         let taken = stored.clamp(0, needed);
-        (taken, FALL_DAMAGE_RATIO * taken as f64 / needed as f64)
+        (taken, ratio * taken as f64 / needed as f64)
     };
     if ratio <= 0.0 {
         return None;
