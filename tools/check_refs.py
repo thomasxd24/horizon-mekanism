@@ -42,8 +42,9 @@ OWN = {"mekanism", "mekanismgenerators", "mekanismadditions", "mekanismtools"}
 # The client look modules that register item model properties, tint sources and special renderers.
 _SRC = Path(__file__).resolve().parent.parent / "src"
 VISUALS_SOURCE = "".join((_SRC / f).read_text(encoding="utf-8") for f in ("visuals.rs", "looks.rs", "shield_look.rs") if (_SRC / f).exists())
-# The component types vanilla 26.4.1's items carry (its `items.json`): the only ones Horizon takes on
-# a mod's item (`mod_content::known_components`); one other and it loads none of the mod's content.
+# The component types Horizon takes on a mod's item (`mod_content::patch_components`): those vanilla
+# 26.4.1's items carry (its `items.json`), then the others it decodes (`item::DECODED_COMPONENTS`);
+# one other and it loads none of the mod's content.
 ITEM_COMPONENTS = {f"minecraft:{c}" for c in (
     "attack_animation attack_range attribute_modifiers banner_patterns bees block_state block_transformer "
     "blocks_attacks break_sound brewing_fuel bucket_entity_data bundle_contents charged_projectiles chicken/variant "
@@ -55,6 +56,11 @@ ITEM_COMPONENTS = {f"minecraft:{c}" for c in (
     "provides_banner_patterns provides_pottery_pattern provides_trim_material rarity recipes repair_cost repairable "
     "sign_text_back sign_text_front stored_enchantments suspicious_stew_effects tool tooltip_display use_cooldown "
     "use_effects use_remainder villager_food weapon writable_book_content "
+    "axolotl/variant base_color block_entity_data cat/collar cat/sound_variant cat/variant container_loot "
+    "custom_model_data custom_name dyed_color fox/variant horse/variant intangible_projectile llama/variant "
+    "lodestone_tracker map_id mooshroom/variant note_block_sound parrot/variant rabbit/variant salmon/size "
+    "sheep/color shulker/color tooltip_style tropical_fish/base_color tropical_fish/pattern "
+    "tropical_fish/pattern_color unbreakable waxed wolf/collar wolf/sound_variant wolf/variant "
 ).split()}
 VANILLA_FLUIDS = ["empty", "water", "flowing_water", "lava", "flowing_lava"]
 ITEM_MODEL_TYPES = {
@@ -402,7 +408,7 @@ def check_data_components(ids: Ids, errors: list[str]) -> None:
             if rel.startswith("horizon/"):
                 own = load(p).get("components") if rel.startswith(("horizon/item/", "horizon/block/")) else None
                 for c in sorted({qualify(c.lstrip("!")) for c in own or {}} - ITEM_COMPONENTS):
-                    errors.append(f"data {ns_dir.name}/{rel}: {c} is on no vanilla item, so Horizon refuses all the mod's content")
+                    errors.append(f"data {ns_dir.name}/{rel}: {c} is no component type Horizon takes on an item, so it refuses all the mod's content")
                 continue
             d = load(p)
             found: set[str] = set()
