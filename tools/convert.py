@@ -1028,6 +1028,9 @@ class Converter:
                     for s in load(layer).get("sources", []):
                         if s not in sources:
                             sources.append(s)
+                if rel == "minecraft/atlases/blocks.json":
+                    # Native code draws the baby mobs' models from sprites (src/baby_models.rs).
+                    sources.append({"type": "minecraft:directory", "source": "entity/baby", "prefix": "entity/baby/"})
                 dump(dst, {"sources": sources})
             elif parts[1] == "blockstates" and rel.endswith(".json"):
                 dump(dst, self.fix_blockstate(load(src), rel))
