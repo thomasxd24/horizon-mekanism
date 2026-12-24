@@ -264,7 +264,8 @@ pub fn register(r: &mut dyn Registrar) {
         r.item_part(*item, KeptItem);
     }
     let _ = ITEMS.set(items);
-    for id in KEEPS_CONTENTS {
+    // Induction cells keep their energy in the matrix, with no block entity of their own.
+    for id in KEEPS_CONTENTS.iter().filter(|id| !id.ends_with("_induction_cell")) {
         let kind = r.block_entity_type_key(&crate::comparator::block_entity_type(id));
         let _ = r.block_entity_part(&kind, Collect);
     }
