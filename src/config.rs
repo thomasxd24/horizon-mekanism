@@ -264,7 +264,32 @@ pub fn wired(e: &Entry) -> bool {
 }
 
 /// `GeneralConfig`'s options read here (`settings.rs` and `server_config.rs` hold older ones).
-const GENERAL: &[&str] = &["digital_miner.silkMultiplier", "digital_miner.ticksPerMine"];
+const GENERAL: &[&str] = &[
+    "digital_miner.silkMultiplier",
+    "digital_miner.ticksPerMine",
+    "sps.inputPerAntimatter",
+    "quantum_entangloporter.energyBuffer",
+    "quantum_entangloporter.fluidBuffer",
+    "quantum_entangloporter.chemicalBuffer",
+    "sps.energyPerInput",
+    "sps.outputTankCapacity",
+    "boiler.waterPerTank",
+    "boiler.steamPerTank",
+    "boiler.heatedCoolantPerTank",
+    "boiler.cooledCoolantPerTank",
+    "boiler.superheatingHeatTransfer",
+    "dynamic_tank.mBPerTank",
+    "thermal_evaporation.fluidPerTank",
+    "thermal_evaporation.outputTankCapacity",
+    "heater.resistiveEfficiency",
+    "heater.heatPerFuelTick",
+    "pump.maxPlenisherNodes",
+    "pump.range",
+    "pump.heavyWaterAmount",
+    "laser.range",
+    "laser.energyPerHardness",
+    "laser.energyPerDamage",
+];
 
 /// `GearConfig`'s options read here.
 const GEAR: &[&str] = &[

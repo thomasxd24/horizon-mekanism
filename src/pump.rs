@@ -26,9 +26,13 @@ pub const TANK: u32 = 10_000;
 /// mB a tick pushed up, times one more than the speed upgrades (`BASE_OUTPUT_RATE`).
 pub const BASE_OUTPUT: u32 = 256;
 /// How far from the pump it takes sources (`GeneralConfig.maxPumpRange`).
-pub const RANGE: f64 = 80.0;
+pub fn range() -> f64 {
+    crate::config::general::MAX_PUMP_RANGE.get() as f64
+}
 /// Heavy water a water source gives with a filter upgrade (`GeneralConfig.pumpHeavyWaterAmount`).
-pub const HEAVY_WATER: u32 = 10;
+pub fn heavy_water() -> u32 {
+    crate::config::general::PUMP_HEAVY_WATER_AMOUNT.get() as u32
+}
 pub const BUCKET: u32 = 1_000;
 
 static EMPTY_BUCKET: std::sync::OnceLock<mod_api::ItemKey> = std::sync::OnceLock::new();
@@ -48,7 +52,7 @@ pub(crate) const DATA: usize = crate::pump_screen::DATA;
 /// What one source gives: `(fluid, mB)`. A filter turns water into heavy water.
 pub fn output_of(fluid: &str, filter: bool) -> (&str, u32) {
     if filter && fluid == "minecraft:water" {
-        ("mekanism:heavy_water", HEAVY_WATER)
+        ("mekanism:heavy_water", heavy_water())
     } else {
         (fluid, BUCKET)
     }
@@ -57,7 +61,7 @@ pub fn output_of(fluid: &str, filter: bool) -> (&str, u32) {
 /// What the pump takes next must fit whole: a bucket, or a heavy water share when the tank holds
 /// heavy water (`estimateIncrementAmount`).
 pub fn next_amount(tank: &FluidTank) -> u32 {
-    if tank.fluid.as_deref() == Some("mekanism:heavy_water") { HEAVY_WATER } else { BUCKET }
+    if tank.fluid.as_deref() == Some("mekanism:heavy_water") { heavy_water() } else { BUCKET }
 }
 
 /// Straight-line distance between two blocks (`WorldUtils.distanceBetween`).
@@ -165,7 +169,7 @@ pub fn suck(world: &mut dyn World, state: &mut State, tank: &mut FluidTank, pump
         }
         for d in Direction::ALL {
             let at = transfer::offset(node, d);
-            if distance(pump, at) <= RANGE && suck_at(world, state, tank, at, filter, true) {
+            if distance(pump, at) <= range() && suck_at(world, state, tank, at, filter, true) {
                 return true;
             }
         }
@@ -441,8 +445,8 @@ mod tests {
         let mut tank = FluidTank::new(TANK);
         assert!(suck(&mut world, &mut state, &mut tank, [0, 0, 0], true));
         assert_eq!(world.sources.len(), 25);
-        assert_eq!((tank.fluid.as_deref(), tank.amount), (Some("mekanism:heavy_water"), HEAVY_WATER));
-        assert_eq!(next_amount(&tank), HEAVY_WATER);
+        assert_eq!((tank.fluid.as_deref(), tank.amount), (Some("mekanism:heavy_water"), heavy_water()));
+        assert_eq!(next_amount(&tank), heavy_water());
     }
 
     #[test]

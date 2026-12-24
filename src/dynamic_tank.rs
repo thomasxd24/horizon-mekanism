@@ -38,12 +38,14 @@ use crate::cuboid::{Cell, Cuboid};
 use std::sync::OnceLock;
 
 /// Millibuckets per block of the cuboid (`dynamicTankFluidPerTank`: 16,000 buckets).
-pub const PER_BLOCK: u64 = 16_000_000;
+pub fn per_block() -> u64 {
+    crate::config::general::DYNAMIC_TANK_FLUID_PER_TANK.get() as u64
+}
 /// Where the corner keeps the contents.
 const KEY: &str = "dynamic_tank";
 
 fn capacity(tank: &Cuboid) -> u64 {
-    tank.volume() * PER_BLOCK
+    tank.volume() * per_block()
 }
 
 /// What the corner sends its clients to draw: the cuboid's size, the fill in thousandths, and

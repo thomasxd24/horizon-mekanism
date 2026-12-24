@@ -50,17 +50,12 @@ pub fn absorption(kind: Kind) -> f32 {
 
 /// `mekaSuit*EnergyUsageDamage`: joules per point of damage absorbed, every piece.
 pub const DAMAGE_USAGE: f32 = 1.0;
-/// `mekaSuitEnergyUsageMagicReduce`, `mekaSuitElytraEnergyUsage`,
-/// `mekaSuitEnergyUsageVisionEnhancement`, `mekaSuitEnergyUsagePotionTick`,
-/// `mekaSuitEnergyUsageItemAttraction`, `mekaSuitEnergyUsageGravitationalModulation`,
-/// `mekaSuitInventoryChargeRate`, `solarRechargingRate`, `geothermalChargingRate`,
-/// `heatDamageReductionRatio`.
 use crate::config::gear as config;
+/// `solarRechargingRate`.
 pub const SOLAR_RATE: f64 = 500.0;
-/// `mekaSuitEnergyUsageNutritionalInjection`, joules per food point, and
-/// `mekaSuitNutritionalMaxStorage`, the helmet's paste.
 /// `ModuleGravitationalModulatingUnit.BOOST_ENERGY_MULTIPLIER`.
 pub const FLIGHT_BOOST_MULTIPLIER: i64 = 4;
+/// `mekaSuitNutritionalMaxStorage`, the helmet's paste.
 pub const NUTRITION_CAPACITY: u32 = 128_000;
 
 /// `ModuleNutritionalInjectionUnit.tickServer`: the food points a player at `level` gets from
@@ -75,8 +70,6 @@ pub const GEOTHERMAL_RATE: f64 = 10.0;
 pub const HEAT_REDUCTION: f32 = 0.8;
 /// Hydrogen's `fuelEnergyDensity` (2 J/mB), twice over per unit of breath.
 pub const BREATH_USAGE: i64 = 4;
-/// `mekaSuitEnergyUsageSprintBoost` and `mekaSuitBaseJumpEnergyUsage`, each times 10 times the
-/// boost.
 /// `mekaSuitEnergyUsageHydrostaticRepulsion`: joules a tick the swim boost draws in water, and
 /// what the pants must hold for it to work.
 pub fn swim_usage() -> i64 {

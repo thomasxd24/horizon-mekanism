@@ -30,7 +30,7 @@ use mod_api::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, OnceLock};
 
-/// `GearConfig`: free runners' energy, fall cost (J per half heart) and absorbed share.
+/// `freeRunnerMaxEnergy`.
 pub const FREE_RUNNER_CAPACITY: i64 = 430;
 /// `GearConfig`: jetpack and scuba tank capacity in mB.
 pub const TANK_CAPACITY: u64 = 24_000;

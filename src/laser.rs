@@ -57,10 +57,16 @@ fn tractor_spec() -> crate::machine_screen::Spec {
     crate::machine_screen::Spec { redstone: false, ..crate::machine_screen::Spec::single("laser_tractor_beam", 0, UPGRADE_SLOT, false) }
 }
 /// `general.laserRange`.
-pub const RANGE: i32 = 64;
+pub fn range() -> i32 {
+    crate::config::general::LASER_RANGE.get() as i32
+}
 /// `general.laserEnergyPerHardness`, `general.laserEnergyPerDamage`.
-pub const ENERGY_PER_HARDNESS: f64 = 100_000.0;
-pub const ENERGY_PER_DAMAGE: f64 = 2_500.0;
+pub fn energy_per_hardness() -> f64 {
+    crate::config::general::LASER_ENERGY_PER_HARDNESS.get() as f64
+}
+pub fn energy_per_damage() -> f64 {
+    crate::config::general::LASER_ENERGY_PER_DAMAGE.get() as f64
+}
 /// `RedstoneControl`, in Mekanism's order.
 const CONTROLS: [&str; 4] = ["disabled", "high", "low", "pulse"];
 
@@ -219,7 +225,7 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
     };
     let from = along(0.501);
     let mut hit = None;
-    for i in 1..=RANGE {
+    for i in 1..=range() {
         let at = [pos[0] + n[0] * i, pos[1] + n[1] * i, pos[2] + n[2] * i];
         let Some(block) = level.block(&*host, at) else { break };
         if !keys.air.contains(&block) {
@@ -227,7 +233,7 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
             break;
         }
     }
-    let to = hit.map_or_else(|| along(0.501 + f64::from(RANGE) - 0.002), |(_, _, i)| along(f64::from(i) - 0.5));
+    let to = hit.map_or_else(|| along(0.501 + f64::from(range()) - 0.002), |(_, _, i)| along(f64::from(i) - 0.5));
     // Entities in the beam, nearest first.
     let mut remaining = energy;
     let (min, max) = beam_box(facing, from, to, beam_width(energy));
@@ -267,7 +273,7 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
             && let (Some(at), Some(rot)) = (e.position(&*host), e.rotation(&*host))
             && shield_faces(rot[0], at, from)
         {
-            let blocked = remaining as f64 / ENERGY_PER_DAMAGE;
+            let blocked = remaining as f64 / energy_per_damage();
             if let Some(hand) = l.used_item_hand(&*host)
                 && let Some(shield) = l.hand_item(&*host, hand)
             {
@@ -294,8 +300,8 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
                 break;
             }
         }
-        let value = remaining as f64 / ENERGY_PER_DAMAGE;
-        let mut damage = (remaining as f64 * (1.0 - refraction.min(1.0)) / ENERGY_PER_DAMAGE) as f32;
+        let value = remaining as f64 / energy_per_damage();
+        let mut damage = (remaining as f64 * (1.0 - refraction.min(1.0)) / energy_per_damage()) as f32;
         if damage <= 0.0 {
             if refraction > 0.0 {
                 continue;
@@ -317,7 +323,7 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
                     crate::advancements::fire_damage(host, uuid, "mekanism:laser", killed);
                 }
             }
-            remaining = (remaining - (ENERGY_PER_DAMAGE * f64::from(damage)) as i64).max(0);
+            remaining = (remaining - (energy_per_damage() * f64::from(damage)) as i64).max(0);
             if remaining == 0 {
                 beam_end = here;
                 break;
@@ -357,7 +363,7 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
         let hardness = level.block_state(&*host, at).and_then(|state| mod_api::HostBlockStates::block_states(&*host).destroy_speed(state)).unwrap_or(-1.0);
         if hardness >= 0.0 {
             progress += remaining;
-            if progress as f64 >= f64::from(hardness) * ENERGY_PER_HARDNESS {
+            if progress as f64 >= f64::from(hardness) * energy_per_hardness() {
                 let tool = mod_api::ItemStack::of(keys.disassembler);
                 match catch.as_mut() {
                     // `handleBreakBlock`: the drops go into the slots, the rest out in front.

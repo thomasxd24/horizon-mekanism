@@ -59,13 +59,10 @@ pub fn conductors() -> [(&'static str, Spec); 4] {
 
 /// Both heaters (`TileEntityResistiveHeater`, `TileEntityFuelwoodHeater`).
 pub const HEATER: Spec = Spec { capacity: 100.0, inverse_conduction: 5.0, inverse_insulation: 10.0 };
-/// Resistive heater: FE a tick (`BASE_USAGE`), heat per FE (`resistiveEfficiency`), and its
-/// buffer, usage × 4 (`AttributeEnergy`, no process ticks).
+/// Resistive heater: FE a tick (`BASE_USAGE`) and its buffer, usage × 4 (`AttributeEnergy`, no
+/// process ticks). Heat per FE is `resistiveEfficiency`.
 pub const RESISTIVE_USAGE: i64 = 100;
-pub const RESISTIVE_EFFICIENCY: f64 = 0.24;
 pub const RESISTIVE_BUFFER: i64 = RESISTIVE_USAGE * 4;
-/// Fuelwood heater: heat a burning tick (`heatPerFuelTick`); fuel burns half its furnace time.
-pub const FUELWOOD_HEAT: f64 = 400.0;
 
 /// A heat holder's state: its stored heat and constants.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -465,7 +462,7 @@ impl mod_api::BlockEntityPart for Holder {
                 let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
                 let used = if can_function { energy.min(usage) } else { 0 };
                 if used > 0 {
-                    c.handle(used as f64 * RESISTIVE_EFFICIENCY);
+                    c.handle(used as f64 * crate::config::general::RESISTIVE_HEATER_EFFICIENCY.get());
                 }
                 energy -= used;
                 fields.nbt.insert("energy".into(), Tag::Int(energy as i32));
@@ -511,7 +508,7 @@ impl mod_api::BlockEntityPart for Holder {
                 }
                 if burn > 0 {
                     burn -= 1;
-                    c.handle(FUELWOOD_HEAT);
+                    c.handle(crate::config::general::HEAT_PER_FUEL_TICK.get());
                 }
                 active = Some(burn > 0);
                 fields.nbt.insert("burn_time".into(), Tag::Int(burn as i32));
@@ -842,7 +839,7 @@ mod tests {
         let mut heater = Capacitor::at(HEATER, 1_000.0);
         let mut line = [Capacitor::at(BASIC, AMBIENT); 5];
         for _ in 0..200 {
-            heater.handle(100.0 * RESISTIVE_EFFICIENCY);
+            heater.handle(100.0 * crate::config::general::RESISTIVE_HEATER_EFFICIENCY.get());
             let sink = Sink { temperature: line[0].temperature(), capacity: 1.0, inverse_conduction: 5.0 };
             let given = simulate(&mut heater, &[sink], AMBIENT);
             line[0].handle(given[0]);

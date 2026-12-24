@@ -24,7 +24,6 @@ pub fn base_usage() -> u32 {
     crate::config::usage::FLUIDIC_PLENISHER.get() as u32
 }
 pub const TANK: u32 = 10_000;
-pub const MAX_NODES: usize = 4_000;
 pub const BUCKET: u32 = 1_000;
 
 pub mod slot {
@@ -135,7 +134,7 @@ pub fn operate(world: &mut dyn World, state: &mut State, tank: &mut FluidTank, a
         return;
     }
     // `doPlenish`.
-    if used.len() >= MAX_NODES {
+    if used.len() >= crate::config::general::MAX_PLENISHER_NODES.get() as usize {
         state.finished = true;
         return;
     }
