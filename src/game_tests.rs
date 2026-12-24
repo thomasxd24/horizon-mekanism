@@ -93,6 +93,24 @@ const fn out(slot: u32, item: &'static str, min: u32) -> Check {
 }
 
 pub const TESTS: &[Test] = &[
+    // The digital miner's ports, all on its bounding blocks (`bounding_ports.rs`): a hopper on
+    // top puts replacement blocks in and no others, a transporter pulling at the back takes the
+    // mined stone out into a chest and leaves the replacements, a cube beside it powers it, and
+    // a comparator on the other side reads its inventory.
+    Test {
+        id: "bounding/miner_ports",
+        structure: "miner_ports",
+        setup_ticks: 160,
+        checks: &[
+            Check::AnyItem { pos: [3, 1, 1], item: "minecraft:dirt", min: 2 },
+            Check::AnyItem { pos: [3, 2, 4], item: "minecraft:cobblestone", min: 5 },
+            Check::NoItem { pos: [3, 2, 4], item: "minecraft:dirt" },
+            Check::AnyItem { pos: [3, 3, 1], item: "minecraft:gravel", min: 1 },
+            Check::EnergyAtLeast { pos: [3, 1, 1], min: 1 },
+            Check::State { pos: [1, 1, 1], property: "powered", value: "true" },
+        ],
+        known_failure: None,
+    },
     Test { id: "machine/enrichment_chamber", structure: "enrichment_chamber", setup_ticks: OPERATION, checks: &[out(1, "mekanism:dust_iron", 2)], known_failure: None },
     Test { id: "machine/crusher", structure: "crusher", setup_ticks: OPERATION, checks: &[out(1, "mekanism:dust_osmium", 1)], known_failure: None },
     Test { id: "machine/energized_smelter", structure: "energized_smelter", setup_ticks: OPERATION, checks: &[out(1, "minecraft:stone", 1)], known_failure: None },
@@ -164,6 +182,9 @@ pub const TESTS: &[Test] = &[
     // `ResistiveHeater`: energy only on its left and right, buffering four ticks of its usage.
     Test { id: "heater/resistive_side", structure: "resistive_heater_side", setup_ticks: 20, checks: &[Check::EnergyAtLeast { pos: [1, 0, 0], min: 100 }], known_failure: None },
     Test { id: "heater/resistive_front", structure: "resistive_heater_front", setup_ticks: 20, checks: &[Check::EnergyBelow { pos: [1, 0, 0], max: 1 }], known_failure: None },
+    // `HeatNetwork`: two conductors carry a heater's heat to the bottom of a heat generator,
+    // which has no other source of energy.
+    Test { id: "heat/conductor_line", structure: "heat_conductor_line", setup_ticks: 100, checks: &[Check::EnergyAtLeast { pos: [3, 1, 0], min: 1 }], known_failure: None },
     Test { id: "energy_cube/charges", structure: "energy_cube_charges", setup_ticks: 20, checks: &[Check::EnergyAtLeast { pos: M, min: 1 }], known_failure: None },
     Test {
         id: "energy_cube/discharges",

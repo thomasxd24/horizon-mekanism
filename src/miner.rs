@@ -864,6 +864,11 @@ impl mod_api::BlockEntityPart for Miner {
             host.set_block_property(pos, "active", active_text);
         }
         s.write(&mut fields.nbt);
+        // `getRedstoneLevel` over `getInventorySlots`: the main slots and the energy slot.
+        let signal = crate::comparator::from_items(&*host, &fields.items[..=slot::ENERGY]);
+        if crate::comparator::report(host, level, pos, signal) {
+            crate::bounding_ports::notify_comparators(host, level, pos);
+        }
         let mut d = [0i32; data::COUNT];
         d[data::ENERGY..data::ENERGY + 2].copy_from_slice(&machine::split_data(s.energy));
         d[data::CAPACITY..data::CAPACITY + 2].copy_from_slice(&machine::split_data(cap));
@@ -1092,26 +1097,43 @@ impl mod_api::BlockEntityPart for Miner {
     }
 }
 
+/// The slots mined blocks go to (`mainSlots`), the first of the inventory.
+pub const MAIN_SLOTS: usize = 27;
+
+/// `isReplaceTarget`: whether the miner with saved data `nbt` places `item` where it mined. In
+/// inverse mode only its own replacement counts, else any enabled filter's.
+pub fn is_replace_target(nbt: &Compound, item: &str) -> bool {
+    let s = State::read(nbt);
+    if s.inverse {
+        return !s.inverse_replace.is_empty() && s.inverse_replace == item;
+    }
+    crate::miner_config::read(nbt).iter().any(|f| f.enabled && !f.replace.is_empty() && f.replace == item)
+}
+
 pub fn register(r: &mut dyn Registrar) {
     let _ = PICKAXE.set(r.item_key("minecraft:netherite_pickaxe"));
     let block = r.block_key(ID);
     r.menu_part(ID, MinerSlots);
     let main: Vec<usize> = slot::MAIN.collect();
-    let mut faces = main.clone();
-    faces.push(slot::ENERGY);
+    let mut inputs = main.clone();
+    inputs.push(slot::ENERGY);
     r.block_container(
         &block,
         ModContainer {
             slots: slot::COUNT,
-            faces: std::array::from_fn(|_| faces.clone()),
-            inputs: vec![slot::ENERGY],
+            // No face of its own: items go through the bounding blocks' ports, which decide what
+            // goes in and out (`bounding_ports.rs`).
+            faces: std::array::from_fn(|_| Vec::new()),
+            inputs,
             outputs: main,
             menu: Some(ID.to_owned()),
             ..Default::default()
         },
     );
     let most = energy::clamp_i32(energy_per_tick(energy::energy_per_tick(BASE_USAGE, &Upgrades { speed: energy::MAX_UPGRADES, ..Default::default() }), &State { silk: true, radius: MAX_RADIUS, min_y: -64, max_y: 319, ..State::default() }, 384) * energy::STORAGE_MULTIPLIER);
-    r.block_energy(&block, ModEnergyBuffer { capacity: most, max_insert: most, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });
+    // Its own energy port is its bottom (`notEnergyPort`); the others are bounding blocks'.
+    let insert_faces = mod_api::Direction::ALL.map(|d| d == mod_api::Direction::Down);
+    r.block_energy(&block, ModEnergyBuffer { capacity: most, max_insert: most, max_extract: 0, insert_faces, extract_faces: [false; 6], ..Default::default() });
     let be = r.block_entity_type(&crate::mek_id(ID)).blocks(&[ID]).build();
     r.block_entity_part(&be, Miner).expect("mekanism digital miner type");
     crate::use_prediction::open_menu(r, block);
@@ -1138,6 +1160,18 @@ impl mod_api::MenuPart for MinerSlots {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacement_blocks_are_those_of_the_mode() {
+        let mut s = State { inverse: true, inverse_replace: "minecraft:dirt".into(), ..State::default() };
+        let mut nbt = Compound::new();
+        s.write(&mut nbt);
+        assert!(is_replace_target(&nbt, "minecraft:dirt") && !is_replace_target(&nbt, "minecraft:stone"));
+        s.inverse = false;
+        s.write(&mut nbt);
+        assert!(!is_replace_target(&nbt, "minecraft:dirt"));
+        assert_eq!((slot::MAIN.start, slot::MAIN.end, slot::ENERGY), (0, MAIN_SLOTS, MAIN_SLOTS));
+    }
 
     #[test]
     fn the_area_runs_x_then_z_then_y_from_the_bottom_corner() {

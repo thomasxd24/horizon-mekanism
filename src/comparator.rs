@@ -64,8 +64,8 @@ pub fn from_items(host: &dyn mod_api::Host, items: &[Option<mod_api::ItemStack>]
 }
 
 /// Reports the block at `pos`'s comparator level after its tick, telling the comparators beside
-/// it when it changed.
-pub fn report(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], signal: u8) {
+/// it when it changed (then the answer is true).
+pub fn report(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], signal: u8) -> bool {
     let dimension = host.dimension();
     let changed = {
         let mut guard = LEVELS.lock().unwrap();
@@ -75,6 +75,7 @@ pub fn report(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], signal:
     if changed && let Some(state) = level.block_state(&*host, pos) {
         let _ = level.update_neighbors(host, pos, state, NeighbourUpdate::OutputSignal);
     }
+    changed
 }
 
 /// Whether the block at `pos` is `id` (a multiblock's port or valve, which alone has comparator
@@ -96,6 +97,11 @@ pub fn saved(data: &mod_api::Compound) -> Option<u8> {
     }
 }
 
+/// The level of the block at `pos`: the one last reported, else the saved one.
+pub fn level_at(host: &dyn LevelHost, dimension: &str, pos: [i32; 3]) -> u8 {
+    reported(dimension, pos).or_else(|| host.block_entity_data_at(pos).as_ref().and_then(saved)).unwrap_or(0)
+}
+
 struct Comparator;
 
 #[mod_api::horizon_part]
@@ -107,8 +113,7 @@ impl mod_api::BlockPart for Comparator {
     fn analog_output(&self, host: &dyn LevelHost, event: &mut AnalogOutputEvent) {
         let p = event.pos;
         let pos = [p.x, p.y, p.z];
-        let level = reported(&event.dimension.key().to_string(), pos).or_else(|| host.block_entity_data_at(pos).as_ref().and_then(saved));
-        event.output = i32::from(level.unwrap_or(0));
+        event.output = i32::from(level_at(host, &event.dimension.key().to_string(), pos));
     }
 }
 
@@ -132,9 +137,10 @@ impl mod_api::BlockEntityPart for Stash {
 
 /// Multiblock ports and valves (not the fission and fusion ports: their blocks lack the
 /// attribute, so their `getRedstoneLevel` is never read), the fuel generators, pump, plenisher, teleporter, sorter,
-/// stabilizer, laser amplifier, tractor beam, liquifier and assemblicator:
+/// stabilizer, laser amplifier, tractor beam, liquifier, assemblicator and digital miner:
 /// blocks with Mekanism's `COMPARATOR` attribute beyond the machines and storage.
-pub const MORE: [&str; 18] = [
+pub const MORE: [&str; 19] = [
+    "mekanism:digital_miner",
     "mekanism:dynamic_valve",
     "mekanism:induction_port",
     "mekanism:thermal_evaporation_valve",

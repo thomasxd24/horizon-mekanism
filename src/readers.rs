@@ -344,6 +344,16 @@ impl mod_api::ItemPart for NetworkReader {
             if let Some(b) = show(line.capacity) {
                 say(host, player, gray("network_reader.mekanism.capacity", vec![Text::literal(b)]));
             }
+            if let Some(stats) = crate::heat::network_stats(host.dimension(), pos) {
+                // `HeatNetwork.getStoredInfo`, `getFlowInfo`.
+                let k = |v: f64| Text::literal(format!("{} K", crate::gui::kelvin(v)));
+                say(host, player, gray("network_reader.mekanism.buffer", vec![Text::translate("network.mekanism.heat_stored", vec![k(stats.mean)])]));
+                let flow = match stats.efficiency() {
+                    Some(e) => Text::translate("network.mekanism.heat_flow.efficiency", vec![k(stats.transferred), k(stats.lost), Text::translate("generic.mekanism.percent", vec![Text::literal(e.to_string())])]),
+                    None => Text::translate("network.mekanism.heat_flow", vec![k(stats.transferred), k(stats.lost)]),
+                };
+                say(host, player, gray("network_reader.mekanism.throughput", vec![flow]));
+            }
             if let Some(t) = temperature(host, level, pos, opposite) {
                 say_temperature(host, player, t);
             }

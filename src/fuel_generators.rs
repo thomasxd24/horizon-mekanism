@@ -237,14 +237,7 @@ impl mod_api::BlockEntityPart for Generator {
                 // `onUpdateServer`: lava beside it (and the Nether) and burnt lava heat it; it loses
                 // heat toward the air, made into energy by Carnot's efficiency; then it passes
                 // heat to a heat holder below it and to the air on each side (`simulate`).
-                let ambient = match crate::heat::double(&fields.nbt, "ambient") {
-                    Some(a) => a,
-                    None => {
-                        let a = crate::heat::ambient_at(&*host, level, pos);
-                        crate::heat::put_double(&mut fields.nbt, "ambient", a);
-                        a
-                    }
-                };
+                let (ambient, air) = crate::heat::ambients(&*host, level, pos, &mut fields.nbt);
                 let mut c = crate::heat::read(&fields.nbt, HEAT_SPEC);
                 c.handle(crate::power::heat_production(&*host, level, pos) as f64);
                 if can_function && tank.amount >= LAVA_PER_TICK && energy < cap {
@@ -270,7 +263,7 @@ impl mod_api::BlockEntityPart for Generator {
                     }
                 }
                 // To the air: the bottom with no insulation (`DefaultInsulationCapacitor`).
-                for side in Direction::ALL {
+                for (side, ambient) in Direction::ALL.into_iter().zip(air) {
                     let insulation = if side == Direction::Down { 0.0 } else { HEAT_SPEC.inverse_insulation };
                     let inverse = crate::heat::AIR_INVERSE + insulation + HEAT_SPEC.inverse_conduction;
                     let t = c.temperature();
