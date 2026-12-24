@@ -128,7 +128,8 @@ pub fn holds_something(saved: &Compound) -> bool {
         Some(Tag::List(list)) => list.iter().any(|t| match t {
             Tag::Compound(c) => c.iter().any(|(k, v)| {
                 let k = k.to_string_lossy();
-                (k == "amount" || k == "count") && !matches!(v, Tag::Long(0) | Tag::Int(0))
+                // A chemical's `amount`, a fluid's `Amount` (`tanks::write_fluids`).
+                (k.eq_ignore_ascii_case("amount") || k == "count") && !matches!(v, Tag::Long(0) | Tag::Int(0))
             }),
             _ => false,
         }),
@@ -472,6 +473,17 @@ mod tests {
         tank.insert("amount".into(), Tag::Long(250));
         d.insert("chemicals".into(), Tag::List(vec![Tag::Compound(tank)]));
         assert!(!Kept::of(&d, vec![]).is_empty());
+    }
+
+    #[test]
+    fn a_block_holding_only_a_fluid_is_not_empty() {
+        let mut d = Compound::new();
+        crate::tanks::write_fluids(&mut d, &[crate::tanks::FluidTank::new(1_000)]);
+        assert!(!holds_something(&d));
+        let mut tank = crate::tanks::FluidTank::new(1_000);
+        tank.insert("minecraft:water", 500, false);
+        crate::tanks::write_fluids(&mut d, &[tank]);
+        assert!(holds_something(&d));
     }
 
     #[test]

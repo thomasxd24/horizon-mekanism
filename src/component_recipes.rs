@@ -332,7 +332,7 @@ fn one_tank(held: &[(String, u64)], capacity: u64) -> Option<Option<(String, u64
 /// `out` with the ingredients' tanks (`saved`) in the tank of `result`: a chemical or fluid
 /// tank's, or a factory's. Another block takes the one ingredient's tanks that holds something
 /// as they are; two such ingredients don't craft. `None` when the craft fails.
-fn merge_tanks(mut out: Compound, saved: &[&Compound], result: &ItemStack, id: &str) -> Option<Compound> {
+fn merge_tanks(out: Compound, saved: &[&Compound], result: &ItemStack, id: &str) -> Option<Compound> {
     let chemical = match crate::chem_items::holds(result) {
         Some(h) if h.store == crate::chem_items::Store::SavedTank => Some(h.capacity),
         _ if id.ends_with("_factory") => crate::factories::all().iter().find(|f| f.id == id).map(|f| f.tank_capacity()).filter(|c| *c > 0),
@@ -348,16 +348,24 @@ fn merge_tanks(mut out: Compound, saved: &[&Compound], result: &ItemStack, id: &
         let (id, amount) = one_tank(&held, u64::from(capacity))?.unwrap_or_default();
         return Some(crate::fluid_tank_item::with_fluid(out, &id, amount as u32, capacity));
     }
-    let mut full = saved.iter().filter(|c| crate::keep::holds_something(c));
-    if let Some(one) = full.next() {
-        if full.next().is_some() {
-            return None;
-        }
-        for key in ["chemicals", "fluids"] {
-            match one.get(&key.into()) {
-                Some(tag) => out.insert(key.into(), tag.clone()),
-                None => out.remove(&key.into()),
-            };
+    merge_kept_tanks(out, saved)
+}
+
+/// `out` with the ingredients' one filled chemical tank list and one filled fluid tank list.
+fn merge_kept_tanks(mut out: Compound, saved: &[&Compound]) -> Option<Compound> {
+    // Chemicals and fluids each on their own: a filled chemical tank and a filled fluid tank
+    // both go into a rotary condensentrator.
+    for key in ["chemicals", "fluids"] {
+        let mut full = saved.iter().filter_map(|c| c.get(&key.into())).filter(|tag| {
+            let mut only = Compound::new();
+            only.insert(key.into(), (*tag).clone());
+            crate::keep::holds_something(&only)
+        });
+        if let Some(tag) = full.next() {
+            if full.next().is_some() {
+                return None;
+            }
+            out.insert(key.into(), tag.clone());
         }
     }
     Some(out)
@@ -887,6 +895,13 @@ mod tests {
 
     #[test]
     fn ingredients_tanks_add_up_in_the_result() {
+        // A filled chemical tank and a filled fluid tank both stay; two chemical ones don't craft.
+        let gas = crate::chem_items::with_saved_tank(Compound::new(), "mekanism:hydrogen", 5_000);
+        let water = crate::fluid_tank_item::with_fluid(Compound::new(), "minecraft:water", 4_000, 32_000);
+        let both = merge_kept_tanks(gas.clone(), &[&gas, &water]).unwrap();
+        assert_eq!(crate::chem_items::saved_tank(&both), Some(("mekanism:hydrogen".into(), 5_000)));
+        assert_eq!(crate::fluid_tank_item::saved_fluid(&both), Some(("minecraft:water".into(), 4_000)));
+        assert!(merge_kept_tanks(gas.clone(), &[&gas, &gas]).is_none());
         let o = |n| ("mekanism:oxygen".to_owned(), n);
         assert_eq!(one_tank(&[], 100), Some(None));
         assert_eq!(one_tank(&[o(40), o(60)], 100), Some(Some(o(100))));
