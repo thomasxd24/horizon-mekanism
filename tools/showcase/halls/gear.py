@@ -1,6 +1,7 @@
 """Hall 7, Gear: armour stands in the MekaSuit (with modules), the jetpacks, hazmat suit, scuba
 gear, free runners and every Mekanism Tools material; walls of item frames with every tool,
-paxel, gadget, upgrade and module; a powered modification station.
+paxel, gadget, upgrade and module; a full MekaSuit with its Meka-Tool on a lit pedestal; a
+modification station held half way through installing a module (a lever finishes it).
 
 Map (x east, z south; S = armour stand, P = plaque, # = display wall, F = item frames):
 
@@ -12,7 +13,7 @@ Map (x east, z south; S = armour stand, P = plaque, # = display wall, F = item f
     z 14  ##################### x 3..22         ##################### x 31..52
     z 15  F vanilla paxels facing S             F upgrades + modules facing S
     z16-19           aisle                               aisle
-    z 24                       modification station (27) on a creative cube
+    z 19-24  MekaSuit pedestal (x 17..21)        modification station (36, 21) + lever
 """
 from showcase import Byte, Int, Long, item, standard_floor, rel_dir, DIRS
 
@@ -183,21 +184,49 @@ def build(h):
         frame_row(h, 31, 5 - row, 15, "south", "Modules" if row == 0 else f"Modules {row + 1}", chunk)
     h.plaque((53, 1, 16), ["Upgrades and", "MekaSuit /", "Meka-Tool", "modules"], facing="south")
 
-    # ---- modification station on a creative cube ----
-    st = (27, 1, 24)
+    pedestal(h)
+    station(h)
+    h.stop("7.1", (24, 1, 9), ["Worn gear:", "MekaSuit, jet-", "packs, hazmat"], "south")
+    h.stop("7.2", (31, 1, 9), ["Each material's", "armour, paxel", "and shield"], "south")
+    h.stop("7.3", (24, 1, 18), ["Walls of tools,", "gadgets, upgr-", "ades, modules"], "north")
+    h.stop("7.4", (24, 1, 24), ["The MekaSuit on", "a pedestal, the", "modif. station"], "south")
+
+
+def pedestal(h):
+    """A full MekaSuit with every piece's modules and a Meka-Tool on a lit pedestal facing the
+    cross aisle, and a sign for the Module Tweaker."""
+    x, z = 19, 21
+    for dx in (-1, 0, 1):
+        for dz in (-1, 0, 1):
+            h.set((x + dx, 1, z + dz), CAP if (dx, dz) == (0, 0) else "mekanism:steel_casing")
+            h.set((x + dx, 0, z + dz), CAP)
+    for dx, dz in ((-2, -2), (2, -2), (-2, 2), (2, 2)):
+        h.set((x + dx, 1, z + dz), CAP)
+        h.set((x + dx, 2, z + dz), "mekanismadditions:aqua_glow_panel", {"facing": "up"})
+    h.armor_stand((x, 2, z), yaw=0.0, head=MEKA_HELMET, chest=MEKA_BODY, legs=MEKA_PANTS, feet=MEKA_BOOTS, mainhand=MEKA_TOOL)
+    h.plaque((x - 1, 1, z + 3), ["MekaSuit, every", "piece with its", "modules, and", "the Meka-Tool"], facing="south")
+    h.plaque((x + 1, 1, z + 3), ["Module Tweaker:", "hold or wear", "MekaSuit/Tool,", "press \\ key"], facing="south")
+
+
+def station(h):
+    """A modification station frozen half way through installing a teleportation unit into a
+    Meka-Tool: redstone control `high` with no signal holds its progress at 5 of 10 ticks
+    (src/station.rs: held by redstone, the progress stays). The lever beside it gives the
+    signal: flip it and the install finishes."""
+    st = (36, 1, 21)
     facing = "south"
-    h.fill((25, 0, 22), (30, 0, 26), "mekanismadditions:aqua_slick_plastic")
-    h.creative_cube((27, 0, 24), "up")  # under the station: energy enters its bottom face
-    # It holds a Meka-Tool with its modules and a teleportation unit in its module slot, which it
-    # installs 10 ticks after the world loads (game tests station/* cover the same data).
+    h.fill((33, 0, 19), (39, 0, 24), "mekanismadditions:aqua_slick_plastic")
+    h.creative_cube((st[0], 0, st[2]), "up")  # energy enters its bottom face
     h.mek(st, "mekanism:modification_station", {"facing": facing},
           [item(0, "mekanism:module", 1, {"mekanism:module_type": "mekanism:teleportation_unit"}),
            item(1, MEKA_TOOL[0], 1, MEKA_TOOL[1])],
-          energy=Long(0), progress=Int(0))
+          energy=Long(0), progress=Int(5), redstone_control="high")
     # Its bounding blocks (src/bounding.rs Footprint::Station: above, right, right-above); a
     # template doesn't run on_place, so they are placed here.
     dx, _, dz = DIRS[rel_dir(facing, "right")]
     for off in ((0, 1, 0), (dx, 0, dz), (dx, 1, dz)):
         h.set((st[0] + off[0], st[1] + off[1], st[2] + off[2]), "mekanism:bounding_block")
-    h.plaque((27, 1, 27), ["Modification", "station", "Meka-Tool with", "its modules"], facing="south")
-    h.plaque((26, 1, 27), ["Powered by a", "creative cube", "under it", ""], facing="south")
+    lever = (st[0] - dx, 1, st[2] - dz)
+    h.set(lever, "minecraft:lever", {"face": "floor", "facing": "south", "powered": "false"})
+    h.plaque((st[0], 1, st[2] + 3), ["Modification", "station: mid-", "install (open", "it: 5/10 ticks)"], facing="south")
+    h.plaque((lever[0], 1, st[2] + 3), ["Flip the lever", "to finish the", "teleportation", "unit install"], facing="south")

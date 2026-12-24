@@ -1,17 +1,19 @@
-"""Hall 4: Fluids. Two thermal evaporation plants (water -> brine -> lithium) out in the sun, a
-5x5x5 glass dynamic tank filled by a creative tank and an electric pump over a water pool, a
-fluidic plenisher filling a glass-roofed lava pit, the four mechanical pipe tiers carrying water
-round a loop of the four fluid tank tiers, a fluid tank display and a nutritional liquifier.
+"""Hall 4: Fluids. Two thermal evaporation plants (water -> brine -> lithium) under skylights, a
+5x5x5 glass dynamic tank filled by an electric pump over a water pool, a closed lava loop (a pump
+takes lava out of a trough, a fluidic plenisher puts it back), the four mechanical pipe tiers
+carrying water round a loop of the four fluid tank tiers, a fluid tank display, a dark booth lit
+by a lava tank and a nutritional liquifier pouring paste through a plenisher into a pit.
 
 Map (x east, z south; y 1 unless said):
   z 4..10   x 3..24  evaporation plant A (x 4..7) and B (x 15..18), brine tank (11,6),
                      lithium store dynamic tank (x 21..23)
             x 31..47 creative water -> 5x5x5 dynamic tank (x 33..37) <- pump over pool (x 42..46)
   z 12      plaques facing the aisle z 13..15
-  z 34..46  x 4..14  plenisher lava pit (glass, y -5..0), plaque at z 34
-            x 34..44 pipe loop of tanks; x 47..51 liquifier; z 48 tank display, plaques z 50
+  z 38..42  x 4..8   lava loop: trough (y -1) under a glass floor, plenisher (5) and pump (6)
+  z 34..46  x 34..44 pipe loop of tanks; x 47..51 liquifier over a paste pit (x 43..51, z 36..44,
+                     y -11..-1); z 48 tank display, plaques z 50; dark booth x 45..49, z 45..49
 """
-from showcase import Double, Int, Long, fluids, item, standard_floor, upgrade
+from showcase import Byte, Double, Int, Long, fluids, item, skylights, standard_floor, upgrade
 
 # ---- helpers ---------------------------------------------------------------------------------
 
@@ -119,12 +121,18 @@ def pipe(h, pos, tier, **modes):
 
 def build(h):
     standard_floor(h)
+    # Open sky over the evaporation plants' solar panels.
+    skylights(h, (2, 3, 9, 10), (13, 3, 20, 10))
     evaporation(h)
     dynamic_and_pump(h)
     plenisher(h)
     pipe_loop(h)
     tank_display(h)
     liquifier(h)
+    h.stop("4.1", (24, 1, 14), ["Thermal evapo-", "ration: water >", "brine > lithium"], "south")
+    h.stop("4.2", (31, 1, 14), ["Dynamic tank", "filled by a", "pump, a pool"], "south")
+    h.stop("4.3", (24, 1, 31), ["Pump and", "plenisher", "moving lava"], "north")
+    h.stop("4.4", (31, 1, 31), ["Pipe tiers,", "glowing lava", "tanks, liquify"], "north")
 
 
 def evaporation(h):
@@ -164,12 +172,12 @@ def evaporation(h):
 
 
 def dynamic_and_pump(h):
-    # The 5x5x5 dynamic tank, glass walls, 30% full of water; valves west (creative) and east (pump).
+    # The 5x5x5 dynamic tank, glass walls, 30% full of water, filled through its east valve by
+    # the pump only (it takes days to fill). The creative tank beside it is only on show: piped
+    # in, it would fill the tank within the hour and stop the pump.
     dynamic_tank(h, (33, 1, 4), (37, 5, 8), valves=[(33, 2, 6), (37, 3, 6)],
                  fluid="minecraft:water", amount=600_000_000)
     h.creative_fluid_tank((31, 1, 6), "minecraft:water", active=False)
-    pipe(h, (32, 1, 6), "elite", west="pull")
-    pipe(h, (32, 2, 6), "elite")
     # Water pool (sources at y -1..0; water source conversion keeps it from emptying).
     for x in range(42, 47):
         for z in range(4, 9):
@@ -183,24 +191,36 @@ def dynamic_and_pump(h):
     for x in range(38, 44):
         pipe(h, (x, 3, 6), "ultimate")
 
-    h.plaque((31, 1, 12), ["Creative fluid", "tank (water)"])
-    h.plaque((35, 1, 12), ["Dynamic tank", "5x5x5, glass", "water in by", "pipe + pump"])
+    h.plaque((31, 1, 12), ["Creative fluid", "tank (water)", "on show"])
+    h.plaque((35, 1, 12), ["Dynamic tank", "5x5x5, glass", "water in from", "the pump"])
     h.plaque((44, 1, 12), ["Electric pump", "over a water", "pool -> tank", "-> dynamic tank"])
 
 
 def plenisher(h):
-    # A glass basin under a glass floor: interior x 5..13, z 37..45, y -4..-1 (324 blocks).
-    for x in range(4, 15):
-        for z in range(36, 47):
-            for y in range(-5, 0):
-                wall = x in (4, 14) or z in (36, 46) or y == -5
-                h.set((x, y, z), "minecraft:glass" if wall else "minecraft:air")
-    h.fill((5, 0, 37), (13, 0, 45), "minecraft:glass")
-    h.mek((9, 0, 41), "mekanism:fluidic_plenisher", {"facing": "north", "active": "false"})
-    h.creative_cube((10, 0, 41), "west")
-    # An active creative tank pours lava into the plenisher's top face.
-    h.creative_fluid_tank((9, 1, 41), "minecraft:lava", active=True)
-    h.plaque((9, 1, 34), ["Fluidic", "plenisher:", "lava fills the", "glass pit below"], facing="north")
+    """A closed lava loop: a glass trough (x 5..7, z 41, y -1) of lava under a glass floor. An
+    electric pump over its middle takes lava out of the block beside it under the plenisher
+    (the pump searches round the sources it took) and pushes it up a pipe back to a fluidic
+    plenisher, which puts it back into that block: a finished plenisher refills the block below
+    it (src/plenisher.rs `operate`). Speed upgrades make the plenisher refill faster than the
+    pump empties, so the pump always finds a source and both keep working for ever."""
+    for x in range(4, 9):
+        for z in range(40, 43):
+            for y in (-2, -1):
+                wall = x in (4, 8) or z in (40, 42) or y == -2
+                h.set((x, y, z), "minecraft:glass" if wall else "minecraft:lava", None if wall else {"level": "0"})
+    h.fill((4, 0, 40), (8, 0, 42), "minecraft:glass")
+    plen, pump = (5, 0, 41), (6, 0, 41)
+    h.mek(plen, "mekanism:fluidic_plenisher", {"facing": "north", "active": "false"},
+          [upgrade(3, "speed", 8)], fluids=fluids(("minecraft:lava", 10_000)), finished=Byte(1))
+    h.creative_cube((5, 0, 42), "north")
+    h.mek(pump, "mekanism:electric_pump", {"facing": "north", "active": "false"})
+    h.creative_cube((6, 0, 42), "north")
+    # The pump pushes up into a pipe that carries the lava back over the plenisher's top.
+    pipe(h, (6, 1, 41), "basic")
+    pipe(h, (5, 1, 41), "basic")
+    h.plaque((4, 1, 38), ["Fluidic", "plenisher: puts", "lava back into", "the trough"], facing="north")
+    h.plaque((7, 1, 38), ["Electric pump", "takes lava out", "and pipes it", "back (west)"], facing="north")
+    h.plaque((6, 1, 36), ["A closed loop:", "pump > pipe >", "plenisher >", "lava, forever"], facing="north")
 
 
 def pipe_loop(h):
@@ -229,16 +249,42 @@ def tank_display(h):
     tank(h, (40, 1, 48), "elite", "minecraft:lava", 100_000)
     tank(h, (42, 1, 48), "ultimate", "minecraft:water", 256_000)
     h.plaque((34, 1, 50), ["Creative", "fluid tank"])
-    h.plaque((39, 1, 50), ["Fluid tanks:", "basic, advanced", "elite, ultimate"])
+    h.plaque((39, 1, 50), ["Fluid tanks:", "basic, advanced", "elite, ultimate", "lava ones glow"])
+    # A dark booth (no sky) lit only by the lava in a fluid tank: a tank's light is its
+    # fluid's (lava 15).
+    for x in range(45, 50):
+        for z in range(45, 50):
+            for y in range(1, 5):
+                wall = x in (45, 49) or z in (45, 49) or y == 4
+                door = z == 45 and 46 <= x <= 48 and y <= 2
+                if wall and not door:
+                    h.deco((x, y, z), "mekanismadditions:black_plastic")
+    tank(h, (47, 1, 47), "elite", "minecraft:lava", 64_000)
+    h.plaque((44, 1, 44), ["Dark booth: the", "lava tank in it", "lights it up", "(light 15)"], facing="north")
 
 
 def liquifier(h):
-    # Liquifier facing north: bread in on its left (east) face from a creative bin, paste out of
-    # its right (west) face (ejecting by default, src/sides.rs) into an ultimate tank.
+    """Liquifier facing north: bread in on its left (east) face from a creative bin, paste out
+    of its right (west) face (ejecting by default, src/sides.rs) down a pipe into a fluidic
+    plenisher in the floor, which pours it into a glass-roofed pit under the hall (9x9, 11 deep:
+    891 buckets, about five hours of the liquifier's 2.5 mB a tick) instead of a tank that would
+    fill in one."""
     h.mek((49, 1, 40), "mekanism:nutritional_liquifier", {"facing": "north", "active": "false"})
     h.creative_cube((49, 1, 41), "north")
     h.transmitter((50, 1, 40), "mekanism:basic_logistical_transporter", east="pull")
     h.creative_bin((51, 1, 40), "minecraft:bread", facing="west")
     pipe(h, (48, 1, 40), "basic")
-    tank(h, (47, 1, 40), "ultimate")
-    h.plaque((49, 1, 38), ["Nutritional", "liquifier:", "bread -> paste"], facing="north")
+    pipe(h, (47, 1, 40), "basic")
+    lo, hi = (43, -11, 36), (51, -1, 44)
+    for x in range(lo[0] - 1, hi[0] + 2):
+        for z in range(lo[2] - 1, hi[2] + 2):
+            for y in range(lo[1] - 1, 1):
+                wall = x in (lo[0] - 1, hi[0] + 1) or z in (lo[2] - 1, hi[2] + 1) or y == lo[1] - 1
+                if y == 0:
+                    h.set((x, y, z), "minecraft:glass")
+                else:
+                    h.set((x, y, z), "minecraft:glass" if wall else "minecraft:air")
+    h.mek((47, 0, 40), "mekanism:fluidic_plenisher", {"facing": "north", "active": "false"})
+    h.creative_cube((46, 0, 40), "east")
+    h.plaque((49, 1, 38), ["Nutritional", "liquifier:", "bread -> paste", "-> plenisher"], facing="north")
+    h.plaque((47, 1, 38), ["Look down: the", "plenisher fills", "a pit below", "with paste"], facing="north")

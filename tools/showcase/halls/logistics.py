@@ -5,22 +5,24 @@ Layout (hall-local x east, z south; cross aisles at x = 26..29 and z = 26..29 ke
 
     NW (x 4..17, z 4..19, plaques x = 19 facing east): six transporter lines, one per row
         (basic, advanced red, elite, ultimate lime, restrictive, diversion orange): creative bin >
-        10 transporters > chest > 1 transporter > chest.
+        10 transporters > a creative bin of the item (it takes all, so the line never stops).
     NE (x 34..41, z 4..16, plaques z = 13 facing south): creative bins of osmium ingots and iron
         ingots > hub chest > logistical sorter (mod id filter "mekanism" sends red, the rest goes
-        by auto-eject in blue) > unpainted trunk > red branch north to a chest, blue branch south
-        to a chest.
+        by auto-eject in blue) > unpainted trunk > red branch north to a creative bin, blue branch
+        south to a creative bin.
     SW (x 6..18, z 37..49, plaque z = 51 facing south): an 11 x 11 pit of stone and ores ten
         deep, ringed with orange plastic and glass, a digital miner on a platform in the middle
-        (inverse mode, no filters: mines everything), auto-ejecting into a chest behind its top.
-    SE (x 33..47, z 34..50, plaques facing north): QIO drive array + dashboard + importer (on a
-        creative bin) + exporter (on a chest), all on public frequency "Showcase QIO"; a teleporter
-        pair on public frequency "Showcase"; a quantum entangloporter pair on public frequency
-        "Showcase Items" moving emeralds from a creative bin into a chest.
+        with two filters (the `c:ores` tag and coal ore, each replaced by stone from its stone
+        generator upgrade), auto-ejecting into a chest behind its top.
+    SE (x 33..47, z 34..50, plaques facing north): QIO drive array (six drives, empty to full) +
+        dashboard (three crafting grids laid out) + importer (on a creative bin) + exporter (into
+        a creative bin), all on public frequency "Showcase QIO"; a teleporter pair on public
+        frequency "Showcase" (lime: patch_world.py gives the frequency its colour); a quantum
+        entangloporter pair on public frequency "Showcase Items" moving emeralds between bins.
 """
 import random
 
-from showcase import FLOOR_Y, Byte, Int, Long, item, side_config, standard_floor  # noqa: F401
+from showcase import FLOOR_Y, Byte, Int, Long, item, side_config, standard_floor, upgrade  # noqa: F401
 
 COLOR = {"black": 0, "blue": 1, "green": 2, "cyan": 3, "dark_red": 4, "purple": 5, "orange": 6, "light_gray": 7, "gray": 8, "light_blue": 9, "lime": 10, "aqua": 11, "red": 12, "magenta": 13, "yellow": 14, "white": 15, "brown": 16, "pink": 17}
 BASIC = "mekanism:basic_logistical_transporter"
@@ -52,10 +54,7 @@ def transporter_lines(h):
         transporter(h, (5, y, z), block, color, west="pull")
         for x in range(6, 15):
             transporter(h, (x, y, z), block, color)
-        h.chest((15, y, z), [], facing="east")
-        # A second hop so the first chest keeps passing items on once it is full.
-        transporter(h, (16, y, z), block, color, west="pull")
-        h.chest((17, y, z), [], facing="east")
+        h.creative_bin((15, y, z), item_id, "east")
         h.plaque((19, y, z), text, "east")
 
 
@@ -129,13 +128,19 @@ def miner(h):
     h.fill((cx - 1, 0, cz - 1), (cx + 1, 0, cz + 2), "minecraft:polished_andesite")
     h.fill((cx, 0, cz + 3), (cx, 0, hi_z + 1), "minecraft:polished_andesite")
     h.set((cx, 1, hi_z + 1), "minecraft:air")
-    # Miner facing north, energy from a creative cube under it. Inverse with no filters mines
-    # every block; search pre-started (search 1 = searching) and running.
+    # Miner facing north, energy from a creative cube under it. Two filters (src/miner_config.rs:
+    # type 1 a block tag, 0 an item), each putting stone back where it mined, made by its stone
+    # generator upgrade: it mines only the ores and leaves the pit's stone. Search pre-started
+    # (search 1 = searching) and running; one block every 4 s.
+    filters = [
+        {"type": Byte(1), "item": "", "text": "c:ores", "replace": "minecraft:stone", "requires": Byte(0), "enabled": Byte(1)},
+        {"type": Byte(0), "item": "minecraft:coal_ore", "text": "", "replace": "minecraft:stone", "requires": Byte(0), "enabled": Byte(1)},
+    ]
     h.mek(
-        (cx, 1, cz), "mekanism:digital_miner", {"facing": "north"},
+        (cx, 1, cz), "mekanism:digital_miner", {"facing": "north"}, [upgrade(28, "stone_generator", 1)],
         radius=Int(r), min_y=Int(FLOOR_Y - 10), max_y=Int(FLOOR_Y - 1),
-        inverse=Byte(1), running=Byte(1), eject=Byte(1), search=Int(1), cursor=Int(0), mine_cursor=Int(-1),
-        energy=Long(1_000_000),
+        inverse=Byte(0), running=Byte(1), eject=Byte(1), search=Int(1), cursor=Int(0), mine_cursor=Int(-1),
+        energy=Long(1_000_000), miner_filters=filters,
     )
     h.creative_cube((cx, 0, cz), "up")
     for dx in (-1, 0, 1):
@@ -147,25 +152,51 @@ def miner(h):
     h.set((cx, 1, cz + 2), "minecraft:polished_andesite")
     h.chest((cx, 2, cz + 2), [], facing="south")
 
-    h.plaque((cx + 1, 1, hi_z + 3), ["Digital Miner", "radius 5, y-1..", "-10, inverse:", "mines all"], "south")
+    h.plaque((cx + 1, 1, hi_z + 3), ["Digital Miner", "filter #c:ores", "+ coal ore,", "stone put back"], "south")
     h.plaque((cx - 1, 1, hi_z + 3), ["Ore pit", "stone + ores", "drops > chest", "on the platform"], "south")
+    h.plaque((cx + 3, 1, hi_z + 3), ["Open it: filter", "list, stone", "gen. upgrade;", "Reset > Start"], "south")
 
 
 # ---- SE: QIO, teleporters, entangloporters ----------------------------------------------------
+def drive_contents(*pairs):
+    """A QIO drive's `mekanism:drive_contents`: (item id, count) pairs."""
+    return {"mekanism:drive_contents": [{"item": {"id": i, "count": Int(1)}, "count": Long(n)} for i, n in pairs]}
+
+
+# Six drives from empty to full (src/qio.rs DRIVES: base 16,000 items, hyper-dense 128,000,
+# time-dilating 1,024,000, supermassive 16 billion): the array's lights show how full each is.
+DRIVES = [
+    ("mekanism:qio_drive_base", None),
+    ("mekanism:qio_drive_base", drive_contents(("minecraft:cobblestone", 9_000))),
+    ("mekanism:qio_drive_base", drive_contents(("minecraft:stone", 16_000))),
+    ("mekanism:qio_drive_hyper_dense", drive_contents(("minecraft:iron_ingot", 40_000))),
+    ("mekanism:qio_drive_time_dilating", drive_contents(("minecraft:gold_ingot", 600_000), ("minecraft:redstone", 300_000))),
+    ("mekanism:qio_drive_supermassive", None),
+]
+GRIDS = [
+    # A chest, a pickaxe, a furnace: the three crafting windows, grid slots 47..55, 57..65, 66..74.
+    (47, ["minecraft:oak_planks"] * 4 + [None] + ["minecraft:oak_planks"] * 4),
+    (57, ["minecraft:iron_ingot"] * 3 + [None, "minecraft:stick", None, None, "minecraft:stick", None]),
+    (66, ["minecraft:cobblestone"] * 4 + [None] + ["minecraft:cobblestone"] * 4),
+]
+
+
 def qio(h):
     y, z = 1, 36
     freq = "public:Showcase QIO"
-    h.mek((34, y, z), "mekanism:qio_drive_array", {"facing": "north"}, [item(0, "mekanism:qio_drive_supermassive", 1)], frequency=freq)
-    h.mek((36, y, z), "mekanism:qio_dashboard", {"facing": "north"}, frequency=freq)
+    drives = [item(i, d, 1, c) for i, (d, c) in enumerate(DRIVES)]
+    h.mek((34, y, z), "mekanism:qio_drive_array", {"facing": "north"}, drives, frequency=freq)
+    grids = [item(start + k, it, 1) for start, layout in GRIDS for k, it in enumerate(layout) if it]
+    h.mek((36, y, z), "mekanism:qio_dashboard", {"facing": "north"}, grids, frequency=freq, craft_window=Int(0))
     h.creative_bin((38, y, z), "minecraft:diamond", "north")
     h.mek((38, y + 1, z), "mekanism:qio_importer", {"facing": "up"}, frequency=freq)
-    h.chest((40, y, z), [], facing="north")
+    h.creative_bin((40, y, z), "minecraft:diamond", "north")
     h.mek((40, y + 1, z), "mekanism:qio_exporter", {"facing": "up"}, frequency=freq, without_filter=Byte(1))
     p = z - 2
-    h.plaque((34, y, p), ["QIO Drive", "Array", "supermassive", "drive"], "north")
-    h.plaque((36, y, p), ["QIO", "Dashboard", "freq:", "Showcase QIO"], "north")
+    h.plaque((34, y, p), ["QIO Drive", "Array: 6 drives", "empty to full", "(see lights)"], "north")
+    h.plaque((36, y, p), ["QIO Dashboard", "3 crafting", "grids laid out", "Showcase QIO"], "north")
     h.plaque((38, y, p), ["QIO Importer", "on a creative", "bin (diamonds)", ""], "north")
-    h.plaque((40, y, p), ["QIO Exporter", "into a chest", "(no filter:", "exports all)"], "north")
+    h.plaque((40, y, p), ["QIO Exporter", "into a creative", "bin (no filter:", "exports all)"], "north")
 
 
 def teleporters(h):
@@ -178,7 +209,8 @@ def teleporters(h):
             h.set((x - 1, k, z), "mekanism:teleporter_frame")
             h.set((x + 1, k, z), "mekanism:teleporter_frame")
         h.set((x, 3, z), "mekanism:teleporter_frame")
-        h.plaque((x - 3, 1, z - 2), ["Teleporter", "walk in > other", "frame", "freq: Showcase"], "north")
+        h.plaque((x - 3, 1, z - 2), ["Teleporter:", "walk into it", "> the other one", "freq: Showcase"], "north")
+        h.plaque((x + 3, 1, z - 2), ["Portal colour =", "the frequency's", "colour (lime):", "set it in GUI"], "north")
 
 
 def entangloporters(h):
@@ -190,9 +222,9 @@ def entangloporters(h):
           side_config=side_config(item={"default": "input"}))
     h.mek((44, y, z), "mekanism:quantum_entangloporter", {"facing": "north"}, frequency=freq,
           side_config=side_config(item={"default": "output"}, item_eject=True))
-    h.chest((45, y, z), [], facing="north")
+    h.creative_bin((45, y, z), "minecraft:emerald", "north")
     h.plaque((35, y, z - 2), ["Quantum", "Entangloporter", "in: emeralds", "Showcase Items"], "north")
-    h.plaque((44, y, z - 2), ["Quantum", "Entangloporter", "out > chest", "Showcase Items"], "north")
+    h.plaque((44, y, z - 2), ["Quantum", "Entangloporter", "out > bin", "Showcase Items"], "north")
 
 
 def build(h):
@@ -203,3 +235,7 @@ def build(h):
     qio(h)
     teleporters(h)
     entangloporters(h)
+    h.stop("6.1", (24, 1, 14), ["Transporters:", "every kind, a", "sorter by mod"], "south")
+    h.stop("6.2", (31, 1, 14), ["The sorter's", "red and blue", "branches"], "south")
+    h.stop("6.3", (24, 1, 31), ["Digital miner", "with filters", "over ore pit"], "north")
+    h.stop("6.4", (31, 1, 31), ["QIO, teleport-", "ers, entanglo-", "porters"], "north")

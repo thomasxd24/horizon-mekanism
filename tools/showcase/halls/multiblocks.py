@@ -6,6 +6,10 @@ Map (x east, z south; y 1 unless said; aisles x 26..29 and z 26..29 stay plain f
   NE  x 31..52, z 4..12  turbine 5x5x6 (x 33..37) | boiler (x 43..49), plaques z 13
   SW  x 4..14,  z 33..42 SPS 7x7x7 (x 6..12, z 36..42), plaques z 33 facing north
   SE  x 36..43, z 33..41 fusion reactor 5x5x5 (x 38..42, z 36..40), plaques z 33
+  W   x 4..21,  z 16..23 an empty build pad with the `/mek build` commands on signs
+
+Chemical outputs end in tanks dumping their excess; the energy the turbine and the fusion
+reactor make is burnt by a resistive heater after their cubes, so nothing fills up.
 """
 from showcase import Byte, Double, Int, Long, standard_floor
 
@@ -47,7 +51,40 @@ def cuboid(h, lo, hi, frame, face, special=None, inside=None, corner_data=None):
 
 
 def chem_tank(h, pos, facing, tier="ultimate"):
-    h.mek(pos, f"mekanism:{tier}_chemical_tank", {"facing": facing})
+    """An output tank dumping its excess, so the multiblock never stops for a full tank."""
+    h.mek(pos, f"mekanism:{tier}_chemical_tank", {"facing": facing}, dumping="dumping_excess")
+
+
+def heater_load(h, pos, facing):
+    """A resistive heater on a casing post burning a cube's output (1 MJ a tick), so the cube
+    never fills and the generator before it keeps running."""
+    x, y, z = pos
+    h.mek(pos, "mekanism:resistive_heater", {"facing": facing, "active": "false"}, usage=Int(1_000_000))
+    for py in range(1, y):
+        h.set((x, py, z), "mekanism:steel_casing")
+
+
+BUILDS = [
+    ("boiler", ["Thermoelectric", "boiler"]),
+    ("matrix", ["Induction", "matrix"]),
+    ("tank", ["Dynamic tank", ""]),
+    ("evaporation", ["Thermal evapo-", "ration plant"]),
+    ("sps", ["Supercritical", "phase shifter"]),
+    ("turbine", ["Industrial", "turbine"]),
+    ("fission", ["Fission", "reactor"]),
+    ("fusion", ["Fusion reactor", ""]),
+]
+
+
+def build_pad(h):
+    """An empty pad to try `/mek build <name>` on: the command needs a player looking at a
+    block, so the server can't run it here. A sign per structure names its command."""
+    h.fill((4, 0, 16), (21, 0, 23), "mekanismadditions:purple_slick_plastic")
+    h.fill((5, 0, 17), (20, 0, 22), "mekanismadditions:white_plastic")
+    for i, (name, title) in enumerate(BUILDS):
+        x = 5 + 2 * i
+        h.plaque((x, 1, 24), title + [f"/mek build", name], facing="south")
+    h.plaque((3, 1, 24), ["Look at the pad", "and type:", "/mek build", "<name> [empty]"], facing="south")
 
 
 def build(h):
@@ -57,6 +94,11 @@ def build(h):
     boiler(h)
     sps(h)
     fusion(h)
+    build_pad(h)
+    h.stop("5.1", (24, 1, 14), ["Fission reactor", "burning slowly", "water > steam"], "south")
+    h.stop("5.2", (31, 1, 14), ["Turbine, boiler", "heated by", "heaters"], "south")
+    h.stop("5.3", (24, 1, 31), ["Supercritical", "phase shifter:", "antimatter"], "north")
+    h.stop("5.4", (31, 1, 31), ["Fusion reactor", "burning D-T", "since saved"], "north")
 
 
 # ---- fission reactor (src/fission.rs) --------------------------------------------------------
@@ -132,6 +174,7 @@ def turbine(h):
     h.set((x0 - 1, 1, cz), "mekanism:steel_casing")
     h.mek((x0 + 5, 2, cz), "mekanism:ultimate_energy_cube", {"facing": "east"})
     h.set((x0 + 5, 1, cz), "mekanism:steel_casing")
+    heater_load(h, (x0 + 6, 2, cz), "south")  # its left side (west) faces the cube
     h.plaque((cx, 1, 13), ["Industrial", "turbine: steam", "-> energy, 4", "blades, 7 coils"])
 
 
@@ -160,7 +203,7 @@ def boiler(h):
     cuboid(h, lo, hi, "mekanism:boiler_casing", "mekanism:structural_glass", special, inside,
            corner_data={"boiler": {"water": Long(0), "steam": Long(0)}})
     h.creative_fluid_tank((cx, 7, cz), "minecraft:water", active=True)
-    h.mek((x0 + 5, 5, cz), "mekanism:ultimate_chemical_tank", {"facing": "east"})
+    chem_tank(h, (x0 + 5, 5, cz), "east")
     h.fill((x0 + 5, 1, cz), (x0 + 5, 4, cz), "mekanism:steel_casing")
     # Heaters facing west: energy only on their north/south sides.
     h.creative_cube((x0 - 1, 1, cz - 2), "south")
@@ -232,7 +275,7 @@ def sps(h):
     h.creative_chemical_tank((5, 2, 38), "mekanism:polonium", "east")
     h.set((5, 1, 39), "mekanism:steel_casing")
     h.set((5, 1, 38), "mekanism:steel_casing")
-    h.mek((13, 2, 39), "mekanism:ultimate_chemical_tank", {"facing": "east"})
+    chem_tank(h, (13, 2, 39), "east")
     h.set((13, 1, 39), "mekanism:steel_casing")
     h.plaque((9, 1, 33), ["Supercritical", "phase shifter:", "polonium + 1MJ", "-> antimatter"], facing="north")
     h.plaque((4, 1, 33), ["Creative cube", "and polonium", "into 2 coil", "ports (west)"], facing="north")
@@ -298,8 +341,9 @@ def fusion(h):
     h.fill((lo[0] - 1, 1, cz), (lo[0] - 1, lo[1] + 1, cz), "mekanism:steel_casing")
     h.creative_chemical_tank((lo[0] + 5, lo[1] + 2, cz), "mekanismgenerators:tritium", "west")
     h.fill((lo[0] + 5, 1, cz), (lo[0] + 5, lo[1] + 1, cz), "mekanism:steel_casing")
-    h.mek((cx, lo[1] + 1, lo[2] + 5), "mekanism:ultimate_chemical_tank", {"facing": "south"})
+    chem_tank(h, (cx, lo[1] + 1, lo[2] + 5), "south")
     h.mek((cx, lo[1] + 1, lo[2] - 1), "mekanism:ultimate_energy_cube", {"facing": "north"})
+    heater_load(h, (cx, lo[1] + 1, lo[2] - 2), "east")  # its left side (south) faces the cube
     h.set((cx, 1, lo[2] + 5), "mekanism:steel_casing")
     h.set((cx, 1, lo[2] - 1), "mekanism:steel_casing")
     h.plaque((cx, 1, 33), ["Fusion reactor", "burning D-T,", "2 mB/t: heat ->", "steam + energy"], facing="north")

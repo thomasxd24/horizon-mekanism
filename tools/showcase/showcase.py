@@ -53,11 +53,22 @@ FLAT = {
 FLOOR_Y = 63
 # How far below the floor a hall's template reaches (the digital miner's pit, foundations).
 DEPTH = 12
-CELL = 64
-HALL_SIZE = 56  # x and z: each hall fits a 56x56 cell, 8 blocks of walkway between cells.
-SPAWN = (0, FLOOR_Y + 1, 0)
+CELL = 60
+HALL_SIZE = 56  # x and z: each hall fits a 56x56 cell, 4 blocks of road between cells.
+# Hall buildings: walls up to y 11, the roof at y 12, doors (x or z 26..29, y 1..4) in the
+# middle of every wall, on the hall's cross aisles.
+ROOF_Y = 12
+PILLARS = (0, 11, 22, 33, 44, 55)
+DOOR = (26, 29)
+DOOR_TOP = 4
+# The spawn: on the plaza, south of the welcome board, looking north at it (patch_world.py
+# writes the yaw and pitch into level.dat).
+SPAWN_LOCAL = (28, 1, 53)
+SPAWN = (SPAWN_LOCAL[0] - HALL_SIZE // 2, FLOOR_Y + 1, SPAWN_LOCAL[2] - HALL_SIZE // 2)
+SPAWN_YAW, SPAWN_PITCH = 180.0, -15.0
 
-# Hall name -> grid cell (east, south) around the plaza at (0, 0).
+# Hall name -> grid cell (east, south) around the plaza at (0, 0): Hall 1 north, then
+# clockwise to Hall 8 north-west.
 CELLS = {
     "plaza": (0, 0),
     "ore_processing": (0, -1),
@@ -66,8 +77,8 @@ CELLS = {
     "fluids": (1, 1),
     "multiblocks": (0, 1),
     "logistics": (-1, 1),
-    "decoration": (-1, 0),
-    "gear": (-1, -1),
+    "gear": (-1, 0),
+    "decoration": (-1, -1),
 }
 TITLES = {
     "plaza": ("", "Spawn plaza"),
@@ -79,6 +90,30 @@ TITLES = {
     "logistics": ("Hall 6", "Logistics"),
     "gear": ("Hall 7", "Gear"),
     "decoration": ("Hall 8", "Additions, deco"),
+}
+# The big plastic letters over every door (3x5 font, at most 13 characters).
+BIG_TITLES = {
+    "ore_processing": "1 PROCESSING",
+    "energy": "2 ENERGY",
+    "chemicals": "3 CHEMICALS",
+    "fluids": "4 FLUIDS",
+    "multiblocks": "5 MULTIBLOCKS",
+    "logistics": "6 LOGISTICS",
+    "gear": "7 GEAR",
+    "decoration": "8 ADDITIONS",
+}
+# The tour: which door each hall's tour leaves by (the plaza's is its north edge), towards
+# which hall.
+TOUR_NEXT = {
+    "plaza": ("north", "ore_processing"),
+    "ore_processing": ("east", "energy"),
+    "energy": ("south", "chemicals"),
+    "chemicals": ("south", "fluids"),
+    "fluids": ("west", "multiblocks"),
+    "multiblocks": ("west", "logistics"),
+    "logistics": ("north", "gear"),
+    "gear": ("north", "decoration"),
+    "decoration": ("east", "ore_processing"),
 }
 
 
@@ -155,6 +190,8 @@ class Hall:
         self.name = name
         self.blocks = {}
         self.entities = []
+        # Server commands run after the halls are placed: (maker, hall-local positions).
+        self.commands = []
 
     # blocks
     def set(self, pos, block, props=None, nbt=None):
@@ -169,7 +206,18 @@ class Hall:
             nbt = {"id": block}
         if nbt is not None and nbt.get("id") in BE_TYPE:
             nbt = dict(nbt, id=BE_TYPE[nbt["id"]])
+        old = self.blocks.get((x, y, z))
+        if os.environ.get("SHOWCASE_LINT") and old and old[0] != block and ("sign" in old[0] or (old[2] and len(old[2]) > 1)):
+            print(f"OVERWRITE {self.name}: {old[0]} at {pos} by {block}")
         self.blocks[(x, y, z)] = (block, dict(props or {}), nbt)
+
+    def deco(self, pos, block, props=None):
+        """A block placed for its looks only, without a block entity (walls and roofs of
+        structural glass and steel casing: thousands of block entities would tick for nothing)."""
+        x, y, z = pos
+        if not (0 <= x < HALL_SIZE and 0 <= z < HALL_SIZE and -DEPTH <= y):
+            raise ValueError(f"{self.name}: {block} at {pos} is outside the hall")
+        self.blocks[(x, y, z)] = (block, dict(props or {}), None)
 
     def fill(self, a, b, block, props=None):
         for x in range(min(a[0], b[0]), max(a[0], b[0]) + 1):
@@ -220,6 +268,9 @@ class Hall:
         lines = (list(lines) + ["", "", "", ""])[:4]
         for line in lines:
             if len(line) > 15:
+                if os.environ.get("SHOWCASE_LINT"):
+                    print(f"LONG {self.name}: {line!r}")
+                    continue
                 raise ValueError(f"{self.name}: sign line too long: {line!r}")
         text = {"messages": lines, "color": color, "has_glowing_text": Byte(1 if glow else 0)}
         nbt = {"id": "minecraft:sign", "front_text": text, "back_text": {"messages": ["", "", "", ""], "color": "black", "has_glowing_text": Byte(0)}, "is_waxed": Byte(1)}
@@ -232,6 +283,18 @@ class Hall:
     def plaque(self, pos, lines, facing="south", color="black"):
         """A standing sign naming an exhibit, on a polished andesite post."""
         self.sign(pos, lines, facing=facing, wall=False, color=color)
+
+    def stop(self, number, pos, lines, facing="south"):
+        """A numbered tour stop: a glowing floor tile under a standing sign headed `Stop n`
+        (n = hall.number, e.g. 3.2), with three lines saying what is there."""
+        x, y, z = pos
+        self.set((x, 0, z), f"mekanismadditions:{ACCENTS[self.name]}_plastic_glow")
+        self.sign((x, 1, z), [f"Stop {number}"] + list(lines)[:3], facing=facing, wall=False, color="blue")
+
+    def command(self, make, *positions):
+        """A server command run after placing the halls: `make(*world_positions)` writes it from
+        the world positions of the given hall-local points."""
+        self.commands.append((make, positions))
 
     # entities
     def entity(self, pos, nbt, block_pos=None):
@@ -344,36 +407,138 @@ ACCENTS = {
 
 def standard_floor(h, accent=None):
     """The hall's floor (y = 0): polished andesite with a border of the hall's colour in slick
-    plastic, and its title on a glowing sign at the middle of each edge, facing in. Exhibits
-    stay inside x, z = 2..53."""
+    plastic, the tour's yellow line along the cross aisles, and (not on the plaza) the hall
+    building: walls, a door in each wall under the hall's title in big plastic letters, a glass
+    roof with glow panels. Exhibits stay inside x, z = 2..53 and under y = 11, except where
+    `skylights(h, ...)` opens the roof."""
     accent = accent or ACCENTS[h.name]
     h.fill((0, 0, 0), (HALL_SIZE - 1, 0, HALL_SIZE - 1), "minecraft:polished_andesite")
+    for i in range(1, HALL_SIZE - 1):
+        for j in (27, 28):
+            h.set((i, 0, j), "mekanismadditions:yellow_plastic_road")
+            h.set((j, 0, i), "mekanismadditions:yellow_plastic_road")
     for i in range(HALL_SIZE):
         for p in ((i, 0, 0), (i, 0, HALL_SIZE - 1), (0, 0, i), (HALL_SIZE - 1, 0, i)):
             h.set(p, f"mekanismadditions:{accent}_slick_plastic")
-    title = TITLES[h.name]
-    m = HALL_SIZE // 2
-    for pos, facing in (((m, 1, 0), "south"), ((m, 1, HALL_SIZE - 1), "north"), ((0, 1, m), "east"), ((HALL_SIZE - 1, 1, m), "west")):
-        h.set(pos, f"mekanismadditions:{accent}_plastic_glow")
-        dx, _, dz = DIRS[facing]
-        h.sign((pos[0] + dx, 2, pos[2] + dz), [title[0], title[1], "", "Mekanism"], facing=facing, color="white", glow=True, wood="dark_oak")
-        h.set((pos[0], 2, pos[2]), f"mekanismadditions:{accent}_plastic_glow")
+    if h.name != "plaza":
+        building(h, accent)
+
+
+# ---- hall buildings ----------------------------------------------------------------------------
+# A 3x5 pixel font for the titles: five rows of three, top row first.
+FONT = {
+    "A": ["###", "#.#", "###", "#.#", "#.#"], "B": ["##.", "#.#", "##.", "#.#", "##."],
+    "C": ["###", "#..", "#..", "#..", "###"], "D": ["##.", "#.#", "#.#", "#.#", "##."],
+    "E": ["###", "#..", "##.", "#..", "###"], "F": ["###", "#..", "##.", "#..", "#.."],
+    "G": ["###", "#..", "#.#", "#.#", "###"], "H": ["#.#", "#.#", "###", "#.#", "#.#"],
+    "I": ["###", ".#.", ".#.", ".#.", "###"], "K": ["#.#", "#.#", "##.", "#.#", "#.#"],
+    "L": ["#..", "#..", "#..", "#..", "###"], "M": ["#.#", "###", "###", "#.#", "#.#"],
+    "N": ["##.", "#.#", "#.#", "#.#", "#.#"], "O": ["###", "#.#", "#.#", "#.#", "###"],
+    "P": ["###", "#.#", "###", "#..", "#.."], "R": ["##.", "#.#", "##.", "#.#", "#.#"],
+    "S": ["###", "#..", "###", "..#", "###"], "T": ["###", ".#.", ".#.", ".#.", ".#."],
+    "U": ["#.#", "#.#", "#.#", "#.#", "###"], "W": ["#.#", "#.#", "###", "###", "#.#"],
+    "Y": ["#.#", "#.#", "###", ".#.", ".#."], "Z": ["###", "..#", ".#.", "#..", "###"],
+    "1": [".#.", "##.", ".#.", ".#.", "###"], "2": ["##.", "..#", ".#.", "#..", "###"],
+    "3": ["##.", "..#", ".#.", "..#", "##."], "4": ["#.#", "#.#", "###", "..#", "..#"],
+    "5": ["###", "#..", "##.", "..#", "##."], "6": [".##", "#..", "###", "#.#", "###"],
+    "7": ["###", "..#", ".#.", ".#.", ".#."], "8": ["###", "#.#", "###", "#.#", "###"],
+    " ": ["...", "...", "...", "...", "..."], ":": ["...", ".#.", "...", ".#.", "..."],
+}
+
+
+def text_columns(text):
+    """The title as columns of five pixels (top first), one blank column between letters."""
+    cols = []
+    for k, ch in enumerate(text):
+        glyph = FONT[ch]
+        if k:
+            cols.append([False] * 5)
+        for c in range(3):
+            cols.append([glyph[r][c] == "#" for r in range(5)])
+    return cols
+
+
+SIDES = ("north", "south", "west", "east")
+
+
+def side_pos(side, i, y):
+    """Hall-local position of wall block `i` (0..55 along the wall) at height y on `side`."""
+    last = HALL_SIZE - 1
+    return {"north": (i, y, 0), "south": (i, y, last), "west": (0, y, i), "east": (last, y, i)}[side]
+
+
+def building(h, accent):
+    """Walls, doors, titles, roof and lights of a hall (see standard_floor). Each wall: steel
+    casing posts and structural glass up to the door's top, then a black plastic panel (y 5..11)
+    with the hall's title in glowing plastic of its colour, read from outside."""
+    casing, glass = "mekanism:steel_casing", "mekanism:structural_glass"
+    light, black = f"mekanismadditions:{accent}_plastic_glow", "mekanismadditions:black_plastic"
+    cols = text_columns(BIG_TITLES[h.name])
+    start = (HALL_SIZE - len(cols)) // 2
+    top_row = DOOR_TOP + 6  # the title's top row (y 10), five rows down to y 6
+    for side in SIDES:
+        # Read from outside: left to right is +x on the south wall, -x on the north, +z on the
+        # west and -z on the east.
+        mirrored = side in ("north", "east")
+        for i in range(HALL_SIZE):
+            for y in range(1, ROOF_Y):
+                pos = side_pos(side, i, y)
+                if DOOR[0] <= i <= DOOR[1] and y <= DOOR_TOP:
+                    h.deco(pos, "minecraft:air")
+                elif i in (0, HALL_SIZE - 1):
+                    h.deco(pos, casing)
+                elif y > DOOR_TOP:
+                    c = i - start
+                    if mirrored:
+                        c = len(cols) - 1 - c
+                    row = top_row - y
+                    lit = 0 <= row < 5 and 0 <= c < len(cols) and cols[c][row]
+                    h.deco(pos, light if lit else black)
+                elif i in PILLARS or i in (DOOR[0] - 1, DOOR[1] + 1) or y == 1:
+                    h.deco(pos, casing)
+                else:
+                    h.deco(pos, glass)
+    # Roof: a steel casing grid over structural glass, glow panels hanging at the crossings.
+    for x in range(HALL_SIZE):
+        for z in range(HALL_SIZE):
+            h.deco((x, ROOF_Y, z), casing if (x in PILLARS or z in PILLARS) else glass)
+    for x in PILLARS[1:-1]:
+        for z in PILLARS[1:-1]:
+            h.deco((x, ROOF_Y - 1, z), "mekanismadditions:white_glow_panel", {"facing": "down"})
+    # The tour's exit: a sign inside, beside the door it leaves by.
+    side, nxt = TOUR_NEXT[h.name]
+    inward = {"north": "south", "south": "north", "west": "east", "east": "west"}[side]
+    dx, _, dz = DIRS[inward]
+    x, _, z = side_pos(side, DOOR[0] - 1, 3)
+    h.sign((x + dx, 3, z + dz), ["Tour: next", TITLES[nxt][0], TITLES[nxt][1], "this way"], facing=inward, color="white", glow=True, wood="dark_oak")
+
+
+def skylights(h, *rects):
+    """Opens the roof over (x0, z0, x1, z1) rectangles: solar panels, the laser's beam."""
+    for x0, z0, x1, z1 in rects:
+        for x in range(x0, x1 + 1):
+            for z in range(z0, z1 + 1):
+                h.deco((x, ROOF_Y, z), "minecraft:air")
+                if (x, ROOF_Y - 1, z) in h.blocks and h.blocks[(x, ROOF_Y - 1, z)][0].endswith("glow_panel"):
+                    h.deco((x, ROOF_Y - 1, z), "minecraft:air")
 
 
 def walkway_commands():
-    """`fill` commands for the plastic roads in the gaps between the cells (a # grid)."""
-    lo, hi = -(CELL + HALL_SIZE // 2) - 8, CELL + HALL_SIZE // 2 + 7
+    """`fill` commands for the plastic roads in the gaps between the cells (a # grid), with a
+    yellow line down the middle, and a ring road round the outside."""
+    gap = CELL - HALL_SIZE
+    lo, hi = -(CELL + HALL_SIZE // 2) - gap, CELL + HALL_SIZE // 2 + gap - 1
     out = []
     for c in (-1, 0):
         a = c * CELL + HALL_SIZE // 2  # first block of the gap east/south of cell c
-        b = a + (CELL - HALL_SIZE) - 1
+        b = a + gap - 1
         mid = (a + b) // 2
         out.append(f"fill {a} {FLOOR_Y} {lo} {b} {FLOOR_Y} {hi} mekanismadditions:black_plastic_road")
         out.append(f"fill {lo} {FLOOR_Y} {a} {hi} {FLOOR_Y} {b} mekanismadditions:black_plastic_road")
-        out.append(f"fill {mid} {FLOOR_Y} {lo} {mid} {FLOOR_Y} {hi} mekanismadditions:yellow_plastic_road")
-        out.append(f"fill {lo} {FLOOR_Y} {mid} {hi} {FLOOR_Y} {mid} mekanismadditions:yellow_plastic_road")
+        out.append(f"fill {mid} {FLOOR_Y} {lo} {mid + 1} {FLOOR_Y} {hi} mekanismadditions:yellow_plastic_road")
+        out.append(f"fill {lo} {FLOOR_Y} {mid} {hi} {FLOOR_Y} {mid + 1} mekanismadditions:yellow_plastic_road")
     # The outer ring.
-    for a, b in ((lo, lo + 7), (hi - 7, hi)):
+    for a, b in ((lo, lo + gap - 1), (hi - gap + 1, hi)):
         out.append(f"fill {a} {FLOOR_Y} {lo} {b} {FLOOR_Y} {hi} mekanismadditions:black_plastic_road")
         out.append(f"fill {lo} {FLOOR_Y} {a} {hi} {FLOOR_Y} {b} mekanismadditions:black_plastic_road")
     return out
@@ -410,9 +575,10 @@ def placements(built):
 
 def commands(built):
     """What build_world.ps1 sends the server once it is up, in order."""
-    # The halls and the road round them: 14x14 chunks.
-    lo = -(CELL + HALL_SIZE // 2) - 8
-    hi = CELL + HALL_SIZE // 2 + 7
+    # The halls and the road round them.
+    gap = CELL - HALL_SIZE
+    lo = -(CELL + HALL_SIZE // 2) - gap
+    hi = CELL + HALL_SIZE // 2 + gap - 1
     cmds = [
         "gamerule advance_time false",
         "gamerule advance_weather false",
@@ -434,6 +600,11 @@ def commands(built):
         cmds.append(f"place template {tid} {x} {y} {z}")
         cmds.append("WAIT 3")
     cmds += [f"setworldspawn {SPAWN[0]} {SPAWN[1]} {SPAWN[2]}", "gamerule respawn_radius 0"]
+    # What the halls can't hold in a template (balloons tied to world positions).
+    for name, h in built.items():
+        ox, oy, oz = cell_origin(name)
+        for make, positions in h.commands:
+            cmds.append(make(*[(x + ox, y + oy, z + oz) for x, y, z in positions]))
     return cmds
 
 

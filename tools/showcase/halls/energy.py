@@ -8,8 +8,12 @@ Layout (hall-local x east, z south; aisles along x = 26..29 and z = 26..29 stay 
     NE: induction matrix 5x5x5 at x 40..44, z 8..12 | energy cube display z = 20, x 33..45
     SW: heat generator (8, 36) | bio generator (16, 36) | gas-burning generator (22, 36)
     SE: universal cable tiers z = 33, 37, 41, 45 (x 33..43) | laser (35, 50) | chargepad (45, 50)
+        thermodynamic conductors z = 52 (x 33..45)
+
+Every generator's cube gives into a resistive heater that burns the energy, so no cube fills and
+no generator stops; the roof is open over the solars and the laser.
 """
-from showcase import Int, item, chemicals, fluids, standard_floor
+from showcase import Int, item, chemicals, fluids, skylights, standard_floor
 
 TIERS = ["basic", "advanced", "elite", "ultimate"]
 CUBE_CAP = {"basic": 5_000, "advanced": 10_000, "elite": 25_000, "ultimate": 75_000}
@@ -53,23 +57,26 @@ def wind_tower(h):
                 h.set((cx, top - 1, cz), CASING)
     # The generator gives energy out of its bottom (and front) down a cable column to a cube.
     cube(h, (x, 1, z), "ultimate", "south")
+    heater(h, (x, 1, z + 1), "east", 100)  # its right side (north) faces the cube
     h.line((x, 2, z), "up", top - 2, "mekanism:basic_universal_cable")
     h.mek((x, top, z), "mekanismgenerators:wind_generator", {"facing": "south", "active": "false"})
     bounding(h, (x, top, z), [(0, dy, 0) for dy in range(1, 5)])
-    h.plaque((x, 1, z + 3), ["Wind generator", "110 blocks up:", "3 FE a tick", "cable to cube"], facing="south")
+    h.plaque((x, 1, z + 3), ["Wind generator", "110 blocks up:", "cable > cube", "> heater"], facing="south")
 
 
 def solars(h):
     # Basic solar: energy out of its bottom only, into the cube under it.
     cube(h, (16, 1, 21), "basic", "south")
+    heater(h, (16, 1, 22), "east", 100)
     h.mek((16, 2, 21), "mekanismgenerators:solar_generator", {"active": "false"})
-    h.plaque((16, 1, 23), ["Solar", "generator", "into a basic", "energy cube"], facing="south")
+    h.plaque((16, 1, 24), ["Solar", "generator", "into a basic", "cube > heater"], facing="south")
     # Advanced solar: a pole and a 3x3 panel; energy out of its front (and bottom).
     main = (21, 1, 19)
     h.mek(main, "mekanismgenerators:advanced_solar_generator", {"facing": "south", "active": "false"})
     bounding(h, main, [(0, 1, 0)] + [(dx, 2, dz) for dx in (-1, 0, 1) for dz in (-1, 0, 1)])
     cube(h, (21, 1, 20), "elite", "east")
-    h.plaque((21, 1, 23), ["Advanced solar", "generator", "into an elite", "energy cube"], facing="south")
+    heater(h, (22, 1, 20), "south", 100)  # its left side (west) faces the cube
+    h.plaque((21, 1, 23), ["Advanced solar", "generator", "into an elite", "cube > heater"], facing="south")
 
 
 # ---- SW: fuel generators --------------------------------------------------------------------
@@ -185,8 +192,29 @@ def chargepad(h):
     h.plaque((45, 1, 48), ["Chargepad", "stand on it to", "charge your", "gear"], facing="north")
 
 
+def conductors(h):
+    """A resistive heater burning 5,000 J a tick into a line of thermodynamic conductors of the
+    four tiers: they glow with the heat they carry."""
+    z = 52
+    h.creative_cube((32, 1, z), "east")
+    heater(h, (33, 1, z), "south", 5000)  # its left side (west) faces the cube
+    x = 34
+    for tier in TIERS:
+        for _ in range(3):
+            h.transmitter((x, 1, z), f"mekanism:{tier}_thermodynamic_conductor")
+            x += 1
+    h.plaque((30, 1, z), ["Thermodynamic", "conductors:", "heater > 4", "tiers, glowing"], facing="west")
+
+
 def build(h):
     standard_floor(h)
+    # Sky over the solar panels and the amplifier's beam.
+    skylights(h, (13, 17, 24, 24), (35, 48, 39, 52))
+    conductors(h)
+    h.stop("2.1", (24, 1, 9), ["Wind tower and", "solars, each", "into a heater"], "south")
+    h.stop("2.2", (31, 1, 24), ["Induction", "matrix, energy", "cube tiers"], "south")
+    h.stop("2.3", (24, 1, 31), ["Heat, bio and", "gas-burning", "generators"], "north")
+    h.stop("2.4", (31, 1, 29), ["Cables, laser,", "chargepad,", "conductors"], "north")
     wind_tower(h)
     solars(h)
     heat_generator(h)

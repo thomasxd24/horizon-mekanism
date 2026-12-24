@@ -1,6 +1,7 @@
 """Hall 8, Additions and decoration: Mekanism Additions' plastic in all 18 colours and every
 form (a colour gallery), glow panels of every colour, balloons, baby-mob spawn eggs and the
-walkie-talkie in frames, obsidian TNT behind glass, a rainbow, and an arch at the plaza entrance.
+walkie-talkie in frames, obsidian TNT behind glass, a rainbow, balloons tied to plastic fences,
+and an arch at the entrance from Hall 1.
 
 Map (x east, z south):
 
@@ -9,7 +10,8 @@ Map (x east, z south):
     z 6-7   aisle                     |   east face: balloons, spawn eggs, walkie-talkie
     ...     x 6..20 one block per form| x 42..48 z 6..10: obsidian TNT in a glass case
     z 36,37 last pair; z 38-39 aisle  | x 52..53 z 24..31: entrance arch (plaza side),
-    z 46    rainbow arc (x 9..45)     |   plastic road z 27..28 from the arch to x 22
+    z 46    rainbow arc (x 18..36)    |   plastic road z 27..28 from the arch to x 22
+    z 51    balloons tied to fences (x 8..44)
 """
 from showcase import standard_floor
 
@@ -120,21 +122,53 @@ def arch(h):
 
 
 def rainbow(h):
+    """A rainbow arc of glowing plastic, under the roof."""
     cx, z = 27, 46
     bands = ["red", "orange", "yellow", "lime", "light_blue", "blue", "purple"]
     for x in range(2, 54):
-        for y in range(1, 22):
+        for y in range(1, 11):
             d = ((x - cx) ** 2 + (y - 1) ** 2) ** 0.5
-            band = int(18.5 - d)
+            band = int(9.99 - d)
             if 0 <= band < len(bands):
                 h.set((x, y, z), A + f"{bands[band]}_plastic_glow")
     h.plaque((27, 1, 44), ["Rainbow of", "glowing plastic", "", ""], facing="north")
 
 
+TIED = ["red", "orange", "yellow", "lime", "aqua", "blue", "purple", "magenta", "pink", "white"]
+COLOUR_RGB = {"red": 0xFF383C, "orange": 0xFFA160, "yellow": 0xFFDD4F, "lime": 0x75FF89, "aqua": 0x30FFF9,
+              "blue": 0x366BD0, "purple": 0xA460D9, "magenta": 0xD55ECB, "pink": 0xFFBCC4, "white": 0xFFFFFF}
+
+
+def balloons(h):
+    """Balloons tied to a row of plastic fence posts (src/balloons.rs: a balloon entity with its
+    colour and the block it is tied to in its `mekanismadditions:balloon` attachment). A template
+    can't hold them (the tie is a world position), so the server summons them after placing the
+    halls; Horizon wants a UUID on a summoned mod entity, so each gets a fixed one."""
+    z = 51
+    for i, name in enumerate(TIED):
+        x = 8 + 4 * i
+        post = (x, 1, z)
+        h.set(post, f"{A}{name}_plastic_fence")
+        h.set((x, 0, z), f"{A}{name}_plastic_glow")
+
+        def make(at, tied, rgb=COLOUR_RGB[name], i=i):
+            nbt = ('{UUID:[I;1835297377,1819243375,1869508608,%d],'
+                   '"horizon:attachments":{mekanismadditions:{balloon:{value:{color:%d,pos:[I;%d,%d,%d]},sync:1b}}}}'
+                   % (i + 1, rgb, tied[0], tied[1], tied[2]))
+            return f"summon {A}balloon {at[0] + 0.5:g} {at[1] + 2:g} {at[2] + 0.5:g} {nbt}"
+        h.command(make, post, post)
+    h.plaque((6, 1, 49), ["Balloons tied", "to plastic", "fences (sneak-", "use to tie one)"], facing="north")
+
+
 def build(h):
     standard_floor(h)
+    balloons(h)
     gallery(h)
     panels_and_frames(h)
     tnt_case(h)
     arch(h)
     rainbow(h)
+    h.stop("8.1", (24, 1, 24), ["Plastic in 18", "colours and", "every form"], "south")
+    h.stop("8.2", (31, 1, 24), ["Glow panels,", "frames, the", "obsidian TNT"], "south")
+    h.stop("8.3", (24, 1, 31), ["Balloons and", "a plastic", "rainbow"], "north")
+    h.plaque((31, 1, 31), ["End of the tour", "Hall 1 is east,", "plaza south-", "east. Thanks!"], facing="north")

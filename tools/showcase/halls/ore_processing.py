@@ -44,22 +44,29 @@ def machine(h, pos, block, facing="south", items=(), **data):
 
 # ---- north row: the nine basic machines --------------------------------------------------------
 BASIC = [
-    # x, block, input item, chemical (from a tank behind), extra item (from the west), plaque
-    (3, "enrichment_chamber", "minecraft:raw_iron", None, None, ["Enrichment", "Chamber", "raw iron >", "iron dust"]),
-    (8, "crusher", "minecraft:cobblestone", None, None, ["Crusher", "cobblestone >", "gravel", ""]),
-    (13, "energized_smelter", "minecraft:raw_iron", None, None, ["Energized", "Smelter", "raw iron >", "iron ingot"]),
-    (18, "metallurgic_infuser", "minecraft:copper_ingot", "mekanism:redstone", None, ["Metallurgic", "Infuser: copper", "+ redstone >", "infused alloy"]),
-    (23, "osmium_compressor", "mekanism:dust_refined_obsidian", "mekanism:osmium", None, ["Osmium", "Compressor", "ref. obsidian", "dust > ingot"]),
-    (31, "purification_chamber", "minecraft:raw_iron", "mekanism:oxygen", None, ["Purification", "Chamber: raw", "iron + oxygen", "> iron clumps"]),
-    (36, "combiner", "minecraft:flint", None, "minecraft:cobblestone", ["Combiner", "flint + cobble-", "stone (west)", "> gravel"]),
-    (41, "chemical_injection_chamber", "minecraft:raw_iron", "mekanism:hydrogen_chloride", None, ["Chem. Injection", "Chamber: raw", "iron + HCl >", "iron shards"]),
-    (46, "precision_sawmill", "minecraft:oak_log", None, None, ["Precision", "Sawmill: log >", "6 planks +", "sawdust"]),
+    # x, block, input item, chemical (from a tank behind), extra item (from the west), output,
+    # plaque
+    (3, "enrichment_chamber", "minecraft:raw_iron", None, None, "mekanism:dust_iron", ["Enrichment", "Chamber", "raw iron >", "iron dust"]),
+    (8, "crusher", "minecraft:cobblestone", None, None, "minecraft:gravel", ["Crusher", "cobblestone >", "gravel", ""]),
+    (13, "energized_smelter", "minecraft:raw_iron", None, None, "minecraft:iron_ingot", ["Energized", "Smelter", "raw iron >", "iron ingot"]),
+    (18, "metallurgic_infuser", "minecraft:copper_ingot", "mekanism:redstone", None, "mekanism:alloy_infused", ["Metallurgic", "Infuser: copper", "+ redstone >", "infused alloy"]),
+    (23, "osmium_compressor", "mekanism:dust_refined_obsidian", "mekanism:osmium", None, "mekanism:ingot_refined_obsidian", ["Osmium", "Compressor", "ref. obsidian", "dust > ingot"]),
+    (31, "purification_chamber", "minecraft:raw_iron", "mekanism:oxygen", None, "mekanism:clump_iron", ["Purification", "Chamber: raw", "iron + oxygen", "> iron clumps"]),
+    (36, "combiner", "minecraft:flint", None, "minecraft:cobblestone", "minecraft:gravel", ["Combiner", "flint + cobble-", "stone (west)", "> gravel"]),
+    (41, "chemical_injection_chamber", "minecraft:raw_iron", "mekanism:hydrogen_chloride", None, "mekanism:shard_iron", ["Chem. Injection", "Chamber: raw", "iron + HCl >", "iron shards"]),
+    (46, "precision_sawmill", "minecraft:oak_log", None, None, "minecraft:oak_planks", ["Precision", "Sawmill: log >", "6 planks +", "sawdust"]),
 ]
+
+
+def sink(h, pos, item_id):
+    """Where a line ends: a creative bin of its output takes all of it for ever (a chest would
+    fill within the hour and stop the line)."""
+    h.creative_bin(pos, item_id, "south")
 
 
 def basic_machines(h):
     z = 4
-    for x, block, inp, chem, extra, text in BASIC:
+    for x, block, inp, chem, extra, out, text in BASIC:
         if extra:
             # Extra slot on the left (west) face instead of the bottom, where the cube is.
             config = eject_items(default="input", right="output", back="energy", left="extra")
@@ -73,9 +80,11 @@ def basic_machines(h):
         h.creative_bin((x, Y + 2, z), inp, "south")
         if chem:
             h.creative_chemical_tank((x, Y, z - 1), chem, "south")
-        # Output: ejected east into a transporter and a chest.
+        # Output: ejected east into a transporter and a creative bin of the output.
         h.transmitter((x + 1, Y, z), TRANSPORTER)
-        h.chest((x + 2, Y, z), [], facing="south")
+        sink(h, (x + 2, Y, z), out)
+        if block == "precision_sawmill":
+            sink(h, (x + 1, Y, z + 1), "mekanism:sawdust")  # its secondary output
         h.plaque((x, Y, z + 2), text, "south")
 
 
@@ -108,7 +117,7 @@ def item_chain(h, x0, z, tier, stages, title):
     h.creative_bin((x0, Y, z), "minecraft:raw_iron", "south")
     h.transmitter((x0 + 1, Y, z), TRANSPORTER, west="pull")
     x = factories(h, x0 + 2, z, tier, stages)
-    h.chest((x, Y, z), [], facing="south")
+    sink(h, (x, Y, z), "minecraft:iron_ingot")
 
 
 def five_x(h, x0, z):
@@ -127,7 +136,7 @@ def five_x(h, x0, z):
     machine(h, (x0 + 5, Y, z), "chemical_crystallizer", "south", side_config=eject_items())
     h.transmitter((x0 + 6, Y, z), TRANSPORTER)
     x = factories(h, x0 + 7, z, "ultimate", ["injecting", "purifying", "crushing", "enriching", "smelting"])
-    h.chest((x, Y, z), [], facing="south")
+    sink(h, (x, Y, z), "minecraft:iron_ingot")
     h.plaque((x0 + 1, Y, z + 2), ["Chem. Dissolu-", "tion Chamber", "raw iron + acid", "> dirty slurry"], "south")
     h.plaque((x0 + 3, Y, z + 2), ["Chemical", "Washer: water", "> clean slurry", ""], "south")
     h.plaque((x0 + 5, Y, z + 2), ["Chemical", "Crystallizer", "> iron", "crystals"], "south")
@@ -140,3 +149,8 @@ def build(h):
     item_chain(h, 32, 14, "advanced", ["purifying", "crushing", "enriching", "smelting"], ["3x ore (adv.)", "+ purifying", "1 raw iron >", "2 ingots"])
     item_chain(h, 4, 40, "elite", ["injecting", "purifying", "crushing", "enriching", "smelting"], ["4x ore (elite)", "+ injecting", "3 raw iron >", "8 ingots"])
     five_x(h, 32, 40)
+    h.stop("1.1", (25, Y, 9), ["The 9 basic", "machines, each", "fed by a bin"], "south")
+    h.stop("1.2", (25, Y, 20), ["Ore x2 (basic)", "and x3 (adv.)", "factory chains"], "south")
+    h.stop("1.3", (25, Y, 35), ["Ore x4 (elite):", "injecting >", "smelting"], "north")
+    h.stop("1.4", (30, Y, 35), ["Ore x5: acid,", "slurries, then", "ultimate fact."], "north")
+    h.plaque((30, Y, 9), ["Lines end in", "creative bins:", "they take all,", "so none stop"], "south")

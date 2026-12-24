@@ -19,12 +19,14 @@ Layout (hall-local x east, z south; cross aisles at x = 26..29 and z = 26..29 ke
         > elite tube > elite tank > ultimate tube > ultimate tank > solar neutron activator
         > polonium > ultimate tank
     SE (x 33..43, z 35..36, plaques z = 33 facing north):
-        dirty iron slurry > chemical washer (water) > clean slurry > chemical crystallizer > chest
-        creative oxygen > rotary condensentrator (condensentrating) > liquid oxygen > fluid tank
+        dirty iron slurry > chemical washer (water) > clean slurry > chemical crystallizer > bin
+        creative oxygen > rotary condensentrator (condensentrating) > liquid oxygen > pipe
+        > rotary condensentrator (decondensentrating) > oxygen > dumping tank
 
-Every electric machine stands on a creative energy cube set into the floor, facing up.
+Every electric machine stands on a creative energy cube set into the floor, facing up. Lines end
+in creative bins of their output or chemical tanks dumping their excess: nothing fills up.
 """
-from showcase import Byte, item, rel_dir, side_config, standard_floor  # noqa: F401
+from showcase import Byte, item, rel_dir, side_config, skylights, standard_floor  # noqa: F401
 
 TUBE = "mekanism:{}_pressurized_tube"
 TRANSPORTER = "mekanism:basic_logistical_transporter"
@@ -35,6 +37,12 @@ def machine(h, pos, block, facing, items=(), **data):
     x, y, z = pos
     h.mek(pos, f"mekanism:{block}", {"facing": facing}, items, **data)
     h.creative_cube((x, y - 1, z), "up")
+
+
+def end_tank(h, pos, tier="ultimate", facing="south"):
+    """Where a chemical line ends: a tank dumping its excess, so it never fills and the line
+    never stops."""
+    h.mek(pos, f"mekanism:{tier}_chemical_tank", {"facing": facing}, dumping="dumping_excess")
 
 
 def bounding(h, pos):
@@ -98,7 +106,7 @@ def acid_lines(h):
     machine(h, (15, y, 6), "isotopic_centrifuge", "south")
     bounding(h, (15, y, 6))
     tubes(h, [(15, y, 7)])
-    h.mek((15, y, 8), "mekanism:ultimate_chemical_tank", {"facing": "south"})
+    end_tank(h, (15, y, 8))
     # Hydrogen from the separator's east face south into the reaction chamber (facing west:
     # left = north takes the hydrogen, front = west the bio fuel, top the water; items out of its
     # right (south) into a chest; its chemical output moved to the back (east) so the right
@@ -115,9 +123,9 @@ def acid_lines(h):
         ),
     )
     h.creative_fluid_tank((11, y + 1, 8), "minecraft:water")
-    h.chest((11, y, 9), [], facing="south")
+    h.creative_bin((11, y, 9), "mekanism:substrate", "south")
     tubes(h, [(12, y, 8)])
-    h.mek((13, y, 8), "mekanism:elite_chemical_tank", {"facing": "south"})
+    end_tank(h, (13, y, 8), "elite")
 
     z = 10
     h.plaque((4, y, z), ["Sulfuric acid", "line: S > SO2", "> SO3 > H2SO4", "> HF > UF6"], "south")
@@ -151,7 +159,7 @@ def pigment_lines(h):
     # orange dye ejected east into a chest.
     machine(h, (40, y, 9), "painting_machine", "south", side_config=eject_items())
     feeder(h, (38, y, 9), (39, y, 9), "mekanism:dye_base", "west")
-    h.chest((41, y, 9), [], facing="south")
+    h.creative_bin((41, y, 9), "minecraft:orange_dye", "south")
 
     z = 11
     h.plaque((37, y, z), ["Pigment", "Extractor", "red dye > red", "pigment"], "south")
@@ -164,7 +172,7 @@ def pigment_lines(h):
     h.creative_chemical_tank((40, y, 15), "mekanism:antimatter", "south")
     machine(h, (40, y, 16), "antiprotonic_nucleosynthesizer", "south", side_config=eject_items())
     feeder(h, (38, y, 16), (39, y, 16), "minecraft:coal", "west")
-    h.chest((41, y, 16), [], facing="south")
+    h.creative_bin((41, y, 16), "minecraft:diamond", "south")
     h.plaque((40, y, 18), ["Antiprotonic", "Nucleosynthe-", "sizer: coal +", "antimatter>gem"], "south")
 
 
@@ -182,7 +190,7 @@ def tank_tiers(h):
     h.mek((18, y, z), "mekanism:solar_neutron_activator", {"facing": "south"})
     bounding(h, (18, y, z))
     tubes(h, [(18, y, z + 1)])
-    h.mek((18, y, z + 2), "mekanism:ultimate_chemical_tank", {"facing": "south"})
+    end_tank(h, (18, y, z + 2))
 
     p = 34
     h.plaque((4, y, p), ["Creative", "chemical tank", "nuclear waste", ""], "north")
@@ -202,18 +210,22 @@ def slurry_and_rotary(h):
     tubes(h, [(35, y, z)])
     # Crystallizer facing south: clean slurry in from the west, crystals ejected east.
     machine(h, (36, y, z), "chemical_crystallizer", "south", side_config=eject_items())
-    h.chest((37, y, z), [], facing="south")
+    h.creative_bin((37, y, z), "mekanism:crystal_iron", "south")
     # Rotary condensentrator facing north, condensentrating (mode 0): oxygen in from the creative
-    # tank at its front, liquid oxygen out of its right (west) face into a fluid tank.
+    # tank at its front, liquid oxygen out of its right (west) face down a pipe into a second
+    # one facing south, decondensentrating (mode 1): liquid oxygen in on its right (east) face,
+    # oxygen out of its left (west) into a dumping tank.
     h.creative_chemical_tank((42, y, z - 1), "mekanism:oxygen", "south")
     machine(h, (42, y, z), "rotary_condensentrator", "north", mode=Byte(0))
-    h.mek((41, y, z), "mekanism:ultimate_fluid_tank", {"active": "false"})
+    h.transmitter((41, y, z), "mekanism:basic_mechanical_pipe")
+    machine(h, (40, y, z), "rotary_condensentrator", "south", mode=Byte(1))
+    end_tank(h, (39, y, z), "basic")
 
     p = 33
     h.plaque((33, y, p), ["Creative tank", "dirty iron", "slurry", ""], "north")
     h.plaque((34, y, p), ["Chemical", "Washer", "dirty > clean", "slurry"], "north")
     h.plaque((36, y, p), ["Chemical", "Crystallizer", "clean slurry >", "iron crystals"], "north")
-    h.plaque((41, y, p), ["Ultimate", "fluid tank", "liquid oxygen", ""], "north")
+    h.plaque((40, y, p), ["Rotary", "Condensentrator", "liquid oxygen", "> oxygen gas"], "north")
     h.plaque((43, y, p), ["Rotary", "Condensentrator", "oxygen gas >", "liquid oxygen"], "north")
 
 
@@ -223,3 +235,9 @@ def build(h):
     pigment_lines(h)
     tank_tiers(h)
     slurry_and_rotary(h)
+    # Open sky for the solar neutron activator.
+    skylights(h, (16, 34, 20, 38))
+    h.stop("3.1", (24, 1, 12), ["Acid lines:", "sulfur to UF6,", "fissile fuel"], "south")
+    h.stop("3.2", (31, 1, 12), ["Pigments, the", "painting mach.,", "nucleosynth."], "south")
+    h.stop("3.3", (24, 1, 31), ["Tank and tube", "tiers into the", "neutron activ."], "north")
+    h.stop("3.4", (31, 1, 31), ["Slurries, two", "condensers in", "a loop"], "north")

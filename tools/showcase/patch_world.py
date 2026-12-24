@@ -1,15 +1,26 @@
 #!/usr/bin/env python3
 """Finishes the showcase world zip for single player (docs/SHOWCASE.md): a dedicated server
 writes level.dat without cheats and in survival, so this sets `GameType` 1 (creative),
-`allowCommands` 1 and the world's name, then writes the zip back.
+`allowCommands` 1, the world's name and the spawn's view (yaw, pitch), gives the showcase
+teleporters' frequency its colour in the mod's world data (no command sets one), then writes the
+zip back.
 
     python3 tools/showcase/patch_world.py <world.zip> [--name "Mekanism Showcase"]
 """
 import argparse
 import gzip
 import io
+import os
 import struct
+import sys
 import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from showcase import SPAWN, SPAWN_PITCH, SPAWN_YAW  # noqa: E402
+
+# Teleporter frequency -> colour index (src/teleporter.rs COLORS: 10 lime), saved by the mod
+# under its `mekanism:world_data` level attachment, section `frequency_colors_teleporter`.
+TELEPORTER_COLOURS = {"public:Showcase": 10}
 
 
 # ---- a small NBT reader and writer that keeps every tag's type -----------------------------------
@@ -102,12 +113,36 @@ def put(compound, name, t, value):
     compound.append([t, name, value])
 
 
+def child(compound, name):
+    """The compound `name` inside `compound`, added if missing."""
+    for entry in compound:
+        if entry[1] == name and entry[0] == 10:
+            return entry[2]
+    new = []
+    compound.append([10, name, new])
+    return new
+
+
 def patch_level(data, name):
     root = read_nbt(data)
     data_tag = next(v for t, n, v in root[2] if n == "Data")
     put(data_tag, "GameType", 3, 1)
     put(data_tag, "allowCommands", 1, 1)
     put(data_tag, "LevelName", 8, name)
+    spawn = child(data_tag, "spawn")
+    put(spawn, "dimension", 8, "minecraft:overworld")
+    put(spawn, "pos", 11, list(SPAWN))
+    put(spawn, "yaw", 5, SPAWN_YAW)
+    put(spawn, "pitch", 5, SPAWN_PITCH)
+    return write_nbt(root)
+
+
+def patch_attachments(data):
+    root = read_nbt(data)
+    value = child(child(child(child(root[2], "data"), "mekanism"), "world_data"), "value")
+    colours = child(value, "frequency_colors_teleporter")
+    for key, colour in TELEPORTER_COLOURS.items():
+        put(colours, key, 1, colour)
     return write_nbt(root)
 
 
@@ -125,6 +160,8 @@ def main():
             if norm.endswith("/level.dat") and norm.count("/") == 1:
                 data = patch_level(data, a.name)
                 patched += 1
+            elif norm.endswith("/dimensions/minecraft/overworld/data/horizon/attachments.dat"):
+                data = patch_attachments(data)
             info.filename = norm
             z.writestr(info, data)
     if patched != 1:
