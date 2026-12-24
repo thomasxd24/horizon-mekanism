@@ -32,9 +32,6 @@ pub(crate) const SLOTS: usize = 2;
 pub const MAX_FILTERS: usize = 32;
 /// Rows the screen shows (`FILTER_COUNT`).
 const ROWS: usize = 3;
-/// `GeneralConfig.validOredictionificatorFilters`' default.
-pub const VALID_PREFIXES: [&str; 6] = ["ingots/", "ores/", "dusts/", "nuggets/", "storage_blocks/", "raw_materials/"];
-
 /// A filter: the tag, the member picked as output (the first when none or gone), on or off.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Filter {
@@ -45,7 +42,7 @@ pub struct Filter {
 
 /// Whether `tag` is under a valid prefix (`isPossibleFilter`).
 pub fn possible_filter(tag: &str) -> bool {
-    tag.split_once(':').is_some_and(|(ns, path)| ns == "c" && VALID_PREFIXES.iter().any(|p| path.starts_with(p)))
+    tag.split_once(':').is_some_and(|(ns, path)| ns == "c" && crate::config::oredict_prefixes().any(|p| path.starts_with(p)))
 }
 
 /// Why a typed tag can't be a filter (`GuiOredictionificatorFilter.setText`), or the tag.
@@ -122,7 +119,7 @@ pub fn write_filters(nbt: &mut Compound, filters: &[Filter]) {
     nbt.insert("filters".into(), Tag::List(list));
 }
 
-fn tag_members(host: &dyn Host, tag: &str) -> Vec<String> {
+pub fn tag_members(host: &dyn Host, tag: &str) -> Vec<String> {
     let Ok(id) = Identifier::parse(tag) else { return Vec::new() };
     let tags = host.tags();
     let Some(key) = tags.key(&id) else { return Vec::new() };
@@ -135,7 +132,7 @@ fn in_tag(host: &dyn Host, item: mod_api::ItemKey, tag: &str) -> bool {
     tags.key(&id).and_then(|k| tags.is_in_tag(item, k)) == Some(true)
 }
 
-fn tag_exists(host: &dyn Host, tag: &str) -> bool {
+pub fn tag_exists(host: &dyn Host, tag: &str) -> bool {
     let Ok(id) = Identifier::parse(tag) else { return false };
     host.tags().item_tag_names().is_some_and(|names| names.contains(&id))
 }
@@ -181,7 +178,7 @@ const W: f32 = 176.0;
 const H: f32 = 204.0;
 const INV_Y: f32 = 122.0;
 const SCREEN_SLOTS: [Option<[f32; 2]>; SLOTS] = [Some([26.0, 98.0]), Some([134.0, 98.0])];
-const FIELD: [f32; 4] = [8.0, 80.0, 116.0, 12.0];
+const NEW: [f32; 4] = [8.0, 78.0, 116.0, 16.0];
 const UP: [f32; 4] = [128.0, 79.0, 18.0, 14.0];
 const DOWN: [f32; 4] = [150.0, 79.0, 18.0, 14.0];
 
@@ -193,6 +190,17 @@ fn row(i: usize) -> [f32; 4] {
 fn row_buttons(i: usize) -> [[f32; 4]; 4] {
     let y = row(i)[1] + 3.0;
     [[112.0, y, 12.0, 14.0], [125.0, y, 12.0, 14.0], [139.0, y, 14.0, 14.0], [155.0, y, 12.0, 14.0]]
+}
+
+/// An item's name by its id, an item's or a block's.
+pub fn item_name(host: &dyn mod_api::ClientHost, id: &str) -> String {
+    let k = id.replacen(':', ".", 1);
+    host.translate(&format!("item.{k}")).or_else(|| host.translate(&format!("block.{k}"))).unwrap_or_else(|| id.to_owned())
+}
+
+/// The machine's place in the menu's data.
+fn shown_pos(d: &[i32]) -> [i32; 3] {
+    std::array::from_fn(|i| (d[D_POS + 2 * i] << 16) | (d[D_POS + 2 * i + 1] & 0xFFFF))
 }
 
 static SIDES: OnceLock<std::sync::Arc<crate::sides::BlockSides>> = OnceLock::new();
@@ -344,9 +352,17 @@ impl mod_api::BlockEntityPart for Oredictionificator {
         if let Some(b) = crate::redstone::click(W, event.at, event.right) {
             return Some(b);
         }
-        let focused = mb_screen::inside(event.at, FIELD);
-        crate::text_input::set_focus(ID, focused);
-        if focused {
+        if crate::oredict_filter::is_open() {
+            crate::oredict_filter::click(host, event.at);
+            return None;
+        }
+        if event.data.len() < DATA {
+            return None;
+        }
+        if mb_screen::inside(event.at, NEW) {
+            if event.data[D_COUNT] < MAX_FILTERS as i32 {
+                crate::oredict_filter::open(shown_pos(event.data), None, "");
+            }
             return None;
         }
         if mb_screen::inside(event.at, UP) {
@@ -367,6 +383,14 @@ impl mod_api::BlockEntityPart for Oredictionificator {
                     _ => 330,
                 } + r as i32);
             }
+            // The rest of a row opens the filter (`GuiOredictionificator.onClick`).
+            if mb_screen::inside(event.at, row(r)) {
+                let base = D_ROWS + r * ROW;
+                let tag = mb_screen::unpack_text(&event.data[base + 1..base + 1 + TEXT]);
+                let out = mb_screen::unpack_text(&event.data[base + 1 + TEXT..base + ROW]);
+                crate::oredict_filter::open(shown_pos(event.data), Some((event.data[D_FIRST] as usize + r, tag)), &out);
+                return None;
+            }
         }
         None
     }
@@ -377,6 +401,10 @@ impl mod_api::BlockEntityPart for Oredictionificator {
             event.lines.extend(crate::redstone::tooltip(host, W, event.at, crate::sides::shown_redstone(&event.data[SIDE_DATA..])));
         }
         let tr = |k: &str| mb_screen::tr(host, k, &[]);
+        if crate::oredict_filter::is_open() {
+            crate::oredict_filter::tooltip(host, event.at, event.lines);
+            return;
+        }
         for r in 0..ROWS {
             if event.data.get(D_ROWS + r * ROW).is_none_or(|v| *v == 0) {
                 continue;
@@ -400,8 +428,7 @@ impl mod_api::BlockEntityPart for Oredictionificator {
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
         let kinds = [crate::gui::SlotKind::Input, crate::gui::SlotKind::Output];
         crate::gui::background(&mut *event.draw, event.origin, [W, H], &SCREEN_SLOTS, |i| kinds[i], [8.0, INV_Y]);
-        let pos: [i32; 3] = std::array::from_fn(|i| (d[D_POS + 2 * i] << 16) | (d[D_POS + 2 * i + 1] & 0xFFFF));
-        crate::text_input::attach(ID, pos, 40, valid_char);
+        crate::text_input::attach(ID, shown_pos(d), 40, valid_char);
         let draw = &mut *event.draw;
         let tr = |k: &str| mb_screen::tr(host, k, &[]);
         // `GuiOredictionificator`: the title at y 6, the inventory label 30 further right.
@@ -431,8 +458,7 @@ impl mod_api::BlockEntityPart for Oredictionificator {
             let name = if out.is_empty() {
                 tr("gui.mekanism.none")
             } else {
-                let k = out.replacen(':', ".", 1);
-                host.translate(&format!("item.{k}")).or_else(|| host.translate(&format!("block.{k}"))).unwrap_or(out.clone())
+                item_name(host, &out)
             };
             let shade = if enabled { 0xFF_FF_FF_FF } else { 0xFF_50_50_50 };
             draw.text_scaled(&tag, [rr[0] + 20.0, rr[1] + 3.0], shade, false, 0.7);
@@ -446,7 +472,7 @@ impl mod_api::BlockEntityPart for Oredictionificator {
         if d[D_COUNT] == 0 {
             draw.text_scaled(&tr("filter.mekanism.oredictionificator"), [ox + 12.0, oy + 20.0], 0xFF_30_30_30, false, 0.7);
         }
-        crate::security::field(draw, at(FIELD), ID);
+        crate::miner_config::text_button(draw, at(NEW), &tr("button.mekanism.new_filter"), d[D_COUNT] < MAX_FILTERS as i32);
         let first = d[D_FIRST];
         mb_screen::button(draw, at(UP), "^", first > 0, 0xFF_40_40_40);
         mb_screen::button(draw, at(DOWN), "v", first + (ROWS as i32) < d[D_COUNT], 0xFF_40_40_40);
@@ -455,6 +481,7 @@ impl mod_api::BlockEntityPart for Oredictionificator {
         }
         crate::gui::progress(draw, [ox + 64.0, oy + 102.0], if d[D_DID] != 0 { 1.0 } else { 0.0 });
         crate::redstone::draw_tab(draw, event.origin, W, crate::sides::shown_redstone(&d[SIDE_DATA..]));
+        crate::oredict_filter::draw(host, draw, event.origin);
         crate::side_screen::screen_draw(host, event, SIDE_DATA, W);
     }
 }
@@ -482,26 +509,23 @@ pub fn valid_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '/' | '.' | '-')
 }
 
-/// A tag typed into the screen of the oredictionificator at `pos`: a new filter, or the reason
-/// it can't be one on the action bar.
-pub fn add_filter(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text: &str) {
+/// What the filter window of the oredictionificator at `pos` sent: a filter added, changed or
+/// deleted, or the reason it can't be on the action bar.
+pub fn edit_filter(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text: &str) {
     let Some(level) = crate::text_input::near(host, player, pos, ID) else { return };
-    let tag = match parse_filter(text, |t| tag_exists(&*host, t)) {
-        Ok(tag) => tag,
+    let Some(be) = host.block_entity(level, pos) else { return };
+    let data = be.data(&*host).unwrap_or_default();
+    let mut filters = read_filters(&data);
+    match crate::oredict_filter::apply(&*host, &mut filters, text) {
+        Ok(true) => {}
+        Ok(false) => return,
         Err(key) => {
             if let Some(p) = host.player(player) {
                 crate::configurator::actionbar(host, p, &format!("{{\"translate\":\"{key}\",\"color\":\"red\"}}"));
             }
             return;
         }
-    };
-    let Some(be) = host.block_entity(level, pos) else { return };
-    let data = be.data(&*host).unwrap_or_default();
-    let mut filters = read_filters(&data);
-    if filters.len() >= MAX_FILTERS {
-        return;
     }
-    filters.push(Filter { tag, selected: None, enabled: true });
     let mut patch = Compound::new();
     write_filters(&mut patch, &filters);
     let _ = be.merge_data(host, patch);
@@ -580,7 +604,7 @@ mod tests {
         // The longest default tag fits the packed text.
         assert!("c:storage_blocks/raw_osmium".len() <= 2 * TEXT);
         // Rows, the field and the page buttons don't overlap the slots.
-        assert!(row(ROWS - 1)[1] + 20.0 <= FIELD[1]);
-        assert!(FIELD[1] + FIELD[3] <= SCREEN_SLOTS[0].unwrap()[1]);
+        assert!(row(ROWS - 1)[1] + 20.0 <= NEW[1]);
+        assert!(NEW[1] + NEW[3] <= SCREEN_SLOTS[0].unwrap()[1]);
     }
 }

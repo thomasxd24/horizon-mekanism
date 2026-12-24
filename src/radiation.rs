@@ -520,9 +520,6 @@ impl mod_api::ItemPart for Gauge {
     }
 }
 
-/// `ClientConfig.radiationParticleCount` and `radiationParticleRadius`.
-const PARTICLE_COUNT: u64 = 100;
-const PARTICLE_RADIUS: f64 = 30.0;
 /// `RadiationParticle`'s colour.
 const PARTICLE_RGB: [f32; 3] = [0.2, 0.66, 0.32];
 
@@ -538,19 +535,21 @@ fn client_random() -> u64 {
 }
 
 /// `ClientRadiation.tickClient`: every other tick, up to the dose rate's scale × 100 green
-/// motes drift around the player, within 30 blocks.
+/// motes drift around the player, within 30 blocks (`radiationParticleCount`, `...Radius`).
 pub fn client_tick(host: &mut dyn mod_api::ClientHost) {
     let Some(player) = host.local_player().filter(|_| !host.is_paused()) else { return };
     let Some(&key) = PARTICLE.get() else { return };
     let level = scale(crate::helmet_hud::exposure().rate) as u64;
-    if level == 0 || client_random().is_multiple_of(2) {
+    let most = crate::config::client::RADIATION_PARTICLE_COUNT.get() as u64;
+    if level == 0 || most == 0 || client_random().is_multiple_of(2) {
         return;
     }
     let Some(at) = player.entity().position(&*host) else { return };
-    let count = client_random() % (level * PARTICLE_COUNT);
+    let count = client_random() % (level * most);
+    let radius = crate::config::client::RADIATION_PARTICLE_RADIUS.get() as f64;
     let unit = |r: u64| (r >> 11) as f64 / (1u64 << 53) as f64;
     for _ in 0..count {
-        let p = std::array::from_fn(|i| at[i] + unit(client_random()) * PARTICLE_RADIUS * 2.0 - PARTICLE_RADIUS);
+        let p = std::array::from_fn(|i| at[i] + unit(client_random()) * radius * 2.0 - radius);
         let _ = host.add_particle(&mod_api::ParticleOptions::simple(key), p, [0.0; 3]);
     }
 }

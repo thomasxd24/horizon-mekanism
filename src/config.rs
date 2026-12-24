@@ -284,6 +284,8 @@ pub fn wired(e: &Entry) -> bool {
 
 /// `GeneralConfig`'s options read here (`settings.rs` and `server_config.rs` hold older ones).
 const GENERAL: &[&str] = &[
+    "prefilled.fluidTanks",
+    "prefilled.chemicalTanks",
     "energy_conversion.maxEnergyPerSteam",
     "maxUpgradeMultiplier",
     "maxSolarNeutronActivatorRate",
@@ -322,10 +324,36 @@ const GENERAL: &[&str] = &[
 ];
 
 /// `ClientConfig`'s options read here.
-const CLIENT: &[&str] = &["rendering.energyColor", "rendering.berRange"];
+const CLIENT: &[&str] = &[
+    "rendering.energyColor",
+    "rendering.berRange",
+    "rendering.particle.machineEffects",
+    "rendering.particle.radiationParticleRadius",
+    "rendering.particle.radiationParticleCount",
+];
 
 /// `GearConfig`'s options read here.
 const GEAR: &[&str] = &[
+    "jetpack.fillRate",
+    "scuba_tank.fillRate",
+    "flamethrower.fillRate",
+    "canteen.transferRate",
+    "gauge_dropper.transferRate",
+    "atomic_disassembler.slowMode",
+    "atomic_disassembler.fastMode",
+    "atomic_disassembler.slowEnergyChance",
+    "atomic_disassembler.miningCount",
+    "mekatool.extendedMining",
+    "mekatool.energy_usage.normal",
+    "mekatool.energy_usage.fast",
+    "mekatool.energy_usage.super_fast",
+    "mekatool.energy_usage.extreme",
+    "mekatool.energy_usage.weapon",
+    "mekatool.energy_usage.hoe",
+    "mekatool.energy_usage.shovel",
+    "mekatool.energy_usage.axe",
+    "mekatool.energy_usage.shearEntity",
+    "mekatool.energy_usage.shearTrim",
     "jetpack.capacity",
     "scuba_tank.capacity",
     "flamethrower.capacity",
@@ -384,6 +412,9 @@ const GEAR: &[&str] = &[
 ];
 
 fn each_wired(f: &mut dyn FnMut(&'static Entry)) {
+    for p in &OREDICT_PREFIXES {
+        f(&p.0);
+    }
     each(&mut |e| {
         if wired(e) {
             f(e);
@@ -420,6 +451,27 @@ pub fn machine_usage(id: &str, base: u32) -> u32 {
     option.get() as u32
 }
 
+const fn prefix(path: &'static str) -> Bool {
+    Bool::new(File::General, path, true, "Whether the Oredictionificator takes tags with this prefix (one of Mekanism's validItemFilters).")
+}
+
+/// `validOredictionificatorFilters`. Adapted: a mod's settings have no text or list, so each of
+/// Mekanism's prefixes is a switch and other ones can't be added.
+static OREDICT_PREFIXES: [Bool; 6] = [
+    prefix("oredictionificator.validItemFilters.c.ingots"),
+    prefix("oredictionificator.validItemFilters.c.ores"),
+    prefix("oredictionificator.validItemFilters.c.dusts"),
+    prefix("oredictionificator.validItemFilters.c.nuggets"),
+    prefix("oredictionificator.validItemFilters.c.storage_blocks"),
+    prefix("oredictionificator.validItemFilters.c.raw_materials"),
+];
+
+/// The tag prefixes a filter may have, in the namespace `c`.
+pub fn oredict_prefixes() -> impl Iterator<Item = &'static str> {
+    const NAMES: [&str; 6] = ["ingots/", "ores/", "dusts/", "nuggets/", "storage_blocks/", "raw_materials/"];
+    NAMES.into_iter().zip(&OREDICT_PREFIXES).filter(|(_, on)| on.get()).map(|(name, _)| name)
+}
+
 static TICKS: AtomicU32 = AtomicU32::new(0);
 
 /// Reads the settings where the world runs, once a second (called every server tick).
@@ -431,6 +483,19 @@ pub fn refresh(host: &dyn Host) {
 
 /// `MekanismTileEntityRenderer.getViewDistance`: `berRange`. Horizon asks each block once.
 struct BerRange;
+
+static CLIENT_TICKS: AtomicU32 = AtomicU32::new(0);
+
+/// Reads the client options (`ClientConfig`) once a second, also while playing on a server.
+pub fn refresh_client(host: &dyn mod_api::ClientHost) {
+    if CLIENT_TICKS.fetch_add(1, Ordering::Relaxed).is_multiple_of(20) {
+        each_wired(&mut |e| {
+            if e.file == File::Client {
+                e.read(host.setting(crate::MOD_ID, &e.key()).as_deref());
+            }
+        });
+    }
+}
 
 #[mod_api::horizon_part]
 impl mod_api::BlockPart for BerRange {}

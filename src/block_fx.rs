@@ -126,6 +126,9 @@ pub fn register(r: &mut dyn Registrar) {
 
 /// The `block_animate_tick` hook.
 pub fn animate_tick(host: &mut dyn ClientHost, event: &mut mod_api::BlockAnimateTickEvent<'_>) {
+    if !crate::config::client::MACHINE_EFFECTS.get() {
+        return;
+    }
     let Some(keys) = KEYS.get() else { return };
     let Some(fx) = keys.blocks.get(&event.state.block()) else { return };
     let states = mod_api::HostBlockStates::block_states(&*host);

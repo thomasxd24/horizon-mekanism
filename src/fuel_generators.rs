@@ -287,7 +287,7 @@ impl mod_api::BlockEntityPart for Generator {
                     && gas_fuel(0, &id)
                     && (tank.amount == 0 || tank.chemical.as_deref() == Some(id.as_str()))
                 {
-                    let room = tank.capacity.saturating_sub(tank.amount);
+                    let room = tank.capacity.saturating_sub(tank.amount).min(crate::chem_items::rate(&stack));
                     if room > 0
                         && let Some((id, took, emptied)) = crate::chem_items::drain(&stack, Some(&id), room)
                     {

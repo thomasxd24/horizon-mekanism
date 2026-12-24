@@ -12,6 +12,7 @@
 //! and join the search tab. `tools/convert.py` leaves the plain upgrade and module out of the
 //! declaration, as Mekanism lists neither.
 
+use crate::config::general as config;
 use mod_api::{Compound, ItemKey, ItemStack, Registrar, Tag};
 use std::sync::OnceLock;
 
@@ -77,13 +78,13 @@ pub fn stacks(has_fluid: impl Fn(&str) -> bool) -> Vec<ItemStack> {
     let mut out: Vec<ItemStack> = UPGRADES.iter().filter_map(|k| upgrade_stack(k, 1)).collect();
     out.extend(crate::modules::MODULES.iter().filter_map(|d| crate::modules::module_stack(d.id, 1)));
     let Some(keys) = KEYS.get() else { return out };
-    if let Some((capacity, _)) = crate::fluid_tank_item::tank_info(keys.fluid_tank) {
+    if let Some((capacity, _)) = crate::fluid_tank_item::tank_info(keys.fluid_tank).filter(|_| config::PREFILLED_FLUID_TANKS.get()) {
         for fluid in tank_fluids(has_fluid) {
             out.extend(with_saved(keys.fluid_tank, crate::fluid_tank_item::with_fluid(Compound::new(), fluid, capacity, capacity)));
         }
     }
     let capacity = ItemStack::new(keys.chemical_tank, 1).and_then(|s| crate::chem_items::holds(&s)).map_or(0, |h| h.capacity);
-    if capacity > 0 {
+    if capacity > 0 && config::PREFILLED_CHEMICAL_TANKS.get() {
         for chemical in tank_chemicals() {
             out.extend(with_saved(keys.chemical_tank, crate::chem_items::with_saved_tank(Compound::new(), &chemical, capacity)));
         }

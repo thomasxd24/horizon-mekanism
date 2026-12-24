@@ -12,6 +12,9 @@ struct Field {
     menu: Option<&'static str>,
     focused: bool,
     typed: String,
+    /// Where typing goes, in characters, and where the selection started (the same: none).
+    cursor: usize,
+    anchor: usize,
     max: usize,
     allowed: Option<fn(char) -> bool>,
     pos: Option<[i32; 3]>,
@@ -64,11 +67,91 @@ impl Field {
     /// Leaves the text to be sent and empties the field.
     fn enter(&mut self) {
         let text = std::mem::take(&mut self.typed);
+        (self.cursor, self.anchor) = (0, 0);
         // An empty text clears a search or filter; a frequency needs a name.
         let empty_ok = !self.prefix.is_empty() && self.prefix != "public:" && self.prefix != "private:";
         if let (Some(menu), Some(pos), false) = (self.menu, self.pos, text.is_empty() && !empty_ok) {
             self.pending = Some((menu.to_owned(), pos, format!("{}{text}", self.prefix)));
         }
+    }
+
+    fn len(&self) -> usize {
+        self.typed.chars().count()
+    }
+
+    /// The selected characters: from the first to after the last.
+    fn selection(&self) -> (usize, usize) {
+        (self.cursor.min(self.anchor), self.cursor.max(self.anchor))
+    }
+
+    fn selected(&self) -> String {
+        let (from, to) = self.selection();
+        self.typed.chars().skip(from).take(to - from).collect()
+    }
+
+    /// `EditBox.insertText`: `text` in place of the selection, as far as it is allowed and fits.
+    fn insert(&mut self, text: &str) {
+        let (from, to) = self.selection();
+        let room = self.max.saturating_sub(self.len() - (to - from));
+        let new: String = text.chars().filter(|c| self.allowed.is_some_and(|ok| ok(*c))).take(room).collect();
+        let head: String = self.typed.chars().take(from).collect();
+        let tail: String = self.typed.chars().skip(to).collect();
+        self.cursor = from + new.chars().count();
+        self.anchor = self.cursor;
+        self.typed = format!("{head}{new}{tail}");
+    }
+
+    /// Where the cursor goes from here: one character, or with `word` over a word and its spaces
+    /// (`EditBox.getWordPosition`).
+    fn toward(&self, back: bool, word: bool) -> usize {
+        let chars: Vec<char> = self.typed.chars().collect();
+        let mut at = self.cursor;
+        if !word {
+            return if back { at.saturating_sub(1) } else { (at + 1).min(chars.len()) };
+        }
+        if back {
+            while at > 0 && chars[at - 1] == ' ' {
+                at -= 1;
+            }
+            while at > 0 && chars[at - 1] != ' ' {
+                at -= 1;
+            }
+        } else {
+            while at < chars.len() && chars[at] != ' ' {
+                at += 1;
+            }
+            while at < chars.len() && chars[at] == ' ' {
+                at += 1;
+            }
+        }
+        at
+    }
+
+    fn move_to(&mut self, at: usize, select: bool) {
+        self.cursor = at;
+        if !select {
+            self.anchor = at;
+        }
+    }
+
+    /// Backspace and Delete: the selection, else what lies on that side of the cursor.
+    fn delete(&mut self, back: bool, word: bool) {
+        if self.cursor == self.anchor {
+            self.cursor = self.toward(back, word);
+        }
+        self.insert("");
+    }
+
+    /// The text with its cursor, as vanilla's: `_` after the end, `|` within.
+    fn shown(&self) -> String {
+        if !self.focused {
+            return self.typed.clone();
+        }
+        if self.cursor >= self.len() {
+            return format!("{}_", self.typed);
+        }
+        let head: String = self.typed.chars().take(self.cursor).collect();
+        format!("{head}|{}", &self.typed[head.len()..])
     }
 }
 
@@ -112,7 +195,16 @@ pub fn prefix(menu: &'static str) -> String {
 
 /// What the field shows: the text, with a cursor while focused.
 pub fn shown(menu: &'static str) -> (String, bool) {
-    with(|f| if f.menu == Some(menu) { (if f.focused { format!("{}_", f.typed) } else { f.typed.clone() }, f.focused) } else { (String::new(), false) })
+    with(|f| if f.menu == Some(menu) { (f.shown(), f.focused) } else { (String::new(), false) })
+}
+
+/// Marks the selection behind the focused field's text, which starts at `at` and is `shown`.
+pub fn draw_selection(draw: &mut dyn mod_api::DrawContext, shown: &str, focused: bool, at: [f32; 2], height: f32, scale: f32) {
+    let Some((from, to)) = with(|f| (focused && f.focused && f.cursor != f.anchor && f.shown() == shown).then(|| f.selection())) else { return };
+    // The cursor is a character of the text drawn: before the selection or after it.
+    let width = |n: usize| draw.text_width(&shown.chars().take(n).collect::<String>()) * scale;
+    let (x, end) = (width(from), width(to + 1));
+    draw.fill([at[0] + x, at[1], end - x, height], 0xFF_30_50_C0);
 }
 
 /// The text itself, without a cursor.
@@ -125,27 +217,88 @@ pub fn set_text(menu: &'static str, text: &str) {
     with(|f| {
         if f.menu == Some(menu) {
             f.typed = text.to_owned();
+            let end = f.len();
+            f.move_to(end, false);
         }
     });
+}
+
+/// The clipboard's text while a key is handled. A wasm build's host has no clipboard.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn clipboard(host: &dyn ClientHost) -> Option<String> {
+    host.clipboard_text()
+}
+#[cfg(target_arch = "wasm32")]
+pub fn clipboard(_: &dyn ClientHost) -> Option<String> {
+    None
+}
+
+/// Puts text on the clipboard; false when it can't.
+#[cfg(not(target_arch = "wasm32"))]
+fn set_clipboard(host: &dyn ClientHost, text: &str) -> bool {
+    host.set_clipboard_text(text)
+}
+#[cfg(target_arch = "wasm32")]
+fn set_clipboard(_: &dyn ClientHost, _: &str) -> bool {
+    false
 }
 
 fn focused_on(menu: Option<&str>) -> bool {
     with(|f| f.focused && f.menu.is_some() && f.menu == menu)
 }
 
-/// Keys while a field has focus: Backspace deletes, Enter sends, Escape lets go; the rest stay
-/// out of the screen (no inventory key closing it).
-pub fn key_pressed(event: &mut mod_api::ScreenKeyPressedPreEvent<'_>) -> Flow {
+/// Keys while a field has focus (`EditBox.keyPressed`): the arrows, Home and End move the cursor
+/// (with Shift they select, with Control by words), Backspace and Delete, Control with A, C, X
+/// and V; Enter sends, Escape lets go; the rest stay out of the screen (no inventory key closing
+/// it).
+pub fn key_pressed(host: &dyn ClientHost, event: &mut mod_api::ScreenKeyPressedPreEvent<'_>) -> Flow {
     if !focused_on(event.screen.menu) {
         return Flow::Continue;
     }
+    // GLFW's shift and control bits.
+    let (shift, control) = (event.modifiers & 1 != 0, event.modifiers & 2 != 0);
     with(|f| match event.key {
         "key.keyboard.escape" => {
             f.focused = false;
             Flow::Continue
         }
         "key.keyboard.backspace" => {
-            f.typed.pop();
+            f.delete(true, control);
+            Flow::Cancel
+        }
+        "key.keyboard.delete" => {
+            f.delete(false, control);
+            Flow::Cancel
+        }
+        "key.keyboard.left" | "key.keyboard.right" => {
+            let at = f.toward(event.key == "key.keyboard.left", control);
+            f.move_to(at, shift);
+            Flow::Cancel
+        }
+        "key.keyboard.home" => {
+            f.move_to(0, shift);
+            Flow::Cancel
+        }
+        "key.keyboard.end" => {
+            let end = f.len();
+            f.move_to(end, shift);
+            Flow::Cancel
+        }
+        "key.keyboard.a" if control => {
+            (f.anchor, f.cursor) = (0, f.len());
+            Flow::Cancel
+        }
+        "key.keyboard.c" | "key.keyboard.x" if control => {
+            let text = f.selected();
+            if !text.is_empty() && set_clipboard(host, &text) && event.key == "key.keyboard.x" {
+                f.insert("");
+            }
+            Flow::Cancel
+        }
+        "key.keyboard.v" if control => {
+            if let Some(text) = clipboard(host) {
+                f.insert(&text);
+            }
             Flow::Cancel
         }
         "key.keyboard.enter" | "key.keyboard.keypad.enter" => {
@@ -161,8 +314,8 @@ pub fn char_typed(event: &mut mod_api::ScreenCharTypedPreEvent<'_>) -> Flow {
         return Flow::Continue;
     }
     with(|f| {
-        if f.allowed.is_some_and(|ok| ok(event.c)) && f.typed.chars().count() < f.max {
-            f.typed.push(event.c);
+        if f.allowed.is_some_and(|ok| ok(event.c)) {
+            f.insert(&event.c.to_string());
         }
     });
     Flow::Cancel
@@ -178,14 +331,32 @@ pub struct TextEntry {
 
 static TOKEN: OnceLock<ToServer<TextEntry>> = OnceLock::new();
 
+/// Sends `text` for the block of `menu` at `pos` with the next tick (a window's Save).
+pub fn send(menu: &'static str, pos: [i32; 3], text: String) {
+    OUT.lock().unwrap().push((menu, pos, text));
+}
+
+static OUT: Mutex<Vec<(&'static str, [i32; 3], String)>> = Mutex::new(Vec::new());
+
 /// Sends what Enter left waiting.
 pub fn client_tick(host: &mut dyn ClientHost) {
+    for (menu, pos, text) in std::mem::take(&mut *OUT.lock().unwrap()) {
+        if let Some(token) = TOKEN.get() {
+            let _ = token.send(host, &TextEntry { menu: menu.to_owned(), pos: pos.to_vec(), text });
+        }
+    }
     let pending = with(|f| f.pending.take());
     // The sorter's fields belong to a window on the client (`GuiFilter`): nothing to send yet.
     if let Some((menu, _, text)) = &pending
         && menu == crate::sorter::ID
     {
         crate::sorter_filters::entered(&*host, text);
+        return;
+    }
+    if let Some((menu, _, text)) = &pending
+        && menu == crate::oredictionificator::ID
+    {
+        crate::oredict_filter::entered(&*host, text);
         return;
     }
     if let (Some((menu, pos, text)), Some(token)) = (pending, TOKEN.get()) {
@@ -225,6 +396,30 @@ pub fn near(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], id: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cursor_moves_selects_and_types_within_the_text() {
+        let mut f = Field { max: 8, allowed: Some(|c| c != '!'), focused: true, ..Default::default() };
+        f.insert("ab!cd");
+        assert_eq!((f.shown().as_str(), f.cursor), ("abcd_", 4));
+        let at = f.toward(true, false);
+        f.move_to(at, false);
+        assert_eq!(f.shown(), "abc|d");
+        f.move_to(1, true);
+        assert_eq!((f.selected().as_str(), f.selection()), ("bc", (1, 3)));
+        // Typing replaces the selection, and what is too long is cut.
+        f.insert("é 23456789");
+        assert_eq!((f.typed.as_str(), f.cursor), ("aé 2345d", 7));
+        let at = f.toward(true, true);
+        assert_eq!(at, 3);
+        f.delete(true, true);
+        assert_eq!((f.typed.as_str(), f.cursor, f.anchor), ("aé d", 3, 3));
+        f.delete(false, false);
+        f.delete(false, false);
+        assert_eq!((f.typed.as_str(), f.shown().as_str()), ("aé ", "aé _"));
+        f.enter();
+        assert_eq!((f.cursor, f.anchor, f.shown().as_str()), (0, 0, "_"));
+    }
 
     #[test]
     fn entering_a_text_leaves_it_to_be_sent_and_empties_the_field() {

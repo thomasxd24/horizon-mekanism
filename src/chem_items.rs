@@ -28,21 +28,32 @@ pub struct Holds {
     pub store: Store,
 }
 
-static ITEMS: Mutex<Vec<(ItemKey, Holds)>> = Mutex::new(Vec::new());
+/// An item's transfer rate (an option, read when used).
+type Rate = Box<dyn Fn() -> u64 + Send>;
 
-/// Registers `item` as holding `chemical` (none: any) up to `capacity`.
-pub fn add(item: ItemKey, chemical: Option<&'static str>, capacity: u64) {
-    ITEMS.lock().unwrap().push((item, Holds { chemical, capacity, store: Store::Component }));
+static ITEMS: Mutex<Vec<(ItemKey, Holds, Rate)>> = Mutex::new(Vec::new());
+
+/// Registers `item` as holding `chemical` (none: any) up to `capacity`, with the option that says
+/// how fast slots fill and empty it.
+pub fn add(item: ItemKey, chemical: Option<&'static str>, capacity: u64, rate: &'static crate::config::Int) {
+    ITEMS.lock().unwrap().push((item, Holds { chemical, capacity, store: Store::Component }, Box::new(|| rate.get() as u64)));
 }
 
-/// Registers a chemical tank's item, holding any chemical up to `capacity` in its saved tank.
-pub fn add_tank(item: ItemKey, capacity: u64, creative: bool) {
+/// Registers a chemical tank's item, holding any chemical up to `capacity` in its saved tank and
+/// moving up to `rate` a tick (`ComponentBackedChemicalTankTank`: its tier's output).
+pub fn add_tank(item: ItemKey, capacity: u64, rate: u64, creative: bool) {
     let store = if creative { Store::Creative } else { Store::SavedTank };
-    ITEMS.lock().unwrap().push((item, Holds { chemical: None, capacity, store }));
+    ITEMS.lock().unwrap().push((item, Holds { chemical: None, capacity, store }, Box::new(move || rate)));
 }
 
 pub fn holds(stack: &ItemStack) -> Option<Holds> {
-    ITEMS.lock().unwrap().iter().find(|(k, _)| *k == stack.item()).map(|(_, h)| *h)
+    ITEMS.lock().unwrap().iter().find(|(k, ..)| *k == stack.item()).map(|(_, h, _)| *h)
+}
+
+/// How much a slot moves into or out of the item in a tick (`ComponentBackedResourceContainer`'s
+/// rate limit, which a player's own click passes by).
+pub fn rate(stack: &ItemStack) -> u64 {
+    ITEMS.lock().unwrap().iter().find(|(k, ..)| *k == stack.item()).map_or(0, |(.., r)| r())
 }
 
 struct Raw;

@@ -700,7 +700,7 @@ pub fn change_mode(c: &mut Container, shift: i32) -> Vec<String> {
     for (id, enabled) in ids {
         match mode_setting(&id) {
             Some(name) if enabled => {
-                if name == "extended_mode" && shift % 2 == 0 {
+                if name == "extended_mode" && (shift % 2 == 0 || !crate::config::gear::MEKATOOL_EXTENDED_MINING.get()) {
                     continue;
                 }
                 let before = c.setting(&id, name);
@@ -844,8 +844,6 @@ pub fn armor(kind: Kind) -> Option<(f64, &'static str, &'static str)> {
 
 pub const TOOL_BASE_DAMAGE: f64 = 4.0;
 pub const TOOL_ATTACK_SPEED: f64 = -2.4;
-/// `mekaToolEnergyUsageWeapon`: joules per 4 damage of attack amplification.
-pub const WEAPON_USAGE: f64 = 2.0;
 
 /// `AttackDamage`'s damage by index.
 pub const ATTACK_DAMAGE: [f64; 6] = [0.0, 4.0, 8.0, 16.0, 24.0, 32.0];
@@ -858,7 +856,8 @@ pub fn attack_bonus(c: &Container, energy: i64) -> (f64, i64) {
     if unit <= 0.0 {
         return (0.0, 0);
     }
-    let cost = (WEAPON_USAGE * (unit / 4.0)) as i64;
+    // `mekaToolEnergyUsageWeapon`: joules per 4 damage of attack amplification.
+    let cost = (crate::config::gear::MEKATOOL_ENERGY_USAGE_WEAPON.get() as f64 * (unit / 4.0)) as i64;
     if energy < cost {
         (unit * energy.max(0) as f64 / cost.max(1) as f64, cost)
     } else {

@@ -619,7 +619,7 @@ pub fn key_pressed(host: &dyn ClientHost, event: &mut mod_api::ScreenKeyPressedP
         } else if event.key == "key.keyboard.v" && event.modifiers & 2 != 0 {
             // GLFW's control bit. Only the native host reads the clipboard.
             #[cfg(not(target_arch = "wasm32"))]
-            let text = host.clipboard_text();
+            let text = crate::text_input::clipboard(host);
             #[cfg(target_arch = "wasm32")]
             let text = None::<String>;
             if let Some(text) = text {

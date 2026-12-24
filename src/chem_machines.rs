@@ -622,7 +622,7 @@ fn chem_slot_tick(def: &ChemDef, inv: &mut Inv<ItemStack>, rotary: Rotary) {
             if tank.amount > 0 && tank.chemical.as_deref() != Some(id.as_str()) || !accepts(def, input, &id) {
                 continue;
             }
-            let room = tank.capacity.saturating_sub(tank.amount);
+            let room = tank.capacity.saturating_sub(tank.amount).min(crate::chem_items::rate(&stack));
             if room > 0
                 && let Some((id, took, emptied)) = crate::chem_items::drain(&stack, Some(&id), room)
                 && settle_chemical(&mut inv.items, slot, output, emptied, true)
@@ -630,7 +630,7 @@ fn chem_slot_tick(def: &ChemDef, inv: &mut Inv<ItemStack>, rotary: Rotary) {
                 tank.insert(&id, took, false);
             }
         } else if let Some(chemical) = tank.chemical.clone().filter(|_| tank.amount > 0) {
-            let (went, filled) = crate::chem_items::fill(&stack, &chemical, tank.amount);
+            let (went, filled) = crate::chem_items::fill(&stack, &chemical, tank.amount.min(crate::chem_items::rate(&stack)));
             if went > 0 && settle_chemical(&mut inv.items, slot, output, filled, false) {
                 tank.extract(went, false);
             }

@@ -164,6 +164,7 @@ mod menu_types;
 mod text_input;
 mod world_data;
 mod oredictionificator;
+mod oredict_filter;
 mod chem_items;
 mod frequencies;
 mod hud;
@@ -277,7 +278,7 @@ impl Hooks for Mekanism {
                 (fission::ID, fission::set_rate_limit),
                 (fusion::ID, fusion::set_injection),
                 (entangloporter::ID, entangloporter::set_frequency),
-                (oredictionificator::ID, oredictionificator::add_filter),
+                (oredictionificator::ID, oredictionificator::edit_filter),
                 (miner_config::ID, miner_config::text),
                 (portable_qio::ID, portable_qio::set_search),
                 (portable_teleporter::ID, portable_teleporter::set_frequency),
@@ -620,6 +621,7 @@ impl Hooks for Mekanism {
         alarm::client_tick(&*host);
         looks::client_tick(&*host);
         radiation::client_tick(host);
+        config::refresh_client(&*host);
     }
 
     fn register_particle_providers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterParticleProvidersEvent<'_>) {
@@ -763,6 +765,7 @@ impl Hooks for Mekanism {
         security_tab::closed();
         machine_screen::closed();
         sorter_filters::closed();
+        oredict_filter::closed();
         frequencies::closed();
         qio_select::closed();
     }
@@ -788,7 +791,7 @@ impl Hooks for Mekanism {
         if matches!(tweaker::key_pressed(host, event), Flow::Cancel) {
             return Flow::Cancel;
         }
-        text_input::key_pressed(event)
+        text_input::key_pressed(host, event)
     }
 
     fn screen_char_typed_pre(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenCharTypedPreEvent<'_>) -> Flow {
