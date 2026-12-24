@@ -110,10 +110,13 @@ fn made_by(key: &Key, owners: &BTreeMap<String, u128>, player: u128) -> bool {
     player != 0 && key.owner.or_else(|| owners.get(&key.encode()).copied()) == Some(player)
 }
 
-/// This session's deleted ones (their loaded blocks leave them) and the ones known to be listed.
+/// The deleted ones, saved with the world so that a block which was unloaded then still leaves its
+/// frequency when it loads, and the ones known to be listed.
 #[derive(Default)]
 struct Session {
     generation: u64,
+    /// The kinds whose deleted ones were read from the world.
+    read: BTreeSet<String>,
     deleted: BTreeSet<(String, Key)>,
     known: BTreeSet<(String, Key)>,
 }
@@ -129,6 +132,31 @@ fn session<T>(f: impl FnOnce(&mut Session) -> T) -> T {
     f(s)
 }
 
+fn deleted_section(kind: &str) -> String {
+    format!("{}_deleted", section(kind))
+}
+
+/// Reads the deleted ones of `kind` once a world.
+fn read_deleted(s: &mut Session, kind: &str) {
+    if s.read.contains(kind) {
+        return;
+    }
+    s.read.insert(kind.to_owned());
+    let saved = crate::world_data::section(&deleted_section(kind)).map(|c| read_keys(&c)).unwrap_or_default();
+    s.deleted.extend(saved.into_iter().map(|k| (kind.to_owned(), k)));
+}
+
+/// Notes `key` as deleted or, named again, as not.
+fn set_deleted(s: &mut Session, kind: &str, key: &Key, gone: bool) {
+    read_deleted(s, kind);
+    let entry = (kind.to_owned(), key.clone());
+    let changed = if gone { s.deleted.insert(entry) } else { s.deleted.remove(&entry) };
+    if changed {
+        let keys = s.deleted.iter().filter(|(k, _)| k == kind).map(|(_, key)| key.clone()).collect();
+        crate::world_data::set_section(&deleted_section(kind), write_section(&keys, &BTreeMap::new()));
+    }
+}
+
 /// Who made `key`; None for a public one from before 0.5.0.
 pub fn maker(kind: &str, key: &Key) -> Option<u128> {
     key.owner.or_else(|| read_owners(&crate::world_data::section(&section(kind))?).get(&key.encode()).copied())
@@ -139,7 +167,7 @@ pub fn maker(kind: &str, key: &Key) -> Option<u128> {
 pub fn add(kind: &str, key: &Key, player: u128) {
     let _guard = LOCK.lock().unwrap();
     session(|s| {
-        s.deleted.remove(&(kind.to_owned(), key.clone()));
+        set_deleted(s, kind, key, false);
         s.known.insert((kind.to_owned(), key.clone()));
     });
     let c = crate::world_data::section(&section(kind)).unwrap_or_default();
@@ -172,7 +200,7 @@ pub fn delete(kind: &str, key: &Key, player: u128) -> bool {
     crate::world_data::set_section(&section(kind), write_section(&keys, &owners));
     session(|s| {
         s.known.remove(&(kind.to_owned(), key.clone()));
-        s.deleted.insert((kind.to_owned(), key.clone()));
+        set_deleted(s, kind, key, true);
     });
     if kind == crate::entangloporter::KIND {
         crate::entangloporter::forget(key);
@@ -184,9 +212,12 @@ pub fn delete(kind: &str, key: &Key, player: u128) -> bool {
     true
 }
 
-/// Whether `key` was deleted since the world loaded.
+/// Whether `key` was deleted and not named again.
 pub fn deleted(kind: &str, key: &Key) -> bool {
-    session(|s| s.deleted.contains(&(kind.to_owned(), key.clone())))
+    session(|s| {
+        read_deleted(s, kind);
+        s.deleted.contains(&(kind.to_owned(), key.clone()))
+    })
 }
 
 /// `TileComponentFrequency.updateFrequency`, each tick of a block: it leaves a deleted
@@ -732,6 +763,9 @@ mod tests {
         assert!(of(&block).is_none() && all(kind).is_empty());
         prune(kind, &mut other, true);
         assert!(of(&other).is_none() && all(kind).is_empty());
+        // After a restart a block that was unloaded still leaves it.
+        *SESSION.lock().unwrap() = None;
+        assert!(deleted(kind, &key));
         // Named again, it works again; a trusted one is lost with the trust.
         add(kind, &key, 9);
         assert!(!deleted(kind, &key) && !delete(kind, &key, 7));
