@@ -76,6 +76,19 @@ pub enum Check {
     BabyFreezes { pos: [i32; 3] },
     /// A balloon let go at `pos` goes to where it should be, two blocks up, as over a flying player.
     BalloonFollows { pos: [i32; 3] },
+    /// The chest's grid crafts `result`, whose saved tanks hold exactly this chemical and this
+    /// fluid (id and mB, "" for none).
+    CraftTanks { pos: [i32; 3], result: &'static str, chemical: (&'static str, u64), fluid: (&'static str, u32) },
+    /// The locked bin at `pos` holds `count` of `item`, so does its `/clone` at `copy`, and so
+    /// does the bin itself once a tier installer made it `to`.
+    BinKeeps { pos: [i32; 3], copy: [i32; 3], to: &'static str, item: &'static str, count: u64 },
+    /// The dynamic tank with its lowest corner at `pos` holds `amount` mB of fluid, and holds it
+    /// again after its wall at `wall`, then that corner itself, was broken and replaced.
+    TankRebuilt { pos: [i32; 3], wall: [i32; 3], amount: u64 },
+    /// The evaporation tower with its lowest corner at `pos` is at least `above` K warmer than the air.
+    TowerWarmer { pos: [i32; 3], above: f64 },
+    /// The frequency of the QIO block at `pos` stores exactly `count` of `item`.
+    QioStores { pos: [i32; 3], item: &'static str, count: u64 },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -170,6 +183,57 @@ pub const TESTS: &[Test] = &[
     // The electric pump takes energy at its back only (`BACK_ONLY`).
     Test { id: "machine/pump_back_energy", structure: "pump_back_energy", setup_ticks: 20, checks: &[Check::EnergyAtLeast { pos: M, min: 1 }], known_failure: None },
     Test { id: "machine/pump_front_energy", structure: "pump_front_energy", setup_ticks: 20, checks: &[Check::EnergyBelow { pos: M, max: 1 }], known_failure: None },
+    // So does the laser: not at its front, nor at a side.
+    Test { id: "machine/laser_back_energy", structure: "laser_back_energy", setup_ticks: 20, checks: &[Check::EnergyAtLeast { pos: M, min: 1 }], known_failure: None },
+    Test { id: "machine/laser_front_energy", structure: "laser_front_energy", setup_ticks: 20, checks: &[Check::EnergyBelow { pos: M, max: 1 }], known_failure: None },
+    Test { id: "machine/laser_side_energy", structure: "laser_side_energy", setup_ticks: 20, checks: &[Check::EnergyBelow { pos: M, max: 1 }], known_failure: None },
+    // A crusher with a full output waits, its input untouched.
+    Test {
+        id: "machine/crusher_output_full",
+        structure: "crusher_output_full",
+        setup_ticks: OPERATION,
+        checks: &[out(0, "mekanism:ingot_osmium", 3), out(1, "mekanism:dust_osmium", 64), Check::State { pos: M, property: "active", value: "false" }],
+        known_failure: None,
+    },
+    // 500 cobblestone in a locked basic bin.
+    Test {
+        id: "bin/keeps_contents",
+        structure: "bin_keeps",
+        setup_ticks: 5,
+        checks: &[Check::BinKeeps { pos: [0, 0, 0], copy: [2, 0, 0], to: "mekanism:advanced_bin", item: "minecraft:cobblestone", count: 500 }],
+        known_failure: None,
+    },
+    // A chest's items into a drive (`tryImport`: one type every 11 ticks), and only the filtered
+    // cobblestone out of it into the other chest.
+    Test {
+        id: "qio/import_export",
+        structure: "qio_import_export",
+        setup_ticks: 80,
+        checks: &[
+            Check::NoItem { pos: [0, 0, 0], item: "minecraft:cobblestone" },
+            Check::NoItem { pos: [0, 0, 0], item: "minecraft:dirt" },
+            Check::AnyItem { pos: [4, 0, 0], item: "minecraft:cobblestone", min: 20 },
+            Check::NoItem { pos: [4, 0, 0], item: "minecraft:dirt" },
+            Check::QioStores { pos: [2, 0, 0], item: "minecraft:dirt", count: 7 },
+            Check::QioStores { pos: [2, 0, 0], item: "minecraft:cobblestone", count: 0 },
+        ],
+        known_failure: None,
+    },
+    Test {
+        id: "multiblock/dynamic_tank_rebuilt",
+        structure: "dynamic_tank_water",
+        setup_ticks: 20,
+        checks: &[Check::TankRebuilt { pos: [0, 0, 0], wall: [2, 1, 1], amount: 5_000 }],
+        known_failure: None,
+    },
+    // A fuelwood heater burning coal beside a wall block of the smallest tower.
+    Test {
+        id: "heat/fuelwood_warms_tower",
+        structure: "fuelwood_tower",
+        setup_ticks: 160,
+        checks: &[Check::State { pos: [0, 0, 1], property: "active", value: "true" }, Check::TowerWarmer { pos: [1, 0, 0], above: 5.0 }],
+        known_failure: None,
+    },
     // 8 speed upgrades: 20 ticks an operation, so 60 ticks make at least two (an unupgraded
     // chamber makes none).
     Test { id: "upgrade/speed", structure: "speed_upgrade", setup_ticks: 60, checks: &[out(1, "mekanism:dust_iron", 4)], known_failure: None },
@@ -376,6 +440,27 @@ pub const TESTS: &[Test] = &[
         checks: &[Check::Craft { pos: [0, 0, 0], result: "mekanism:advanced_energy_cube", item: "", min: 0, energy: 4_000 }],
         known_failure: None,
     },
+    // `ResourceRecipeData`: a filled tank a tier up, and a filled chemical tank and a filled
+    // fluid tank into one machine that has both.
+    Test {
+        id: "craft/tier_up_keeps_chemical",
+        structure: "craft_chemical_tank",
+        setup_ticks: 1,
+        checks: &[Check::CraftTanks { pos: [0, 0, 0], result: "mekanism:advanced_chemical_tank", chemical: ("mekanism:hydrogen", 8_000), fluid: ("", 0) }],
+        known_failure: None,
+    },
+    Test {
+        id: "craft/two_tanks_into_one_machine",
+        structure: "craft_rotary",
+        setup_ticks: 1,
+        checks: &[Check::CraftTanks {
+            pos: [0, 0, 0],
+            result: "mekanism:rotary_condensentrator",
+            chemical: ("mekanism:hydrogen", 5_000),
+            fluid: ("minecraft:water", 4_000),
+        }],
+        known_failure: None,
+    },
 ];
 
 /// The chest's grid at `rel` crafted through the game's recipes, which must make `result`.
@@ -501,6 +586,104 @@ fn kept(out: &mod_api::ItemStack, result: &str, item: &str, min: u32, energy: i6
     Ok(())
 }
 
+/// [`Check::CraftTanks`].
+fn craft_tanks(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], result: &str, chemical: (&str, u64), fluid: (&str, u32)) -> Result<(), String> {
+    let out = craft_grid(host, context, rel, result)?;
+    let comps = out.components().map(|c| c.as_nbt().clone()).unwrap_or_default();
+    let saved = match comps.get(&crate::keep::COMPONENT.into()) {
+        Some(Tag::Compound(c)) => c.clone(),
+        _ => mod_api::Compound::new(),
+    };
+    let has = (crate::chem_items::saved_tank(&saved).unwrap_or_default(), crate::fluid_tank_item::saved_fluid(&saved).unwrap_or_default());
+    if has == ((chemical.0.to_owned(), chemical.1), (fluid.0.to_owned(), fluid.1)) {
+        Ok(())
+    } else {
+        Err(format!("{result} kept {has:?}, expected {chemical:?} and {fluid:?} (components {comps:?})"))
+    }
+}
+
+/// Puts `block` at `pos` by command, and lets the multiblocks look at the world again.
+fn set_block(host: &mut dyn ServerHost, pos: [i32; 3], block: &str) -> Result<(), String> {
+    let ran = host.commands().run_command_with_output(&format!("setblock {} {} {} {block}", pos[0], pos[1], pos[2]));
+    crate::cuboid::forget();
+    if ran.success { Ok(()) } else { Err(format!("setblock {block} failed: {:?}", ran.feedback)) }
+}
+
+/// [`Check::BinKeeps`].
+fn bin_keeps(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], copy: [i32; 3], to: &str, item: &str, count: u64) -> Result<(), String> {
+    let (level, pos, copy) = (context.level, context.absolute_pos(rel), context.absolute_pos(copy));
+    let block = |host: &dyn Host, at| level.block(host, at).map(|b| b.id(host).to_string()).unwrap_or_default();
+    let holds = |host: &dyn Host, at, what: &str| match crate::bins::held_at(host, level, at) {
+        Some((id, n, true)) if id == item && n == count => Ok(()),
+        other => Err(format!("{what} ({}) holds {other:?}, expected {count}x {item}, locked", block(host, at))),
+    };
+    holds(&*host, pos, "the bin")?;
+    let [x, y, z] = pos;
+    let ran = host.commands().run_command_with_output(&format!("clone {x} {y} {z} {x} {y} {z} {} {} {}", copy[0], copy[1], copy[2]));
+    if !ran.success {
+        return Err(format!("clone failed: {:?}", ran.feedback));
+    }
+    holds(&*host, copy, "its clone")?;
+    let from = block(&*host, pos);
+    crate::installers::install(host, pos, &from, to).ok_or_else(|| format!("{from} didn't become {to}"))?;
+    let now = block(&*host, pos);
+    if now != to {
+        return Err(format!("the installer made {now}, expected {to}"));
+    }
+    holds(&*host, pos, "the upgraded bin")
+}
+
+/// [`Check::TankRebuilt`]: the wall by command, the corner as when a player breaks it
+/// (`mb_cache::break_block` before the block goes, `restore` in the new corner's tick).
+fn tank_rebuilt(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], wall: [i32; 3], amount: u64) -> Result<(), String> {
+    const CASING: &str = "mekanism:dynamic_tank";
+    let (level, pos, wall) = (context.level, context.absolute_pos(rel), context.absolute_pos(wall));
+    let formed = |host: &dyn Host| crate::dynamic_tank::tank_at(host, level, pos);
+    let data = |host: &dyn Host| host.block_entity(level, pos).and_then(|e| e.data(host)).unwrap_or_default();
+    let held = |nbt: &mod_api::Compound, when: &str| match crate::dynamic_tank::Contents::read(nbt).amount {
+        n if n == amount => Ok(()),
+        n => Err(format!("{when}, the tank holds {n} mB, expected {amount}")),
+    };
+    formed(&*host).ok_or("no tank formed")?;
+    held(&data(&*host), "at first")?;
+    set_block(host, wall, "minecraft:air")?;
+    if formed(&*host).is_some() {
+        return Err("the tank is still formed with a wall gone".into());
+    }
+    set_block(host, wall, CASING)?;
+    formed(&*host).ok_or("the tank didn't form again with its wall back")?;
+    held(&data(&*host), "with its wall back")?;
+    crate::mb_cache::break_block(host, pos);
+    set_block(host, pos, "minecraft:air")?;
+    set_block(host, pos, CASING)?;
+    let tank = formed(&*host).ok_or("the tank didn't form again with its corner back")?;
+    let mut nbt = data(&*host);
+    crate::mb_cache::restore(host, level, "dynamic_tank", tank.min, tank.max, tank.min, pos, &mut nbt);
+    held(&nbt, "with its corner back")
+}
+
+/// [`Check::TowerWarmer`].
+fn tower_warmer(host: &dyn Host, context: &GameTestContext, rel: [i32; 3], above: f64) -> Result<(), String> {
+    let pos = context.absolute_pos(rel);
+    crate::evaporation::tower_at(host, context.level, pos).ok_or_else(|| format!("no tower at {rel:?}"))?;
+    let data = host.block_entity(context.level, pos).and_then(|e| e.data(host)).unwrap_or_default();
+    let temperature = match data.get(&"evaporation".into()) {
+        Some(Tag::Compound(c)) => crate::heat::double(c, "temperature"),
+        _ => None,
+    };
+    let air = crate::heat::ambient_at(host, context.level, pos);
+    if temperature.is_some_and(|t| t >= air + above) { Ok(()) } else { Err(format!("the tower is at {temperature:?} K, the air at {air} K, expected {above} K more")) }
+}
+
+/// [`Check::QioStores`].
+fn qio_stores(host: &dyn Host, context: &GameTestContext, rel: [i32; 3], item: &str, count: u64) -> Result<(), String> {
+    let freq = crate::qio::block_frequency(host, context.level, context.absolute_pos(rel)).ok_or_else(|| format!("no frequency at {rel:?}"))?;
+    let (all, capacity, _) = crate::qio::stored(host, &freq);
+    let id = Some(&Tag::String(item.into()));
+    let have: u64 = all.iter().filter(|(i, _)| i.get(&"id".into()) == id).map(|(_, n)| n).sum();
+    if have == count && capacity > 0 { Ok(()) } else { Err(format!("{freq} stores {have}x {item} of {capacity} items, expected {count} ({all:?})")) }
+}
+
 struct Run(&'static Test);
 
 impl GameTestFunction for Run {
@@ -533,6 +716,21 @@ impl GameTestFunction for Run {
                 }
                 if let Check::BabyHealth { pos } = c {
                     return baby_health(host, context, *pos).err();
+                }
+                if let Check::CraftTanks { pos, result, chemical, fluid } = c {
+                    return craft_tanks(host, context, *pos, result, *chemical, *fluid).err();
+                }
+                if let Check::BinKeeps { pos, copy, to, item, count } = c {
+                    return bin_keeps(host, context, *pos, *copy, to, item, *count).err();
+                }
+                if let Check::TankRebuilt { pos, wall, amount } = c {
+                    return tank_rebuilt(host, context, *pos, *wall, *amount).err();
+                }
+                if let Check::TowerWarmer { pos, above } = c {
+                    return tower_warmer(&*host, context, *pos, *above).err();
+                }
+                if let Check::QioStores { pos, item, count } = c {
+                    return qio_stores(&*host, context, *pos, item, *count).err();
                 }
                 if let Check::BalloonFollows { pos } = c {
                     return crate::balloons::follows(host, context.level, centre(context, *pos)).err();
@@ -699,6 +897,11 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::Flame { pos, .. }
         | Check::BabyHealth { pos }
         | Check::BabyFreezes { pos }
+        | Check::CraftTanks { pos, .. }
+        | Check::BinKeeps { pos, .. }
+        | Check::TankRebuilt { pos, .. }
+        | Check::TowerWarmer { pos, .. }
+        | Check::QioStores { pos, .. }
         | Check::BalloonFollows { pos } => *pos,
     };
     let pos = context.absolute_pos(rel);
@@ -744,6 +947,11 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::Flame { .. }
         | Check::BabyHealth { .. }
         | Check::BabyFreezes { .. }
+        | Check::CraftTanks { .. }
+        | Check::BinKeeps { .. }
+        | Check::TankRebuilt { .. }
+        | Check::TowerWarmer { .. }
+        | Check::QioStores { .. }
         | Check::BalloonFollows { .. } => unreachable!(),
         Check::AnyItem { item, min, .. } => {
             let slots: u32 = (0..27).map(slot_of).filter(|(id, _)| id == item).map(|(_, c)| c).sum();

@@ -437,6 +437,57 @@ STRUCTURES["solar_generator_rain"] = STRUCTURES["solar_generator"]
 # The creative cube against an electric pump's back, and against its front.
 STRUCTURES["pump_back_energy"] = [CUBE, ((1, 0, 0), "mekanism:electric_pump", {"facing": "east"}, be("mekanism:electric_pump"))]
 STRUCTURES["pump_front_energy"] = [CUBE, ((1, 0, 0), "mekanism:electric_pump", {"facing": "west"}, be("mekanism:electric_pump"))]
+# The same against a laser's back, front and side. Bedrock ends the running laser's beam.
+STRUCTURES["laser_back_energy"] = [CUBE, ((1, 0, 0), "mekanism:laser", {"facing": "east"}, be("mekanism:laser")), ((2, 0, 0), "minecraft:bedrock", {}, None)]
+STRUCTURES["laser_front_energy"] = [CUBE, ((1, 0, 0), "mekanism:laser", {"facing": "west"}, be("mekanism:laser"))]
+STRUCTURES["laser_side_energy"] = [CUBE, ((1, 0, 0), "mekanism:laser", {"facing": "up"}, be("mekanism:laser")), ((1, 1, 0), "minecraft:bedrock", {}, None)]
+# A crusher whose output slot is full.
+STRUCTURES["crusher_output_full"] = powered("crusher", [item(0, "mekanism:ingot_osmium", 3), item(1, "mekanism:dust_osmium", 64)])
+# A locked bin: 499 cobblestone counted and the one it remembers in slot 2 (src/bins.rs); room
+# for its clone at x 2.
+STRUCTURES["bin_keeps"] = [
+    ((0, 0, 0), "mekanism:basic_bin", {"facing": "north"}, be("mekanism:basic_bin", [item(2, "minecraft:cobblestone")], stored=Long(499), locked=Byte(1))),
+    ((2, 0, 0), "minecraft:air", {}, None),
+]
+# Chest -> importer (it takes from behind) -> a drive array -> exporter -> chest, all three on
+# the frequency of the clay ball in their frequency slot (array 12, importer and exporter 0);
+# the exporter's first filter slot (1) names cobblestone.
+STRUCTURES["qio_import_export"] = [
+    ((0, 0, 0), "minecraft:chest", {"facing": "north"}, {"id": "minecraft:chest", "Items": [item(0, "minecraft:cobblestone", 20), item(5, "minecraft:dirt", 7)]}),
+    ((1, 0, 0), "mekanism:qio_importer", {"facing": "east"}, be("mekanism:qio_importer", [item(0, "minecraft:clay_ball")])),
+    ((2, 0, 0), "mekanism:qio_drive_array", {"facing": "north"}, be("mekanism:qio_drive_array", [item(0, "mekanism:qio_drive_base"), item(12, "minecraft:clay_ball")])),
+    ((3, 0, 0), "mekanism:qio_exporter", {"facing": "west"}, be("mekanism:qio_exporter", [item(0, "minecraft:clay_ball"), item(1, "minecraft:cobblestone")])),
+    ((4, 0, 0), "minecraft:chest", {"facing": "north"}, {"id": "minecraft:chest", "Items": []}),
+]
+# 5,000 mB of water in the lowest corner, which keeps the tank's contents.
+STRUCTURES["dynamic_tank_water"] = [
+    (p, b, s, be(b, dynamic_tank={"fluid": "minecraft:water", "chemical": "", "amount": Long(5000)}) if p == (0, 0, 0) else d)
+    for p, b, s, d in shell((3, 3, 3), "mekanism:dynamic_tank")
+]
+# The smallest evaporation tower (4×4×3, open on top, x 1-4) and a fuelwood heater with coal
+# against its west wall.
+STRUCTURES["fuelwood_tower"] = [
+    ((0, 0, 1), "mekanism:fuelwood_heater", {"facing": "west"}, be("mekanism:fuelwood_heater", [item(0, "minecraft:coal", 4)])),
+] + [
+    ((x, y, z), f"mekanism:{name}", {}, be(f"mekanism:{name}"))
+    for x in range(1, 5) for y in range(3) for z in range(4)
+    if y == 0 or x in (1, 4) or z in (0, 3)
+    for name in ["thermal_evaporation_controller" if (x, y, z) == (2, 1, 0) else "thermal_evaporation_block"]
+]
+# Filled tanks in recipes (`ResourceRecipeData`).
+HYDROGEN = {"mekanism:saved_data": {"chemicals": chemicals(("mekanism:hydrogen", 8_000))}}
+STRUCTURES["craft_chemical_tank"] = grid_chest([
+    ing("mekanism:alloy_infused"), ing("mekanism:ingot_osmium"), ing("mekanism:alloy_infused"),
+    ing("mekanism:ingot_osmium"), ing("mekanism:basic_chemical_tank", HYDROGEN), ing("mekanism:ingot_osmium"),
+    ing("mekanism:alloy_infused"), ing("mekanism:ingot_osmium"), ing("mekanism:alloy_infused"),
+])
+STRUCTURES["craft_rotary"] = grid_chest([
+    ing("minecraft:glass"), ing("mekanism:basic_control_circuit"), ing("minecraft:glass"),
+    ing("mekanism:basic_chemical_tank", {"mekanism:saved_data": {"chemicals": chemicals(("mekanism:hydrogen", 5_000))}}),
+    ing("mekanism:energy_tablet"),
+    ing("mekanism:basic_fluid_tank", {"mekanism:saved_data": {"fluids": [{"Fluid": "minecraft:water", "Amount": Int(4000)}]}}),
+    ing("minecraft:glass"), ing("mekanism:basic_control_circuit"), ing("minecraft:glass"),
+])
 # An inferno flame's flight (src/flame.rs): open along a stone floor to a stone wall.
 STRUCTURES["flame_inferno"] = [((x, 0, 0), "minecraft:stone", {}, None) for x in range(5)] + [((4, 1, 0), "minecraft:stone", {}, None)]
 TALL["solar_generator_rain"] = 24

@@ -94,6 +94,15 @@ fn total<S: Stack>(items: &[Option<S>], stored: u64) -> u64 {
     stored + [OUTPUT, TEMPLATE].iter().map(|&i| items[i].as_ref().map_or(0, |s| u64::from(s.count()))).sum::<u64>()
 }
 
+/// What the bin block at `pos` holds: the item's id, how many in all, and whether it is locked
+/// (`game_tests.rs`).
+pub(crate) fn held_at(host: &dyn Host, level: mod_api::LevelRef, pos: [i32; 3]) -> Option<(String, u64, bool)> {
+    let entity = host.block_entity(level, pos)?;
+    let nbt = entity.data(host)?;
+    let items: Vec<Option<mod_api::ItemStack>> = (0..SLOTS as u32).map(|i| entity.item_slot(host, i).ok().flatten()).collect();
+    Some((items[TEMPLATE].as_ref()?.item().id(host).to_string(), total(&items, stored_of(&nbt)), locked_of(&nbt)))
+}
+
 /// Whether a bin with `template`, `count` items and `capacity` takes `stack` in its input.
 pub fn accepts<S: Stack>(template: Option<&S>, count: u64, capacity: Option<u64>, stack: &S) -> bool {
     template.is_none_or(|t| t.stacks_with(stack)) && capacity.is_none_or(|c| count < c)
