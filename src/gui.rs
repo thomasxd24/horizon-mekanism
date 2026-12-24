@@ -49,7 +49,7 @@ pub fn nine_slice(size: [f32; 2], border: f32, dst: [f32; 4]) -> Vec<([f32; 4], 
     out
 }
 
-fn sliced(draw: &mut dyn DrawContext, name: &str, size: [f32; 2], border: f32, dst: [f32; 4]) -> bool {
+pub(crate) fn sliced(draw: &mut dyn DrawContext, name: &str, size: [f32; 2], border: f32, dst: [f32; 4]) -> bool {
     sliced_tinted(draw, name, size, border, dst, None)
 }
 
@@ -754,8 +754,9 @@ mod tests {
                 let shared = ["machine_screen::draw(", "pump_screen::draw("];
                 // The portable dashboard's title row holds its search field (`qio::dashboard_labels`).
                 let titled = shared.iter().any(|s| text.contains(s)) || text.contains("gui::title(") || text.contains("draw.text(&title") || file == "portable_qio.rs";
-                // `GuiModuleTweaker` draws no inventory label (only `renderTitleTextWithOffset`).
-                let labelled = shared.iter().any(|s| text.contains(s)) || text.contains("inventory_label(") || text.contains("\"container.inventory\"") || text.contains("dashboard_labels(") || file == "tweaker.rs";
+                // `GuiModuleTweaker` draws no inventory label (only `renderTitleTextWithOffset`),
+                // and `GuiMatrixStats` has no inventory.
+                let labelled = shared.iter().any(|s| text.contains(s)) || text.contains("inventory_label(") || text.contains("\"container.inventory\"") || text.contains("dashboard_labels(") || file == "tweaker.rs" || file == "matrix_stats.rs";
                 assert!(titled, "{file} declares a screen but draws no title");
                 assert!(labelled, "{file} declares a screen but draws no inventory label");
             }

@@ -129,6 +129,8 @@ mod fluid_tank_item;
 mod machine_sound;
 mod gear_sound;
 mod mb_cache;
+mod mb_slots;
+mod matrix_stats;
 mod mb_render;
 mod net_fill;
 mod settings;
@@ -396,6 +398,7 @@ impl Hooks for Mekanism {
         portable_qio::closed(host, event);
         personal::closed(event);
         miner_config::closed(event);
+        matrix_stats::closed(event);
     }
 
     fn component_types(&self, _: &RegistrationContext, event: &mut ComponentTypesEvent<'_>) {
@@ -410,6 +413,7 @@ impl Hooks for Mekanism {
         // Bins blown up keep their contents in their drop, as broken ones do.
         for pos in event.blocks.iter() {
             obsidian_tnt::exploded(host, *pos);
+            mb_slots::break_block(host, *pos);
             mb_cache::break_block(host, *pos);
             bins::break_block(host, *pos);
             keep::break_block(host, *pos);
@@ -483,6 +487,7 @@ impl Hooks for Mekanism {
             keep::break_block(host, main);
             bounding::destroy_main(host, main);
         }
+        mb_slots::break_block(host, event.pos);
         mb_cache::break_block(host, event.pos);
         bins::break_block(host, event.pos);
         stabilizer::break_block(host, event.pos);

@@ -184,6 +184,32 @@ pub fn pending(host: &mut dyn ServerHost, family: &str) -> bool {
     with_caches(host, |c| (c.0.iter().any(|e| e.family == family), false))
 }
 
+/// Adds one cache beside any already at its spot.
+pub fn push(host: &mut dyn ServerHost, entry: Entry) {
+    with_caches(host, |c| {
+        c.0.push(entry);
+        ((), true)
+    });
+}
+
+/// Takes every cache of `family` inside `min..=max`, oldest first, unmerged.
+pub fn take_all(host: &mut dyn ServerHost, family: &str, min: [i32; 3], max: [i32; 3]) -> Vec<Entry> {
+    with_caches(host, |c| {
+        let inside = |p: [i32; 3]| (0..3).all(|i| min[i] <= p[i] && p[i] <= max[i]);
+        let (found, left): (Vec<_>, Vec<_>) = std::mem::take(&mut c.0).into_iter().partition(|e| e.family == family && inside(e.pos));
+        c.0 = left;
+        let changed = !found.is_empty();
+        (found, changed)
+    })
+}
+
+/// The kind of structure whose keeper the block at `pos` could be.
+pub fn kind_at(host: &dyn mod_api::Host, level: LevelRef, pos: [i32; 3]) -> Option<&'static str> {
+    let block = level.block(host, pos)?;
+    let families = FAMILIES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    families.iter().find(|f| f.blocks.contains(&block)).map(|f| f.name)
+}
+
 /// Takes every cache of `family` inside `min..=max`, merged into one.
 pub fn take(host: &mut dyn ServerHost, family: &str, min: [i32; 3], max: [i32; 3]) -> Option<Compound> {
     with_caches(host, |c| {

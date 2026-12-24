@@ -274,6 +274,15 @@ STRUCTURES.update({
         ((2, 0, 0), "minecraft:chest", {"facing": "west"}, {"id": "minecraft:chest", "Items": []}),
     ],
     "dynamic_tank": shell((3, 3, 3), "mekanism:dynamic_tank"),
+    # Items in a casing that isn't the lowest corner, as worlds before 0.5.0 have them.
+    "dynamic_tank_slots": [
+        (p, b, s, be(b, [item(0, "minecraft:water_bucket", 1)]) if p == (2, 0, 0) else be(b) if p == (0, 0, 0) else d)
+        for p, b, s, d in shell((3, 3, 3), "mekanism:dynamic_tank")
+    ],
+    "induction_matrix_slots": [
+        (p, b, s, be(b, [item(0, "minecraft:cobblestone", 5)]) if p == (3, 0, 0) else be(b) if p == (0, 0, 0) else d)
+        for p, b, s, d in shell((4, 3, 3), "mekanism:induction_casing", {(1, 1, 1): "mekanism:basic_induction_cell", (2, 1, 1): "mekanism:basic_induction_provider"})
+    ],
     # A matrix forms only with a cell and a provider inside (`MatrixValidator.postcheck`).
     "induction_matrix": shell((4, 3, 3), "mekanism:induction_casing", {(1, 1, 1): "mekanism:basic_induction_cell", (2, 1, 1): "mekanism:basic_induction_provider"}),
     # 5 GJ (past 2^32 J) in an ultimate cell, kept in the lowest corner (`matrix_energy`), with
@@ -288,6 +297,20 @@ STRUCTURES.update({
     ],
     # A reactor needs a fuel column under one control rod.
     "fission_reactor": shell((3, 4, 3), "mekanismgenerators:fission_reactor_casing", {(1, 1, 1): "mekanismgenerators:fission_fuel_assembly", (1, 2, 1): "mekanismgenerators:control_rod_assembly"}),
+    # The smallest turbine, full of steam (`turbine`), one rotor with two blades: it runs, and
+    # its rotor is told how fast to turn (`RenderTurbineRotor`).
+    "industrial_turbine": [
+        (p, "mekanismgenerators:turbine_vent" if p == (2, 3, 0) else b, s,
+         be("mekanism:turbine_casing", turbine={"steam": Long(1_600_000)}) if p == (0, 0, 0)
+         else be("mekanism:turbine_vent") if p == (2, 3, 0)
+         else be("mekanism:turbine_rotor", blades=Int(2)) if p == (2, 1, 2) else d)
+        for p, b, s, d in shell((5, 5, 5), "mekanismgenerators:turbine_casing", {
+            (2, 1, 2): "mekanismgenerators:turbine_rotor",
+            (2, 2, 2): "mekanismgenerators:rotational_complex",
+            (2, 3, 2): "mekanismgenerators:electromagnetic_coil",
+            **{(x, 2, z): "mekanism:pressure_disperser" for x in (1, 2, 3) for z in (1, 2, 3) if (x, z) != (2, 2)},
+        })
+    ],
 })
 
 

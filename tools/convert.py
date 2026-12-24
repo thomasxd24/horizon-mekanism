@@ -1065,6 +1065,10 @@ class Converter:
                 dst = self.out / "assets/mekanism/textures/block/sps" / f"{out}.png"
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, dst)
+        # The turbine's blades (`ModelTurbine`: `render/turbine.png`), the same way (`src/turbine.rs`).
+        src = self.assets.get("mekanismgenerators/render/turbine.png")
+        if src:
+            shutil.copyfile(src, self.out / "assets/mekanismgenerators/textures/block/turbine_blades.png")
         self.bucket_fluid_mask()
         self.fluid_tank_fill_models()
         self.teleporter_portal_model()
