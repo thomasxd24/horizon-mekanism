@@ -373,6 +373,7 @@ impl Hooks for Mekanism {
     fn level_tick_post(&self, host: mod_api::HostSide, event: &mut mod_api::LevelTickPostEvent) {
         if let mod_api::HostSide::Server(host) = host {
             retrogen::tick(host, event.level);
+            heat::tick_networks(host, event.level);
         }
     }
 

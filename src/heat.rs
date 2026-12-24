@@ -9,8 +9,8 @@
 //! Heat has no game capability, so this mod declares `mekanism:heat` ([`HEAT`]) as it declares
 //! `mekanism:chemical`. Every heat holder of this mod keeps its heat in its block entity's `heat`
 //! (a double) and answers the capability from it; neighbours change it through the host, inside
-//! the caller's transaction. Mekanism joins conductors into networks it ticks together; here each
-//! conductor ticks on its own, which moves the same heat a tick along a line.
+//! the caller's transaction. Conductors form networks that move their heat together once the
+//! level's block entities have ticked ([`tick_networks`], `HeatNetwork.onUpdate`).
 
 use crate::machine::Stack;
 use crate::transfer;
@@ -19,7 +19,8 @@ use mod_api::{
     LevelRef, LevelSide, ModContainer, Registrar, Screen, ScreenDrawEvent, ScreenEvent, ServerHost, Tag,
     Transaction,
 };
-use std::sync::{Arc, OnceLock};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
 
 /// `HeatAPI.AMBIENT_TEMP`, kelvin.
 pub const AMBIENT: f64 = 300.0;
@@ -125,11 +126,21 @@ pub fn simulate(c: &mut Capacitor, sinks: &[Sink], ambient: f64) -> Vec<f64> {
         c.handle(-heat);
         given.push(heat);
     }
-    for _ in 0..6 {
-        let heat = to_air(c, ambient);
-        c.handle(-heat);
-    }
+    cool(c, &[ambient; 6]);
     given
+}
+
+/// Heat to or from the air on each side in turn, each side at its own temperature
+/// (`ITileHeatHandler.simulateEnvironment`). Returns the kelvin lost, counting only the sides
+/// that cooled the holder.
+pub fn cool(c: &mut Capacitor, air: &[f64; 6]) -> f64 {
+    let mut lost = 0.0;
+    for ambient in air {
+        let heat = to_air(c, *ambient);
+        c.handle(-heat);
+        lost += (heat / c.spec.capacity).max(0.0);
+    }
+    lost
 }
 
 /// A block's heat as other blocks reach it (Mekanism's `IHeatHandler`).
@@ -158,13 +169,36 @@ pub(crate) fn put_double(nbt: &mut Compound, key: &str, value: f64) {
     nbt.insert(key.into(), Tag::Double(value.to_bits()));
 }
 
-/// The air's temperature at `pos`, by its biome's base temperature (Mekanism reads the
-/// temperature at the block, which also falls with height).
+/// The air's temperature at `pos`, by its biome's temperature there, which falls with height
+/// (`HeatAPI.getAmbientTemp`, `Biome.getTemperature(pos, seaLevel)`).
 pub fn ambient_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> f64 {
-    level
-        .biome_at(host, pos)
-        .and_then(|b| level.biome_properties(host, &b))
-        .map_or(AMBIENT, |p| ambient_for(p.temperature))
+    level.temperature_at(host, pos).map_or(AMBIENT, ambient_for)
+}
+
+/// Saved air temperatures beside a holder, in `Direction::ALL`'s order.
+const SIDE_AMBIENT: [&str; 6] = ["ambient_down", "ambient_up", "ambient_north", "ambient_south", "ambient_west", "ambient_east"];
+
+/// The air's temperature at a holder and beside each of its sides (`CachedAmbientTemperature`),
+/// read once and kept in its saved compound. A holder of an older world has only `ambient`, by
+/// its biome's base temperature: all are read again. Air in an unloaded chunk counts as the
+/// holder's own until it can be read.
+pub fn ambients(host: &dyn Host, level: LevelRef, pos: [i32; 3], nbt: &mut Compound) -> (f64, [f64; 6]) {
+    if let Some(own) = double(nbt, "ambient") {
+        let kept = SIDE_AMBIENT.map(|k| double(nbt, k));
+        if kept.iter().all(Option::is_some) {
+            return (own, kept.map(|v| v.unwrap_or(own)));
+        }
+    }
+    let own = ambient_at(host, level, pos);
+    put_double(nbt, "ambient", own);
+    let mut air = [own; 6];
+    for (i, side) in Direction::ALL.into_iter().enumerate() {
+        if let Some(t) = level.temperature_at(host, transfer::offset(pos, side)) {
+            air[i] = ambient_for(t);
+            put_double(nbt, SIDE_AMBIENT[i], air[i]);
+        }
+    }
+    (own, air)
 }
 
 /// A holder's capacitor from its saved compound: `heat`, or the air's temperature when new.
@@ -189,7 +223,11 @@ struct SavedHeat {
 impl SavedHeat {
     fn capacitor(&self, host: &mut dyn ServerHost) -> Option<(mod_api::BlockEntityRef, Capacitor)> {
         let entity = host.block_entity(self.at.level, self.at.pos)?;
-        let data = entity.data(&*host)?;
+        let mut data = entity.data(&*host)?;
+        if double(&data, "heat").is_none() && double(&data, "ambient").is_none() {
+            // Not ticked yet: at the air's temperature (`BasicHeatCapacitor.getHeat`).
+            put_double(&mut data, "ambient", ambient_at(&*host, self.at.level, self.at.pos));
+        }
         Some((entity, read(&data, self.spec)))
     }
 }
@@ -213,14 +251,9 @@ impl HeatHandler for SavedHeat {
     }
 }
 
-/// Which sides a holder passes heat through: a conductor's sides not set to `none`, every side
-/// of a heater.
-fn open_sides(nbt: &Compound, conductor: bool) -> Vec<Direction> {
-    if !conductor {
-        return Direction::ALL.to_vec();
-    }
-    let types = crate::transporters::connections(nbt);
-    Direction::ALL.into_iter().filter(|d| types[crate::transporters::side_index(*d)] != crate::transporters::Connection::None).collect()
+/// Which of a conductor's sides pass heat: those not set to `none`.
+fn open_sides(nbt: &Compound) -> [bool; 6] {
+    crate::transporters::connections(nbt).map(|t| t != crate::transporters::Connection::None)
 }
 
 /// Gives block entity type `be` Mekanism's heat capability over its saved `heat` (another
@@ -229,46 +262,146 @@ pub fn provide(r: &mut dyn Registrar, be: &mod_api::BlockEntityTypeKey, spec: Sp
     r.block_entity_capability_offer(&HEAT, be, crate::transfer::always(move |at| Box::new(SavedHeat { at, spec }) as Box<dyn HeatHandler>));
 }
 
-/// One tick of a heat holder at `pos` with saved compound `nbt`: heat to the cooler neighbours
-/// holding heat, then to the air. Returns the kelvin passed on to neighbours and lost to the air
-/// (`HeatTransfer`: `lastTransferLoss`, `lastEnvironmentLoss`, the air counted only when it
-/// cooled the holder).
-fn exchange(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], nbt: &mut Compound, c: &mut Capacitor, conductor: bool) -> (f64, f64) {
-    let ambient = match double(nbt, "ambient") {
-        Some(a) => a,
-        None => {
-            let a = ambient_at(&*host, level, pos);
-            put_double(nbt, "ambient", a);
-            a
+/// One tick of a heat holder at `pos` (`ITileHeatHandler.simulate`): heat to the cooler
+/// neighbours on its `open` sides, one after another, each read after the last was given its
+/// heat (a multiblock touched twice), then to the `air`. Returns the kelvin passed on to the
+/// neighbours `counts` accepts (`countsAsAdjacent`) and lost to the air (`HeatTransfer`).
+fn exchange(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], c: &mut Capacitor, open: [bool; 6], air: &[f64; 6], counts: impl Fn([i32; 3]) -> bool) -> (f64, f64) {
+    let mut transfer = 0.0;
+    for (i, side) in Direction::ALL.into_iter().enumerate() {
+        if !open[i] {
+            continue;
         }
-    };
-    let mut handlers = Vec::new();
-    let mut sinks = Vec::new();
-    for side in open_sides(nbt, conductor) {
-        let Some(cap) = level.capability(host, &HEAT, transfer::offset(pos, side), Some(side.opposite())) else { continue };
-        sinks.push(Sink { temperature: cap.temperature(host), capacity: cap.heat_capacity(host), inverse_conduction: cap.inverse_conduction(host) });
-        handlers.push(cap);
-    }
-    // Neighbours are handled one after another, each seeing this holder's heat after the last.
-    let mut given = Vec::new();
-    for sink in &sinks {
-        let heat = to_neighbour(c, sink);
+        let at = transfer::offset(pos, side);
+        let Some(cap) = level.capability(host, &HEAT, at, Some(side.opposite())) else { continue };
+        let sink = Sink { temperature: cap.temperature(host), capacity: cap.heat_capacity(host), inverse_conduction: cap.inverse_conduction(host) };
+        let heat = to_neighbour(c, &sink);
         c.handle(-heat);
-        given.push(heat);
-    }
-    let transfer = given.iter().sum::<f64>() / c.spec.capacity;
-    for (cap, heat) in handlers.iter().zip(given) {
         if heat > EPSILON {
             let _: Result<bool, ()> = host.transaction(|h, tx| Ok(cap.handle_heat(h, tx, heat)));
         }
+        if counts(at) {
+            transfer += heat / c.spec.capacity;
+        }
     }
-    let mut environment = 0.0;
-    for _ in 0..6 {
-        let heat = to_air(c, ambient);
-        c.handle(-heat);
-        environment += (heat / c.spec.capacity).max(0.0);
+    (transfer, cool(c, air))
+}
+
+/// A conductor waiting for its network's update: where, its constants, its open sides.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Member {
+    pos: [i32; 3],
+    spec: Spec,
+    open: [bool; 6],
+}
+
+/// The networks `members` form: conductors side by side, both open to each other. Members come
+/// sorted by position, and networks by their first member, whatever order they ticked in.
+/// Adapted: Mekanism walks a network's identity-hashed set, so its order changes from one
+/// session to the next; this is one of the orders it can take, always the same one.
+fn networks(mut members: Vec<Member>) -> Vec<Vec<Member>> {
+    members.sort_by_key(|m| m.pos);
+    members.dedup_by_key(|m| m.pos);
+    let index: HashMap<[i32; 3], usize> = members.iter().enumerate().map(|(i, m)| (m.pos, i)).collect();
+    let mut seen = vec![false; members.len()];
+    let mut out = Vec::new();
+    for first in 0..members.len() {
+        if std::mem::replace(&mut seen[first], true) {
+            continue;
+        }
+        let mut net = vec![first];
+        let mut next = 0;
+        while next < net.len() {
+            let m = members[net[next]];
+            next += 1;
+            for (i, side) in Direction::ALL.into_iter().enumerate() {
+                let Some(&other) = index.get(&transfer::offset(m.pos, side)) else { continue };
+                let joined = m.open[i] && members[other].open[crate::transporters::side_index(side.opposite())];
+                if joined && !std::mem::replace(&mut seen[other], true) {
+                    net.push(other);
+                }
+            }
+        }
+        net.sort_unstable();
+        out.push(net.into_iter().map(|i| members[i]).collect());
     }
-    (transfer, environment)
+    out
+}
+
+/// What a heat network did in its last update (`HeatNetwork`): its conductors' mean temperature,
+/// and the kelvin they passed on and lost to the air.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NetworkStats {
+    pub mean: f64,
+    pub transferred: f64,
+    pub lost: f64,
+}
+
+impl NetworkStats {
+    /// Percent of the heat moved that wasn't lost, to two decimals (`HeatNetwork.getFlowInfo`);
+    /// None when none moved.
+    pub fn efficiency(&self) -> Option<f64> {
+        let moved = self.transferred + self.lost;
+        (moved != 0.0).then(|| (self.transferred / moved * 10_000.0).round() / 100.0)
+    }
+}
+
+/// The conductors that ticked since their level's last network update.
+static TICKED: Mutex<Option<HashMap<String, Vec<Member>>>> = Mutex::new(None);
+/// Conductors' networks' last update, by conductor.
+type StatsByPos = HashMap<[i32; 3], NetworkStats>;
+/// [`StatsByPos`] of each dimension.
+static STATS: Mutex<Option<HashMap<String, StatsByPos>>> = Mutex::new(None);
+
+/// The last update of the heat network the conductor at `pos` is in.
+pub fn network_stats(dimension: &str, pos: [i32; 3]) -> Option<NetworkStats> {
+    STATS.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(dimension)?.get(&pos).copied()
+}
+
+/// Updates `level`'s heat networks once its block entities have ticked (`HeatNetwork.onUpdate`):
+/// every conductor in turn passes heat on and loses some to the air, on the heat the ones before
+/// it left; the temperatures are read once all have. So the result doesn't depend on the order
+/// conductors tick in.
+pub fn tick_networks(host: &mut dyn ServerHost, level: LevelRef) {
+    let dimension = host.dimension().to_owned();
+    if host.level(&dimension) != Some(level) {
+        return;
+    }
+    let ticked = TICKED.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|t| t.remove(&dimension)).unwrap_or_default();
+    let mut all = HashMap::new();
+    for net in networks(ticked) {
+        let within: HashSet<[i32; 3]> = net.iter().map(|m| m.pos).collect();
+        let mut stats = NetworkStats::default();
+        for m in &net {
+            // Broken since it ticked: nothing to update.
+            if !level.block(&*host, m.pos).is_some_and(is_conductor) {
+                continue;
+            }
+            let Some(entity) = host.block_entity(level, m.pos) else { continue };
+            let Some(mut data) = entity.data(&*host) else { continue };
+            let (_, air) = ambients(&*host, level, m.pos, &mut data);
+            let before = read(&data, m.spec);
+            let mut c = before;
+            // `countsAsAdjacent`: as the Java has it, only heat to the network's own conductors.
+            let (transferred, lost) = exchange(host, level, m.pos, &mut c, m.open, &air, |p| within.contains(&p));
+            stats.transferred += transferred;
+            stats.lost += lost;
+            if c != before {
+                let mut heat = Compound::new();
+                write(&mut heat, &c);
+                let _ = entity.merge_data(host, heat);
+            }
+        }
+        let mut sum = 0.0;
+        for m in &net {
+            let at = BlockSide { level, pos: m.pos, side: None };
+            sum += SavedHeat { at, spec: m.spec }.temperature(host);
+        }
+        stats.mean = sum / net.len() as f64;
+        all.extend(net.iter().map(|m| (m.pos, stats)));
+    }
+    let mut kept = STATS.lock().unwrap_or_else(|e| e.into_inner());
+    kept.get_or_insert_default().insert(dimension, all);
 }
 
 /// Kelvin a tick as menu data: ten-thousandths, two slots.
@@ -443,10 +576,16 @@ impl mod_api::BlockEntityPart for Holder {
         let pos = event.pos;
         let before = (*event.entity).clone();
         let mut fields = before.clone();
+        let (_, air) = ambients(&*host, level, pos, &mut fields.nbt);
         let mut c = read(&fields.nbt, self.0.spec());
         let mut active = None;
         match self.0 {
-            Kind::Conductor(_) => {}
+            // Its network moves its heat once every block entity has ticked.
+            Kind::Conductor(spec) => {
+                let member = Member { pos, spec, open: open_sides(&fields.nbt) };
+                let mut ticked = TICKED.lock().unwrap_or_else(|e| e.into_inner());
+                ticked.get_or_insert_default().entry(host.dimension().to_owned()).or_default().push(member);
+            }
             Kind::Resistive => {
                 // `onUpdateServer`: the energy slot charges it, then it turns its usage (or what
                 // it has) into heat. A lowered usage shrinks the buffer, voiding the rest
@@ -513,7 +652,10 @@ impl mod_api::BlockEntityPart for Holder {
                 fields.nbt.insert("max_burn_time".into(), Tag::Int(max as i32));
             }
         }
-        let (transfer, loss) = exchange(host, level, pos, &mut fields.nbt, &mut c, matches!(self.0, Kind::Conductor(_)));
+        let (transfer, loss) = match self.0 {
+            Kind::Conductor(_) => (0.0, 0.0),
+            Kind::Resistive | Kind::Fuelwood => exchange(host, level, pos, &mut c, [true; 6], &air, |_| true),
+        };
         write(&mut fields.nbt, &c);
         if matches!(self.0, Kind::Resistive) && fields.data.len() >= RESISTIVE_DATA {
             fields.data[4] = c.temperature().clamp(0.0, f64::from(i32::MAX)) as i32;
@@ -763,9 +905,20 @@ pub fn register(r: &mut dyn Registrar) {
         let name = id.split(':').nth(1).unwrap_or(&id).to_owned();
         let be = r.block_entity_type(&crate::mek_id(&name)).blocks(&[id.as_str()]).build();
         crate::machine_sound::attach(r, &be, &id);
-        let spec = Arc::new(kind.spec());
-        let spec = *spec;
-        r.block_entity_capability_offer(&HEAT, &be, crate::transfer::always(move |at| Box::new(SavedHeat { at, spec }) as Box<dyn HeatHandler>));
+        let spec = kind.spec();
+        if matches!(kind, Kind::Conductor(_)) {
+            // `TileEntityThermodynamicConductor`: no handler on a side set to `none`.
+            r.block_entity_capability_offer(&HEAT, &be, move |level, pos, side, offer| {
+                if let (Some(side), Some(data)) = (side, level.block_entity_data_at(pos))
+                    && !open_sides(&data)[crate::transporters::side_index(side)]
+                {
+                    return;
+                }
+                offer.offer(move |_, at| Box::new(SavedHeat { at, spec }) as Box<dyn HeatHandler>);
+            });
+        } else {
+            provide(r, &be, spec);
+        }
         if matches!(kind, Kind::Resistive) {
             r.block_entity_capability_offer(&mod_api::ENERGY, &be, crate::transfer::always(|at| Box::new(HeaterPower { at }) as Box<dyn mod_api::EnergyHandler>));
         }
@@ -828,6 +981,68 @@ mod tests {
         let mut cold = Capacitor::at(BASIC, 200.0);
         simulate(&mut cold, &[], AMBIENT);
         assert!(cold.temperature() > 200.0);
+    }
+
+    #[test]
+    fn air_cools_with_height_and_each_side_has_its_own() {
+        // Plains 80 blocks above where cooling starts: 0.8 - 80 × 0.05 / 40 = 0.7, so 297.5 K.
+        assert!((ambient_for(0.7) - 297.5).abs() < 1e-4);
+        // `simulateEnvironment`, side by side: t -= (t - air) / 10,015.
+        let mut c = Capacitor::at(BASIC, 1_000.0);
+        let lost = cool(&mut c, &[297.5, 297.5, 302.0, 302.0, 302.0, 302.0]);
+        assert!((c.temperature() - 999.581_033_383_514_4).abs() < 1e-9);
+        assert!((lost - 0.418_966_616_485_6).abs() < 1e-9);
+        // Air that warms the holder isn't a loss.
+        assert_eq!(cool(&mut Capacitor::at(BASIC, 200.0), &[300.0; 6]), 0.0);
+    }
+
+    fn member(x: i32) -> Member {
+        Member { pos: [x, 0, 0], spec: BASIC, open: [true; 6] }
+    }
+
+    /// `HeatNetwork.onUpdate` over a line along x, in the order `networks` gives.
+    fn update(ticked: Vec<Member>, line: &mut [Capacitor]) {
+        for m in networks(ticked).into_iter().flatten() {
+            let x = m.pos[0] as usize;
+            let mut c = line[x];
+            for side in [Direction::West, Direction::East] {
+                let Some(near) = usize::try_from(transfer::offset(m.pos, side)[0]).ok().and_then(|n| line.get_mut(n)) else { continue };
+                let heat = to_neighbour(&c, &Sink { temperature: near.temperature(), capacity: 1.0, inverse_conduction: 5.0 });
+                c.handle(-heat);
+                near.handle(heat);
+            }
+            cool(&mut c, &[AMBIENT; 6]);
+            line[x] = c;
+        }
+    }
+
+    #[test]
+    fn a_networks_result_does_not_depend_on_tick_order() {
+        let start = [Capacitor::at(BASIC, 1_000.0), Capacitor::at(BASIC, 300.0)];
+        let mut line = start;
+        update(vec![member(0), member(1)], &mut line);
+        // The first gives 35 K, then keeps 300 + 665 × (1 - 1/10,015)^6; the second loses from
+        // the 335 K it was brought to: 300 + 35 × (1 - 1/10,015)^6.
+        assert!((line[0].temperature() - 964.601_697_041_777_4).abs() < 1e-9);
+        assert!((line[1].temperature() - 334.979_036_686_409_36).abs() < 1e-9);
+        let mut other = start;
+        update(vec![member(1), member(0)], &mut other);
+        assert_eq!(line, other);
+    }
+
+    #[test]
+    fn a_closed_side_splits_a_network() {
+        assert_eq!(networks(vec![member(2), member(0), member(1), member(1)]), vec![vec![member(0), member(1), member(2)]]);
+        // Closing only the east side of the first is enough; a gap splits too.
+        let mut closed = member(0);
+        closed.open[crate::transporters::side_index(Direction::East)] = false;
+        assert_eq!(networks(vec![member(3), member(1), closed]), vec![vec![closed], vec![member(1)], vec![member(3)]]);
+    }
+
+    #[test]
+    fn network_efficiency_is_what_was_not_lost() {
+        assert_eq!(NetworkStats { mean: 300.0, transferred: 35.0, lost: 5.0 }.efficiency(), Some(87.5));
+        assert_eq!(NetworkStats::default().efficiency(), None);
     }
 
     #[test]

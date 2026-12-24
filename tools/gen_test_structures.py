@@ -176,6 +176,14 @@ STRUCTURES = {
     # through its front (facing west).
     "resistive_heater_side": [CUBE, ((1, 0, 0), "mekanism:resistive_heater", {"facing": "north"}, be("mekanism:resistive_heater"))],
     "resistive_heater_front": [CUBE, ((1, 0, 0), "mekanism:resistive_heater", {"facing": "west"}, be("mekanism:resistive_heater"))],
+    # A heater at 10,000 FE a tick, two conductors, and a heat generator standing on the second.
+    "heat_conductor_line": [
+        CUBE,
+        ((1, 0, 0), "mekanism:resistive_heater", {"facing": "north"}, be("mekanism:resistive_heater", usage=Int(10000))),
+        ((2, 0, 0), "mekanism:basic_thermodynamic_conductor", {}, be("mekanism:basic_thermodynamic_conductor")),
+        ((3, 0, 0), "mekanism:basic_thermodynamic_conductor", {}, be("mekanism:basic_thermodynamic_conductor")),
+        ((3, 1, 0), "mekanismgenerators:heat_generator", {"facing": "north"}, be("mekanismgenerators:heat_generator")),
+    ],
     # An empty basic energy cube charged by the creative one.
     "energy_cube_charges": [CUBE, ((1, 0, 0), "mekanism:basic_energy_cube", {"facing": "east"}, be("mekanism:basic_energy_cube"))],
     # A charged basic energy cube running an enrichment chamber.

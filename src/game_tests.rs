@@ -176,6 +176,9 @@ pub const TESTS: &[Test] = &[
     // `ResistiveHeater`: energy only on its left and right, buffering four ticks of its usage.
     Test { id: "heater/resistive_side", structure: "resistive_heater_side", setup_ticks: 20, checks: &[Check::EnergyAtLeast { pos: [1, 0, 0], min: 100 }], known_failure: None },
     Test { id: "heater/resistive_front", structure: "resistive_heater_front", setup_ticks: 20, checks: &[Check::EnergyBelow { pos: [1, 0, 0], max: 1 }], known_failure: None },
+    // `HeatNetwork`: two conductors carry a heater's heat to the bottom of a heat generator,
+    // which has no other source of energy.
+    Test { id: "heat/conductor_line", structure: "heat_conductor_line", setup_ticks: 100, checks: &[Check::EnergyAtLeast { pos: [3, 1, 0], min: 1 }], known_failure: None },
     Test { id: "energy_cube/charges", structure: "energy_cube_charges", setup_ticks: 20, checks: &[Check::EnergyAtLeast { pos: M, min: 1 }], known_failure: None },
     Test {
         id: "energy_cube/discharges",
