@@ -131,6 +131,7 @@ mod gear_sound;
 mod mb_cache;
 mod mb_slots;
 mod matrix_stats;
+mod mb_page;
 mod mb_render;
 mod net_fill;
 mod settings;
@@ -245,6 +246,7 @@ impl Hooks for Mekanism {
         oredictionificator::register(r);
         plastic_road::register(r);
         tweaker::register(r);
+        mb_page::register(r);
         text_input::register(
             r,
             &[
@@ -398,6 +400,7 @@ impl Hooks for Mekanism {
         personal::closed(event);
         miner_config::closed(event);
         matrix_stats::closed(event);
+        mb_page::closed(event);
     }
 
     fn component_types(&self, _: &RegistrationContext, event: &mut ComponentTypesEvent<'_>) {

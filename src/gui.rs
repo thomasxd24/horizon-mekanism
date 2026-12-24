@@ -521,14 +521,10 @@ pub fn fill_with(draw: &mut dyn DrawContext, rect: [f32; 4], fill: Fill<'_>, arg
     }
 }
 
-/// A Mekanism gauge (`GuiGauge`) filling from the bottom with `argb`, its scale lines over it.
-/// Its tooltip is the fill until the screen gives the amount with [`retip`].
-pub fn gauge(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32, argb: u32) {
-    gauge_of(draw, rect, fraction, argb, Fill::Plain);
-}
-
-/// [`gauge`] drawing what it holds with its texture (`fill`), as Mekanism's gauges do: the
-/// fluid's or chemical's sprite tinted with `argb`, energy's own; a flat `argb` without one.
+/// A Mekanism gauge (`GuiGauge`) filling from the bottom, its scale lines over it. It draws what
+/// it holds with its texture (`fill`), as Mekanism's gauges do: the fluid's or chemical's sprite
+/// tinted with `argb`, energy's own; a flat `argb` without one. Its tooltip is the fill until
+/// the screen gives the amount with [`retip`].
 pub fn gauge_of(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32, argb: u32, fill: Fill<'_>) {
     GAUGES.with(|g| g.borrow_mut().0.push(rect));
     hover(rect, Tip::Fill(fraction));
@@ -753,10 +749,12 @@ mod tests {
             if declared {
                 let shared = ["machine_screen::draw(", "pump_screen::draw("];
                 // The portable dashboard's title row holds its search field (`qio::dashboard_labels`).
-                let titled = shared.iter().any(|s| text.contains(s)) || text.contains("gui::title(") || text.contains("draw.text(&title") || file == "portable_qio.rs";
+                // `mb_page.rs` lays out the screens that `turbine.rs`, `fission.rs` and `fusion.rs`
+                // draw, title included.
+                let titled = shared.iter().any(|s| text.contains(s)) || text.contains("gui::title(") || text.contains("draw.text(&title") || file == "portable_qio.rs" || file == "mb_page.rs";
                 // `GuiModuleTweaker` draws no inventory label (only `renderTitleTextWithOffset`),
                 // and `GuiMatrixStats` has no inventory.
-                let labelled = shared.iter().any(|s| text.contains(s)) || text.contains("inventory_label(") || text.contains("\"container.inventory\"") || text.contains("dashboard_labels(") || file == "tweaker.rs" || file == "matrix_stats.rs";
+                let labelled = shared.iter().any(|s| text.contains(s)) || text.contains("inventory_label(") || text.contains("\"container.inventory\"") || text.contains("dashboard_labels(") || file == "tweaker.rs" || file == "matrix_stats.rs" || file == "mb_page.rs";
                 assert!(titled, "{file} declares a screen but draws no title");
                 assert!(labelled, "{file} declares a screen but draws no inventory label");
             }
