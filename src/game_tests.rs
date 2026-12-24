@@ -36,6 +36,8 @@ pub enum Check {
     NoItem { pos: [i32; 3], item: &'static str },
     /// The block entity's first fluid tank holds at least `min` mB.
     Fluid { pos: [i32; 3], min: u32 },
+    /// The fluid tank's valve shows `fluid` falling in (`tank_valve.rs`).
+    Valve { pos: [i32; 3], fluid: &'static str },
     /// The block entity's first chemical tank holds at least `min` mB.
     Chemical { pos: [i32; 3], min: u64 },
     /// The block at `pos` is part of a formed multiblock.
@@ -292,6 +294,7 @@ pub const TESTS: &[Test] = &[
     // Systems: what the transmitters carry, and multiblocks forming.
     Test { id: "system/universal_cable", structure: "universal_cable", setup_ticks: OPERATION, checks: &[Check::Item { pos: [3, 0, 0], slot: 1, item: "mekanism:dust_iron", min: 2 }], known_failure: None },
     Test { id: "system/mechanical_pipe", structure: "mechanical_pipe", setup_ticks: 60, checks: &[Check::Fluid { pos: [0, 0, 0], min: 1 }], known_failure: None },
+    Test { id: "system/fluid_tank_valve", structure: "mechanical_pipe", setup_ticks: 10, checks: &[Check::Valve { pos: [0, 0, 0], fluid: "minecraft:water" }], known_failure: None },
     Test { id: "system/fluid_tank_bucket", structure: "fluid_tank_bucket", setup_ticks: 20, checks: &[Check::Item { pos: [0, 0, 0], slot: 1, item: "minecraft:water_bucket", min: 1 }], known_failure: None },
     Test { id: "system/pressurized_tube", structure: "pressurized_tube", setup_ticks: 60, checks: &[Check::Chemical { pos: [2, 0, 0], min: 1 }], known_failure: None },
     // `ChemicalInventorySlot.fillTank` / `drainTank`: a filled tank item empties into the tank.
@@ -895,6 +898,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::Installed { pos, .. }
         | Check::Craft { pos, .. }
         | Check::CraftTyped { pos, .. }
+        | Check::Valve { pos, .. }
         | Check::Destroyed { pos, .. }
         | Check::Flame { pos, .. }
         | Check::BabyHealth { pos }
@@ -972,6 +976,10 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         Check::Fluid { min, .. } => {
             let amount = entity.data(host).map_or(0, |n| crate::tanks::read_fluids(&n, &[u32::MAX]).remove(0).amount);
             if amount >= *min { Ok(()) } else { Err(format!("fluid at {rel:?} is {amount} mB, expected at least {min}")) }
+        }
+        Check::Valve { fluid, .. } => {
+            let shown = entity.data(host).and_then(|n| crate::tank_valve::fluid(&n));
+            if shown.as_deref() == Some(*fluid) { Ok(()) } else { Err(format!("the valve at {rel:?} shows {shown:?}, expected {fluid}")) }
         }
         Check::Chemical { min, .. } => {
             let amount = entity.data(host).map_or(0, |n| crate::tanks::read_chemicals(&n, &[u64::MAX]).remove(0).amount);

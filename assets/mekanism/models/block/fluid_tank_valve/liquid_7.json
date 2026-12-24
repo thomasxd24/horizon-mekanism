@@ -1,0 +1,39 @@
+{
+  "elements": [
+    {
+      "faces": {
+        "east": {
+          "texture": "#fluid",
+          "tintindex": 0
+        },
+        "north": {
+          "texture": "#fluid",
+          "tintindex": 0
+        },
+        "south": {
+          "texture": "#fluid",
+          "tintindex": 0
+        },
+        "west": {
+          "texture": "#fluid",
+          "tintindex": 0
+        }
+      },
+      "from": [
+        5.16,
+        7.2475,
+        5.16
+      ],
+      "shade": false,
+      "to": [
+        10.84,
+        14.02,
+        10.84
+      ]
+    }
+  ],
+  "textures": {
+    "fluid": "mekanism:mek_liquid/liquid_flow",
+    "particle": "mekanism:mek_liquid/liquid_flow"
+  }
+}

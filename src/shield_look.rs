@@ -3,9 +3,12 @@
 //!
 //! Adapted: a special renderer answers models, not geometry, so each pattern is a model of the
 //! plate (tools/convert.py `shield_patterns`), a little thicker than the one under it. Plain
-//! shields stay an ordinary item model, whose glint the game draws.
+//! shields stay an ordinary item model, whose glint the game draws. Mekanism draws the glint of
+//! an enchanted one once over all of it (`patternedShieldGlint`); a special renderer can't, so
+//! there each layer is an item stack of its own that carries the enchantments, and the game
+//! draws its glint: the undecorated shield, then each pattern's item model.
 
-use mod_api::{ClientHost, Compound, ItemStack, SpecialModelPart, SpecialModelRenderer, Tag};
+use mod_api::{ClientHost, Compound, ItemDisplayContext, ItemStack, SpecialModelPart, SpecialModelRenderer, Tag};
 
 /// The special model type tools/convert.py writes for a decorated shield.
 const KIND: &str = "mekanismtools:shield";
@@ -77,17 +80,58 @@ pub fn layers(components: Option<&Compound>) -> Vec<(&'static str, u32)> {
 
 struct ShieldItem;
 
+/// The components of a glinting layer: the shield's without its banner, and for a pattern its
+/// item model and tint.
+pub fn glinting(components: Option<&Compound>, pattern: Option<(&str, u32)>) -> Compound {
+    let mut c = components.cloned().unwrap_or_default();
+    for banner in ["minecraft:base_color", "minecraft:banner_patterns"] {
+        c.remove(&banner.into());
+    }
+    if let Some((pattern, tint)) = pattern {
+        c.insert("minecraft:item_model".into(), Tag::String(format!("mekanismtools:shield_pattern/{pattern}").as_str().into()));
+        let mut data = Compound::new();
+        data.insert("colors".into(), Tag::List(vec![Tag::Int(tint as i32)]));
+        c.insert("minecraft:custom_model_data".into(), Tag::Compound(data));
+    }
+    c
+}
+
+/// A layer `scale` times as thick about the plate's middle; `centred` for a stack, which is
+/// placed by its centre.
+pub fn thicker(scale: f32, centred: bool) -> [f32; 12] {
+    let c = if centred { 0.5 } else { 0.0 };
+    [1.0, 0.0, 0.0, c, 0.0, 1.0, 0.0, c, 0.0, 0.0, scale, PLATE_MIDDLE * (1.0 - scale) + c * scale]
+}
+
+/// The parts of an enchanted shield.
+fn glinting_parts(stack: &ItemStack, components: Option<&Compound>) -> Result<Vec<SpecialModelPart>, String> {
+    let part = |pattern: Option<(&str, u32)>, scale: f32| -> Result<SpecialModelPart, String> {
+        let mut layer = stack.clone();
+        layer.set_components(glinting(components, pattern)).map_err(|e| format!("{e:?}"))?;
+        Ok(SpecialModelPart::stack(layer, ItemDisplayContext::None).with_transform(thicker(scale, true)))
+    };
+    let mut parts = vec![part(None, 1.0)?];
+    for (i, layer) in layers(components).into_iter().enumerate() {
+        parts.push(part(Some(layer), 1.0 + LAYER * (i + 1) as f32)?);
+    }
+    Ok(parts)
+}
+
 impl SpecialModelRenderer for ShieldItem {
-    fn extract(&self, _: &dyn ClientHost, stack: &ItemStack, config: &Tag) -> Result<Vec<SpecialModelPart>, String> {
+    fn extract(&self, host: &dyn ClientHost, stack: &ItemStack, config: &Tag) -> Result<Vec<SpecialModelPart>, String> {
+        let components = stack.components().map(|c| c.as_nbt());
+        if mod_api::ItemResource::of(stack).foil(host) {
+            return glinting_parts(stack, components);
+        }
         let shield = match config {
             Tag::Compound(c) => text(c.get(&"shield".into())),
             _ => None,
         };
         let mut parts = vec![SpecialModelPart::new(shield.ok_or("no `shield` model")?)];
-        for (i, (pattern, tint)) in layers(stack.components().map(|c| c.as_nbt())).into_iter().enumerate() {
+        for (i, (pattern, tint)) in layers(components).into_iter().enumerate() {
             let scale = 1.0 + LAYER * (i + 1) as f32;
             let mut part = SpecialModelPart::new(format!("mekanismtools:item/shield/pattern/{pattern}"))
-                .with_transform([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, scale, PLATE_MIDDLE * (1.0 - scale)]);
+                .with_transform(thicker(scale, false));
             part.tints = vec![tint];
             parts.push(part);
         }
@@ -119,9 +163,30 @@ mod tests {
     }
 
     #[test]
+    fn glinting_layers_keep_the_enchantments_and_drop_the_banner() {
+        let mut c = Compound::new();
+        c.insert("minecraft:base_color".into(), Tag::String("black".into()));
+        c.insert("minecraft:banner_patterns".into(), Tag::List(vec![]));
+        c.insert("minecraft:enchantments".into(), Tag::Compound(Compound::new()));
+        let base = glinting(Some(&c), None);
+        assert_eq!(base.len(), 1);
+        assert!(base.contains_key(&"minecraft:enchantments".into()));
+        let layer = glinting(Some(&c), Some(("creeper", 0xFF80_C71F)));
+        assert_eq!(text(layer.get(&"minecraft:item_model".into())).as_deref(), Some("mekanismtools:shield_pattern/creeper"));
+        assert_eq!(layer.len(), 3);
+        // A centred stack's plate middle lands where a model's does.
+        let (model, stack) = (thicker(1.5, false), thicker(1.5, true));
+        let at = |t: [f32; 12], z: f32| t[10] * z + t[11];
+        assert!((at(model, PLATE_MIDDLE) - PLATE_MIDDLE).abs() < 1e-6);
+        assert!((at(stack, PLATE_MIDDLE - 0.5) - PLATE_MIDDLE).abs() < 1e-6);
+    }
+
+    #[test]
     fn every_pattern_has_its_model() {
         for p in PATTERNS {
             let path = format!("{}/assets/mekanismtools/models/item/shield/pattern/{p}.json", env!("CARGO_MANIFEST_DIR"));
+            assert!(std::path::Path::new(&path).is_file(), "{path}");
+            let path = format!("{}/assets/mekanismtools/items/shield_pattern/{p}.json", env!("CARGO_MANIFEST_DIR"));
             assert!(std::path::Path::new(&path).is_file(), "{path}");
         }
     }

@@ -1,0 +1,33 @@
+{
+  "parent": "mekanism:transmitter_contents",
+  "textures": {
+    "contents": "mekanism:mek_chemical/slurry/dirty",
+    "particle": "mekanism:mek_chemical/slurry/dirty"
+  },
+  "visibility": {
+    "downNONE": false,
+    "downNORMAL": false,
+    "downPULL": false,
+    "downPUSH": false,
+    "eastNONE": false,
+    "eastNORMAL": false,
+    "eastPULL": false,
+    "eastPUSH": false,
+    "northNONE": false,
+    "northNORMAL": false,
+    "northPULL": false,
+    "northPUSH": false,
+    "southNONE": true,
+    "southNORMAL": false,
+    "southPULL": false,
+    "southPUSH": false,
+    "upNONE": false,
+    "upNORMAL": false,
+    "upPULL": false,
+    "upPUSH": false,
+    "westNONE": false,
+    "westNORMAL": false,
+    "westPULL": false,
+    "westPUSH": false
+  }
+}

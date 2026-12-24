@@ -203,8 +203,28 @@ fn ellipse(draw: &mut dyn DrawContext, centre: [f32; 2], radius: f32, width: f32
     draw.triangles(&tris);
 }
 
-/// Draws the helmet's HUD; `text_top` is where the bottom-left text HUD starts.
-pub fn draw(host: &dyn ClientHost, draw: &mut dyn DrawContext, text_top: f32) {
+/// The compass centre: 75 pixels from the left, or from the right with the HUD reversed, above
+/// the text HUD (`HUDRenderer.renderHUD`'s `posX`, `posY` and the middle of its 100 pixels).
+pub fn compass_centre(size: [f32; 2], text_top: f32, reverse: bool) -> [f32; 2] {
+    [if reverse { size[0] - 75.0 } else { 75.0 }, (size[1] - 20.0).min(text_top) - 30.0]
+}
+
+/// Where a module readout `text` pixels wide has its icon and its text
+/// (`renderMekaSuitModuleIcons`): the icon last at the right edge, first at the left one when
+/// the HUD is reversed.
+pub fn readout_at(width: f32, text: f32, reverse: bool) -> [f32; 2] {
+    if reverse {
+        [10.0, 28.0]
+    } else {
+        let left = width - 10.0 - (24.0 + text);
+        [left + text + 2.0, left]
+    }
+}
+
+/// Draws the helmet's HUD; `text_top` is where the text HUD starts, and `reverse` swaps the
+/// sides of the compass and the module readouts (`ClientConfig.reverseHUD`). `hudScale` is the
+/// text HUD's alone, as in `MekanismHUD.render`.
+pub fn draw(host: &dyn ClientHost, draw: &mut dyn DrawContext, text_top: f32, reverse: bool) {
     let Some(player) = host.local_player() else { return };
     let entity = player.entity();
     let Some(living) = host.living(entity) else { return };
@@ -236,7 +256,7 @@ pub fn draw(host: &dyn ClientHost, draw: &mut dyn DrawContext, text_top: f32) {
     draw.translate(offset);
     // The compass (`hudCompassEnabled`).
     let regular = themed(host, REGULAR);
-    let centre = [75.0, (h - 20.0).min(text_top) - 30.0];
+    let centre = compass_centre([w, h], text_top, reverse);
     let compass = entity.position(host).filter(|_| crate::settings::client_bool(host, crate::settings::HUD_COMPASS, true));
     if let Some(pos) = compass {
         ellipse(draw, centre, 42.0, 1.0, regular, false);
@@ -278,10 +298,10 @@ pub fn draw(host: &dyn ClientHost, draw: &mut dyn DrawContext, text_top: f32) {
         for e in elements(host, &stack) {
             y -= 18.0;
             let tw = draw.text_width(&e.text);
-            let left = w - 10.0 - (24.0 + tw);
+            let [icon, text] = readout_at(w, tw, reverse);
             let color = themed(host, e.color);
-            draw.sprite(&format!("mekanism:hud/{}", e.icon), [0.0, 0.0, 16.0, 16.0], [left + tw + 2.0, y, 16.0, 16.0], Some(color));
-            draw.text_scaled(&e.text, [left, y + 5.0], color, false, 1.0);
+            draw.sprite(&format!("mekanism:hud/{}", e.icon), [0.0, 0.0, 16.0, 16.0], [icon, y, 16.0, 16.0], Some(color));
+            draw.text_scaled(&e.text, [text, y + 5.0], color, false, 1.0);
         }
     }
     draw.pop_translation();
@@ -323,6 +343,10 @@ mod tests {
 
     #[test]
     fn the_hud_sways_toward_the_turn() {
+        assert_eq!(compass_centre([400.0, 240.0], 240.0, false), [75.0, 190.0]);
+        assert_eq!(compass_centre([400.0, 240.0], 200.0, true), [325.0, 170.0]);
+        assert_eq!(readout_at(400.0, 20.0, false), [368.0, 346.0]);
+        assert_eq!(readout_at(400.0, 20.0, true), [10.0, 28.0]);
         let (offset, next) = sway([0.0, 0.0], [36.0, -4.0], JITTER);
         assert_eq!(offset, [-6.0, 2.0]);
         assert_eq!(next, [6.0, -4.0 / 6.0]);

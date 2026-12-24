@@ -1,0 +1,13 @@
+{
+  "model": {
+    "model": "mekanismtools:item/shield/pattern/triangles_bottom",
+    "tints": [
+      {
+        "default": -1,
+        "index": 0,
+        "type": "minecraft:custom_model_data"
+      }
+    ],
+    "type": "minecraft:model"
+  }
+}

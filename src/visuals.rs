@@ -94,10 +94,29 @@ fn tier_of<'a>(id: &'a str, kind: &str) -> Option<&'a str> {
     id.strip_prefix("mekanism:")?.strip_suffix(kind)?.strip_suffix('_')
 }
 
-/// The top of the fluid tank's contents (`RenderFluidTank.contentsMaxY`, without the stages).
+/// Levels of a fluid tank's fill (`RenderFluidTank.stages`).
+const TANK_STAGES: f32 = 1400.0;
+
+/// The top of the fluid tank's contents (`RenderFluidTank.contentsMaxY`), in its 1,400 stages.
 pub fn tank_top(scale: f32) -> f32 {
-    0.12375 + 0.75225 * scale.clamp(0.0, 1.0)
+    0.12375 + 0.75225 * (scale.clamp(0.0, 1.0) * (TANK_STAGES - 1.0)).floor() / TANK_STAGES
 }
+
+/// Lengths of the valve's falling fluid (`VALVE_LEVELS` in the converter).
+const VALVE_LEVELS: u32 = 16;
+/// The still sprites whose flowing one the converter made valve models of.
+const VALVE_SPRITES: [&str; 4] = ["block/water_still", "block/lava_still", "mekanism:mek_liquid/liquid", "mekanism:mek_liquid/steam"];
+
+/// The falling fluid of `sprite` over a tank filled to `scale` (`RenderFluidTank.valveMinY`, in
+/// sixteenths of the tank). Another mod's own sprite falls back to the plain liquid's.
+pub fn valve_model(sprite: &str, scale: f32) -> String {
+    let sprite = VALVE_SPRITES.iter().find(|s| **s == sprite).unwrap_or(&VALVE_SPRITES[2]);
+    let level = ((scale.clamp(0.0, 1.0) * VALVE_LEVELS as f32) as u32).min(VALVE_LEVELS - 1);
+    format!("mekanism:block/fluid_tank_valve/{}_{level}", sprite.rsplit('/').next().unwrap_or(sprite))
+}
+
+/// Mekanism's only fluid tagged gaseous and lighter than air (`MekanismUtils.lighterThanAirGas`).
+const STEAM: &str = "mekanism:steam";
 
 /// The item's fill model for `amount` of `capacity`: none when empty, at least the first level.
 pub fn fill_level(amount: u32, capacity: u32) -> Option<u32> {
@@ -176,6 +195,9 @@ pub const PORTAL: &str = "mekanism:block/teleporter_portal";
 
 fn all_model_ids() -> Vec<String> {
     let mut out = vec![CORE.to_owned(), PORTAL.to_owned()];
+    for sprite in VALVE_SPRITES {
+        out.extend((0..VALVE_LEVELS).map(|l| valve_model(sprite, l as f32 / VALVE_LEVELS as f32)));
+    }
     out.extend((1..=4).filter_map(drive_model).map(str::to_owned));
     for side in CUBE_SIDE_NAMES {
         for part in ["led", "led_lit", "port"] {
@@ -288,18 +310,44 @@ pub fn tank_update_tag(nbt: &Compound) -> Compound {
     if let Some(f) = nbt.get(&"fluids".into()) {
         tag.insert("fluids".into(), f.clone());
     }
+    if let Some(valve) = nbt.get(&crate::tank_valve::FLUID.into()) {
+        tag.insert(crate::tank_valve::FLUID.into(), valve.clone());
+    }
     tag
 }
 
 /// The fluid inside a fluid tank (`RenderFluidTank`): a box from 0.135 to 0.865 across, rising
-/// with the fill.
+/// with the fill (steam fills it all, fading in), and the fluid falling from its valve.
 pub fn tank_submit(host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>, capacity: u32) {
     let tank = tanks::read_fluids(&event.entity.nbt, &[capacity]).remove(0);
-    let Some(fluid) = tank.fluid.as_deref().filter(|_| tank.amount > 0) else { return };
-    let Some(key) = host.fluid_key(fluid) else { return };
-    let top = tank_top(tank.amount as f32 / capacity.max(1) as f32);
-    let options = mod_api::FluidBoxOptions::new(true, 0.0);
-    let _ = event.draw.fluid_box(&FluidStack::new(key, 1), [0.135, 0.12375, 0.135, 0.865, top, 0.865], options);
+    let scale = tank.amount as f32 / capacity.max(1) as f32;
+    let fluid = tank.fluid.as_deref().filter(|_| tank.amount > 0);
+    let steam = fluid == Some(STEAM);
+    if let Some(key) = fluid.and_then(|f| host.fluid_key(f)) {
+        let stack = FluidStack::new(key, 1);
+        // `SideRender.NOT_DOWN`.
+        let mut options = mod_api::FluidBoxOptions::new(false, 0.0);
+        if steam {
+            let tint = host.fluid_look(&stack).map_or(0xFFFF_FFFF, |l| l.tint);
+            let alpha = ((scale + 0.2).min(1.0) * 255.0) as u32;
+            options = options.with_argb((alpha << 24) | (tint & 0x00FF_FFFF));
+        }
+        let top = tank_top(if steam { 1.0 } else { scale });
+        let _ = event.draw.fluid_box(&stack, [0.135, 0.12375, 0.135, 0.865, top, 0.865], options);
+    }
+    // The valve: its fluid falling from the lid to the surface, but not into steam.
+    let Some(look) = crate::tank_valve::fluid(&event.entity.nbt)
+        .filter(|_| !steam)
+        .and_then(|f| host.fluid_key(&f))
+        .and_then(|k| host.fluid_look(&FluidStack::new(k, 1)))
+    else {
+        return;
+    };
+    let guard = MODELS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(model) = guard.as_ref().and_then(|m| m.get(&valve_model(&look.sprite, scale))) {
+        let options = TerrainModelOptions::default().with_shade(mod_api::TerrainShade::Off);
+        let _ = event.draw.terrain_model_colored(*model, options, look.tint);
+    }
 }
 
 /// The saved data a broken block's item carries (`keep.rs`).
@@ -329,8 +377,38 @@ pub fn transform(t: [f32; 3], s: f32, axis: [f32; 3], degrees: f32) -> [f32; 12]
 }
 
 /// `RenderEnergyCubeItem`: the tier's frame, the sides by the item's configuration (or the
-/// defaults) and the core, still, as full as the item is charged.
+/// defaults) and the core, bobbing and spinning, as full as the item is charged.
 struct CubeItem;
+
+/// The item's core at `t` ticks (`RenderEnergyCubeItem.submit`): bobbing, turned `4t` about y,
+/// then `36 + 4t` about Mekanism's tilted axis.
+pub fn core_at(t: f64) -> [f32; 12] {
+    let r = std::f32::consts::FRAC_1_SQRT_2;
+    let turn = (4.0 * t).rem_euclid(360.0) as f32;
+    let bob = (3.0 * t).to_radians().sin() as f32 / 7.0;
+    let a = transform([0.5, 0.5 + 0.4 * bob, 0.5], 0.4, [0.0, 1.0, 0.0], turn);
+    let b = transform([0.0; 3], 1.0, [0.0, r, r], 36.0 + turn);
+    std::array::from_fn(|i| {
+        let (row, col) = (i / 4, i % 4);
+        (0..3).map(|k| a[row * 4 + k] * b[k * 4 + col]).sum::<f32>() + if col == 3 { a[i] } else { 0.0 }
+    })
+}
+
+/// The world's time in ticks with the frame's share of the next. A special renderer isn't given
+/// the partial tick, so it is measured from when this tick was first seen, stopping with the game.
+fn frame_time(host: &dyn ClientHost) -> f64 {
+    static SEEN: Mutex<Option<(i64, std::time::Instant)>> = Mutex::new(None);
+    let Some(tick) = host.clock().map(|c| c.game_time) else { return 0.0 };
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let since = match *seen {
+        Some((t, at)) if t == tick => at.elapsed().as_secs_f64(),
+        _ => {
+            *seen = Some((tick, std::time::Instant::now()));
+            0.0
+        }
+    };
+    tick as f64 + (since * 20.0).min(1.0)
+}
 
 impl SpecialModelRenderer for CubeItem {
     fn extract(&self, host: &dyn ClientHost, stack: &ItemStack, _: &Tag) -> Result<Vec<SpecialModelPart>, String> {
@@ -345,8 +423,7 @@ impl SpecialModelRenderer for CubeItem {
         let capacity = energy_cubes().iter().find(|c| c.name == tier).map_or(0, |c| c.capacity);
         let stored = if creative { capacity } else { crate::energy_items::stored(stack).unwrap_or(0) };
         if let Some(tint) = core_tint(tier, stored, capacity) {
-            let r = std::f32::consts::FRAC_1_SQRT_2;
-            parts.push(SpecialModelPart::new(CORE).with_transform(transform([0.5; 3], 0.4, [0.0, r, r], 36.0)).with_tints(vec![tint]));
+            parts.push(SpecialModelPart::new(CORE).with_transform(core_at(frame_time(host))).with_tints(vec![tint]));
         }
         Ok(parts)
     }
@@ -438,7 +515,7 @@ impl SpecialModelRenderer for DriveArrayItem {
 
 /// `register_special_model_renderer`: the energy cube's and fluid tank's items.
 pub fn register_special(event: &mut mod_api::RegisterSpecialModelRendererEvent<'_>) {
-    event.renderers.register("mekanism:energy_cube".into(), Arc::new(CubeItem));
+    event.renderers.register_with_context("mekanism:energy_cube".into(), mod_api::SpecialModelContext::Frame, Arc::new(CubeItem));
     event.renderers.register("mekanism:fluid_tank".into(), Arc::new(TankItem));
     event.renderers.register("mekanism:qio_drive_item".into(), Arc::new(DriveArrayItem));
 }
@@ -446,6 +523,24 @@ pub fn register_special(event: &mut mod_api::RegisterSpecialModelRendererEvent<'
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_items_core_spins_and_bobs() {
+        let r = std::f32::consts::FRAC_1_SQRT_2;
+        let still = transform([0.5; 3], 0.4, [0.0, r, r], 36.0);
+        assert!(core_at(0.0).iter().zip(still).all(|(a, b)| (a - b).abs() < 1e-6));
+        assert!((core_at(30.0)[7] - (0.5 + 0.4 / 7.0)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn every_valve_length_was_converted() {
+        assert_eq!(valve_model("block/lava_still", 0.5), "mekanism:block/fluid_tank_valve/lava_still_8");
+        assert_eq!(valve_model("other:goo", 1.0), "mekanism:block/fluid_tank_valve/liquid_15");
+        for id in all_model_ids().iter().filter(|id| id.contains("valve")) {
+            let path = format!("{}/assets/mekanism/models/{}.json", env!("CARGO_MANIFEST_DIR"), id.trim_start_matches("mekanism:"));
+            assert!(std::path::Path::new(&path).is_file(), "{path}");
+        }
+    }
 
     #[test]
     fn the_drive_array_item_shows_its_drives() {
@@ -503,7 +598,7 @@ mod tests {
     #[test]
     fn tank_contents_rise_with_the_fill() {
         assert!((tank_top(0.0) - 0.12375).abs() < 1e-6);
-        assert!((tank_top(1.0) - 0.876).abs() < 1e-6);
+        assert!((tank_top(1.0) - (0.12375 + 0.75225 * 1399.0 / 1400.0)).abs() < 1e-6);
         assert_eq!(fill_level(0, 32_000), None);
         assert_eq!(fill_level(1, 32_000), Some(1));
         assert_eq!(fill_level(16_000, 32_000), Some(8));

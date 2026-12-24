@@ -144,6 +144,7 @@ mod net_fill;
 mod settings;
 mod server_config;
 mod networks;
+mod tank_valve;
 mod portable_qio;
 mod portable_teleporter;
 mod portal_fx;

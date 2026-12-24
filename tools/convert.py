@@ -251,6 +251,15 @@ NATIVE_TINT_SOURCES = {"mekanism:color_component", "mekanism:color_modulation_un
 CUBE_SIDES = ["front", "left", "right", "back", "top", "bottom"]
 # Fill levels of the fluid tank item's contents (`RenderFluidTankItem`), one model each.
 TANK_FILL_LEVELS = 16
+# Lengths of the fluid falling from the tank's valve (`RenderFluidTank`), one model each.
+VALVE_LEVELS = 16
+# Textures of the pipes' and tubes' contents models: the fluids' still sprites and every
+# chemical's (`ICONS` in src/chemical.rs), by their id as Horizon names sprites.
+CONTENTS_SPRITES = [
+    "block/water_still", "block/lava_still", "mekanism:mek_liquid/liquid", "mekanism:mek_liquid/steam",
+    "mekanism:mek_chemical/infuse_type/base", "mekanism:mek_chemical/infuse_type/bio", "mekanism:mek_chemical/infuse_type/fungi",
+    "mekanism:mek_chemical/pigment/base", "mekanism:mek_chemical/slurry/clean", "mekanism:mek_chemical/slurry/dirty",
+]
 # Blocks Mekanism gives an `active` state (`AttributeStateActive`: every `Machine` and
 # `Generator`, and the blocks `with(Attributes.ACTIVE...)`) whose blockstate files don't name it,
 # since their model doesn't change. The state is how a client knows the block runs: it lights,
@@ -1585,6 +1594,12 @@ class Converter:
                 "textures": {"shield": texture, "particle": texture},
                 "elements": [plate],
             }
+            # The same as an item model, for the layers of an enchanted shield (their glint).
+            self.extra_models[f"mekanismtools/items/shield_pattern/{pattern}.json"] = {"model": {
+                "type": "minecraft:model",
+                "model": f"mekanismtools:item/shield/pattern/{pattern}",
+                "tints": [{"type": "minecraft:custom_model_data", "index": 0, "default": -1}],
+            }}
 
     def teleporter_portal_model(self) -> None:
         """The teleporter's portal (`RenderTeleporter`: a cuboid of `teleporter_portal` on every
@@ -1641,6 +1656,23 @@ class Converter:
                     }],
                 }
                 self.report.count("fluid_tank_fill_models")
+        # The valve (`VALVE_MIN_XZ` to `VALVE_MAX_XZ`, from the surface to `VALVE_MAX_Y`): four sides
+        # of the flowing sprite.
+        lo, hi, top = 0.3225 * 16, 0.6775 * 16, 0.87625 * 16
+        flows = {"water_still": "minecraft:block/water_flow", "lava_still": "minecraft:block/lava_flow",
+                 "liquid": "mekanism:mek_liquid/liquid_flow", "steam": "mekanism:mek_liquid/steam_flow"}
+        for name, sprite in flows.items():
+            for level in range(VALVE_LEVELS):
+                self.extra_models[f"mekanism/models/block/fluid_tank_valve/{name}_{level}.json"] = {
+                    "textures": {"fluid": sprite, "particle": sprite},
+                    "elements": [{
+                        "from": [lo, round(y0 + 0.7525 * 16 * level / VALVE_LEVELS, 4), lo],
+                        "to": [hi, top, hi],
+                        "shade": False,
+                        "faces": {f: {"texture": "#fluid", "tintindex": 0} for f in ("north", "south", "west", "east")},
+                    }],
+                }
+                self.report.count("fluid_tank_valve_models")
 
     def collect_components(self, node):
         if isinstance(node, dict):
@@ -2084,6 +2116,14 @@ class Converter:
                     "visibility": {g: g == shown for g in groups},
                 })
                 # A conductor's heat (`RenderThermodynamicConductor`: `mek_liquid/heat`).
+                for sprite in CONTENTS_SPRITES:
+                    texture = sprite if ":" in sprite else f"minecraft:{sprite}"
+                    folder = sprite.removeprefix("mekanism:").replace("/", "_")
+                    dump(self.out / "assets/mekanism/models/block/transmitter_gen/contents_look" / folder / f"{d}_{s}.json", {
+                        "parent": "mekanism:transmitter_contents",
+                        "textures": {"contents": texture, "particle": texture},
+                        "visibility": {g: g == shown for g in groups},
+                    })
                 dump(self.out / "assets/mekanism/models/block/transmitter_gen/contents_heat" / f"{d}_{s}.json", {
                     "parent": "mekanism:transmitter_contents",
                     "textures": {"contents": "mekanism:mek_liquid/heat", "particle": "mekanism:mek_liquid/heat"},
@@ -2155,16 +2195,20 @@ class Converter:
         dump(gen / "upgrades.json", upgrades)
         # The MekaSuit's OBJ model, which `src/mekasuit_model.rs` draws itself (the native build
         # stages only the .rs files of src/, so it is written as a Rust string constant there).
-        for name, const in (("mekasuit", "OBJ"), ("mekasuit_modules", "MODULES_OBJ")):
+        for ns, name, rust, const in (
+            ("mekanism", "mekasuit", "mekasuit", "OBJ"),
+            ("mekanism", "mekasuit_modules", "mekasuit_modules", "MODULES_OBJ"),
+            ("mekanismgenerators", "mekasuit_modules", "mekasuit_solar", "SOLAR_OBJ"),
+        ):
             stale = gen / f"{name}.obj"
             if stale.exists():
                 stale.unlink()
-            suit = self.out / "assets" / "mekanism" / "models" / "entity" / f"{name}.obj"
+            suit = self.out / "assets" / ns / "models" / "entity" / f"{name}.obj"
             if suit.exists():
                 text = suit.read_text(encoding="utf-8")
                 if '"####' in text:
                     raise SystemExit(f"{suit}: contains the raw string delimiter")
-                (gen / f"{name}_obj.rs").write_text(
+                (gen / f"{rust}_obj.rs").write_text(
                     f"// Generated by tools/convert.py from {name}.obj; do not edit.\n"
                     f"pub const {const}: &str = r####\"{text}\"####;\n",
                     encoding="utf-8",
