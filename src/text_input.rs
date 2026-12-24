@@ -28,13 +28,48 @@ fn with<T>(f: impl FnOnce(&mut Field) -> T) -> T {
 }
 
 /// The screen of `menu` at `pos` is drawn: the field belongs to it from now on (a field left on
-/// another screen starts empty).
-pub fn attach(menu: &'static str, pos: [i32; 3], max: usize, allowed: fn(char) -> bool) {
+/// another screen starts empty). Returns whether it is new to this screen.
+pub fn attach(menu: &'static str, pos: [i32; 3], max: usize, allowed: fn(char) -> bool) -> bool {
     with(|f| {
-        if f.menu != Some(menu) || f.pos != Some(pos) {
+        let new = f.menu != Some(menu) || f.pos != Some(pos);
+        if new {
             *f = Field { menu: Some(menu), pos: Some(pos), max, allowed: Some(allowed), pending: f.pending.take(), ..Default::default() };
         }
+        new
+    })
+}
+
+/// A screen opens anew: whatever field was there starts empty when it attaches.
+pub fn reset() {
+    with(|f| *f = Field { pending: f.pending.take(), ..Default::default() });
+}
+
+/// Whether the field of `menu` has a text (its checkmark button is active then).
+pub fn has_text(menu: &'static str) -> bool {
+    with(|f| f.menu == Some(menu) && !f.typed.is_empty())
+}
+
+/// The checkmark button (`GuiTextField.addCheckmarkButton`): as Enter, and the field keeps the
+/// focus.
+pub fn submit(menu: &'static str) {
+    with(|f| {
+        if f.menu == Some(menu) {
+            f.enter();
+            f.focused = true;
+        }
     });
+}
+
+impl Field {
+    /// Leaves the text to be sent and empties the field.
+    fn enter(&mut self) {
+        let text = std::mem::take(&mut self.typed);
+        // An empty text clears a search or filter; a frequency needs a name.
+        let empty_ok = !self.prefix.is_empty() && self.prefix != "public:" && self.prefix != "private:";
+        if let (Some(menu), Some(pos), false) = (self.menu, self.pos, text.is_empty() && !empty_ok) {
+            self.pending = Some((menu.to_owned(), pos, format!("{}{text}", self.prefix)));
+        }
+    }
 }
 
 pub fn set_focus(menu: &'static str, focused: bool) {
@@ -114,12 +149,7 @@ pub fn key_pressed(event: &mut mod_api::ScreenKeyPressedPreEvent<'_>) -> Flow {
             Flow::Cancel
         }
         "key.keyboard.enter" | "key.keyboard.keypad.enter" => {
-            let text = std::mem::take(&mut f.typed);
-            // An empty text clears a search or filter; a frequency needs a name.
-            let empty_ok = !f.prefix.is_empty() && f.prefix != "public:" && f.prefix != "private:";
-            if let (Some(menu), Some(pos), false) = (f.menu, f.pos, text.is_empty() && !empty_ok) {
-                f.pending = Some((menu.to_owned(), pos, format!("{}{text}", f.prefix)));
-            }
+            f.enter();
             Flow::Cancel
         }
         _ => Flow::Cancel,
@@ -190,4 +220,22 @@ pub fn near(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], id: &str) ->
         return None;
     }
     (level.block(&*host, pos) == host.block_key(id)).then_some(level)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entering_a_text_leaves_it_to_be_sent_and_empties_the_field() {
+        let mut f = Field { menu: Some("a:b"), pos: Some([1, 2, 3]), typed: "2.5".into(), ..Default::default() };
+        f.enter();
+        assert_eq!(f.pending.take(), Some(("a:b".into(), [1, 2, 3], "2.5".into())));
+        // Nothing typed sends nothing, but clears a search.
+        f.enter();
+        assert_eq!((f.typed.as_str(), f.pending.take()), ("", None));
+        f.prefix = "search:".into();
+        f.enter();
+        assert_eq!(f.pending, Some(("a:b".into(), [1, 2, 3], "search:".into())));
+    }
 }

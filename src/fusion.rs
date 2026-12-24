@@ -629,7 +629,7 @@ impl mod_api::BlockEntityPart for ReactorBlock {
             adapter_tick(host, level, pos, event);
             return;
         }
-        if crate::mb_screen::viewed(host.dimension(), pos) {
+        if crate::mb_screen::viewed(host.dimension(), pos) || crate::mb_page::viewed(host.dimension(), pos) {
             show(host, level, pos, event);
         }
         if block != Some(keys.controller) {
@@ -807,6 +807,8 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         let Some(level) = host.level(host.dimension()) else { return };
         let Some(keys) = KEYS.get() else { return };
         if level.block(&*host, event.context.pos) != Some(keys.adapter) {
+            // `GuiFusionReactorTab`: the heat, fuel and stats screens.
+            crate::mb_page::press(host, event.context.player, event.context.pos, event.context.id);
             return;
         }
         let mut fields = (*event.entity).clone();
@@ -844,8 +846,7 @@ impl mod_api::BlockEntityPart for ReactorBlock {
             }
             return (0..4).find(|i| crate::mb_screen::inside(event.at, mode_button(*i))).map(|i| 10 + i as i32);
         }
-        page_click(event);
-        None
+        page_click(event.at, event.data, 0)
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
@@ -861,7 +862,10 @@ impl mod_api::BlockEntityPart for ReactorBlock {
             }
             return;
         }
-        page_tooltip(host, event);
+        page_tooltip(host, event.at, event.data, &mut *event.lines, 0);
+        if event.lines.is_empty() {
+            crate::gui::screen_tooltip(host, event);
+        }
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
@@ -869,7 +873,8 @@ impl mod_api::BlockEntityPart for ReactorBlock {
             draw_adapter(host, event);
             return;
         }
-        page_draw(host, event);
+        crate::gui::background(&mut *event.draw, event.origin, [C_WIDTH, 166.0], &[Some(REACTOR_SLOT)], |_| crate::gui::SlotKind::Normal, [13.0, 84.0]);
+        page_draw(host, &mut *event.draw, event.origin, event.data, 0);
     }
 }
 
@@ -974,6 +979,9 @@ pub fn values(s: &State, air: f64) -> Vec<i32> {
 /// while it isn't formed.
 fn show(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], event: &mut BlockEntityTickEvent<'_>) {
     let reactor = reactor_at(&*host, level, pos).filter(|r| controller(r) == pos);
+    if reactor.is_none() {
+        crate::mb_page::close(host, pos);
+    }
     let mut v = match &reactor {
         Some(r) => values(&State::read(&event.entity.nbt), ambient(&*host, level, r)),
         None => vec![0; EXTRA],
@@ -987,6 +995,7 @@ fn show(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], event: &mut B
     for c in pos {
         v.extend(crate::machine::split_data(i64::from(c as u32)));
     }
+    crate::mb_page::update(host, pos, &v);
     put_data(event, &v);
 }
 
@@ -1314,9 +1323,8 @@ pub fn register(r: &mut dyn Registrar) {
 
 // ------------------------------------------------------------------ the controller's screen
 
-/// `GuiFusionReactorController` and its info pages (`GuiFusionReactorHeat`, `…Fuel`,
-/// `…Stats`), 186 × 166. The pages are drawn on the same screen, as Mekanism's open over it:
-/// while one shows, the reactor slot and the inventory are hidden.
+/// `GuiFusionReactorController` (page 0) and its info screens (`GuiFusionReactorHeat`, `…Fuel`,
+/// `…Stats`: pages 1 to 3, menus of their own in `mb_page.rs`), 186 × 166.
 const C_WIDTH: f32 = 186.0;
 const REACTOR_SLOT: [f32; 2] = [85.0, 39.0];
 /// `FusionReactorTab`: heat, fuel and stats at y 6, 34 and 62 on the left edge.
@@ -1335,24 +1343,43 @@ const DEUTERIUM_GAUGE: [f32; 4] = [30.0, 64.0, 18.0, 30.0];
 const FUEL_GAUGE: [f32; 4] = [84.0, 50.0, 18.0, 60.0];
 const TRITIUM_GAUGE: [f32; 4] = [138.0, 64.0, 18.0, 30.0];
 const RATE_FIELD: [f32; 4] = [103.0, 115.0, 26.0, 11.0];
-/// The text field's key: the reactor menu's id.
-pub const ID: &str = "mekanismgenerators:fusion_reactor";
+/// The fuel screen's menu, and its text field's key.
+pub const ID: &str = "mekanismgenerators:fusion_reactor_fuel";
 
-thread_local! {
-    /// The page this client shows (0 the controller, 1 heat, 2 fuel, 3 stats), and when the
-    /// screen was last drawn: a screen closed for a moment reopens on the controller page.
-    static PAGE: std::cell::Cell<(usize, Option<std::time::Instant>)> = const { std::cell::Cell::new((0, None)) };
-    /// The inventory slots' places, kept while a page hides them.
-    static SLOTS: std::cell::RefCell<Vec<Option<[f32; 2]>>> = const { std::cell::RefCell::new(Vec::new()) };
-}
+/// The heat, fuel and stats screens.
+pub static PAGES: [crate::mb_page::Page; 3] = [
+    crate::mb_page::Page {
+        id: "mekanismgenerators:fusion_reactor_heat",
+        title: "reactor.mekanismgenerators.fusion_reactor",
+        size: [C_WIDTH, 166.0],
+        draw: |host, draw, origin, data| page_draw(host, draw, origin, data, 1),
+        tooltip: |host, at, data, lines| page_tooltip(host, at, data, lines, 1),
+        click: |at, data| page_click(at, data, 1),
+        formed: is_formed,
+    },
+    crate::mb_page::Page {
+        id: ID,
+        title: "reactor.mekanismgenerators.fusion_reactor",
+        size: [C_WIDTH, 166.0],
+        draw: |host, draw, origin, data| page_draw(host, draw, origin, data, 2),
+        tooltip: |host, at, data, lines| page_tooltip(host, at, data, lines, 2),
+        click: |at, data| page_click(at, data, 2),
+        formed: is_formed,
+    },
+    crate::mb_page::Page {
+        id: "mekanismgenerators:fusion_reactor_stats",
+        title: "reactor.mekanismgenerators.fusion_reactor",
+        size: [C_WIDTH, 166.0],
+        draw: |host, draw, origin, data| page_draw(host, draw, origin, data, 3),
+        tooltip: |host, at, data, lines| page_tooltip(host, at, data, lines, 3),
+        click: |at, data| page_click(at, data, 3),
+        formed: is_formed,
+    },
+];
 
-fn page() -> usize {
-    PAGE.with(|p| p.get().0)
-}
-
-fn set_page(page: usize) {
-    PAGE.with(|p| p.set((page, p.get().1)));
-    crate::text_input::set_focus(ID, false);
+/// Whether `pos` is the controller of a formed reactor.
+fn is_formed(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> bool {
+    reactor_at(host, level, pos).is_some_and(|r| controller(&r) == pos)
 }
 
 /// The tabs a page shows: every page but its own; none on an unformed controller.
@@ -1360,45 +1387,40 @@ fn tabs(page: usize, formed: bool) -> Vec<usize> {
     if !formed { Vec::new() } else { (0..3).filter(|t| *t + 1 != page).collect() }
 }
 
-fn page_click(event: &mut mod_api::ScreenClickEvent<'_>) {
-    let Some(v) = Shown::read(event.data) else { return };
-    let now = page();
-    if let Some(t) = tabs(now, v.formed).into_iter().find(|t| crate::mb_screen::inside(event.at, PAGE_TABS[*t])) {
-        set_page(t + 1);
-        return;
-    }
-    if now != 0 && crate::mb_screen::inside(event.at, BACK) {
-        set_page(0);
-        return;
+fn page_click(at: [f32; 2], data: &[i32], now: usize) -> Option<i32> {
+    if now != 0 && crate::mb_screen::inside(at, BACK) {
+        return Some(crate::mb_page::MAIN);
     }
     if now == 2 {
-        crate::text_input::set_focus(ID, crate::mb_screen::inside(event.at, RATE_FIELD));
+        crate::text_input::set_focus(ID, crate::mb_screen::inside(at, RATE_FIELD));
     }
+    let v = Shown::read(data)?;
+    let tab = tabs(now, v.formed).into_iter().find(|t| crate::mb_screen::inside(at, PAGE_TABS[*t]))?;
+    Some(crate::mb_page::BUTTON + (crate::mb_page::FUSION + tab) as i32)
 }
 
-fn page_tooltip(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
-    let Some(v) = Shown::read(event.data) else { return };
+fn page_tooltip(host: &dyn mod_api::ClientHost, at: [f32; 2], data: &[i32], lines: &mut Vec<String>, now: usize) {
+    let Some(v) = Shown::read(data) else { return };
     let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
     let k = si_kelvin;
-    let now = page();
     for t in tabs(now, v.formed) {
-        if crate::mb_screen::inside(event.at, PAGE_TABS[t]) {
-            event.lines.push(tr(PAGE_TIPS[t], &[]));
+        if crate::mb_screen::inside(at, PAGE_TABS[t]) {
+            lines.push(tr(PAGE_TIPS[t], &[]));
             return;
         }
     }
-    if now != 0 && crate::mb_screen::inside(event.at, BACK) {
-        event.lines.push(tr("gui.mekanism.back", &[]));
+    if now != 0 && crate::mb_screen::inside(at, BACK) {
+        lines.push(tr("gui.mekanism.back", &[]));
         return;
     }
-    if v.formed && crate::mb_screen::inside(event.at, crate::machine_screen::ENERGY_TAB) {
-        event.lines.push(tr("gui.mekanism.storing", &[&crate::mb_screen::joules(v.energy)]));
-        event.lines.push(tr("gui.mekanismgenerators.producing.amount", &[&crate::mb_screen::joules(v.passive)]));
+    if v.formed && crate::mb_screen::inside(at, crate::machine_screen::ENERGY_TAB) {
+        lines.push(tr("gui.mekanism.storing", &[&crate::mb_screen::joules(v.energy)]));
+        lines.push(tr("gui.mekanismgenerators.producing.amount", &[&crate::mb_screen::joules(v.passive)]));
         return;
     }
-    if v.formed && crate::mb_screen::inside(event.at, crate::gui::HEAT_TAB) {
-        event.lines.push(tr("gui.mekanism.transferred_rate", &[&k(v.transfer)]));
-        event.lines.push(tr("gui.mekanism.dissipated", &[&k(v.dissipated)]));
+    if v.formed && crate::mb_screen::inside(at, crate::gui::HEAT_TAB) {
+        lines.push(tr("gui.mekanism.transferred_rate", &[&k(v.transfer)]));
+        lines.push(tr("gui.mekanism.dissipated", &[&k(v.dissipated)]));
         return;
     }
     let tank = |i: usize| -> String {
@@ -1407,75 +1429,34 @@ fn page_tooltip(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenToolt
     };
     match now {
         1 => {
-            if crate::mb_screen::inside(event.at, PLASMA_GAUGE) {
-                event.lines.push(tr("reactor.mekanismgenerators.heat.plasma", &[&k(v.plasma)]));
-            } else if crate::mb_screen::inside(event.at, CASE_GAUGE) {
-                event.lines.push(tr("reactor.mekanismgenerators.heat.case", &[&k(v.case)]));
-            } else if crate::mb_screen::inside(event.at, WATER_GAUGE) {
-                event.lines.push(tank(3));
-            } else if crate::mb_screen::inside(event.at, STEAM_GAUGE) {
-                event.lines.push(tank(4));
-            } else if crate::mb_screen::inside(event.at, ENERGY_GAUGE) {
-                event.lines.push(tr("generic.mekanism.fraction", &[&crate::mb_screen::joules(v.energy), &crate::mb_screen::joules(ENERGY_CAPACITY)]));
+            if crate::mb_screen::inside(at, PLASMA_GAUGE) {
+                lines.push(tr("reactor.mekanismgenerators.heat.plasma", &[&k(v.plasma)]));
+            } else if crate::mb_screen::inside(at, CASE_GAUGE) {
+                lines.push(tr("reactor.mekanismgenerators.heat.case", &[&k(v.case)]));
+            } else if crate::mb_screen::inside(at, WATER_GAUGE) {
+                lines.push(tank(3));
+            } else if crate::mb_screen::inside(at, STEAM_GAUGE) {
+                lines.push(tank(4));
+            } else if crate::mb_screen::inside(at, ENERGY_GAUGE) {
+                lines.push(tr("generic.mekanism.fraction", &[&crate::mb_screen::joules(v.energy), &crate::mb_screen::joules(ENERGY_CAPACITY)]));
             }
         }
         2 => {
             for (i, r) in [DEUTERIUM_GAUGE, TRITIUM_GAUGE, FUEL_GAUGE].iter().enumerate() {
-                if crate::mb_screen::inside(event.at, *r) {
-                    event.lines.push(tank(i));
+                if crate::mb_screen::inside(at, *r) {
+                    lines.push(tank(i));
                 }
             }
         }
         _ => {}
     }
-    if event.lines.is_empty() {
-        crate::gui::screen_tooltip(host, event);
-    }
 }
 
-/// Hides the reactor slot and the inventory while a page shows, and puts them back after.
-fn lay_out_slots(host: &dyn mod_api::ClientHost, hide: bool) {
-    SLOTS.with(|saved| {
-        let mut saved = saved.borrow_mut();
-        if hide {
-            if saved.is_empty() {
-                *saved = (0..37).map(|i| host.screen_slot(i)).collect();
-            }
-            for i in 0..saved.len() {
-                let _ = host.set_screen_slot(i, None);
-            }
-        } else if !saved.is_empty() {
-            for (i, at) in saved.drain(..).enumerate() {
-                let _ = host.set_screen_slot(i, at);
-            }
-        }
-    });
-}
-
-fn page_draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
-    let Some(v) = Shown::read(event.data) else { return };
-    // A screen not drawn for a quarter second was closed: it reopens on the controller page.
-    let now = std::time::Instant::now();
-    PAGE.with(|p| {
-        let (page, last) = p.get();
-        let fresh = last.is_none_or(|t| now.duration_since(t).as_millis() > 250);
-        if fresh {
-            SLOTS.with(|s| s.borrow_mut().clear());
-        }
-        let page = if fresh || !v.formed { 0 } else { page };
-        p.set((page, Some(now)));
-    });
-    let page = page();
-    lay_out_slots(host, page != 0);
-    let [ox, oy] = event.origin;
+/// Draws page `page` over its panel.
+fn page_draw(host: &dyn mod_api::ClientHost, draw: &mut dyn mod_api::DrawContext, [ox, oy]: [f32; 2], data: &[i32], page: usize) {
+    let Some(v) = Shown::read(data) else { return };
     let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
     let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
-    if page == 0 {
-        crate::gui::background(&mut *event.draw, event.origin, [C_WIDTH, 166.0], &[Some(REACTOR_SLOT)], |_| crate::gui::SlotKind::Normal, [13.0, 84.0]);
-    } else {
-        crate::gui::window(&mut *event.draw, [ox, oy, C_WIDTH, 166.0]);
-    }
-    let draw = &mut *event.draw;
     let title = tr("reactor.mekanismgenerators.fusion_reactor", &[]);
     let tw = draw.text_width(&title);
     if page == 0 {
@@ -1512,8 +1493,9 @@ fn page_draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEven
             // `GuiFusionReactorHeat`: lava-filled gauges against the air-cooled max plasma.
             let max = max_plasma(v.rate, v.last_burned, false).max(1.0);
             let lava = 0xFF_FF_6A_00;
-            crate::gui::gauge(draw, at(PLASMA_GAUGE), (v.plasma / max).min(1.0) as f32, lava);
-            crate::gui::gauge(draw, at(CASE_GAUGE), (v.case / max).min(1.0) as f32, lava);
+            for (r, heat) in [(PLASMA_GAUGE, v.plasma), (CASE_GAUGE, v.case)] {
+                crate::gui::gauge_of(draw, at(r), (heat / max).min(1.0) as f32, lava, crate::gui::Fill::Fluid("minecraft:lava"));
+            }
             arrow(draw, 34.0, 76.0, v.plasma > v.case, false);
             arrow(draw, 88.0, 61.0, v.case > 0.0, false);
             let steam = &v.tanks[4];
@@ -1533,7 +1515,10 @@ fn page_draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEven
             draw.text(&rate, [ox + (C_WIDTH - draw.text_width(&rate)) / 2.0, oy + 35.0], crate::gui::TEXT, false);
             let edit = tr("reactor.mekanismgenerators.fuel.edit_rate", &[]);
             draw.text(&edit, [ox + 101.0 - draw.text_width(&edit), oy + 117.0], crate::gui::TEXT, false);
-            crate::text_input::attach(ID, v.pos, 2, |c| c.is_ascii_digit());
+            // `setInitialFocus(injectionRateField)`.
+            if crate::text_input::attach(ID, v.pos, 2, |c| c.is_ascii_digit()) {
+                crate::text_input::set_focus(ID, true);
+            }
             crate::security::field(draw, at(RATE_FIELD), ID);
         }
         3 => {

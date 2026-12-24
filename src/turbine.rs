@@ -478,7 +478,7 @@ impl mod_api::BlockEntityPart for TurbineBlock {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         let Some(level) = host.level(host.dimension()) else { return };
         let pos = event.pos;
-        if crate::mb_screen::viewed(host.dimension(), pos) {
+        if crate::mb_screen::viewed(host.dimension(), pos) || crate::mb_page::viewed(host.dimension(), pos) {
             show(host, level, pos, event);
         }
         if KEYS.get().is_some_and(|k| level.block(&*host, pos) == Some(k.valve)) {
@@ -575,10 +575,12 @@ impl mod_api::BlockEntityPart for TurbineBlock {
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        if crate::mb_screen::inside(event.at, STAT_TAB) {
-            STATS.with(|s| s.set(!s.get()));
-        }
-        None
+        crate::mb_screen::inside(event.at, STAT_TAB).then_some(crate::mb_page::BUTTON + crate::mb_page::TURBINE_STATS as i32)
+    }
+
+    /// The stats tab (`GuiTurbineTab`, `TurbineTab.STAT`).
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        crate::mb_page::press(host, event.context.player, event.context.pos, event.context.id);
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
@@ -586,12 +588,9 @@ impl mod_api::BlockEntityPart for TurbineBlock {
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         let j = crate::mb_screen::joules;
         if crate::mb_screen::inside(event.at, STAT_TAB) {
-            event.lines.push(tr(if STATS.with(|s| s.get()) { "tab.mekanism.main" } else { "turbine.mekanismgenerators.stats" }, &[]));
+            event.lines.push(tr("turbine.mekanismgenerators.stats", &[]));
         } else if crate::mb_screen::inside(event.at, ENERGY_TAB) {
-            event.lines.push(tr("gui.mekanism.storing", &[&format!("{} / {}", j(v.energy), j(v.energy_capacity))]));
-            event.lines.push(tr("gui.mekanismgenerators.producing.amount", &[&j(v.production)]));
-        } else if STATS.with(|s| s.get()) {
-            // The stats page has no gauges or bars.
+            event.lines.extend(energy_lines(host, &v));
         } else if crate::mb_screen::inside(event.at, GAUGE) {
             event.lines.push(if v.steam.kind == 0 { tr("gui.mekanism.empty", &[]) } else { format!("{}: {} mB", v.steam.name(host), crate::mb_screen::format(v.steam.amount)) });
         } else if crate::mb_screen::inside(event.at, POWER_BAR) {
@@ -611,34 +610,8 @@ impl mod_api::BlockEntityPart for TurbineBlock {
         let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
         let f = crate::mb_screen::format;
         // The page tab (`GuiTabElementType`, -26, 6) and `GuiEnergyTab` (-26, 137), both left.
-        let icon = if STATS.with(|s| s.get()) { "mekanism:transmission/chemicals" } else { "mekanism:button/stats" };
-        crate::gui::side_tab(draw, at(STAT_TAB), true, crate::gui::tab_color::PLAIN, icon);
+        crate::gui::side_tab(draw, at(STAT_TAB), true, crate::gui::tab_color::PLAIN, "mekanism:button/stats");
         crate::gui::energy_tab(draw, at(ENERGY_TAB));
-        if STATS.with(|s| s.get()) {
-            // `GuiTurbineStats`.
-            // Only the title: the stats screen has no inventory label.
-            crate::gui::title(draw, event.origin, &tr("turbine.mekanismgenerators.stats", &[]), [0.0, WIDTH], 6.0);
-            if let Some(s) = Stats::read(event.data) {
-                let limiting = tr("turbine.mekanismgenerators.stats.limiting", &[]);
-                let lim = |on: bool| if on { limiting.clone() } else { String::new() };
-                let [dl, vl, bl, cl] = s.limits();
-                let rows: [(f32, f32, String, u32); 9] = [
-                    (0.0, 26.0, tr("turbine.mekanismgenerators.stats.tank_volume", &[&s.lower_volume.to_string()]), 0xFF_40_40_40),
-                    (0.0, 40.0, tr("turbine.mekanismgenerators.stats.steam_flow", &[]), 0xFF_20_20_80),
-                    (4.0, 49.0, tr("turbine.mekanismgenerators.stats.dispersers", &[&s.dispersers.to_string(), &lim(dl)]), 0xFF_40_40_40),
-                    (4.0, 58.0, tr("turbine.mekanismgenerators.stats.vents", &[&s.vents.to_string(), &lim(vl)]), 0xFF_40_40_40),
-                    (0.0, 72.0, tr("turbine.mekanismgenerators.stats.production", &[]), 0xFF_20_20_80),
-                    (4.0, 81.0, tr("turbine.mekanismgenerators.stats.blades", &[&s.blades.to_string(), &lim(bl)]), 0xFF_40_40_40),
-                    (4.0, 90.0, tr("turbine.mekanismgenerators.stats.coils", &[&s.coils.to_string(), &lim(cl)]), 0xFF_40_40_40),
-                    (0.0, 104.0, tr("turbine.mekanismgenerators.stats.max_production", &[&crate::mb_screen::joules(s.max_production)]), 0xFF_40_40_40),
-                    (0.0, 113.0, tr("turbine.mekanismgenerators.stats.max_water_output", &[&f(s.max_water)]), 0xFF_40_40_40),
-                ];
-                for (x, y, text, colour) in rows {
-                    draw.text_scaled(&text, [ox + 6.0 + x, oy + y], colour, false, 1.0);
-                }
-            }
-            return;
-        }
         v.steam.gauge(draw, at(GAUGE), v.steam.tint);
         let fill = if v.energy_capacity == 0 { 0.0 } else { (v.energy as f64 / v.energy_capacity as f64) as f32 };
         crate::gui::power_bar(draw, at(POWER_BAR), fill);
@@ -671,9 +644,58 @@ const POWER_BAR: [f32; 4] = [178.0, 13.0, 6.0, 58.0];
 const STAT_TAB: [f32; 4] = [-26.0, 6.0, 26.0, 26.0];
 const ENERGY_TAB: [f32; 4] = [-26.0, 137.0, 26.0, 26.0];
 
-thread_local! {
-    /// Whether this client shows the stats page (`GuiTurbineStats`).
-    static STATS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+/// The stats screen (`GuiTurbineStats`).
+pub static STATS_PAGE: crate::mb_page::Page = crate::mb_page::Page {
+    id: "mekanismgenerators:turbine_stats",
+    title: "turbine.mekanismgenerators.stats",
+    size: [WIDTH, 166.0],
+    draw: draw_stats,
+    tooltip: |host, at, data, lines| {
+        if crate::mb_screen::inside(at, STAT_TAB) {
+            lines.push(crate::mb_screen::tr(host, "tab.mekanism.main", &[]));
+        } else if crate::mb_screen::inside(at, ENERGY_TAB)
+            && let Some(v) = Shown::read(data)
+        {
+            lines.extend(energy_lines(host, &v));
+        }
+    },
+    click: |at, _| crate::mb_screen::inside(at, STAT_TAB).then_some(crate::mb_page::MAIN),
+    formed: |host, level, pos| turbine_at(host, level, pos).is_some(),
+};
+
+/// `GuiEnergyTab`'s lines on both screens.
+fn energy_lines(host: &dyn mod_api::ClientHost, v: &Shown) -> [String; 2] {
+    let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+    let j = crate::mb_screen::joules;
+    [tr("gui.mekanism.storing", &[&format!("{} / {}", j(v.energy), j(v.energy_capacity))]), tr("gui.mekanismgenerators.producing.amount", &[&j(v.production)])]
+}
+
+/// `GuiTurbineStats.extractLabels`, and its tabs.
+fn draw_stats(host: &dyn mod_api::ClientHost, draw: &mut dyn mod_api::DrawContext, [ox, oy]: [f32; 2], data: &[i32]) {
+    let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+    let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, &format!("turbine.mekanismgenerators.stats{k}"), a);
+    crate::gui::side_tab(draw, at(STAT_TAB), true, crate::gui::tab_color::PLAIN, "mekanism:transmission/chemicals");
+    crate::gui::energy_tab(draw, at(ENERGY_TAB));
+    crate::gui::title(draw, [ox, oy], &tr("", &[]), [0.0, WIDTH], 6.0);
+    let Some(s) = Stats::read(data) else { return };
+    let limiting = tr(".limiting", &[]);
+    let lim = |on: bool| if on { limiting.as_str() } else { "" };
+    let [dl, vl, bl, cl] = s.limits();
+    let heading = 0xFF_20_20_80;
+    let rows: [(f32, f32, String, u32); 9] = [
+        (0.0, 26.0, tr(".tank_volume", &[&s.lower_volume.to_string()]), crate::gui::TEXT),
+        (0.0, 40.0, tr(".steam_flow", &[]), heading),
+        (4.0, 49.0, tr(".dispersers", &[&s.dispersers.to_string(), lim(dl)]), crate::gui::TEXT),
+        (4.0, 58.0, tr(".vents", &[&s.vents.to_string(), lim(vl)]), crate::gui::TEXT),
+        (0.0, 72.0, tr(".production", &[]), heading),
+        (4.0, 81.0, tr(".blades", &[&s.blades.to_string(), lim(bl)]), crate::gui::TEXT),
+        (4.0, 90.0, tr(".coils", &[&s.coils.to_string(), lim(cl)]), crate::gui::TEXT),
+        (0.0, 104.0, tr(".max_production", &[&crate::mb_screen::joules(s.max_production)]), crate::gui::TEXT),
+        (0.0, 113.0, tr(".max_water_output", &[&crate::mb_screen::format(s.max_water)]), crate::gui::TEXT),
+    ];
+    for (x, y, text, colour) in rows {
+        draw.text_scaled(&text, [ox + 6.0 + x, oy + y], colour, false, 1.0);
+    }
 }
 
 /// Menu data after [`DATA`] for the stats page: lower volume, dispersers, vents, blades, coils
@@ -773,7 +795,10 @@ impl Shown {
 
 /// Puts what the screen shows in the menu data of the block at `pos`.
 fn show(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], event: &mut BlockEntityTickEvent<'_>) {
-    let Some(turbine) = turbine_at(&*host, level, pos) else { return };
+    let Some(turbine) = turbine_at(&*host, level, pos) else {
+        crate::mb_page::close(host, pos);
+        return;
+    };
     let s = if pos == turbine.cuboid.min {
         State::read(&event.entity.nbt)
     } else {
@@ -797,6 +822,7 @@ fn show(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], event: &mut B
     values.extend(steam.write());
     values.extend(Stats::of(&turbine).write());
     values.extend(crate::mb_screen::split64(s.last_input));
+    crate::mb_page::update(host, pos, &values);
     let n = SCREEN_DATA;
     if event.entity.data.len() < n {
         event.entity.data.resize(n, 0);
