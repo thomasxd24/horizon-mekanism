@@ -769,7 +769,7 @@ pub const KEPT_PARTS: [(&str, u8); 116] = [
 ];
 
 /// The block tags the dictionary checks (vanilla's and this mod's).
-pub const BLOCK_TAGS: [&str; 498] = [
+pub const BLOCK_TAGS: [&str; 516] = [
     "c:barrels",
     "c:barrels/personal",
     "c:chests",
@@ -1067,6 +1067,7 @@ pub const BLOCK_TAGS: [&str; 498] = [
     "minecraft:enderman_does_not_teleport_to",
     "minecraft:enderman_holdable",
     "minecraft:entities_can_teleport_to",
+    "minecraft:face_occluding_ice_blocks",
     "minecraft:fall_damage_resetting",
     "minecraft:features_cannot_replace",
     "minecraft:fence_gates",
@@ -1092,6 +1093,8 @@ pub const BLOCK_TAGS: [&str; 498] = [
     "minecraft:huge_brown_mushroom_can_place_on",
     "minecraft:huge_red_mushroom_can_place_on",
     "minecraft:ice",
+    "minecraft:ice_cave_ore_replaceables",
+    "minecraft:ice_crevasse_replaceables",
     "minecraft:ice_melts_when_destroyed_above",
     "minecraft:ice_spike_replaceable",
     "minecraft:impermeable",
@@ -1108,9 +1111,11 @@ pub const BLOCK_TAGS: [&str; 498] = [
     "minecraft:inside_step_sound_blocks",
     "minecraft:invalid_spawn_inside",
     "minecraft:iron_ores",
+    "minecraft:jukebox_containers",
     "minecraft:jungle_logs",
     "minecraft:lanterns",
     "minecraft:lapis_ores",
+    "minecraft:large_icicle_replaceable",
     "minecraft:lava_pool_stone_cannot_replace",
     "minecraft:leaves",
     "minecraft:lightning_rods",
@@ -1121,6 +1126,7 @@ pub const BLOCK_TAGS: [&str; 498] = [
     "minecraft:mangrove_logs",
     "minecraft:mangrove_logs_can_grow_through",
     "minecraft:mangrove_roots_can_grow_through",
+    "minecraft:melts_icicle_above",
     "minecraft:mineable/axe",
     "minecraft:mineable/hoe",
     "minecraft:mineable/pickaxe",
@@ -1142,6 +1148,15 @@ pub const BLOCK_TAGS: [&str; 498] = [
     "minecraft:overworld_natural_logs",
     "minecraft:pale_oak_logs",
     "minecraft:parrots_spawnable_on",
+    "minecraft:pathfinding/avoid_in_air",
+    "minecraft:pathfinding/damage_cautious",
+    "minecraft:pathfinding/damaging",
+    "minecraft:pathfinding/drop_down",
+    "minecraft:pathfinding/leaves",
+    "minecraft:pathfinding/open",
+    "minecraft:pathfinding/powder_snow",
+    "minecraft:pathfinding/rails",
+    "minecraft:pathfinding/sticky",
     "minecraft:piglin_repellents",
     "minecraft:planks",
     "minecraft:polar_bear_immune_to",
@@ -1234,6 +1249,8 @@ pub const BLOCK_TAGS: [&str; 498] = [
     "minecraft:triggers_ambient_desert_dry_vegetation_block_sounds",
     "minecraft:triggers_ambient_desert_sand_block_sounds",
     "minecraft:triggers_ambient_dried_ghast_block_sounds",
+    "minecraft:triggers_ambient_ice_block_sounds",
+    "minecraft:triggers_ambient_ice_crystal_sounds",
     "minecraft:turns_into_dirt_path",
     "minecraft:turns_into_farmland",
     "minecraft:uncarvable",
@@ -1246,6 +1263,7 @@ pub const BLOCK_TAGS: [&str; 498] = [
     "minecraft:wall_corals",
     "minecraft:wall_hanging_signs",
     "minecraft:wall_post_override",
+    "minecraft:wall_side_shape_override",
     "minecraft:wall_signs",
     "minecraft:walls",
     "minecraft:warped_stems",
@@ -1311,7 +1329,7 @@ pub const FLUID_TAGS: [&str; 36] = [
 ];
 
 /// The entity_type tags the dictionary checks (vanilla's and this mod's).
-pub const ENTITY_TYPE_TAGS: [&str; 63] = [
+pub const ENTITY_TYPE_TAGS: [&str; 62] = [
     "c:bogged",
     "c:creepers",
     "c:endermen",
@@ -1347,15 +1365,14 @@ pub const ENTITY_TYPE_TAGS: [&str; 63] = [
     "minecraft:fall_damage_immune",
     "minecraft:followable_friendly_mobs",
     "minecraft:freeze_hurts_extra_types",
-    "minecraft:freeze_immune_entity_types",
     "minecraft:frog_food",
-    "minecraft:ignores_poison_and_regen",
     "minecraft:illager",
     "minecraft:illager_friends",
     "minecraft:immune_to_freezing",
     "minecraft:immune_to_infested",
     "minecraft:immune_to_oozing",
     "minecraft:immune_to_poison",
+    "minecraft:immune_to_regeneration",
     "minecraft:immune_to_weakness",
     "minecraft:immune_to_wither",
     "minecraft:impact_projectiles",
@@ -1378,7 +1395,7 @@ pub const ENTITY_TYPE_TAGS: [&str; 63] = [
 ];
 
 /// The item tags the dictionary checks (vanilla's and this mod's).
-pub const ITEM_TAGS: [&str; 529] = [
+pub const ITEM_TAGS: [&str; 534] = [
     "c:alloys",
     "c:alloys/advanced",
     "c:alloys/elite",
@@ -1767,6 +1784,7 @@ pub const ITEM_TAGS: [&str; 529] = [
     "minecraft:fox_food",
     "minecraft:freeze_immune_wearables",
     "minecraft:frog_food",
+    "minecraft:frostbite_preferred_weapons",
     "minecraft:furnace_fuel_bottom_takeable",
     "minecraft:furnace_minecart_fuel",
     "minecraft:gaze_disguise_equipment",
@@ -1787,7 +1805,9 @@ pub const ITEM_TAGS: [&str; 529] = [
     "minecraft:ignored_by_piglin_babies",
     "minecraft:iron_ores",
     "minecraft:iron_tool_materials",
+    "minecraft:jukebox_containers",
     "minecraft:jungle_logs",
+    "minecraft:knocks_back_players_even_with_zero_damage",
     "minecraft:lanterns",
     "minecraft:lapis_ores",
     "minecraft:leaves",
@@ -1847,6 +1867,7 @@ pub const ITEM_TAGS: [&str; 529] = [
     "minecraft:saplings",
     "minecraft:shearable_from_copper_golem",
     "minecraft:sheep_food",
+    "minecraft:sheep_wool_dyes",
     "minecraft:shovels",
     "minecraft:shulker_boxes",
     "minecraft:signs",
@@ -1867,6 +1888,7 @@ pub const ITEM_TAGS: [&str; 529] = [
     "minecraft:strider_food",
     "minecraft:strider_tempt_items",
     "minecraft:sulfur_cube_archetype/bouncy",
+    "minecraft:sulfur_cube_archetype/cold",
     "minecraft:sulfur_cube_archetype/explosive",
     "minecraft:sulfur_cube_archetype/fast_flat",
     "minecraft:sulfur_cube_archetype/fast_sliding",

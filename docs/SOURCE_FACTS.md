@@ -4,6 +4,8 @@ At the owner's request, facts are taken from Mekanism's own source (MIT) at comm
 `03ddc82a27eece35f8201f2d90f888614316ecfd` (branch `26.3`, after tag `v1.21.1-10.7.19.85`). Paths are relative to
 `src/main/java/mekanism/common/` unless they start with `generators/` (`src/generators/java/mekanism/generators/common/`).
 Energy is in FE. `PORT.md` cites these as `docs: Mekanism source, <file>`.
+The port now converts from branch `26.4` (`tools/MEKANISM_COMMIT`), which forked from that commit; its
+changes are mostly the GUI rework, so the values below still hold, though line numbers may have moved.
 
 ## Basic machines
 

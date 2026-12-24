@@ -12,7 +12,7 @@ For what's left to port, see [PARITY.md](PARITY.md) (its "Next" list) and [API_G
 | `assets/`, `data/` | Generated from Mekanism by `tools/convert.py`: never edit by hand |
 | `tools/convert.py` | The converter: Mekanism's resources and generated data to Horizon's content format |
 | `tools/check_refs.py` | Self-check run in CI: every id a generated tag, model, blockstate or item definition names exists |
-| `tools/vanilla_ids.json` | Vanilla 26.3's ids (blocks, items, entity types, tags, models, textures...) the two scripts check against |
+| `tools/vanilla_ids.json` | Vanilla 26.4.1's ids (blocks, items, entity types, tags, models, textures...) the two scripts check against |
 | `tools/overrides/` | Hand-written content the converter merges in (block classes, stats) |
 | `docs/API_GAPS.md`, `docs/issues/` | Missing mod API hooks, with ready-to-post issue drafts |
 | `tools/showcase/`, `docs/SHOWCASE.md` | The showcase world: eight halls of running machines, its generator and how to install it |
@@ -46,7 +46,7 @@ runs with your rights.
 
 ## Regenerating the content
 
-The content in `assets/` and `data/` is generated from a Mekanism checkout (branch `26.3`, at the commit in
+The content in `assets/` and `data/` is generated from a Mekanism checkout (branch `26.4`, at the commit in
 `tools/MEKANISM_COMMIT`):
 
 ```sh
@@ -61,7 +61,7 @@ The converter is deterministic: running it twice gives the same files. It also w
 `docs/CONVERTER_REPORT.md` and the game test structures (`tools/gen_test_structures.py`); commit
 them with the content.
 
-`tools/vanilla_ids.json` comes from the 26.3 client jar: extract its `assets/` and `data/`, list its
+`tools/vanilla_ids.json` comes from the 26.4.1 client jar: extract its `assets/` and `data/`, list its
 png files in `textures.txt`, then run `python3 tools/check_refs.py --snapshot <that folder>`.
 
 ## CI
@@ -71,11 +71,11 @@ png files in `textures.txt`, then run `python3 tools/check_refs.py --snapshot <t
 1. Re-runs the converter against the pinned Mekanism commit and fails if any committed file
    (content or `docs/CONVERTER_REPORT.md`) differs.
 2. `python3 tools/check_refs.py`: every tag, model, blockstate, item and data component id exists
-   in the mod or in vanilla 26.3, and no mod component sits in a vanilla recipe or loot table.
+   in the mod or in vanilla 26.4.1, and no mod component sits in a vanilla recipe or loot table.
 3. `cargo horizon-mod check`, `cargo test`, `python3 tools/host_tests.py`,
    `cargo clippy --all-targets -- -D warnings`.
 4. Builds the `.hmod` and checks it. On `main`, publishes it as the latest `build-*` release, which
    `horizon-launcher mods add-github` / `update-github` downloads.
 
-CI can't start the game (that needs Mojang's 26.3 files): the in-game checks are in [E2E.md](E2E.md).
+CI can't start the game (that needs Mojang's 26.4.1 files): the in-game checks are in [E2E.md](E2E.md).
 Registry releases (`v*` tags) are described in [PUBLISHING.md](PUBLISHING.md).

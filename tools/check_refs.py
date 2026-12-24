@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Self-check of the converted content: every id a generated tag, model, blockstate or item
-definition names must be one the mod or vanilla Minecraft 26.3 provides.
+definition names must be one the mod or vanilla Minecraft 26.4.1 provides.
 
 Usage:
   python3 tools/check_refs.py [--root .]                  check assets/ and data/ (CI runs this)
   python3 tools/check_refs.py --snapshot <vanilla dir>    rewrite tools/vanilla_ids.json from an
-                                                          extracted 26.3 client jar (assets/, data/,
+                                                          extracted 26.4.1 client jar (assets/, data/,
                                                           and textures.txt listing its png files)
 
 Why it matters: Horizon drops a tag WHOLE when one required entry is missing (vanilla's
@@ -127,7 +127,7 @@ def snapshot(vanilla: Path, out: Path) -> None:
                     for key in src["permutations"]:
                         textures.add(f"{qualify(tex).split(':', 1)[1]}{sep}{key}")
     result = {
-        "_comment": "Vanilla Minecraft 26.3 ids (minecraft namespace, no prefix) for tools/check_refs.py and tools/convert.py. Regenerate with tools/check_refs.py --snapshot.",
+        "_comment": "Vanilla Minecraft 26.4.1 ids (minecraft namespace, no prefix) for tools/check_refs.py and tools/convert.py. Regenerate with tools/check_refs.py --snapshot.",
         "registries": {k: sorted(v) for k, v in sorted(regs.items())},
         "tags": {k: sorted(v) for k, v in sorted(tags.items())},
         "models": sorted(models),
@@ -440,7 +440,7 @@ def check_data_types(ids: Ids, errors: list[str]) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--root", default=Path(__file__).resolve().parent.parent, type=Path)
-    ap.add_argument("--snapshot", type=Path, help="an extracted vanilla 26.3 client jar")
+    ap.add_argument("--snapshot", type=Path, help="an extracted vanilla 26.4.1 client jar")
     args = ap.parse_args()
     if args.snapshot:
         snapshot(args.snapshot, args.root / "tools" / "vanilla_ids.json")

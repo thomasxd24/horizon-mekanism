@@ -3,7 +3,7 @@
 
 Usage: python3 tools/convert.py --mekanism /path/to/Mekanism [--out .]
 
-Mekanism (branch 26.3) already targets Minecraft 26.3, so most files are copied as they are.
+Mekanism (branch 26.4) already targets Minecraft 26.4.1, so most files are copied as they are.
 What the converter adds or rewrites:
 
 * `data/<ns>/horizon/block/*.json` and `item/*.json`: one declaration per Mekanism block and
@@ -75,7 +75,7 @@ TRANSMITTER_PERPENDICULAR = {
     "west": (("up", "down"), ("north", "south")),
     "east": (("up", "down"), ("north", "south")),
 }
-# Vanilla 26.3 ToolMaterial durability and speed, which Mekanism's vanilla-material paxels use.
+# Vanilla ToolMaterial durability and speed (read in 26.3), which Mekanism's vanilla-material paxels use.
 VANILLA_TOOL_MATERIALS = {
     "wood": (59, 2.0),
     "stone": (131, 4.0),
@@ -2113,7 +2113,7 @@ class Converter:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--mekanism", required=True, type=Path, help="a Mekanism checkout, branch 26.3")
+    ap.add_argument("--mekanism", required=True, type=Path, help="a Mekanism checkout, branch 26.4")
     ap.add_argument("--out", default=Path(__file__).resolve().parent.parent, type=Path)
     args = ap.parse_args()
     if not (args.mekanism / "src" / "datagen" / "generated").is_dir():

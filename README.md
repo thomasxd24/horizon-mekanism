@@ -17,7 +17,7 @@
 </div>
 
 Mekanism: Horizon Edition (`mekanism_horizon`) ports [Mekanism](https://github.com/mekanism/Mekanism)
-10.8 (its Minecraft 26.3 branch) to Horizon. Java mods can't run on Horizon, so this is a rewrite:
+10.8 (its Minecraft 26.4 branch) to Horizon. Java mods can't run on Horizon, so this is a rewrite:
 Mekanism's logic in Rust on `horizon-mod-api`, with Mekanism's own textures, models, sounds,
 translations, recipes and loot tables converted from its source. One `.hmod` holds Mekanism,
 Generators, Additions and Tools under their original namespaces (`mekanism`, `mekanismgenerators`,

@@ -1,6 +1,6 @@
 # End-to-end checks in the real game
 
-Unit tests (FakeHost) and CI can't load the mod into Horizon: that needs Mojang's 26.3 files.
+Unit tests (FakeHost) and CI can't load the mod into Horizon: that needs Mojang's 26.4.1 files.
 These checks run on **VM Windows** (Proxmox VM 206, JARVIS computer "VM Windows"), which has the
 Horizon launcher signed in and the Nightly the mod pins prepared.
 

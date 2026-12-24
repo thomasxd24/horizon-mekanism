@@ -1,6 +1,6 @@
 //! Mekanism's energy and upgrade math.
 //!
-//! Mekanism 10.8 (Minecraft 26.3) counts energy in joules with no conversion rate to NeoForge's
+//! Mekanism 10.8 (Minecraft 26.4.1) counts energy in joules with no conversion rate to NeoForge's
 //! energy: one joule is one unit of `ENERGY`. Horizon's block energy buffers hold an `i32`
 //! (`ModEnergyBuffer`), so a buffer is clamped to `i32::MAX` (see docs/API_GAPS.md,
 //! "64-bit energy amounts").
