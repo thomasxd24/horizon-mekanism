@@ -176,6 +176,8 @@ mod transmitter_model;
 mod transporter_paths;
 mod visuals;
 mod looks;
+mod effect_tags;
+mod lightning;
 mod retrogen;
 mod tooltips;
 mod creative;
@@ -190,11 +192,16 @@ struct Mekanism;
 
 #[mod_api::horizon_mod]
 impl Hooks for Mekanism {
+    fn add_server_reload_listeners(&self, _: &dyn mod_api::Host, event: &mut mod_api::AddServerReloadListenersEvent<'_>) {
+        effect_tags::add_listener(event);
+    }
+
     fn register(&self, r: &mut dyn Registrar, ctx: &RegistrationContext) {
         game_tests::set_enabled(ctx.game_tests_enabled());
         // First: what's declared below is sized by the options.
         config::register(r, ctx);
         vein_placement::register(r);
+        lightning::register(r);
         // Mekanism's recipe types: registered so their recipes load; the machines read the
         // JSON themselves (`recipe.rs`). Each type is its own serializer, as in Mekanism.
         for kind in generated::RECIPE_TYPES {
@@ -487,7 +494,7 @@ impl Hooks for Mekanism {
     fn player_destroyed_block(&self, host: &mut dyn ServerHost, event: &mut mod_api::PlayerDestroyedBlockEvent) {
         let hardness = mod_api::HostBlockStates::block_states(&*host).destroy_speed(event.state).unwrap_or(1.0);
         let roll = (event.pos[0].wrapping_mul(73_856_093) ^ event.pos[1].wrapping_mul(19_349_663) ^ event.pos[2].wrapping_mul(83_492_791)) as u32 as f64 / f64::from(u32::MAX);
-        disassembler::destroyed(host, hardness, roll);
+        disassembler::destroyed(host, event.pos, hardness, roll);
         mekatool::destroyed(host, event.pos, hardness, roll);
     }
 
@@ -612,6 +619,7 @@ impl Hooks for Mekanism {
         settings::client_tick(host);
         tweaker::client_tick(host);
         gear::client_tick(host);
+        lightning::client_tick(host);
         portable_teleporter::client_tick(host);
         gear_sound::end_tick(&*host);
         text_input::client_tick(host);

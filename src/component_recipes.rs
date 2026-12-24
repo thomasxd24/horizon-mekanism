@@ -307,10 +307,10 @@ fn merge_data(result: &mut ItemStack, inputs: &[&ItemStack], info: Option<&ItemI
         }
     }
     let _ = result.set_components(patch);
-    // Chemical items (a jetpack into an armored one): every ingredient's chemical goes in.
+    // Chemical items (a jetpack into an armored one, a chemical tank into a scuba tank): every
+    // ingredient's chemical goes in, or the craft fails.
     if crate::chem_items::holds(result).is_some_and(|h| h.store == crate::chem_items::Store::Component) {
-        let component_item = |s: &ItemStack| crate::chem_items::holds(s).is_some_and(|h| h.store == crate::chem_items::Store::Component);
-        for (chemical, amount) in inputs.iter().filter(|s| component_item(s)).filter_map(|s| crate::chem_items::contents(s)) {
+        for (chemical, amount) in inputs.iter().filter(|s| crate::chem_items::holds(s).is_some()).filter_map(|s| crate::chem_items::contents(s)) {
             let (went, filled) = crate::chem_items::fill(result, &chemical, amount);
             if went < amount {
                 return false;
@@ -330,8 +330,9 @@ fn one_tank(held: &[(String, u64)], capacity: u64) -> Option<Option<(String, u64
 }
 
 /// `out` with the ingredients' tanks (`saved`) in the tank of `result`: a chemical or fluid
-/// tank's, or a factory's. Another block takes the one ingredient's tanks that holds something
-/// as they are; two such ingredients don't craft. `None` when the craft fails.
+/// tank's, or a factory's; a machine's own tanks (`merge_machine_tanks`). A block whose tanks
+/// aren't known here takes the one ingredient's tanks that holds something as they are. `None`
+/// when the craft fails.
 fn merge_tanks(out: Compound, saved: &[&Compound], result: &ItemStack, id: &str) -> Option<Compound> {
     let chemical = match crate::chem_items::holds(result) {
         Some(h) if h.store == crate::chem_items::Store::SavedTank => Some(h.capacity),
@@ -348,7 +349,81 @@ fn merge_tanks(out: Compound, saved: &[&Compound], result: &ItemStack, id: &str)
         let (id, amount) = one_tank(&held, u64::from(capacity))?.unwrap_or_default();
         return Some(crate::fluid_tank_item::with_fluid(out, &id, amount as u32, capacity));
     }
+    if let Some(tanks) = crate::chem_machines::item_tanks(id) {
+        return merge_machine_tanks(out, saved, &tanks);
+    }
     merge_kept_tanks(out, saved)
+}
+
+/// `ResourceRecipeData.insertInto`: puts everything `held` into tanks of these capacities, tanks
+/// already holding something first, then empty ones, each taking what `valid(tank, id)` lets it.
+/// `None` when something doesn't fit, which fails the craft.
+fn fill_tanks(held: &[(String, u64)], capacities: &[u64], valid: impl Fn(usize, &str) -> bool) -> Option<Vec<Option<(String, u64)>>> {
+    let mut tanks: Vec<Option<(String, u64)>> = vec![None; capacities.len()];
+    for (id, amount) in held {
+        let mut left = *amount;
+        let (full, empty): (Vec<usize>, Vec<usize>) = (0..tanks.len()).partition(|i| tanks[*i].is_some());
+        for i in full.into_iter().chain(empty) {
+            let stored = match &tanks[i] {
+                Some((other, _)) if other != id => continue,
+                Some((_, n)) => *n,
+                None => 0,
+            };
+            let add = capacities[i].saturating_sub(stored).min(left);
+            if add > 0 && valid(i, id) {
+                tanks[i] = Some((id.clone(), stored + add));
+                left -= add;
+            }
+        }
+        if left > 0 {
+            return None;
+        }
+    }
+    Some(tanks)
+}
+
+/// `out` with the ingredients' chemicals and fluids in a machine's own tanks.
+fn merge_machine_tanks(mut out: Compound, saved: &[&Compound], to: &crate::chem_machines::ItemTanks) -> Option<Compound> {
+    use crate::{chemical::ChemicalTank, tanks::FluidTank};
+    // Far more tanks than any block has: a kept block's are all read.
+    let chemicals: Vec<(String, u64)> =
+        saved.iter().flat_map(|c| crate::tanks::read_chemicals(c, &[u64::MAX; 8])).filter(|t| t.amount > 0).filter_map(|t| Some((t.chemical?, t.amount))).collect();
+    let fluids: Vec<(String, u64)> =
+        saved.iter().flat_map(|c| crate::tanks::read_fluids(c, &[u32::MAX; 8])).filter(|t| t.amount > 0).filter_map(|t| Some((t.fluid?, u64::from(t.amount)))).collect();
+    out.remove(&"chemicals".into());
+    out.remove(&"fluids".into());
+    // A block without such tanks ignores what the ingredients held.
+    if !chemicals.is_empty() && !to.chemicals.is_empty() {
+        let filled = fill_tanks(&chemicals, &to.chemicals, |i, id| to.takes_chemical(i, id))?;
+        let tanks: Vec<ChemicalTank> = filled
+            .into_iter()
+            .zip(&to.chemicals)
+            .map(|(held, &capacity)| {
+                let mut t = ChemicalTank::new(capacity);
+                if let Some((id, n)) = held {
+                    t.insert(&id, n, false);
+                }
+                t
+            })
+            .collect();
+        crate::tanks::write_chemicals(&mut out, &tanks);
+    }
+    if !fluids.is_empty() && !to.fluids.is_empty() {
+        let filled = fill_tanks(&fluids, &to.fluids, |_, id| to.takes_fluid(id))?;
+        let tanks: Vec<FluidTank> = filled
+            .into_iter()
+            .zip(&to.fluids)
+            .map(|(held, &capacity)| {
+                let mut t = FluidTank::new(capacity as u32);
+                if let Some((id, n)) = held {
+                    t.insert(&id, n as u32, false);
+                }
+                t
+            })
+            .collect();
+        crate::tanks::write_fluids(&mut out, &tanks);
+    }
+    Some(out)
 }
 
 /// `out` with the ingredients' one filled chemical tank list and one filled fluid tank list.
@@ -891,6 +966,27 @@ mod tests {
         c.insert("id".into(), Tag::String(id.into()));
         c.insert("count".into(), Tag::Int(count));
         c
+    }
+
+    #[test]
+    fn a_machines_tanks_take_what_fits() {
+        let s = |id: &str, n: u64| (id.to_owned(), n);
+        let any = |_: usize, _: &str| true;
+        // Two basic tanks of hydrogen in a dissolution chamber: over the first tank, into the second.
+        assert_eq!(fill_tanks(&[s("h", 6_000), s("h", 6_000)], &[10_000, 10_000], any), Some(vec![Some(s("h", 10_000)), Some(s("h", 2_000))]));
+        assert_eq!(fill_tanks(&[s("h", 6_000), s("o", 6_000)], &[10_000, 10_000], any), Some(vec![Some(s("h", 6_000)), Some(s("o", 6_000))]));
+        assert_eq!(fill_tanks(&[s("h", 20_001)], &[10_000, 10_000], any), None);
+        // An input tank refuses what no recipe uses; the output tank takes it.
+        assert_eq!(fill_tanks(&[s("x", 5)], &[10_000, 10_000], |i, _| i == 1), Some(vec![None, Some(s("x", 5))]));
+        // The oxidizer's one output tank holds 10,000 of the basic tank's 64,000.
+        let oxidizer = crate::chem_machines::item_tanks("mekanism:chemical_oxidizer").unwrap();
+        let gas = |n| crate::chem_items::with_saved_tank(Compound::new(), "mekanism:hydrogen", n);
+        let out = merge_machine_tanks(gas(64_000), &[&gas(9_000)], &oxidizer).unwrap();
+        assert_eq!(crate::chem_items::saved_tank(&out), Some(s("mekanism:hydrogen", 9_000)));
+        assert!(merge_machine_tanks(Compound::new(), &[&gas(10_001)], &oxidizer).is_none());
+        let pump = crate::chem_machines::item_tanks("mekanism:fluidic_plenisher").unwrap();
+        assert_eq!((pump.chemicals.len(), pump.fluids), (0, vec![10_000]));
+        assert_eq!(crate::chem_machines::item_tanks("mekanism:chemical_injection_chamber").unwrap().chemicals, vec![210]);
     }
 
     #[test]

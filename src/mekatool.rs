@@ -71,6 +71,11 @@ const ORE_TAG: &str = "mekanism:atomic_disassembler_ore";
 /// Set while the tool breaks the extra blocks itself, so their breaks aren't billed again.
 static BREAKING: AtomicBool = AtomicBool::new(false);
 
+/// Whether the blocks breaking now are a vein's or blast's extra ones.
+pub fn is_breaking() -> bool {
+    BREAKING.load(Ordering::Relaxed)
+}
+
 /// The excavation mode's index (`ExcavationMode`), normal without the unit.
 pub fn excavation(c: &Container) -> usize {
     c.enabled("mekanism:excavation_escalation_unit").map_or(2, |m| m.choice("efficiency"))
@@ -177,17 +182,12 @@ pub fn bolts(found: &[([i32; 3], u32)]) -> Vec<([i32; 3], [i32; 3])> {
 /// At most this many bolts are drawn for one use.
 const MAX_BOLTS: usize = 128;
 
-/// Draws bolts between block centres (or the given points) as electric sparks along each
-/// (Mekanism: its own lightning renderer).
+/// Shows bolts between block centres (or the given points) to the clients near by
+/// (`LightningPreset.TOOL_AOE`).
 pub fn draw_bolts(host: &mut dyn ServerHost, links: &[([f64; 3], [f64; 3])]) {
-    let dim = host.dimension().to_owned();
+    let Some(level) = host.acting_player().and_then(|p| p.entity().level(&*host)) else { return };
     for (a, b) in links.iter().take(MAX_BOLTS) {
-        let mid: [f64; 3] = std::array::from_fn(|i| (a[i] + b[i]) / 2.0);
-        let spread: [f64; 3] = std::array::from_fn(|i| (b[i] - a[i]).abs() / 4.0);
-        let _ = host.commands().run_command(&format!(
-            "execute in {dim} run particle minecraft:electric_spark {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} 0 4 force",
-            mid[0], mid[1], mid[2], spread[0], spread[1], spread[2]
-        ));
+        crate::lightning::send(host, level, crate::lightning::Preset::ToolAoe, *a, *b);
     }
 }
 
@@ -368,7 +368,7 @@ pub fn outline_area(host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderL
 
 /// The extra blocks of a blast or vein: breaks what the energy pays for, returns what is left.
 #[allow(clippy::too_many_arguments)]
-fn area(host: &mut dyn ServerHost, player: PlayerRef, pos: [i32; 3], c: &Container, base: i64, silk: i64, mut held: i64, roll: f64) -> i64 {
+fn area(host: &mut dyn ServerHost, player: PlayerRef, pos: [i32; 3], c: &Container, base: i64, silk: i64, held: i64, roll: f64) -> i64 {
     let Some(level) = player.entity().level(&*host) else { return held };
     let mut blocks: Vec<[i32; 3]> = Vec::new();
     let sneaking = player.entity().is_shift_key_down(&*host).unwrap_or(false);
@@ -391,6 +391,10 @@ fn area(host: &mut dyn ServerHost, player: PlayerRef, pos: [i32; 3], c: &Contain
     }
     // The mined block is gone: vein mining follows the block noted when the break started.
     let mined = LAST_MINED.lock().unwrap().take().filter(|(_, at)| *at == pos).map(|(k, _)| k);
+    // `canVeinBlock`: a bounding block starts no vein.
+    if blocks.is_empty() && mined.is_some_and(|k| host.block_key("mekanism:bounding_block") == Some(k)) {
+        return held;
+    }
     let found: Vec<([i32; 3], u32)> = match vein_unit {
         Some(m) => {
             let extended = if config::MEKATOOL_EXTENDED_MINING.get() && m.flag("extended_mode") { modules::MINING_RANGE[m.choice("mining_range")] as u32 } else { 0 };
@@ -428,6 +432,26 @@ fn area(host: &mut dyn ServerHost, player: PlayerRef, pos: [i32; 3], c: &Contain
         let links: Vec<_> = bolts(&found).into_iter().map(|(a, b)| (centre(a), centre(b))).collect();
         draw_bolts(host, &links);
     }
+    let slow = excavation(c) == 1;
+    break_found(host, player, level, pos, found, base, silk, held, |i| !slow || mod_roll(roll, i) < config::MEKATOOL_SLOW_ENERGY_CHANCE.get())
+}
+
+/// `ItemAtomicDisassembler.mineBlock`'s vein mining: with an ore mined, the same ores joined to it
+/// break too, for `held` joules; returns what is left.
+pub fn disassembler_vein(host: &mut dyn ServerHost, player: PlayerRef, pos: [i32; 3], base: i64, held: i64) -> i64 {
+    let mined = LAST_MINED.lock().unwrap().take().filter(|(_, at)| *at == pos).map(|(k, _)| k);
+    let Some(mined) = mined.filter(|k| host.block_in_tag(*k, ORE_TAG).unwrap_or(false)) else { return held };
+    let Some(level) = player.entity().level(&*host) else { return held };
+    let found = vein(&[pos], 1, 0, |_, q| level.block_state(&*host, q).is_some_and(|s| s.block() == mined), |_| true);
+    let links: Vec<_> = bolts(&found).into_iter().map(|(a, b)| (centre(a), centre(b))).collect();
+    draw_bolts(host, &links);
+    break_found(host, player, level, pos, found, base, 0, held, |_| true)
+}
+
+/// `MekanismUtils.veinMineArea`: breaks the blocks found but the mined one, each for `silk` plus,
+/// when `pays`, its energy; returns what is left.
+#[allow(clippy::too_many_arguments)]
+fn break_found(host: &mut dyn ServerHost, player: PlayerRef, level: mod_api::LevelRef, pos: [i32; 3], found: Vec<([i32; 3], u32)>, base: i64, silk: i64, mut held: i64, pays: impl Fn(usize) -> bool) -> i64 {
     BREAKING.store(true, Ordering::Relaxed);
     for (i, (p, dist)) in found.into_iter().enumerate() {
         if p == pos {
@@ -447,8 +471,7 @@ fn area(host: &mut dyn ServerHost, player: PlayerRef, pos: [i32; 3], c: &Contain
         }
         let ore = host.block_in_tag(state.block(), ORE_TAG).unwrap_or(false);
         let cost = if dist == 0 { destroy_energy(base, hardness) } else { vein_energy(base, hardness, dist, ore) };
-        let pays = excavation(c) != 1 || mod_roll(roll, i) < config::MEKATOOL_SLOW_ENERGY_CHANCE.get();
-        let total = silk + if pays { cost } else { 0 };
+        let total = silk + if pays(i) { cost } else { 0 };
         if held < total {
             continue;
         }
@@ -469,14 +492,15 @@ fn mod_roll(roll: f64, i: usize) -> f64 {
 static LAST_MINED: std::sync::Mutex<Option<(mod_api::BlockKey, [i32; 3])>> = std::sync::Mutex::new(None);
 static FARM_KEYS: std::sync::OnceLock<Vec<mod_api::ItemKey>> = std::sync::OnceLock::new();
 
-/// `break_block`: notes what a Meka-Tool is about to break.
+/// `break_block`: notes what a Meka-Tool, or a disassembler set to vein mining, is about to break.
 pub fn breaking(host: &mut dyn ServerHost, pos: [i32; 3]) {
     if BREAKING.load(Ordering::Relaxed) {
         return;
     }
     let Some(player) = host.acting_player() else { return };
     let Some(stack) = host.living(player.entity()).and_then(|l| l.hand_item(&*host, Hand::Main)) else { return };
-    if !is_tool(&stack) {
+    let vein_disassembler = stack.item().id(&*host) == crate::disassembler::ID && crate::disassembler::mode(&stack) == crate::disassembler::Mode::Vein;
+    if !is_tool(&stack) && !vein_disassembler {
         return;
     }
     let Some(level) = player.entity().level(&*host) else { return };

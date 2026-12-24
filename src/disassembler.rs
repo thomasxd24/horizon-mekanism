@@ -6,8 +6,9 @@
 //! slower in proportion. It hits for 20 (down to 4 when out of energy) at Mekanism's attack speed,
 //! using 5 J a hit. The mode key (N, sneak for back) steps its mode.
 //!
-//! Adapted: Mekanism's vein mode is off by default and isn't ported; the mode is changed with the
-//! mode key rather than a radial menu.
+//! The vein mode, off unless `atomic_disassembler.veinMining` is set, also breaks the ores
+//! joined to a mined one (`mekatool::disassembler_vein`), at normal speed and cost for the first
+//! and more the further away for the others.
 
 use mod_api::{Hand, HostSide, ItemStack, PlayerBreakSpeedEvent, PlayerRef, ServerHost, Tag};
 
@@ -24,23 +25,26 @@ pub fn attack_speed() -> f64 {
     config::DISASSEMBLER_ATTACK_SPEED.get()
 }
 
-/// `DisassemblerMode`, without vein mining (off by default).
+/// `DisassemblerMode`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Normal,
     Slow,
     Fast,
+    Vein,
     Off,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 4] = [Mode::Normal, Mode::Slow, Mode::Fast, Mode::Off];
+    pub const ALL: [Mode; 5] = [Mode::Normal, Mode::Slow, Mode::Fast, Mode::Vein, Mode::Off];
 
-    /// `isEnabled`: `disassemblerSlowMode` and `disassemblerFastMode` can turn a mode off.
+    /// `isEnabled`: `disassemblerSlowMode`, `disassemblerFastMode` and `disassemblerVeinMining`
+    /// turn a mode on or off.
     pub fn enabled(self) -> bool {
         match self {
             Mode::Slow => config::DISASSEMBLER_SLOW_MODE.get(),
             Mode::Fast => config::DISASSEMBLER_FAST_MODE.get(),
+            Mode::Vein => config::DISASSEMBLER_VEIN_MINING.get(),
             Mode::Normal | Mode::Off => true,
         }
     }
@@ -50,7 +54,16 @@ impl Mode {
             Mode::Normal => "normal",
             Mode::Slow => "slow",
             Mode::Fast => "fast",
+            Mode::Vein => "vein",
             Mode::Off => "off",
+        }
+    }
+
+    /// The mode's name (`langEntry`).
+    pub fn lang(self) -> String {
+        match self {
+            Mode::Vein => "radial.mekanism.vein.normal".to_owned(),
+            _ => format!("radial.mekanism.excavation_speed.{}", self.name()),
         }
     }
 
@@ -60,7 +73,7 @@ impl Mode {
 
     pub fn efficiency(self) -> f32 {
         match self {
-            Mode::Normal => 20.0,
+            Mode::Normal | Mode::Vein => 20.0,
             Mode::Slow => 8.0,
             Mode::Fast => 128.0,
             Mode::Off => 0.0,
@@ -162,11 +175,15 @@ fn with_energy(stack: &ItemStack, energy: i64) -> ItemStack {
 }
 
 /// `mineBlock`: a block broken with the disassembler in hand costs its energy.
-pub fn destroyed(host: &mut dyn ServerHost, hardness: f32, roll: f64) {
+/// In creative the game never calls it.
+pub fn destroyed(host: &mut dyn ServerHost, pos: [i32; 3], hardness: f32, roll: f64) {
+    if crate::mekatool::is_breaking() {
+        return;
+    }
     let Some(player) = host.acting_player() else { return };
     let Some(living) = host.living(player.entity()) else { return };
     let Some(stack) = living.hand_item(&*host, Hand::Main) else { return };
-    if !is_disassembler(&*host, &stack) {
+    if !is_disassembler(&*host, &stack) || player.is_creative(&*host).unwrap_or(false) {
         return;
     }
     let m = mode(&stack);
@@ -174,9 +191,15 @@ pub fn destroyed(host: &mut dyn ServerHost, hardness: f32, roll: f64) {
         return;
     }
     let held = energy(&stack);
-    let used = destroy_energy(m.usage(), hardness).min(held);
-    if used > 0 {
-        let _ = living.set_hand_item(host, Hand::Main, Some(with_energy(&stack, held - used)));
+    let required = destroy_energy(m.usage(), hardness);
+    let mut left = held - required.min(held);
+    if m == Mode::Vein && left >= required {
+        left = crate::mekatool::disassembler_vein(host, player, pos, m.usage(), left);
+    }
+    if left != held
+        && let Some(now) = living.hand_item(&*host, Hand::Main).filter(|s| is_disassembler(&*host, s))
+    {
+        let _ = living.set_hand_item(host, Hand::Main, Some(with_energy(&now, left)));
     }
 }
 
@@ -243,7 +266,7 @@ pub fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, back: bool) -> 
         return true;
     }
     let _ = living.set_hand_item(host, Hand::Main, Some(stack));
-    let name = format!("{{\"translate\":\"radial.mekanism.excavation_speed.{}\",\"color\":\"dark_purple\"}}", next.name());
+    let name = format!("{{\"translate\":\"{}\",\"color\":\"dark_purple\"}}", next.lang());
     let json = format!("{{\"translate\":\"disassembler.mekanism.mode_change\",\"color\":\"gray\",\"with\":[{name},{{\"text\":\"{}\",\"color\":\"aqua\"}}]}}", next.efficiency());
     crate::configurator::actionbar(host, player, &json);
     true
@@ -263,7 +286,11 @@ mod tests {
         assert_eq!(Mode::Normal.adjust(1), Mode::Slow);
         assert_eq!(Mode::Off.adjust(1), Mode::Normal);
         assert_eq!(Mode::Normal.adjust(-1), Mode::Off);
-        assert!(Mode::ALL.iter().all(|m| m.enabled() && Mode::parse(m.name()) == *m));
+        // Vein mining is off as shipped: skipped by the mode key and read as normal.
+        assert!(Mode::ALL.iter().filter(|m| **m != Mode::Vein).all(|m| m.enabled() && Mode::parse(m.name()) == *m));
+        assert!(!Mode::Vein.enabled());
+        assert_eq!(Mode::Fast.adjust(1), Mode::Off);
+        assert_eq!((Mode::Vein.efficiency(), Mode::Vein.usage()), (20.0, Mode::Normal.usage()));
         assert_eq!(Mode::parse("fast"), Mode::Fast);
         assert_eq!(Mode::parse("vein"), Mode::Normal);
         assert_eq!([Mode::Normal, Mode::Slow, Mode::Fast, Mode::Off].map(Mode::efficiency), [20.0, 8.0, 128.0, 0.0]);

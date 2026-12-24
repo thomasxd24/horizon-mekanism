@@ -522,9 +522,13 @@ fn leg_fluids(host: &dyn mod_api::Host, entity: mod_api::EntityRef, legs: f64) -
 }
 
 /// `speedUpEffectSafely`, nine times: the effect runs out nine ticks sooner.
+/// `shouldSpeedUpEffect`: not one of `#mekanism:speed_up_blacklist`.
 /// Adapted: the API can't shorten an effect, so it is taken away and given again; the hearts
 /// that would go or come with that (absorption, health boost) are put back.
 pub fn speed_up(host: &mut dyn ServerHost, living: mod_api::LivingRef, e: &mod_api::ActiveEffect) {
+    if !crate::effect_tags::should_speed_up(&e.id.id(&*host)) {
+        return;
+    }
     let left = e.duration - 9;
     let hearts = (living.health(&*host), living.absorption(&*host));
     let _ = living.remove_effect(host, e.id);
@@ -827,6 +831,7 @@ fn attract(host: &mut dyn ServerHost, player: PlayerRef, size: f64, usage: i64, 
         }
         let v: [f64; 3] = std::array::from_fn(|a| (diff[a].min(1.0) - motion[a]) * 0.2);
         let _ = e.set_velocity(host, v);
+        crate::lightning::send(host, level, crate::lightning::Preset::MagneticAttraction, [at[0], at[1] + 0.2, at[2]], p);
     }
 }
 
