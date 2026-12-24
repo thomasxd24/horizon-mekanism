@@ -350,6 +350,8 @@ const GEAR: &[&str] = &[
     "mekatool.attackSpeed",
     "mekasuit.nutritionalTransferRate",
     "mekasuit.damage_absorption.unspecifiedDamageReductionRatio",
+    "mekasuit.damage_absorption.fallDamageReductionRatio",
+    "mekasuit.energy_usage.fall",
     "atomic_disassembler.slowMode",
     "atomic_disassembler.fastMode",
     "atomic_disassembler.slowEnergyChance",
