@@ -1392,7 +1392,7 @@ pub fn auto_focus_tab(host: &dyn mod_api::ClientHost, draw: &mut dyn mod_api::Dr
     crate::mb_screen::panel(draw, r);
     let on = auto_focus(host);
     let sprite = if on { "mekanism:button/searchbar_autofocus_on" } else { "mekanism:button/searchbar_autofocus_off" };
-    if !draw.sprite(sprite, [0.0, 0.0, 12.0, 12.0], [r[0] + 7.0, r[1] + 3.0, 12.0, 12.0], None) {
+    if !crate::gui::whole(draw, sprite, [r[0] + 7.0, r[1] + 3.0, 12.0, 12.0], None) {
         draw.text("S", [r[0] + 10.0, r[1] + 5.0], if on { 0xFF_20_80_20 } else { 0xFF_40_40_40 }, false);
     }
 }
@@ -2092,7 +2092,7 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
         crate::mb_screen::inner_screen(draw, at(RA_INFO), &lines, 0.8);
         // `ToggleButton` (inverted) and the fuzzy `MekanismImageButton`.
         let sprite = if inverted { "mekanism:button/toggle_flipped" } else { "mekanism:button/toggle" };
-        draw.sprite(sprite, [0.0, 0.0, 18.0, 18.0], at(RA_TOGGLE), None);
+        crate::gui::whole(draw, sprite, at(RA_TOGGLE), None);
         crate::gui::image_button(draw, at(RA_FUZZY_BUTTON), "mekanism:button/fuzzy", true);
         // The trigger count field (`GuiTextField`, digits, 10 long).
         let (typed, focused) = crate::text_input::shown(REDSTONE_ADAPTER);

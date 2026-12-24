@@ -565,7 +565,7 @@ impl mod_api::BlockEntityPart for Desk {
         for (i, key) in ["public", "private", "trusted"].iter().enumerate() {
             let r = at(MODE_BUTTONS[i]);
             crate::mb_screen::button(draw, r, "", i != mode, 0xFF_40_40_40);
-            draw.sprite(&format!("mekanism:security/button_{key}"), [0.0, 0.0, 18.0, 18.0], [r[0] + 11.0, r[1], 18.0, 16.0], None);
+            crate::gui::whole(draw, &format!("mekanism:security/button_{key}"), r, None);
         }
         let o = at(OVERRIDE);
         crate::mb_screen::button(draw, o, "!", true, if d[D_OVERRIDE] != 0 { 0xFF_00_A0_00 } else { 0xFF_A0_00_00 });

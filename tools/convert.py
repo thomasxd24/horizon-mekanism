@@ -2254,6 +2254,20 @@ class Converter:
             f'pub const CHEMICALS_JSON: &str = r#####"{chem_json}"#####;',
             "",
         ]
+        # `gui::whole` draws a sprite by its real size.
+        sizes = {}
+        for f in (self.out / "assets").glob("*/textures/gui/sprites/**/*.png"):
+            ns = f.relative_to(self.out / "assets").parts[0]
+            name = f.relative_to(self.out / "assets" / ns / "textures/gui/sprites").with_suffix("").as_posix()
+            head = f.read_bytes()[16:24]
+            sizes[f"{ns}:{name}"] = (int.from_bytes(head[:4], "big"), int.from_bytes(head[4:], "big"))
+        lines += [
+            "/// The GUI sprites' width and height in pixels, by name.",
+            f"pub const SPRITE_SIZES: [(&str, u16, u16); {len(sizes)}] = [",
+            *[f'    ("{n}", {w}, {h}),' for n, (w, h) in sorted(sizes.items())],
+            "];",
+            "",
+        ]
         (gen / "tables.rs").write_text("\n".join(lines), encoding="utf-8")
 
     def flame_model(self) -> None:

@@ -354,7 +354,7 @@ impl Window {
 /// An icon button (`MekanismButton.iconBuilder`); its label where the sprite is missing.
 fn icon(draw: &mut dyn DrawContext, r: [f32; 4], sprite: &str, label: &str, active: bool) {
     crate::gui::button_frame(draw, r, active);
-    if !draw.sprite(sprite, [0.0, 0.0, r[2], r[3]], r, None) {
+    if !crate::gui::whole(draw, sprite, r, None) {
         draw.text_scaled(label, [r[0] + 3.0, r[1] + r[3] / 2.0 - 3.0], 0xFF_FF_FF_FF, true, 0.7);
     }
 }

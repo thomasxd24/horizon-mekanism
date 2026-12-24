@@ -241,8 +241,8 @@ impl mod_api::BlockEntityPart for Personal {
         let draw = &mut *event.draw;
         let mode = (event.data.first().copied().unwrap_or(0).max(0) as usize).min(2);
         let r = [ox + TAB[0], oy + TAB[1], TAB[2], TAB[3]];
-        crate::mb_screen::panel(draw, r);
-        draw.sprite(&format!("mekanism:security/button_{}", MODES[mode]), [0.0, 0.0, 18.0, 18.0], [r[0] + 4.0, r[1] + 4.0, 18.0, 18.0], None);
+        let icon = ["mekanism:security/public", "mekanism:security/private", "mekanism:security/protected"][mode];
+        crate::gui::side_tab(draw, r, false, crate::gui::tab_color::SECURITY, icon);
         // `GuiPersonalStorageTile`: the title at y 6, the inventory label at (8, imageHeight - 94).
         let title = crate::mb_screen::tr(host, &format!("container.{}", event.block.replacen(':', ".", 1)), &[]);
         crate::gui::title(draw, [ox, oy], &title, [0.0, 176.0], 6.0);

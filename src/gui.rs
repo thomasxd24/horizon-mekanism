@@ -93,14 +93,22 @@ pub fn side_tab(draw: &mut dyn DrawContext, rect: [f32; 4], left: bool, tint: u3
     if !sliced(draw, "mekanism:button", [200.0, 20.0], 2.0, button) {
         draw.fill(button, 0xFF_8B_8B_8B);
     }
-    draw.sprite(overlay, [0.0, 0.0, 18.0, 18.0], button, None);
+    whole(draw, overlay, button, None);
+}
+
+/// `blitSprite`: the whole of `sprite` over `to`, whatever its size (`DrawContext::sprite` takes the
+/// part to draw in the sprite's own pixels, and cuts what doesn't fit it).
+pub fn whole(draw: &mut dyn DrawContext, sprite: &str, to: [f32; 4], tint: Option<u32>) -> bool {
+    let table = &crate::generated::SPRITE_SIZES;
+    let size = table.binary_search_by(|(name, ..)| (*name).cmp(sprite)).map_or([to[2], to[3]], |i| [f32::from(table[i].1), f32::from(table[i].2)]);
+    draw.sprite(sprite, [0.0, 0.0, size[0], size[1]], to, tint)
 }
 
 /// `MekanismImageButton`: the button frame (`button`, or `button_inactive` when it can't be
 /// pressed) with `icon` over it at its size.
 pub fn image_button(draw: &mut dyn DrawContext, rect: [f32; 4], icon: &str, active: bool) {
     button_frame(draw, rect, active);
-    draw.sprite(icon, [0.0, 0.0, rect[2], rect[3]], rect, None);
+    whole(draw, icon, rect, None);
 }
 
 /// `MekanismButton`'s frame (`button`, or `button_inactive` when it can't be pressed).

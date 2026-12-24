@@ -273,7 +273,7 @@ pub fn render(host: &dyn ClientHost, event: &mut mod_api::ScreenRenderPostEvent<
         }
         let mid = point(i as f32 * step, (INNER + OUTER) / 2.0);
         // `GuiRadialSelector`: the icon 24 pixels wide above the middle, the label under it.
-        let icon = e.icon.as_deref().is_some_and(|id| draw.sprite(id, [0.0, 0.0, 18.0, 18.0], [(mid[0] - 12.0).round(), (mid[1] - 20.0).round(), 24.0, 24.0], None));
+        let icon = e.icon.as_deref().is_some_and(|id| crate::gui::whole(draw, id, [(mid[0] - 12.0).round(), (mid[1] - 20.0).round(), 24.0, 24.0], None));
         let scale = if icon { 0.8 } else { 0.7 };
         let w = draw.text_width(&e.label) * scale;
         let y = if icon { mid[1] + 9.0 * scale } else { mid[1] - 3.0 };

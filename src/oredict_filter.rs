@@ -188,7 +188,7 @@ pub fn draw(host: &dyn ClientHost, draw: &mut dyn DrawContext, [ox, oy]: [f32; 2
     let (text, focused) = crate::text_input::shown(ID);
     list::text_field(draw, at(TEXT), &text, focused);
     let check = at(CHECK);
-    draw.sprite("mekanism:button/checkmark_digital", [0.0, 0.0, 18.0, 18.0], check, None);
+    crate::gui::whole(draw, "mekanism:button/checkmark_digital", check, None);
     crate::gui::image_button(draw, at(PREVIOUS), "mekanism:button/left", true);
     crate::gui::image_button(draw, at(NEXT), "mekanism:button/right", true);
     list::text_button(draw, at(DELETE), &tr(if w.orig.is_none() { "button.mekanism.cancel" } else { "button.mekanism.delete" }, &[]), true);

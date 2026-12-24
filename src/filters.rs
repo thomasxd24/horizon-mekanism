@@ -353,7 +353,7 @@ impl Window {
         };
         let tab = self.tab();
         panel(draw, at(tab));
-        if !draw.sprite("mekanism:button/sorting", [0.0, 0.0, 12.0, 12.0], at([tab[0] + 6.0, tab[1] + 6.0, 12.0, 12.0]), None) {
+        if !crate::gui::whole(draw, "mekanism:button/sorting", at([tab[0] + 6.0, tab[1] + 6.0, 12.0, 12.0]), None) {
             draw.text_scaled("Fi", [ox + tab[0] + 7.0, oy + tab[1] + 8.0], 0xFF_40_40_40, false, 0.9);
         }
         if !self.is_open() || d.len() < data_len(self.rows) {

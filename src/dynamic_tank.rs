@@ -733,7 +733,7 @@ impl mod_api::BlockEntityPart for TankBlock {
         lines.push(crate::mb_screen::tr(host, "capacity.mekanism.generic", &[""]));
         lines.push(crate::mb_screen::tr(host, "generic.mekanism.mb", &[&crate::mb_screen::format(t.capacity)]));
         crate::mb_screen::inner_screen(draw, at([49.0, 21.0, 84.0, 46.0]), &lines, 0.7);
-        draw.sprite("mekanism:arrow/down", [0.0, 0.0, 8.0, 10.0], at([150.0, 39.0, 8.0, 10.0]), None);
+        draw.sprite("mekanism:arrow/down", [0.0, 0.0, 8.0, 9.0], at([150.0, 39.0, 8.0, 9.0]), None);
         // The container edit mode tab.
         let tab = at(MODE_TAB);
         crate::mb_screen::panel(draw, tab);

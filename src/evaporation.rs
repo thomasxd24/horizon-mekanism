@@ -681,7 +681,7 @@ impl mod_api::BlockEntityPart for TowerBlock {
         let w = ((v.temperature / MAX_MULTIPLIER_TEMP).clamp(0.0, 1.0) * f64::from(bar[2] - 2.0)) as f32;
         draw.fill([bar[0] + 1.0, bar[1] + 1.0, w, bar[3] - 2.0], 0xFF_FF_6A_00);
         for x in [32.0, 156.0] {
-            draw.sprite("mekanism:arrow/down", [0.0, 0.0, 8.0, 10.0], at([x, 39.0, 8.0, 10.0]), None);
+            draw.sprite("mekanism:arrow/down", [0.0, 0.0, 8.0, 9.0], at([x, 39.0, 8.0, 9.0]), None);
         }
         // `GuiThermalEvaporationController`: the title between the gauges, the inventory label at (18, 74).
         let span = [IN_GAUGE[0] + IN_GAUGE[2], OUT_GAUGE[0]];

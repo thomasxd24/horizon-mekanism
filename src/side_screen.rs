@@ -341,7 +341,7 @@ fn panel(draw: &mut dyn DrawContext, r: [f32; 4]) {
 
 fn icon_button(draw: &mut dyn DrawContext, r: [f32; 4], sprite: &str, active: bool) {
     draw.fill(r, if active { 0xFF_8B_8B_8B } else { 0xFF_55_55_55 });
-    if !draw.sprite(sprite, [0.0, 0.0, 14.0, 14.0], r, None) {
+    if !crate::gui::whole(draw, sprite, r, None) {
         draw.fill([r[0] + 4.0, r[1] + 4.0, r[2] - 8.0, r[3] - 8.0], 0xFF_37_37_37);
     }
 }

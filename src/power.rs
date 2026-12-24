@@ -394,7 +394,7 @@ impl mod_api::BlockEntityPart for Holder {
         crate::gui::inventory_label(draw, event.origin, &tr("container.inventory", &[]), [8.0, 72.0]);
         // `SlotOverlay.MINUS` (gives the cube energy) and `PLUS` (charged) over the slots.
         for (at, overlay) in CUBE_SLOTS.iter().flatten().zip(["mekanism:slot/overlay/minus", "mekanism:slot/overlay/plus"]) {
-            draw.sprite(overlay, [0.0, 0.0, 18.0, 18.0], [ox + at[0] - 1.0, oy + at[1] - 1.0, 18.0, 18.0], None);
+            crate::gui::whole(draw, overlay, [ox + at[0] - 1.0, oy + at[1] - 1.0, 18.0, 18.0], None);
         }
         crate::gui::energy_tab(draw, [ox + crate::machine_screen::ENERGY_TAB[0], oy + crate::machine_screen::ENERGY_TAB[1], 26.0, 26.0]);
         // Mekanism draws no energy text under the gauge: the gauge and the energy tab tell it.
@@ -630,7 +630,10 @@ fn generator_draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDra
         (false, true) => "mekanismgenerators:state/sees_sun",
         (false, false) => "mekanismgenerators:state/no_sun",
     };
-    draw.sprite(state, [0.0, 0.0, 18.0, 18.0], at(GEN_STATE), None);
+    // `GuiStateTexture`: its holder, 16 wide, and the 12 wide state in it.
+    let [sx, sy, ..] = at(GEN_STATE);
+    crate::gui::whole(draw, "mekanismgenerators:state/holder", [sx, sy, 16.0, 16.0], None);
+    crate::gui::whole(draw, state, [sx + 2.0, sy + 2.0, 12.0, 12.0], None);
     let fill = if cap == 0 { 0.0 } else { (energy as f64 / cap as f64) as f32 };
     crate::gui::power_bar(draw, at(GEN_POWER_BAR), fill);
     crate::gui::retip(crate::gui::Tip::Energy(energy, cap));

@@ -423,7 +423,7 @@ fn fluid_tank_draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDr
     let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
     t.gauge(draw, at(FLUID_TANK_GAUGE), t.tint);
     crate::gui::tank(crate::dropper::FLUID_TANK);
-    draw.sprite("mekanism:arrow/down", [0.0, 0.0, 8.0, 10.0], at([150.0, 38.0, 8.0, 10.0]), None);
+    draw.sprite("mekanism:arrow/down", [0.0, 0.0, 8.0, 9.0], at([150.0, 38.0, 8.0, 9.0]), None);
     let tab = at(crate::dynamic_tank::MODE_TAB);
     crate::mb_screen::panel(draw, tab);
     let mode = crate::dynamic_tank::MODES[(d[FLUID_TANK_DATA - 1].max(0) as usize).min(2)];

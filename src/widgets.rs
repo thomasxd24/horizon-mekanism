@@ -612,7 +612,7 @@ pub fn module_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, r: [f32;
                     let cx = x + BAR_START + step * i as f32;
                     draw.fill([cx, y + 17.0, 1.0, 3.0], SCREEN_TEXT);
                     if let Some(icon) = icons.and_then(|all| all.get(i)) {
-                        let _ = draw.sprite(icon, [0.0, 0.0, 16.0, 16.0], [cx - 8.0, y + 19.0, 16.0, 16.0], None);
+                        let _ = crate::gui::whole(draw, icon, [cx - 8.0, y + 19.0, 16.0, 16.0], None);
                     } else {
                         let tw = (draw.text_width(option) * 0.7).min(step - 2.0);
                         let tx = (cx - tw / 2.0).clamp(x, r[0] + width - 1.0 - tw);

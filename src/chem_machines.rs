@@ -775,7 +775,7 @@ impl mod_api::BlockEntityPart for ChemMachine {
             let b = rotary::BUTTON;
             let [ox, oy] = event.origin;
             let sprite = if flipped { "mekanism:button/toggle_flipped" } else { "mekanism:button/toggle" };
-            event.draw.sprite(sprite, [0.0, 0.0, 18.0, 18.0], [ox + b[0], oy + b[1], b[2], b[3]], None);
+            crate::gui::whole(&mut *event.draw, sprite, [ox + b[0], oy + b[1], b[2], b[3]], None);
             // The mode where the inventory label would be (4, imageHeight - 92).
             let key = if flipped { "condensentrator.mekanism.decondensentrating" } else { "condensentrator.mekanism.condensentrating" };
             let text = crate::mb_screen::tr(host, key, &[]);
