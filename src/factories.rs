@@ -560,7 +560,7 @@ fn draw(host: &dyn mod_api::ClientHost, def: &FactoryDef, event: &mut ScreenDraw
         let tint = crate::chemical::resource_at(d[data::TINT]).map_or(0, crate::chemical::tint);
         let frac = (d[data::TANK].max(0) as f32 / d[data::TANK_MAX].max(1) as f32).min(1.0);
         let r = [ox + 7.0, oy + 76.0, if n >= 9 { 174.0 } else { 140.0 }, 6.0];
-        crate::gui::horizontal_bar(draw, r, frac, 0xFF00_0000 | (tint & 0x00FF_FFFF));
+        crate::gui::horizontal_bar_of(draw, r, frac, tint, crate::gui::Fill::of_resource(d[data::TINT], true));
         let name = crate::chemical::resource_name(host, d[data::TINT], true);
         crate::gui::hover(r, crate::gui::Tip::Amount { key: name, amount: d[data::TANK].max(0) as u64 });
     }

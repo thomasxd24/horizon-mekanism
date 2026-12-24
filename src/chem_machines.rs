@@ -292,7 +292,18 @@ fn buffer_capacity(def: &ChemDef) -> i32 {
         .map(|u| max_energy(def, &u))
         .max()
         .unwrap_or(0);
-    crate::energy::clamp_i32((most * 2).max(1_000))
+    // Hydrogen separation holds four ticks of every operation eight speed upgrades allow.
+    let hydrogen = if is_separator(def) { hydrogen_energy(i64::from(def.base_usage), &Upgrades { speed: n, ..Default::default() }) } else { 0 };
+    crate::energy::clamp_i32((most * 2).max(1_000).max(hydrogen))
+}
+
+/// The separator's last recipe's joules an operation, 0 when it made no hydrogen.
+const HYDROGEN_USE: &str = "hydrogen_use";
+
+/// `ElectroSeparatorEnergyContainer.calculateBufferMultiplier` making hydrogen at `per_op`
+/// joules an operation: four ticks of the most operations.
+fn hydrogen_energy(per_op: i64, upgrades: &Upgrades) -> i64 {
+    per_op * crate::energy::storage_multiplier(1, 1) * i64::from(engine::per_tick_limit(upgrades))
 }
 
 /// Menu data slots: progress, ticks, energy (2), max energy (2), then three per chemical tank
@@ -826,8 +837,22 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
     let upgrades = if def.power == Power::Electric { installed.upgrades() } else { Upgrades::default() };
     // `AttributeEnergy`: usage × max(ticks, 4); the reaction chamber also needs room for its
     // recipes' own energy, which Mekanism adds to the usage.
+    // `isMakingHydrogen`: a separator without its last recipe saved goes by its tanks
+    // (`checkHydrogenOnLoad`).
+    // Adapted: it stays while no recipe runs, so a pause doesn't shrink the buffer.
+    let hydrogen_use = if !is_separator(def) {
+        0
+    } else if fields.nbt.contains_key(&HYDROGEN_USE.into()) {
+        read_int(&fields.nbt, HYDROGEN_USE).max(0)
+    } else if l.chem_out.iter().any(|&i| inv.chems[i].amount > 0 && inv.chems[i].chemical.as_deref() == Some("mekanism:hydrogen")) {
+        i64::from(def.base_usage)
+    } else {
+        0
+    };
     let cap = if def.recipe_types.contains(&"mekanism:reaction") {
         max_energy(def, &upgrades).max(i64::from(buffer_capacity(def)))
+    } else if hydrogen_use > 0 {
+        hydrogen_energy(hydrogen_use, &upgrades).min(i64::from(buffer_capacity(def)))
     } else {
         max_energy(def, &upgrades)
     };
@@ -872,6 +897,10 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
                 }
                 Some(recipe) => {
                     let per_tick = engine::energy_per_tick(def, recipe, &upgrades);
+                    if is_separator(def) {
+                        let per_op = if engine::makes_hydrogen(recipe) { per_tick } else { 0 };
+                        fields.nbt.insert(HYDROGEN_USE.into(), mod_api::Tag::Int(crate::energy::clamp_i32(per_op)));
+                    }
                     if state.energy < per_tick {
                         issues = engine::ISSUE_ENERGY;
                     }
@@ -921,9 +950,11 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
                                 Power::Sun => sunny(def, server, pos),
                             };
                             let ops = engine::possible(def, recipe, &inv, &world, rotary, limit);
-                            // Energy follows the share of the most operations a tick could run.
-                            let cost = if limit == 0 { 0 } else { (per_tick as f64 * ops as f64 / limit as f64).ceil() as i64 };
-                            if ops > 0 && state.energy >= cost {
+                            // One price a tick, or one an operation when making hydrogen
+                            // (`CachedRecipe.consumeEnergyPerOperation`).
+                            let (ops, cost, short) = engine::energy_limited(ops, state.energy, per_tick, engine::makes_hydrogen(recipe));
+                            issues |= short;
+                            if ops > 0 {
                                 state.energy -= cost;
                                 engine::apply(def, recipe, &mut inv, rotary, ops);
                                 active = true;
@@ -1442,11 +1473,17 @@ fn issues_of(def: &ChemDef, d: &[i32]) -> i32 {
 /// The warning tab's lines for `issues`, as `gui.mekanism.issues.<key>`, in `WarningType`'s
 /// order.
 fn warnings(issues: i32) -> Vec<&'static str> {
-    [(0xF, "no_recipe"), (0xF << engine::ISSUE_FULL, "no_space"), (engine::ISSUE_ENERGY, "no_energy")]
-        .into_iter()
-        .filter(|(bits, _)| issues & bits != 0)
-        .map(|(_, key)| key)
-        .collect()
+    [
+        (engine::ISSUE_MISMATCH, "input_doesnt_produce_output"),
+        (0xF, "no_recipe"),
+        (0xF << engine::ISSUE_FULL, "no_space"),
+        (engine::ISSUE_ENERGY, "no_energy"),
+        (engine::ISSUE_REDUCED, "no_energy.reduced_rate"),
+    ]
+    .into_iter()
+    .filter(|(bits, _)| issues & bits != 0)
+    .map(|(_, key)| key)
+    .collect()
 }
 
 /// The two ends of a pigment machine's arrow (`PigmentColorDetails`): `tank(k)` is the tint of
@@ -1475,37 +1512,45 @@ fn bolt_count(rate: i32) -> usize {
     (rate as f32 / 800.0).ceil().clamp(0.0, 20.0) as usize
 }
 
-/// One bolt of 15 segments from (47, 50) to (147, 50) of the screen, by `seed`: its corners,
-/// never out of the inner screen.
-fn bolt(seed: u32) -> Vec<[f32; 2]> {
-    let mut s = seed.wrapping_mul(0x9E37_79B9) | 1;
-    let mut offset = 0.0_f32;
-    (0..=15)
-        .map(|i| {
-            s ^= s << 13;
-            s ^= s >> 17;
-            s ^= s << 5;
-            let along = i as f32 / 15.0;
-            offset = (offset + (s % 1000) as f32 / 1000.0 * 16.0 - 8.0).clamp(-24.0, 24.0);
-            // Both ends pinned: the spread narrows towards them.
-            let y = 50.0 + offset * (4.0 * along * (1.0 - along)).min(1.0);
-            [47.0 + 100.0 * along, y]
-        })
-        .collect()
+/// One bolt from (47, 50) to (147, 50) of the screen, by `seed`, seen from the front: its
+/// corners and the size of the segment ending there (`BoltEffect.generate` with 15 segments and
+/// `BoltRenderInfo`'s defaults: 0.1 parallel and spread noise, a sine spread, no memory, and no
+/// branches, whose chances are 0 here).
+///
+/// Adapted: a corner never leaves the inner screen.
+fn bolt(seed: u32) -> Vec<([f32; 2], f32)> {
+    let mut rng = crate::sps_render::Rng::new(u64::from(seed));
+    let mut points = vec![([47.0, 50.0], 1.0)];
+    let mut progress = 0.0_f32;
+    loop {
+        progress += (1.0 - 0.1 + rng.float() * 0.2) / 15.0;
+        let size = 0.5 + (1.0 - progress) * 0.5;
+        if progress >= 1.0 {
+            points.push(([147.0, 50.0], size));
+            return points;
+        }
+        // `findRandomOrthogonalVector` of a line along x: a direction in the y-z plane.
+        let (y, z) = (rng.float() - 0.5, rng.float() - 0.5);
+        let across = y / y.hypot(z).max(1e-6);
+        let most = 0.1 * (std::f32::consts::PI * progress).sin() * 100.0;
+        points.push(([47.0 + 100.0 * progress, 50.0 + (across * most * rng.gaussian()).clamp(-31.0, 31.0)], size));
+    }
 }
 
-/// Draws the bolts: `BoltRenderInfo`'s colour (0.45, 0.45, 0.5), a new shape every tick.
+/// Draws the bolts: `BoltRenderInfo`'s colour (0.45, 0.45, 0.5), a new shape every tick. From
+/// the front `createQuads`' two ribbons cover 0 to 0.71 and 0.35 to 1.06 of a segment's size
+/// above its line, twice as bright where they overlap.
 ///
-/// Adapted: Mekanism's bolts branch and are drawn additively from its own `BoltEffect`; these
-/// are single jagged lines with a light core, and the tick comes from the clock.
+/// Adapted: screens can't blend additively, so bolts crossing each other don't add up, and the
+/// tick comes from the clock.
 fn draw_bolts(draw: &mut dyn mod_api::DrawContext, origin: [f32; 2], count: usize) {
     let tick = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| (d.as_millis() / 50) as u32);
     for n in 0..count {
         let points = bolt(tick.wrapping_mul(31).wrapping_add(n as u32 + 1));
-        for (half, argb) in [(1.0, 0x80_73_73_80), (0.4, 0xFF_C8_C8_E0)] {
+        for (low, high, argb) in [(0.0, 1.06, 0xFF_73_73_80), (0.35, 0.71, 0xFF_E6_E6_FF)] {
             for p in points.windows(2) {
-                let [[ax, ay], [bx, by]] = [p[0], p[1]].map(|[x, y]| [origin[0] + x, origin[1] + y]);
-                draw.quad([[ax, ay - half], [ax, ay + half], [bx, by + half], [bx, by - half]], argb);
+                let [([ax, ay], sa), ([bx, by], sb)] = [p[0], p[1]].map(|([x, y], s)| ([origin[0] + x, origin[1] + y], s));
+                draw.quad([[ax, ay - high * sa], [ax, ay - low * sa], [bx, by - low * sb], [bx, by - high * sb]], argb);
             }
         }
     }
@@ -1584,6 +1629,8 @@ fn draw(host: &dyn mod_api::ClientHost, def: &ChemDef, event: &mut ScreenDrawEve
             _ => None,
         };
         match arrow_colors(def, n, holds, recipe) {
+            // `GuiProgress.warning`: the whole arrow, uncoloured.
+            _ if issues & engine::ISSUE_MISMATCH != 0 => crate::gui::progress_warned(draw, kind, [ox + x, oy + y], fraction),
             Some((from, to)) => crate::gui::progress_colored(draw, kind, [ox + x, oy + y], fraction, from, to),
             None => crate::gui::progress_of(draw, kind, [ox + x, oy + y], fraction),
         }
@@ -1597,7 +1644,7 @@ fn draw(host: &dyn mod_api::ClientHost, def: &ChemDef, event: &mut ScreenDrawEve
         } else {
             crate::gui::power_bar(draw, at(bar), energy / max);
         }
-        if issues & engine::ISSUE_ENERGY != 0 {
+        if issues & (engine::ISSUE_ENERGY | engine::ISSUE_REDUCED) != 0 {
             crate::gui::bar_warning(draw, at(bar), energy / max);
         }
         crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, max as u64));
@@ -1632,6 +1679,9 @@ fn draw(host: &dyn mod_api::ClientHost, def: &ChemDef, event: &mut ScreenDrawEve
         draw_bolts(draw, event.origin, bolt_count(shown));
         // The rate bar: the operation's progress, purple.
         crate::gui::horizontal_bar(draw, at(NUCLEO_RATE), fraction, 0xFF_64_1E_AA);
+        if issues & engine::ISSUE_MISMATCH != 0 {
+            crate::gui::bar_warning(draw, at(NUCLEO_RATE), fraction);
+        }
         crate::gui::retip(crate::gui::Tip::Progress(fraction));
     }
     crate::gui::warning_tab(draw, event.origin, m.size[0], &warnings(issues));
@@ -1727,9 +1777,20 @@ mod tests {
         let nucleo = CHEM_MACHINES.iter().find(|d| d.id == NUCLEO).unwrap();
         assert_eq!((nucleo_steps(nucleo, 6_000, 15), nucleo_steps(nucleo, 0, 15), nucleo_steps(&CHEM_MACHINES[0], 6_000, 15)), (20, 1, 1));
         assert_eq!((process_rate(300, 15), bolt_count(2_000), bolt_count(100), bolt_count(0)), (2_000, 3, 1, 0));
-        assert!(bolt(7).iter().all(|p| (18.0..86.0).contains(&p[1])) && bolt(7)[0] == [47.0, 50.0]);
+        for seed in 0..50 {
+            let b = bolt(seed);
+            assert!((14..=18).contains(&b.len()) && b.iter().all(|(p, _)| (18.0..86.0).contains(&p[1])));
+            assert!(b[0].0 == [47.0, 50.0] && b[b.len() - 1].0 == [147.0, 50.0]);
+            assert!(b.windows(2).all(|w| w[0].0[0] < w[1].0[0]));
+        }
         assert_eq!(warnings(1 | engine::ISSUE_ENERGY), ["no_recipe", "no_energy"]);
         assert_eq!(warnings(1 << (engine::ISSUE_FULL + 2)), ["no_space"]);
+        assert_eq!(warnings(engine::ISSUE_MISMATCH | engine::ISSUE_REDUCED), ["input_doesnt_produce_output", "no_energy.reduced_rate"]);
+        // Hydrogen: four ticks of 256 operations with eight speed upgrades, all in the buffer.
+        let separator = CHEM_MACHINES.iter().find(|d| is_separator(d)).unwrap();
+        let most = hydrogen_energy(i64::from(separator.base_usage), &Upgrades { speed: 8, ..Default::default() });
+        assert_eq!(most, i64::from(separator.base_usage) * 1024);
+        assert!(i64::from(buffer_capacity(separator)) >= most);
         // Only the pigment machines' arrows are coloured.
         let colors = |id: &str, n| arrow_colors(CHEM_MACHINES.iter().find(|d| d.id.ends_with(id)).unwrap(), n, |k| Some(k as u32), None);
         assert_eq!(colors("pigment_mixer", 1), Some((1, 2)));

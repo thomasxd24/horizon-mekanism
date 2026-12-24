@@ -218,6 +218,10 @@ pub const ISSUE_ITEM: usize = 3;
 pub const ISSUE_FULL: usize = 4;
 /// `NOT_ENOUGH_ENERGY`.
 pub const ISSUE_ENERGY: i32 = 1 << 8;
+/// `INPUT_DOESNT_PRODUCE_OUTPUT`: an output holds something else and isn't full.
+pub const ISSUE_MISMATCH: i32 = 1 << 9;
+/// `NOT_ENOUGH_ENERGY_REDUCED_RATE`.
+pub const ISSUE_REDUCED: i32 = 1 << 10;
 
 /// Why no recipe runs (`CachedRecipe`'s errors): the recipe whose inputs are all there in kind
 /// says which of them are too few, or else which outputs have no room. No such recipe, no errors.
@@ -272,10 +276,61 @@ pub fn issues<'a, I: 'a, S: Stack, O: Clone + Into<S> + 'a>(
         let bits: i32 = tanks.iter().filter(|&&k| fails(Some(k), None)).map(|&k| 1 << (shift + k)).sum();
         bits | if item.is_some() && fails(None, item) { 1 << (shift + ISSUE_ITEM) } else { 0 }
     };
-    match side(&inputs, l.item_in, 0) {
-        0 => side(&outputs, l.item_out, ISSUE_FULL),
-        short => short,
+    let short = side(&inputs, l.item_in, 0);
+    if short != 0 {
+        return short;
     }
+    // `OutputHelper.calculateOperationsCanSupport`: nothing at all goes into an output that isn't
+    // full when it holds something else, which one unit of its contents already shows.
+    let mut other = 0;
+    for &k in &outputs {
+        let mut one = ideal.clone();
+        let full = if k < n {
+            one.chems[k] = inv.chems[k].clone();
+            one.chems[k].amount = one.chems[k].amount.min(1);
+            inv.chems[k].room() == 0
+        } else {
+            one.fluids[k - n] = inv.fluids[k - n].clone();
+            one.fluids[k - n].amount = one.fluids[k - n].amount.min(1);
+            inv.fluids[k - n].room() == 0
+        };
+        if !full && !works(recipe, &one) {
+            other |= 1 << (ISSUE_FULL + k);
+        }
+    }
+    if let Some((i, held)) = l.item_out.and_then(|i| Some((i, inv.items[i].as_ref()?))) {
+        let mut one = ideal.clone();
+        one.items[i] = Some(held.with_count(1));
+        if held.count() < world.max_stack(held) && !works(recipe, &one) {
+            other |= 1 << (ISSUE_FULL + ISSUE_ITEM);
+        }
+    }
+    let full = side(&outputs, l.item_out, ISSUE_FULL) & !other;
+    full | if other != 0 { ISSUE_MISMATCH } else { 0 }
+}
+
+/// `ElectrolysisRecipe.isHydrogenElectrolysis`: such a separation pays for each operation and
+/// upgrades leave its price alone (`ElectroSeparatorEnergyContainer`).
+pub fn makes_hydrogen<I, O>(recipe: &ChemRecipe<I, O>) -> bool {
+    matches!(recipe, ChemRecipe::FluidToChemicals { left, right, .. } if [left, right].iter().any(|c| c.id == "mekanism:hydrogen"))
+}
+
+/// What a per-tick machine's tick runs of the `ops` operations its tanks allow, at `per_tick`
+/// joules for each (`per_operation`, `CachedRecipe.setConsumeEnergyPerOperation`) or for the
+/// whole tick: the operations, their joules and the energy issue.
+pub fn energy_limited(ops: u64, energy: i64, per_tick: i64, per_operation: bool) -> (u64, i64, i32) {
+    if ops == 0 || per_tick <= 0 {
+        return (ops, 0, 0);
+    }
+    if energy < per_tick {
+        return (0, 0, ISSUE_ENERGY);
+    }
+    if !per_operation {
+        return (ops, per_tick, 0);
+    }
+    let paid = (energy / per_tick) as u64;
+    let run = ops.min(paid);
+    (run, per_tick * run as i64, if paid < ops { ISSUE_REDUCED } else { 0 })
 }
 
 fn take_chem(tank: Option<&mut ChemicalTank>, amount: u64) {
@@ -422,6 +477,7 @@ pub fn energy_per_tick<I, O>(def: &ChemDef, recipe: &ChemRecipe<I, O>, upgrades:
     let base = energy::energy_per_tick(def.usage(), upgrades);
     match recipe {
         ChemRecipe::Reaction { energy_required, .. } => base + (*energy_required).min(i64::MAX as u64 / 2) as i64,
+        ChemRecipe::FluidToChemicals { energy_multiplier, .. } if makes_hydrogen(recipe) => (f64::from(def.base_usage) * energy_multiplier).ceil() as i64,
         ChemRecipe::FluidToChemicals { energy_multiplier, .. } => (base as f64 * energy_multiplier).ceil() as i64,
         _ => base,
     }
@@ -514,8 +570,13 @@ mod tests {
         i.chems[0].insert("mekanism:dirty_iron", 10, false);
         i.chems[1].insert("mekanism:oxygen", 1, false);
         assert_eq!(possible(&WASHER, &wash, &i, &W, Rotary::Condensentrate, 256), 0);
-        // The issues it shows: the output's gauge (tank 1) has no room.
         let issues = |i: &Inv<S>| issues(&WASHER, [&wash].into_iter(), i, &W, Rotary::Condensentrate);
+        // The issues it shows: the output (tank 1) holds something else, or has no room when
+        // full, of whatever it is.
+        assert_eq!(issues(&i), ISSUE_MISMATCH);
+        i.chems[1].amount = 3;
+        assert_eq!(issues(&i), 1 << (ISSUE_FULL + 1));
+        i.chems[1].chemical = Some("mekanism:clean_iron".into());
         assert_eq!(issues(&i), 1 << (ISSUE_FULL + 1));
         // Too little water (the fluid gauge, after the two chemical tanks) comes first.
         i.fluids[0].amount = 3;
@@ -575,6 +636,21 @@ mod tests {
         apply(&SEPARATOR, &r, &mut i, Rotary::Condensentrate, 50);
         assert_eq!((i.chems[0].amount, i.chems[1].amount, i.fluids[0].amount), (100, 50, 900));
         assert_eq!(energy_per_tick(&SEPARATOR, &r, &Upgrades::default()), 800);
+        // Making hydrogen, speed upgrades add operations, not joules for each.
+        assert!(makes_hydrogen(&r));
+        assert_eq!(energy_per_tick(&SEPARATOR, &r, &Upgrades { speed: 8, ..Default::default() }), 800);
+    }
+
+    #[test]
+    fn too_little_energy_slows_only_operations_paid_one_by_one() {
+        assert_eq!(energy_limited(50, 40_000, 800, true), (50, 40_000, 0));
+        assert_eq!(energy_limited(50, 2_000, 800, true), (2, 1_600, ISSUE_REDUCED));
+        assert_eq!(energy_limited(50, 799, 800, true), (0, 0, ISSUE_ENERGY));
+        // The other machines pay their tick whatever it does.
+        assert_eq!(energy_limited(50, 2_000, 800, false), (50, 800, 0));
+        assert_eq!(energy_limited(50, 799, 800, false), (0, 0, ISSUE_ENERGY));
+        // The sun is free.
+        assert_eq!(energy_limited(50, 0, 0, false), (50, 0, 0));
     }
 
     #[test]
