@@ -56,7 +56,9 @@ pub const SOLAR_RATE: f64 = 500.0;
 /// `ModuleGravitationalModulatingUnit.BOOST_ENERGY_MULTIPLIER`.
 pub const FLIGHT_BOOST_MULTIPLIER: i64 = 4;
 /// `mekaSuitNutritionalMaxStorage`, the helmet's paste.
-pub const NUTRITION_CAPACITY: u32 = 128_000;
+pub fn nutrition_capacity() -> u32 {
+    config::MEKASUIT_NUTRITIONAL_MAX_STORAGE.fluid_amount()
+}
 
 /// `ModuleNutritionalInjectionUnit.tickServer`: the food points a player at `level` gets from
 /// `paste` mB and `energy` J (50 mB and 20,000 J a point, up to full).
@@ -474,7 +476,7 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
                     && containers[1].get("mekanism:jetpack_unit").is_some()
                 {
                     let have = crate::gear::hydrogen(chest);
-                    let room = crate::gear::TANK_CAPACITY.saturating_sub(have);
+                    let room = crate::gear::suit_hydrogen_capacity().saturating_sub(have);
                     let fill = (2 * rate as u64).min(room);
                     if fill > 0 {
                         *chest = crate::gear::with_hydrogen(chest, have + fill);

@@ -72,7 +72,7 @@ const KEY: &str = "fission";
 /// heat it can use (`waterConductivity`; sodium's `CooledCoolant` data).
 fn coolant(id: &str) -> Option<(&'static str, f64, f64)> {
     match id {
-        WATER => Some((STEAM, 10.0 / 0.2, 0.5)),
+        WATER => Some((STEAM, crate::boiler::water_enthalpy() / 0.2, 0.5)),
         SODIUM => Some((HOT_SODIUM, 5.0, 1.0)),
         _ => None,
     }

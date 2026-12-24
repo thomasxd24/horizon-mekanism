@@ -31,9 +31,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, OnceLock};
 
 /// `freeRunnerMaxEnergy`.
-pub const FREE_RUNNER_CAPACITY: i64 = 430;
 /// `GearConfig`: jetpack and scuba tank capacity in mB.
-pub const TANK_CAPACITY: u64 = 24_000;
+pub fn suit_hydrogen_capacity() -> u64 {
+    crate::config::gear::MEKASUIT_JETPACK_MAX_STORAGE.get() as u64
+}
 /// `ItemJetpack.useJetpackFuel`: thrust per mB burnt, one mB a tick.
 pub const THRUST_PER_MB: f64 = 0.15;
 /// Vanilla's `Attributes.SAFE_FALL_DISTANCE` default.
@@ -928,14 +929,16 @@ pub fn register(r: &mut dyn Registrar) {
         scuba_tank: r.item_key("mekanism:scuba_tank"),
         scuba_mask: r.item_key("mekanism:scuba_mask"),
     };
-    r.item_part(keys.jetpack, Tank { chemical: HYDROGEN, capacity: TANK_CAPACITY });
-    r.item_part(keys.jetpack_armored, Tank { chemical: HYDROGEN, capacity: TANK_CAPACITY });
-    r.item_part(keys.scuba_tank, Tank { chemical: OXYGEN, capacity: TANK_CAPACITY });
-    crate::chem_items::add(keys.jetpack, Some(HYDROGEN), TANK_CAPACITY);
-    crate::chem_items::add(keys.jetpack_armored, Some(HYDROGEN), TANK_CAPACITY);
-    crate::chem_items::add(keys.scuba_tank, Some(OXYGEN), TANK_CAPACITY);
+    let jetpack = crate::config::gear::JETPACK_CAPACITY.get() as u64;
+    let scuba = crate::config::gear::SCUBA_TANK_CAPACITY.get() as u64;
+    r.item_part(keys.jetpack, Tank { chemical: HYDROGEN, capacity: jetpack });
+    r.item_part(keys.jetpack_armored, Tank { chemical: HYDROGEN, capacity: jetpack });
+    r.item_part(keys.scuba_tank, Tank { chemical: OXYGEN, capacity: scuba });
+    crate::chem_items::add(keys.jetpack, Some(HYDROGEN), jetpack);
+    crate::chem_items::add(keys.jetpack_armored, Some(HYDROGEN), jetpack);
+    crate::chem_items::add(keys.scuba_tank, Some(OXYGEN), scuba);
     let bodyarmor = r.item_key("mekanism:mekasuit_bodyarmor");
-    r.item_part(bodyarmor, Tank { chemical: HYDROGEN, capacity: TANK_CAPACITY });
+    r.item_part(bodyarmor, Tank { chemical: HYDROGEN, capacity: suit_hydrogen_capacity() });
     let _ = KEYS.set(keys);
     let _ = FLAMETHROWER.set(r.item_key(crate::weapons::FLAMETHROWER));
     let _ = PARTICLES.set([r.particle_key("minecraft:flame"), r.particle_key("minecraft:smoke"), r.particle_key("minecraft:bubble")]);

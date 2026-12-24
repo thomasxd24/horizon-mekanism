@@ -153,7 +153,15 @@ impl Entry {
 }
 
 /// The other files' options that size something declared once.
-const RESTART: &[(File, &str)] = &[(File::General, "digital_miner.silkMultiplier")];
+const RESTART: &[(File, &str)] = &[
+    (File::General, "digital_miner.silkMultiplier"),
+    (File::General, "digital_miner.maxRadius"),
+    (File::General, "maxUpgradeMultiplier"),
+    (File::Gear, "jetpack.capacity"),
+    (File::Gear, "scuba_tank.capacity"),
+    (File::Gear, "flamethrower.capacity"),
+    (File::Gear, "mekasuit.jetpackMaxStorage"),
+];
 
 pub struct Bool(pub Entry);
 pub struct Int(pub Entry);
@@ -265,6 +273,7 @@ pub fn wired(e: &Entry) -> bool {
 
 /// `GeneralConfig`'s options read here (`settings.rs` and `server_config.rs` hold older ones).
 const GENERAL: &[&str] = &[
+    "energy_conversion.maxEnergyPerSteam",
     "maxUpgradeMultiplier",
     "maxSolarNeutronActivatorRate",
     "pump.pumpInfiniteFluidSources",
@@ -303,6 +312,32 @@ const GENERAL: &[&str] = &[
 
 /// `GearConfig`'s options read here.
 const GEAR: &[&str] = &[
+    "jetpack.capacity",
+    "scuba_tank.capacity",
+    "flamethrower.capacity",
+    "canteen.maxStorage",
+    "mekasuit.nutritionalMaxStorage",
+    "mekasuit.jetpackMaxStorage",
+    "atomic_disassembler.maxEnergy",
+    "atomic_disassembler.chargeRate",
+    "electric_bow.maxEnergy",
+    "electric_bow.chargeRate",
+    "energy_tablet.maxEnergy",
+    "energy_tablet.chargeRate",
+    "free_runner.maxEnergy",
+    "free_runner.chargeRate",
+    "portable_teleporter.maxEnergy",
+    "portable_teleporter.chargeRate",
+    "mekatool.baseEnergyCapacity",
+    "mekatool.chargeRate",
+    "mekasuit.baseHelmetEnergyCapacity",
+    "mekasuit.helmetChargeRate",
+    "mekasuit.baseChestplateEnergyCapacity",
+    "mekasuit.chestplateChargeRate",
+    "mekasuit.baseLeggingsEnergyCapacity",
+    "mekasuit.leggingsChargeRate",
+    "mekasuit.baseBootsEnergyCapacity",
+    "mekasuit.bootsChargeRate",
     "atomic_disassembler.energyUsage",
     "atomic_disassembler.fastEnergyUsage",
     "atomic_disassembler.energyUsageWeapon",

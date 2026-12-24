@@ -20,7 +20,6 @@ use mod_api::{
 pub const BOW: &str = "mekanism:electric_bow";
 pub const FLAMETHROWER: &str = "mekanism:flamethrower";
 /// `gear.electricBow.maxEnergy`.
-pub const BOW_CAPACITY: i64 = 128;
 /// `gear.electricBow.energyUsage`, `energyUsageFlame`.
 pub fn bow_usage(fire: bool) -> i64 {
     use crate::config::gear::{ELECTRIC_BOW_ENERGY_USAGE, ELECTRIC_BOW_ENERGY_USAGE_FIRE};
@@ -29,7 +28,9 @@ pub fn bow_usage(fire: bool) -> i64 {
 pub const BOW_MODE: &str = "mekanism:electric_bow_mode";
 pub const FLAMETHROWER_MODE: &str = "mekanism:flamethrower_mode";
 /// `gear.flamethrower.capacity`.
-pub const FLAMETHROWER_CAPACITY: u64 = 24_000;
+pub fn flamethrower_capacity() -> u64 {
+    crate::config::gear::FLAMETHROWER_CAPACITY.get() as u64
+}
 /// How far a tick's flame reaches (a flame entity's 4 s at 0.5 blocks a tick would be 40).
 const REACH: f64 = 10.0;
 /// `EntityFlame.DAMAGE`.
@@ -417,8 +418,8 @@ pub fn register(r: &mut dyn Registrar) {
     r.item_part(bow, Bow);
     let flamethrower = r.item_key(FLAMETHROWER);
     r.item_part(flamethrower, Flamethrower);
-    r.item_part(flamethrower, crate::gear::hydrogen_tank(FLAMETHROWER_CAPACITY));
-    crate::chem_items::add(flamethrower, Some("mekanism:hydrogen"), FLAMETHROWER_CAPACITY);
+    r.item_part(flamethrower, crate::gear::hydrogen_tank(flamethrower_capacity()));
+    crate::chem_items::add(flamethrower, Some("mekanism:hydrogen"), flamethrower_capacity());
 }
 
 #[cfg(test)]

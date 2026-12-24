@@ -127,11 +127,12 @@ fn elements(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Element> {
             "mekanism:vision_enhancement_unit" => out.push(on_off("vision_enhancement_unit", m.enabled)),
             "mekanism:gravitational_modulating_unit" => out.push(on_off("gravitational_modulation_unit", m.enabled)),
             "mekanism:jetpack_unit" if m.enabled => {
-                let ratio = crate::gear::hydrogen(stack) as f64 / crate::gear::TANK_CAPACITY as f64;
+                let ratio = crate::gear::hydrogen(stack) as f64 / crate::gear::suit_hydrogen_capacity() as f64;
                 out.push(Element { icon: jetpack_icon(m.choice("jetpack_mode")), ..percent(ratio) });
             }
             "mekanism:nutritional_injection_unit" if m.enabled => {
-                let ratio = f64::from(crate::liquifier::paste_in(stack).min(crate::mekasuit::NUTRITION_CAPACITY)) / f64::from(crate::mekasuit::NUTRITION_CAPACITY);
+                let most = crate::mekasuit::nutrition_capacity();
+                let ratio = f64::from(crate::liquifier::paste_in(stack).min(most)) / f64::from(most);
                 out.push(Element { icon: "nutritional_injection_unit", ..percent(ratio) });
             }
             "mekanism:dosimeter_unit" if m.enabled => {

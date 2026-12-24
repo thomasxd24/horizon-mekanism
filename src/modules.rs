@@ -46,13 +46,28 @@ impl Kind {
 
     /// `GearConfig`: `mekaToolBaseEnergyCapacity`, `mekaSuitBase*EnergyCapacity`.
     pub fn base_capacity(self) -> i64 {
+        use crate::config::gear;
         match self {
-            Kind::Tool => 2_500,
-            Kind::Helmet => 400,
-            Kind::Chest => 600,
-            Kind::Legs => 500,
-            Kind::Feet => 400,
+            Kind::Tool => &gear::MEKATOOL_BASE_ENERGY_CAPACITY,
+            Kind::Helmet => &gear::MEKASUIT_BASE_HELMET_ENERGY_CAPACITY,
+            Kind::Chest => &gear::MEKASUIT_BASE_CHESTPLATE_ENERGY_CAPACITY,
+            Kind::Legs => &gear::MEKASUIT_BASE_LEGGINGS_ENERGY_CAPACITY,
+            Kind::Feet => &gear::MEKASUIT_BASE_BOOTS_ENERGY_CAPACITY,
         }
+        .get()
+    }
+
+    /// `GearConfig`'s charge rates: percent of the capacity a tick.
+    pub fn charge_rate(self) -> f64 {
+        use crate::config::gear;
+        match self {
+            Kind::Tool => &gear::MEKATOOL_BASE_CHARGE_RATE,
+            Kind::Helmet => &gear::MEKASUIT_BASE_HELMET_CHARGE_RATE,
+            Kind::Chest => &gear::MEKASUIT_BASE_CHESTPLATE_CHARGE_RATE,
+            Kind::Legs => &gear::MEKASUIT_BASE_LEGGINGS_CHARGE_RATE,
+            Kind::Feet => &gear::MEKASUIT_BASE_BOOTS_CHARGE_RATE,
+        }
+        .get()
     }
 
     fn bit(self) -> u8 {

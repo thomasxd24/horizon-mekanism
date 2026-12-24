@@ -40,7 +40,9 @@ pub fn saturation() -> f32 {
     crate::config::general::NUTRITIONAL_PASTE_SATURATION.get() as f32
 }
 /// `GearConfig.canteenMaxStorage`.
-pub const CANTEEN_CAPACITY: u32 = 64_000;
+pub fn canteen_capacity() -> u32 {
+    crate::config::gear::CANTEEN_MAX_STORAGE.fluid_amount()
+}
 pub const MAX_FOOD: i32 = 20;
 
 pub mod slot {
@@ -463,7 +465,7 @@ impl mod_api::ItemPart for Canteen {
 
     fn item_bar(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ItemBarEvent<'_>) {
         let paste = paste_in(event.stack);
-        *event.bar = (paste > 0).then(|| (((13 * u64::from(paste)) / u64::from(CANTEEN_CAPACITY)) as i32, 0xF0_C0_60));
+        *event.bar = (paste > 0).then(|| (((13 * u64::from(paste)) / u64::from(canteen_capacity())).min(13) as i32, 0xF0_C0_60));
     }
 }
 
@@ -528,7 +530,7 @@ pub fn register(r: &mut dyn Registrar) {
     r.item_part(canteen, Canteen);
     r.item_capability(&mod_api::ITEM_FLUIDS, CANTEEN, |_, place: &ItemPlace| {
         let id = mod_api::ComponentId::new(COMPONENT)?;
-        Some(Box::new(CanteenTank(mod_api::ItemComponentFluidTank::new(place.clone(), id, CANTEEN_CAPACITY))) as Box<dyn ResourceHandler<FluidResource>>)
+        Some(Box::new(CanteenTank(mod_api::ItemComponentFluidTank::new(place.clone(), id, canteen_capacity()))) as Box<dyn ResourceHandler<FluidResource>>)
     });
     // A MekaSuit helmet with a nutritional injection unit holds paste as a canteen does
     // (`ModuleNutritionalInjectionUnit`, `mekaSuitNutritionalMaxStorage`): fill it in the
@@ -537,7 +539,7 @@ pub fn register(r: &mut dyn Registrar) {
         let stack = place.stack(host)?;
         crate::modules::Container::of(&stack).get("mekanism:nutritional_injection_unit")?;
         let id = mod_api::ComponentId::new(COMPONENT)?;
-        Some(Box::new(CanteenTank(mod_api::ItemComponentFluidTank::new(place.clone(), id, crate::mekasuit::NUTRITION_CAPACITY))) as Box<dyn ResourceHandler<FluidResource>>)
+        Some(Box::new(CanteenTank(mod_api::ItemComponentFluidTank::new(place.clone(), id, crate::mekasuit::nutrition_capacity()))) as Box<dyn ResourceHandler<FluidResource>>)
     });
 }
 

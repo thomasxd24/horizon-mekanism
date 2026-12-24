@@ -46,7 +46,10 @@ fn superheating() -> f64 {
     general::SUPERHEATING_HEAT_TRANSFER.get()
 }
 /// `maxEnergyPerSteam`, the water's thermal enthalpy.
-const WATER_ENTHALPY: f64 = 10.0;
+/// At least 1: Mekanism allows 0, which would divide by zero.
+pub fn water_enthalpy() -> f64 {
+    crate::config::general::MAX_ENERGY_PER_STEAM.get().max(1) as f64
+}
 /// `HeatUtils.getSteamEnergyEfficiency`.
 const STEAM_EFFICIENCY: f64 = 0.2;
 /// `boilerWaterPerTank`, `boilerSteamPerTank`.
@@ -96,7 +99,7 @@ impl Boiler {
     }
     /// `getBoilCapacity`.
     pub fn boil_capacity(&self) -> u64 {
-        (superheating() * f64::from(self.elements) / WATER_ENTHALPY * STEAM_EFFICIENCY) as u64
+        (superheating() * f64::from(self.elements) / water_enthalpy() * STEAM_EFFICIENCY) as u64
     }
 }
 
@@ -239,13 +242,13 @@ impl State {
         self.max_boil = 0;
         if t >= BOIL_TEMP && self.water > 0 {
             let available = ((t - BOIL_TEMP) * capacity * water_conductivity()).min(superheating() * f64::from(boiler.elements));
-            let most = (STEAM_EFFICIENCY * available / WATER_ENTHALPY).floor() as u64;
+            let most = (STEAM_EFFICIENCY * available / water_enthalpy()).floor() as u64;
             self.max_boil = most;
             let boiled = most.min(boiler.steam_capacity().saturating_sub(self.steam)).min(self.water);
             if boiled > 0 {
                 self.water -= boiled;
                 self.steam += boiled;
-                t -= boiled as f64 * WATER_ENTHALPY / STEAM_EFFICIENCY / capacity;
+                t -= boiled as f64 * water_enthalpy() / STEAM_EFFICIENCY / capacity;
             }
             self.boil_rate = boiled;
         }
@@ -702,7 +705,7 @@ impl mod_api::BlockEntityPart for BoilerBlock {
             });
             graph(draw, at(BOIL_GRAPH), &boil, None);
             // Fixed at what the superheaters could heat, before the steam efficiency.
-            graph(draw, at(MAX_GRAPH), &max, Some((superheating() * v.elements as f64 / WATER_ENTHALPY) as u64));
+            graph(draw, at(MAX_GRAPH), &max, Some((superheating() * v.elements as f64 / water_enthalpy()) as u64));
             return;
         }
         for (r, t) in GAUGES.iter().zip(&v.tanks) {

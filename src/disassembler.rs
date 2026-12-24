@@ -16,7 +16,6 @@ pub const MODE: &str = "mekanism:disassembler_mode";
 /// `disassemblerMaxEnergy`, `disassemblerEnergyUsage`, `disassemblerFastEnergyUsage`,
 /// `disassemblerEnergyUsageWeapon`, `disassemblerMinDamage`, `disassemblerMaxDamage`,
 /// `disassemblerSlowEnergyChance`, `disassemblerAttackSpeed`.
-pub const CAPACITY: i64 = 1_500;
 use crate::config::gear as config;
 pub fn weapon_usage() -> i64 {
     config::DISASSEMBLER_ENERGY_USAGE_WEAPON.get()

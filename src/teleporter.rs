@@ -216,9 +216,6 @@ pub fn portable_costs() -> Costs {
     use crate::config::gear::{PORTABLE_TELEPORTER_BASE, PORTABLE_TELEPORTER_DIMENSION_PENALTY, PORTABLE_TELEPORTER_DISTANCE};
     (PORTABLE_TELEPORTER_BASE.get(), PORTABLE_TELEPORTER_DISTANCE.get() as f64, PORTABLE_TELEPORTER_DIMENSION_PENALTY.get())
 }
-/// `GearConfig.portableTeleporterMaxEnergy`.
-pub const PORTABLE_CAPACITY: i64 = 1_000;
-
 pub fn cost_with((base, per_block, penalty): Costs, from: [f64; 3], to: [i32; 3], scales: Option<(f64, f64)>, passengers: usize) -> i64 {
     let to = to.map(f64::from);
     let distance_cost = match scales {
