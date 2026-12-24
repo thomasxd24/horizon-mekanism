@@ -6,8 +6,8 @@ by a creative energy cube and fed by creative bins and tanks, every line ending 
 world keeps running for hours. It is for screenshots, videos and anyone who wants to walk through the
 mod before playing it.
 
-Download: the `showcase-world-v2` release
-(<https://github.com/thomasxd24/horizon-mekanism/releases/tag/showcase-world-v2>),
+Download: the `showcase-world-v3` release
+(<https://github.com/thomasxd24/horizon-mekanism/releases/tag/showcase-world-v3>),
 `mekanism-showcase-world.zip` (under 1 MB). The first version, `showcase-world-v1`, stays up.
 
 ## Install
@@ -141,11 +141,7 @@ multiblock state. Things learned on the way:
 
 - Horizon doesn't draw Mekanism's own body models (MekaSuit, jetpacks, free runners, scuba
   tank) on armour stands: its armour stand renderer runs no mod layers yet, and the mod's layers
-  only target players. They show as worn items on the stands, and in full when you wear them.
-- The ten balloons tied to the fence posts in Hall 8 are in the world (the server keeps them,
-  colour and tie included) but `showcase-world-v2`'s mod build didn't draw them. The mod has drawn
-  balloons itself since (`draw` in `src/balloons.rs`); not yet looked at in this world.
-- The baby mobs in Hall 8 are new since `showcase-world-v2` and not yet seen in game.
+  only target players. They show in full when you wear them.
 - The digital miner mines every ore in its pit in about 20 minutes. Command blocks under the pit
   then put the ores back, empty its chest and start it again (`tools/showcase/halls/logistics.py`);
   read against Horizon's command block and `/data` code, not yet watched in game. They need the

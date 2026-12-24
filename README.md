@@ -7,7 +7,7 @@
 **All four Mekanism modules, rewritten in Rust as a native mod for [Horizon](https://github.com/horizon-rust/horizon), the Rust rewrite of Minecraft: Java Edition (26.4.1).**
 
 [![CI](https://github.com/thomasxd24/horizon-mekanism/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/thomasxd24/horizon-mekanism/actions/workflows/check.yml)
-[![Release](https://img.shields.io/github/v/release/thomasxd24/horizon-mekanism?filter=v*&label=release)](https://github.com/thomasxd24/horizon-mekanism/releases/tag/v0.3.0)
+[![Release](https://img.shields.io/github/v/release/thomasxd24/horizon-mekanism?filter=v*&label=release)](https://github.com/thomasxd24/horizon-mekanism/releases/tag/v0.5.0)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 [![Horizon Nightly 2026-12-23 4d72ee1](https://img.shields.io/badge/Horizon-Nightly%202026--12--23%204d72ee1-8a2be2)](https://github.com/horizon-rust/horizon/commit/4d72ee15124290ff73153c4e6ae696e730b69484)
 [![Horizon registry: listed](https://img.shields.io/badge/registry-listed-brightgreen)](https://playhorizon.dev/mods/mekanism_horizon)
@@ -117,21 +117,23 @@ Mekanism's Java source and this port's code. Recounted with `tools/parity_counts
 
 | ✅ same | 🟡 differs | ⛔ missing | 🚫 blocked by Horizon | Rows |
 | :---: | :---: | :---: | :---: | :---: |
-| 295 | 123 | 0 | 8 | 426 |
+| 337 | 85 | 0 | 4 | 426 |
 
 "Same" means the code matches Mekanism's, not that it has been played: many rows still wait for a
 play-test (PORT_STATUS.md says which).
 
 **In-game tests** ([docs/E2E.md](docs/E2E.md)): beside CI's unit and fake-host tests, the mod is built by
-the launcher on Windows, loaded on a dedicated Horizon server, and runs 47 game tests (the nine machines, factories,
+the launcher on Windows, loaded on a dedicated Horizon server, and runs 78 game tests (the nine machines, factories,
 upgrades, generators, energy cubes, cables, pipes, tubes, transporters, tanks, resistive heaters,
-redstone control and the dynamic tank, induction matrix and fission reactor forming, an induction matrix past 2³² J, crafting and the modification station).
-The last run (0.4.0, 2026-12-24) passed 47/47.
+redstone control and the dynamic tank, induction matrix and fission reactor forming, an induction matrix past 2³² J, crafting, the modification station, bins, QIO
+import and export, lasers, balloons, the flamethrower's flame and the baby mobs). A tour then opens every block's
+screen in a real client and pictures it (`tools/e2e/screens.ps1`).
+The last run (0.5.0, 2026-12-24) passed 78/78.
 
 **Blocked by Horizon** ([docs/API_GAPS.md](docs/API_GAPS.md)): what Horizon's mod API still lacks.
 Eight earlier gaps were fixed in Nightly 2026-12-23 (4d72ee1); 0.4.0 uses seven of those fixes (64-bit
 energy, pick-block components, cuboid multiblocks, wide menu data, comparator data after a reload,
-lightning on one entity, entity type tags). The baby mobs' fix isn't used yet.
+lightning on one entity, entity type tags). The baby mobs use the eighth since 0.5.0.
 
 | Gap | Effect here | Upstream |
 | --- | --- | --- |
@@ -174,7 +176,7 @@ Don't turn it on together with the registry's other Mekanism entries (`mekanism`
 namespaces, so the game refuses to load the two at once.
 
 **Showcase world:** to walk through the mod before playing it, download `mekanism-showcase-world.zip`
-from the [showcase-world-v2 release](https://github.com/thomasxd24/horizon-mekanism/releases/tag/showcase-world-v2)
+from the [showcase-world-v3 release](https://github.com/thomasxd24/horizon-mekanism/releases/tag/showcase-world-v3)
 and follow [docs/SHOWCASE.md](docs/SHOWCASE.md).
 
 ## Testing and bug reports

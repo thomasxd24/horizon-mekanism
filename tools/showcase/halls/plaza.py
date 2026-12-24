@@ -143,7 +143,7 @@ def welcome_board(h):
             h.deco((x, y, z), f"{A}aqua_plastic_glow" if lit else (f"{A}white_plastic_glow" if edge else f"{A}black_plastic"))
     v, hz = version(), horizon_commit()
     board = {
-        (24, 4): ["Welcome to the", "Mekanism:", "Horizon Edition", "showcase v2"],
+        (24, 4): ["Welcome to the", "Mekanism:", "Horizon Edition", "showcase v3"],
         (26, 4): ["Registry name:", "Mekanism: Hori-", "zon Edition", ""],
         (28, 4): ["Registry id:", "mekanism_", "horizon", f"version {v}"],
         (30, 4): ["Built for MC", "26.4.1", "on Horizon", hz],
