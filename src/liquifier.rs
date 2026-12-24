@@ -169,6 +169,28 @@ impl State {
 
 struct Liquifier;
 
+/// What clients draw in it (`writeReducedUpdatedTag`): the food in the input slot (`item`) and
+/// how high the paste stands (`paste`, of [`crate::looks::PASTE_STAGES`]).
+pub const LOOK: &str = "look";
+
+/// The paste's stage at `fill` thousandths of the tank (`ModelRenderer.getStage`): at least one
+/// while there is any.
+pub fn paste_stage(fill: i32) -> i32 {
+    if fill <= 0 { 0 } else { (fill * crate::looks::PASTE_STAGES / 1000).max(1) }
+}
+
+fn look(host: &dyn Host, input: Option<&mod_api::ItemStack>, fill: i32) -> Option<Tag> {
+    let mut c = Compound::new();
+    if let Some(item) = input.and_then(|s| machine::Stack::with_count(s, 1).to_nbt(host)) {
+        c.insert("item".into(), Tag::Compound(item));
+    }
+    let stage = paste_stage(fill);
+    if stage > 0 {
+        c.insert("paste".into(), Tag::Int(stage));
+    }
+    (c != Compound::new()).then_some(Tag::Compound(c))
+}
+
 #[mod_api::horizon_part]
 impl mod_api::BlockPart for Liquifier {}
 
@@ -280,11 +302,29 @@ impl mod_api::BlockEntityPart for Liquifier {
         let n = fields.items.len().min(slot::UPGRADES[0]);
         let signal = crate::comparator::from_items(&*host, &fields.items[..n]);
         crate::comparator::report(host, level, event.pos, signal);
+        // Clients draw the paste and the food in it.
+        match look(&*host, fields.items[slot::INPUT].as_ref(), fill) {
+            Some(look) => fields.nbt.insert(LOOK.into(), look),
+            None => fields.nbt.remove(&LOOK.into()),
+        };
+        if fields.nbt.get(&LOOK.into()) != before.nbt.get(&LOOK.into()) {
+            host.block_entity_sync(pos);
+        }
         if fields == before {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {
             *event.entity = fields;
         }
+    }
+
+    fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
+        let nbt = &event.entity.nbt;
+        let mut tag = Compound::new();
+        if let Some(look) = nbt.get(&LOOK.into()) {
+            tag.insert(LOOK.into(), look.clone());
+        }
+        crate::security_tab::tag_into(nbt, &mut tag);
+        Some(tag)
     }
 
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {

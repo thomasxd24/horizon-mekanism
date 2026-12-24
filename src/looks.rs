@@ -120,9 +120,19 @@ impl mod_api::BlockEntityPart for PigmentMixerLook {
 }
 
 /// `RenderSeismicVibrator`: the shaft rises and falls (`max(0, sin(t / 5))` of 0.625 blocks)
-/// while active, at rest when not (adapted: Mekanism leaves it where it stopped).
+/// while active, and stays where it stopped when not (`clientPiston`).
 pub struct VibratorLook;
 
+/// `TileEntitySeismicVibrator.clientPiston` by position: the time it was last drawn and the
+/// ticks it has run.
+static PISTONS: Mutex<std::collections::BTreeMap<[i32; 3], (f64, f64)>> = Mutex::new(std::collections::BTreeMap::new());
+
+/// The ticks a vibrator has run at `now`: they pass while it is `on`. After a while out of
+/// view (or on another clock) it goes on from where it was last seen.
+pub fn piston((last, ran): (f64, f64), now: f64, on: bool) -> (f64, f64) {
+    let passed = now - last;
+    (now, if on && (0.0..20.0).contains(&passed) { ran + passed } else { ran })
+}
 /// The shaft's lift at animation time `t` ticks.
 pub fn vibrator_lift(t: f64) -> f32 {
     0.625 * (t / 5.0).sin().max(0.0) as f32
@@ -136,8 +146,15 @@ impl mod_api::BlockEntityPart for VibratorLook {
     fn block_entity_submit(&self, host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
         let Some(shaft) = model(VIBRATOR_SHAFT) else { return };
         let on = active(host, event);
+        let pos = event.pos;
         let draw = &mut *event.draw;
-        let lift = if on { vibrator_lift(draw.animation_time()) } else { 0.0 };
+        let now = draw.animation_time();
+        let lift = {
+            let mut pistons = PISTONS.lock().unwrap_or_else(|e| e.into_inner());
+            let kept = pistons.entry(pos).or_insert((now, 0.0));
+            *kept = piston(*kept, now, on);
+            vibrator_lift(kept.1)
+        };
         draw.push();
         draw.translate([0.0, lift, 0.0]);
         let _ = draw.terrain_model(shaft, TerrainModelOptions::default());
@@ -149,9 +166,19 @@ impl mod_api::BlockEntityPart for VibratorLook {
 }
 
 /// `RenderNutritionalLiquifier`'s blade: while active, turning 25 degrees a tick about the
-/// block's vertical centre line.
+/// block's vertical centre line. Over it the paste, and in it the food in the input slot, turning
+/// 10 degrees a tick while active. Adapted: no crumbs of the food fly (a renderer here adds no
+/// particles).
 pub struct LiquifierLook;
 
+/// `RenderNutritionalLiquifier.stages`.
+pub const PASTE_STAGES: i32 = 40;
+
+/// The paste's box in blocks at `stage`.
+pub fn paste_box(stage: i32) -> [f32; 6] {
+    let top = 0.313 + 0.624 * (stage.clamp(0, PASTE_STAGES) as f32 / PASTE_STAGES as f32);
+    [0.001, 0.313, 0.001, 0.999, top, 0.999]
+}
 #[mod_api::horizon_part]
 impl mod_api::BlockPart for LiquifierLook {}
 
@@ -160,7 +187,28 @@ impl mod_api::BlockEntityPart for LiquifierLook {
     fn block_entity_submit(&self, host: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
         let Some(blade) = model(LIQUIFIER_BLADE) else { return };
         let on = active(host, event);
+        let look = match event.entity.nbt.get(&crate::liquifier::LOOK.into()) {
+            Some(Tag::Compound(c)) => Some(c),
+            _ => None,
+        };
+        let seed = event.pos[0] ^ event.pos[1] ^ event.pos[2];
         let draw = &mut *event.draw;
+        if let Some(Tag::Int(stage)) = look.and_then(|c| c.get(&"paste".into()))
+            && let Some(paste) = host.fluid_key(crate::liquifier::PASTE)
+        {
+            let _ = draw.fluid_box(&mod_api::FluidStack::new(paste, 1), paste_box(*stage), mod_api::FluidBoxOptions::new(true, 0.0));
+        }
+        if let Some(Tag::Compound(item)) = look.and_then(|c| c.get(&"item".into()))
+            && let Some(stack) = ItemStack::from_nbt(host, item)
+        {
+            draw.push();
+            draw.translate([0.5, 0.6, 0.5]);
+            if on {
+                draw.rotate_about([0.0, 1.0, 0.0], (draw.animation_time() * 10.0 % 360.0) as f32, [0.0; 3]);
+            }
+            draw.item(&stack, mod_api::ItemDisplayContext::Ground, None, seed);
+            draw.pop();
+        }
         if on {
             draw.push();
             draw.spin([0.0, 1.0, 0.0], [0.5; 3], 25.0, 0.0);
@@ -393,6 +441,21 @@ pub fn register_special(event: &mut mod_api::RegisterSpecialModelRendererEvent<'
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_vibrators_shaft_stays_where_it_stopped() {
+        let ran = piston(piston((100.0, 0.0), 104.0, true), 107.0, true);
+        assert_eq!(ran, (107.0, 7.0));
+        assert_eq!(piston(ran, 110.0, false), (110.0, 7.0));
+        // Out of view for a minute: no jump.
+        assert_eq!(piston(ran, 1300.0, true), (1300.0, 7.0));
+    }
+
+    #[test]
+    fn paste_stands_by_the_tanks_fill() {
+        assert_eq!([0, 1, 500, 1000].map(crate::liquifier::paste_stage), [0, 1, 20, 40]);
+        assert!((paste_box(40)[4] - 0.937).abs() < 1e-6);
+    }
 
     #[test]
     fn the_alarm_pulses_and_the_vibrator_lifts() {
