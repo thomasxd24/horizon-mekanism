@@ -297,6 +297,20 @@ STRUCTURES.update({
     ],
     # A reactor needs a fuel column under one control rod.
     "fission_reactor": shell((3, 4, 3), "mekanismgenerators:fission_reactor_casing", {(1, 1, 1): "mekanismgenerators:fission_fuel_assembly", (1, 2, 1): "mekanismgenerators:control_rod_assembly"}),
+    # The smallest turbine, full of steam (`turbine`), one rotor with two blades: it runs, and
+    # its rotor is told how fast to turn (`RenderTurbineRotor`).
+    "industrial_turbine": [
+        (p, "mekanismgenerators:turbine_vent" if p == (2, 3, 0) else b, s,
+         be("mekanism:turbine_casing", turbine={"steam": Long(1_600_000)}) if p == (0, 0, 0)
+         else be("mekanism:turbine_vent") if p == (2, 3, 0)
+         else be("mekanism:turbine_rotor", blades=Int(2)) if p == (2, 1, 2) else d)
+        for p, b, s, d in shell((5, 5, 5), "mekanismgenerators:turbine_casing", {
+            (2, 1, 2): "mekanismgenerators:turbine_rotor",
+            (2, 2, 2): "mekanismgenerators:rotational_complex",
+            (2, 3, 2): "mekanismgenerators:electromagnetic_coil",
+            **{(x, 2, z): "mekanism:pressure_disperser" for x in (1, 2, 3) for z in (1, 2, 3) if (x, z) != (2, 2)},
+        })
+    ],
 })
 
 

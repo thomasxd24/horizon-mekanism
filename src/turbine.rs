@@ -829,6 +829,12 @@ fn is_rotor(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> bool {
     KEYS.get().is_some_and(|k| level.block(host, pos) == Some(k.rotor))
 }
 
+/// The flow ratio (thousandths) the rotor at `pos` was last told, if a turbine told it one.
+pub fn rotor_ratio(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<i32> {
+    let data = host.block_entity(level, pos)?.data(host)?;
+    matches!(data.get(&"corners".into()), Some(Tag::IntArray(v)) if v.len() == 6).then(|| int(&data, "ratio"))
+}
+
 /// The position kept under `key`.
 fn xyz(nbt: &Compound, key: &str) -> Option<[i32; 3]> {
     match nbt.get(&key.into()) {

@@ -40,6 +40,8 @@ pub enum Check {
     Chemical { pos: [i32; 3], min: u64 },
     /// The block at `pos` is part of a formed multiblock.
     Formed { pos: [i32; 3], kind: Multiblock },
+    /// The turbine rotor at `pos` has been told the turbine it turns in and a flow ratio.
+    RotorTurns { pos: [i32; 3] },
     /// The block at `pos` has `property` set to `value` (its `active` state reaching clients).
     State { pos: [i32; 3], property: &'static str, value: &'static str },
     /// The module item (MekaSuit piece, Meka-Tool) in `slot` has at least `min` of `module`.
@@ -67,6 +69,7 @@ pub enum Multiblock {
     DynamicTank,
     InductionMatrix,
     FissionReactor,
+    Turbine,
 }
 
 pub struct Test {
@@ -222,6 +225,7 @@ pub const TESTS: &[Test] = &[
         known_failure: None,
     },
     Test { id: "multiblock/fission_reactor", structure: "fission_reactor", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::FissionReactor }], known_failure: None },
+    Test { id: "multiblock/industrial_turbine", structure: "industrial_turbine", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::Turbine }, Check::RotorTurns { pos: [2, 1, 2] }], known_failure: None },
     // The modification station installs a module from its module slot into the Meka-Tool in its
     // container slot after 10 ticks: a bare tool (as crafted and put in by hand), and a charged
     // one already holding modules (as the showcase world's, whose write-back Horizon refused).
@@ -469,6 +473,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::Fluid { pos, .. }
         | Check::Chemical { pos, .. }
         | Check::Formed { pos, .. }
+        | Check::RotorTurns { pos }
         | Check::State { pos, .. }
         | Check::Module { pos, .. }
         | Check::Empty { pos, .. }
@@ -488,8 +493,15 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
             Multiblock::DynamicTank => crate::dynamic_tank::tank_at(host, level, pos).is_some(),
             Multiblock::InductionMatrix => crate::induction::matrix_at(host, level, pos).is_some(),
             Multiblock::FissionReactor => crate::fission::reactor_at(host, level, pos).is_some(),
+            Multiblock::Turbine => crate::turbine::turbine_at(host, level, pos).is_some(),
         };
         return if formed { Ok(()) } else { Err(format!("{kind:?} at {rel:?} did not form")) };
+    }
+    if let Check::RotorTurns { .. } = check {
+        return match crate::turbine::rotor_ratio(host, context.level, pos) {
+            Some(ratio) if ratio > 0 => Ok(()),
+            other => Err(format!("the rotor at {rel:?} has flow ratio {other:?}")),
+        };
     }
     let entity = host.block_entity(context.level, pos).ok_or_else(|| format!("no block entity at {rel:?}"))?;
     let slot_of = |slot: u32| -> (String, u32) {
@@ -502,7 +514,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
             .unwrap_or_default()
     };
     match check {
-        Check::Formed { .. } | Check::State { .. } | Check::Craft { .. } | Check::CraftTyped { .. } | Check::EnergyLong { .. } | Check::KeeperCache { .. } => unreachable!(),
+        Check::Formed { .. } | Check::RotorTurns { .. } | Check::State { .. } | Check::Craft { .. } | Check::CraftTyped { .. } | Check::EnergyLong { .. } | Check::KeeperCache { .. } => unreachable!(),
         Check::AnyItem { item, min, .. } => {
             let slots: u32 = (0..27).map(slot_of).filter(|(id, _)| id == item).map(|(_, c)| c).sum();
             let count = slots.max(via_items.unwrap_or(0));
