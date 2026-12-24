@@ -89,6 +89,9 @@ struct Open {
     active: usize,
     /// The hand holding the dashboard, where the grids go back on closing.
     hand: Hand,
+    /// A shift-click fills the crafting window before the frequency
+    /// (`PortableQIODashboardInventory.toggleTargetDirection`).
+    into_window: bool,
     /// The drag under way: its kind (0 split evenly, 1 one each) and the slots passed over.
     drag: Option<(i32, Vec<i32>)>,
     /// What was last sent (slots, then the info), so an unchanged refresh sends nothing.
@@ -173,6 +176,66 @@ pub fn grids_tag(host: &dyn Host, windows: &[Vec<Option<ItemStack>>]) -> Tag {
         }
     }
     Tag::List(list)
+}
+
+/// The saved crafting windows' list also keeps the target direction, as an entry
+/// [`read_grids`] passes over.
+const INTO_WINDOW: &str = "into_window";
+
+pub fn with_target(mut grids: Tag, into_window: bool) -> Tag {
+    if into_window && let Tag::List(list) = &mut grids {
+        let mut c = Compound::new();
+        c.insert(INTO_WINDOW.into(), Tag::Byte(1));
+        list.push(Tag::Compound(c));
+    }
+    grids
+}
+
+pub fn read_target(tag: Option<&Tag>) -> bool {
+    matches!(tag, Some(Tag::List(list)) if list.iter().any(|t| matches!(t, Tag::Compound(c) if c.get(&INTO_WINDOW.into()).is_some())))
+}
+
+/// Puts `n` of an item into the grid's `slots` (count and room of a slot with the same item or
+/// empty; None: another item), onto the same item first, else into empty slots
+/// (`MekanismContainer.insertItem`): what each slot gets, and what is left.
+pub fn grid_insert(slots: &[Option<(u32, u32)>], mut n: u32) -> (Vec<u32>, u32) {
+    let mut gets = vec![0; slots.len()];
+    for empty in [false, true] {
+        for (i, slot) in slots.iter().enumerate() {
+            let Some((has, room)) = *slot else { continue };
+            if (has == 0) == empty {
+                gets[i] = n.min(room);
+                n -= gets[i];
+            }
+        }
+    }
+    (gets, n)
+}
+
+/// `tryTransferToWindow`: a stack from the inventory into the shown crafting window, unless it is
+/// what the window makes; what is left of it.
+fn into_grid(host: &dyn Host, uuid: u128, player: PlayerRef, stack: ItemStack) -> Option<ItemStack> {
+    let grid = grid_now(uuid);
+    let output = player.level(host).and_then(|l| qio::craft_output(host, l, &grid));
+    if output.is_some_and(|(out, _)| out.stacks_with(&stack)) {
+        return Some(stack);
+    }
+    let max = max_of(host, &stack);
+    let slots: Vec<_> = grid
+        .iter()
+        .map(|s| match s {
+            None => Some((0, max)),
+            Some(s) => s.stacks_with(&stack).then(|| (s.count(), max.saturating_sub(s.count()))),
+        })
+        .collect();
+    let (gets, left) = grid_insert(&slots, stack.count());
+    with_open(uuid, |o| {
+        for (i, n) in gets.iter().enumerate().filter(|(_, n)| **n > 0) {
+            let has = o.grid[i].as_ref().map_or(0, |s| s.count());
+            o.grid[i] = Some(stack.with_count(has + n));
+        }
+    });
+    some(&stack, left)
 }
 
 static OPEN: Mutex<Option<HashMap<u128, Open>>> = Mutex::new(None);
@@ -264,6 +327,7 @@ pub struct Info {
     search: String,
     sort: i32,
     descending: bool,
+    into_window: bool,
     window: i32,
     /// The frequency list ([`crate::frequencies::window_data`]).
     freq: Vec<i32>,
@@ -279,8 +343,8 @@ fn refresh(host: &mut dyn ServerHost, uuid: u128) {
 }
 
 fn send(host: &mut dyn ServerHost, uuid: u128, force: bool) {
-    let Some((window, freq, page, search, sort, descending, grid, active, freq_nbt)) =
-        with_open(uuid, |s| (s.window, s.freq.clone(), s.page, s.search.clone(), s.sort, s.descending, s.grid.clone(), s.active, s.freq_nbt.clone()))
+    let Some((window, freq, page, search, (sort, descending, into_window), grid, active, freq_nbt)) =
+        with_open(uuid, |s| (s.window, s.freq.clone(), s.page, s.search.clone(), (s.sort, s.descending, s.into_window), s.grid.clone(), s.active, s.freq_nbt.clone()))
     else {
         return;
     };
@@ -307,10 +371,11 @@ fn send(host: &mut dyn ServerHost, uuid: u128, force: bool) {
         search,
         sort: sort as i32,
         descending,
+        into_window,
         window: active as i32,
         freq: freq_data(&*host, &freq, &freq_nbt, uuid),
     };
-    let key = format!("{} {} {} {} {} {} {} {} {:?}", info.page, info.pages, info.items, info.types, info.search, info.sort, info.descending, info.window, info.freq);
+    let key = format!("{} {} {} {} {} {} {} {into_window} {} {:?}", info.page, info.pages, info.items, info.types, info.search, info.sort, info.descending, info.window, info.freq);
     let sent = (items.clone(), key);
     let changed = with_open(uuid, |s| {
         s.shown = shown;
@@ -345,7 +410,8 @@ fn open(host: &mut dyn ServerHost, player: PlayerRef, freq: String, hand: Hand, 
     if let Ok(mut o) = OPEN.lock() {
         let windows = read_grids(&*host, saved.as_ref());
         let grid = windows[0].clone();
-        o.get_or_insert_with(HashMap::new).insert(uuid, Open { window, freq, page: 0, rows: 1, search: String::new(), sort: 0, descending: false, shown: vec![None; VIEW], grid, windows, active: 0, hand, drag: None, sent: None, freq_nbt: Compound::new() });
+        let into_window = read_target(saved.as_ref());
+        o.get_or_insert_with(HashMap::new).insert(uuid, Open { window, freq, page: 0, rows: 1, search: String::new(), sort: 0, descending: false, shown: vec![None; VIEW], grid, windows, active: 0, hand, into_window, drag: None, sent: None, freq_nbt: Compound::new() });
     }
     refresh(host, uuid);
 }
@@ -483,7 +549,11 @@ pub fn clicked(host: &mut dyn ServerHost, event: &mut mod_api::MenuClickedEvent)
         let stack = player.inventory_slots(&*host).and_then(|all| all.into_iter().find(|(i, _)| *i == inv)).map(|(_, s)| s);
         if shift {
             let Some(stack) = stack else { return };
-            let left = store(host, &freq, &stack);
+            let left = if with_open(event.uuid, |o| o.into_window) == Some(true) {
+                into_grid(&*host, event.uuid, player, stack).and_then(|s| store(host, &freq, &s))
+            } else {
+                store(host, &freq, &stack).and_then(|s| into_grid(&*host, event.uuid, player, s))
+            };
             let _ = player.set_inventory_slot(host, inv, left);
         } else {
             let (now, carried) = pickup(stack, held, right, |s| max(&*host, s));
@@ -666,6 +736,11 @@ pub fn set_search(host: &mut dyn ServerHost, player: u128, _: [i32; 3], text: &s
         set_link(host, player, Some(crate::frequencies::link(&key)));
         return;
     }
+    if let Some((sort, descending)) = qio::parse_sort(text) {
+        with_open(player, |s| (s.sort, s.descending) = (sort, descending));
+        refresh(host, player);
+        return;
+    }
     let query = text.strip_prefix(SEARCH_PREFIX).unwrap_or(text).trim().to_lowercase();
     if with_open(player, |s| {
         s.search = query;
@@ -731,7 +806,7 @@ pub fn closed(host: &mut dyn ServerHost, event: &mod_api::MenuClosedEvent) {
         && stack.item().id(&*host) == ID
         && stack.get(&Link).unwrap_or_default() == open.freq
     {
-        let tag = grids_tag(&*host, &open.windows);
+        let tag = with_target(grids_tag(&*host, &open.windows), open.into_window);
         if stack.set(&Grids, tag).is_ok() && living.set_hand_item(host, open.hand, Some(stack)).is_ok() {
             return;
         }
@@ -788,11 +863,12 @@ impl mod_api::MenuPart for Screen {
 
     fn menu_screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::MenuScreenTooltipEvent<'_>) {
         let guard = SHOWN.lock().unwrap();
-        let (sort, descending) = guard.as_ref().map_or((0, false), |i| (i.sort, i.descending));
+        let (sort, descending, into_window) = guard.as_ref().map_or((0, false, false), |i| (i.sort, i.descending, i.into_window));
         let freq = guard.as_ref().map(|i| i.freq.clone()).unwrap_or_default();
         drop(guard);
         freq_window().tooltip(host, event.at, &freq, event.lines);
         qio::auto_focus_tooltip(host, event.at, event.lines);
+        qio::target_tooltip(host, event.at, into_window, event.lines);
         let at = [event.at[0], event.at[1] + qio::lift(ROWS.load(Ordering::Relaxed))];
         qio::sort_and_window_tooltip(host, at, sort, descending, event.lines);
     }
@@ -813,8 +889,10 @@ impl mod_api::MenuPart for Screen {
             }
         }
         qio::auto_focus_tab(host, draw, event.origin);
+        qio::send_sort(host, ID, [0, 0, 0]);
         let guard = SHOWN.lock().unwrap();
         let info = guard.as_ref();
+        qio::target_tab(draw, event.origin, info.is_some_and(|i| i.into_window));
         let (typed, focused) = crate::text_input::shown(ID);
         let focused = focused && SEARCHING.with(std::cell::Cell::get);
         let f = [ox + SEARCH_FIELD[0], oy + SEARCH_FIELD[1], SEARCH_FIELD[2], SEARCH_FIELD[3]];
@@ -872,8 +950,7 @@ impl mod_api::MenuPart for Screen {
             return;
         }
         let done = with_open(uuid, |s| match event.context.id {
-            id if qio::picked_sort(id).is_some() => s.sort = qio::picked_sort(id).unwrap_or(0),
-            qio::DIRECTION_BUTTON => s.descending = !s.descending,
+            qio::TARGET_BUTTON => s.into_window = !s.into_window,
             id if (qio::WINDOW_BUTTON..qio::WINDOW_BUTTON + qio::CRAFTING_WINDOWS as i32).contains(&id) => {
                 let to = (id - qio::WINDOW_BUTTON) as usize;
                 s.windows[s.active] = std::mem::take(&mut s.grid);
@@ -980,6 +1057,9 @@ mod tests {
 
     #[test]
     fn drags_split_the_cursor() {
+        assert_eq!(grid_insert(&[Some((0, 64)), None, Some((60, 4))], 10), (vec![6, 0, 4], 0));
+        assert_eq!(grid_insert(&[None, Some((64, 0))], 10), (vec![0, 0], 10));
+        assert!(read_target(Some(&with_target(Tag::List(Vec::new()), true))) && !read_target(Some(&with_target(Tag::List(Vec::new()), false))));
         assert_eq!(drag_counts(10, false, &[(0, 64), (0, 64), (0, 64)]), (vec![3, 3, 3], 1));
         assert_eq!(drag_counts(10, true, &[(5, 64), (0, 64)]), (vec![6, 1], 8));
         assert_eq!(drag_counts(64, false, &[(60, 64), (0, 64)]), (vec![64, 32], 28));

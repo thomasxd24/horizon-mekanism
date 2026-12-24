@@ -41,6 +41,10 @@ pub const HUD_COMPASS: &str = "meka_suit_helmet_compass";
 
 /// `ClientConfig.qioAutoFocusSearchBar`, also switched by the QIO dashboards' tab.
 pub const QIO_AUTO_FOCUS: &str = "qio_auto_focus_search_bar";
+/// `ClientConfig.qioItemViewerSortType`: the sort type both QIO dashboards open with.
+pub const QIO_SORT: &str = "qio_sort_type";
+/// `ClientConfig.qioItemViewerSortDirection`: descending instead of ascending.
+pub const QIO_DESCENDING: &str = "qio_sort_descending";
 
 /// `ClientConfig.baseSoundVolume` (0 to 10): Mekanism's machine, gear and UI sounds scale by it.
 pub const BASE_VOLUME: &str = "base_sound_volume";
@@ -121,6 +125,8 @@ pub fn register(r: &mut dyn Registrar) {
         SettingSpec::toggle(PLAYER_SOUNDS, "Gear sounds (jetpack, scuba mask, flamethrower)", true),
         SettingSpec::range(BASE_VOLUME, "Mekanism sound volume", 0.0, 10.0, 0.1, 1.0),
         SettingSpec::toggle(QIO_AUTO_FOCUS, "QIO dashboards focus their search bar when opened", true),
+        SettingSpec::choice(QIO_SORT, "QIO dashboards sort by", crate::qio::SORTS.map(|(name, _)| name), 0),
+        SettingSpec::toggle(QIO_DESCENDING, "QIO dashboards sort descending", false),
         SettingSpec::toggle(crate::holiday::SETTING, "Holiday greetings and Christmas machine tunes", true),
         SettingSpec::toggle(RADIATION, "Radiation (server)", true),
         SettingSpec::toggle(WORLD_DAMAGE, "Lasers break blocks (server)", true),
