@@ -110,15 +110,35 @@ fn lines(host: &dyn ClientHost, stack: &ItemStack, slot: Option<EquipmentSlot>) 
             let e = crate::energy_items::stored(stack).unwrap_or(0).max(0) as u64;
             out.push(tr("tooltip.mekanism.stored.free_runners", &[&crate::mb_screen::joules(e)]));
         }
-        _ if slot == Some(EquipmentSlot::Chest) && crate::modules::kind_of(stack) == Some(crate::modules::Kind::Chest) => {
-            if let Some(m) = crate::modules::Container::of(stack).enabled("mekanism:jetpack_unit") {
-                let mode = ["normal", "hover", "vector", "disabled"][m.choice("jetpack_mode").min(3)];
-                out.push(tr("tooltip.mekanism.mode.jetpack", &[&tr(&format!("jetpack.mekanism.{mode}"), &[])]));
-            }
+        // The suit's units say nothing here: they are on the helmet's HUD (`addHUDElements`).
+        _ if crate::modules::kind_of(stack) == Some(crate::modules::Kind::Tool) => {
+            out.extend(tool_lines(&crate::modules::Container::of(stack), &tr));
         }
         _ => {}
     }
     out
+}
+
+/// The Meka-Tool's units (`ModuleContainer.getHUDStrings`), in the order they were installed.
+fn tool_lines(c: &crate::modules::Container, tr: &dyn Fn(&str, &[&str]) -> String) -> Vec<String> {
+    let line = |m: &crate::modules::Installed| match m.id.as_str() {
+        "mekanism:excavation_escalation_unit" => {
+            Some(tr("disassembler.mekanism.efficiency", &[&format!("{:?}", crate::modules::EFFICIENCY[m.choice("efficiency")])]))
+        }
+        "mekanism:blasting_unit" => {
+            let across = (2 * crate::modules::BLAST_RADIUS[m.choice("blast_radius")] + 1).to_string();
+            Some(tr("module.mekanism.blasting_enabled", &[&tr("module.mekanism.blast_area", &[&across])]))
+        }
+        "mekanism:vein_mining_unit" if crate::config::gear::MEKATOOL_EXTENDED_MINING.get() => {
+            let state = if m.flag("extended_mode") { "module.mekanism.enabled_lower" } else { "module.mekanism.disabled_lower" };
+            Some(tr("module.mekanism.extended_enabled", &[&tr(state, &[])]))
+        }
+        "mekanism:attack_amplification_unit" => {
+            Some(tr("module.mekanism.damage", &[&crate::modules::ATTACK_DAMAGE[m.choice("bonus_attack_damage")].to_string()]))
+        }
+        _ => None,
+    };
+    c.modules.iter().filter(|m| m.enabled).filter_map(line).collect()
 }
 
 fn held(host: &dyn ClientHost) -> Option<Vec<(Option<EquipmentSlot>, ItemStack)>> {
@@ -195,6 +215,17 @@ fn hud(host: &dyn ClientHost, draw: &mut dyn DrawContext) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_meka_tools_units_say_their_modes() {
+        use crate::modules::{Container, Kind};
+        let mut c = Container::default();
+        c.install(Kind::Tool, "mekanism:excavation_escalation_unit", 1);
+        c.install(Kind::Tool, "mekanism:attack_amplification_unit", 1);
+        c.install(Kind::Tool, "mekanism:silk_touch_unit", 1);
+        let said = tool_lines(&c, &|k, a| format!("{k} {}", a.join(",")));
+        assert_eq!(said, ["disassembler.mekanism.efficiency 16.0", "module.mekanism.damage 8"]);
+    }
 
     #[test]
     fn the_hud_sits_in_the_bottom_left_and_the_bar_fills_to_79() {

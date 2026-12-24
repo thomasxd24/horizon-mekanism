@@ -1,4 +1,13 @@
 {
+  "components": {
+    "minecraft:tooltip_display": {
+      "hidden_components": [
+        "minecraft:unbreakable"
+      ]
+    },
+    "minecraft:unbreakable": {}
+  },
   "max_stack_size": 1,
+  "rarity": "rare",
   "template": "minecraft:bow"
 }

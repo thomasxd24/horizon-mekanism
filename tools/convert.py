@@ -151,7 +151,9 @@ ATOMIC_DISASSEMBLER = {
     "components": {
         "minecraft:tool": {
             "rules": [{"blocks": "#mekanism:incorrect_for_disassembler", "correct_for_drops": False}]
-            + [{"blocks": f"#minecraft:{t}", "correct_for_drops": True} for t in ("mineable/pickaxe", "mineable/axe", "mineable/shovel", "mineable/hoe", "sword_efficient")],
+            + [{"blocks": f"#minecraft:{t}", "correct_for_drops": True} for t in ("mineable/pickaxe", "mineable/axe", "mineable/shovel", "mineable/hoe", "sword_efficient")]
+            # Java's rule takes every block; a cobweb is the one the tags leave out.
+            + [{"blocks": "minecraft:cobweb", "correct_for_drops": True}],
             "default_mining_speed": 1.0,
             "damage_per_block": 0,
             "can_destroy_blocks_in_creative": True,
@@ -175,6 +177,7 @@ MEKA_TOOL["components"]["minecraft:tool"]["rules"][0]["blocks"] = "#mekanism:inc
 MEKA_TOOL["components"]["minecraft:damage_resistant"] = {"types": "#minecraft:is_fire"}
 del MEKA_TOOL["components"]["minecraft:weapon"]["disable_blocking_for_seconds"]
 GEAR["mekanism:meka_tool"] = MEKA_TOOL
+GEAR["mekanism:energy_tablet"] = {"template": "minecraft:stick", "max_stack_size": 1, "rarity": "uncommon"}
 # ItemMekaSuitArmor: epic, fire-proof, with netherite's armour (MekanismArmorMaterials.mekaSuit with
 # MekanismStartupConfig's defaults); `src/modules.rs` rewrites the modifiers as modules add theirs.
 # Mekanism draws the suit with a Java model renderer, so there is no equipment asset.
