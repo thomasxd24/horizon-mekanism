@@ -89,6 +89,8 @@ struct Open {
     active: usize,
     /// The hand holding the dashboard, where the grids go back on closing.
     hand: Hand,
+    /// The drag under way: its kind (0 split evenly, 1 one each) and the slots passed over.
+    drag: Option<(i32, Vec<i32>)>,
     /// What was last sent (slots, then the info), so an unchanged refresh sends nothing.
     sent: Option<(Vec<Option<ItemStack>>, String)>,
     /// The frequency list's scroll (`frequency_scroll`) in a compound [`crate::frequencies`]
@@ -235,16 +237,18 @@ fn max_of(host: &dyn Host, stack: &ItemStack) -> u32 {
 type Rows = (Vec<(String, u64, Compound)>, u64, u64, usize, usize);
 
 /// The rows the frequency shows: filtered by the search, sorted.
-fn rows(host: &dyn Host, freq: &str, search: &str, sort: usize, descending: bool) -> Rows {
+fn rows(host: &dyn ServerHost, freq: &str, search: &str, sort: usize, descending: bool) -> Rows {
     let (all, cap, cap_types) = qio::stored(host, freq);
     let total: u64 = all.iter().map(|(_, n)| n).sum();
     let types = all.len();
+    let query = qio::parse_search(search);
     let mut named: Vec<(String, String, u64, Compound)> = all
         .into_iter()
         .filter_map(|(item, n)| {
             let stack = ItemStack::from_nbt(host, &item)?;
             let id = stack.item().id(host);
-            (search.is_empty() || qio::search_matches(search, &id, &crate::filters::item_tags(host, &stack))).then(|| (qio::sort_name(host, &item), id, n, item))
+            let name = qio::sort_name(host, &item);
+            (query.is_empty() || qio::search_matches(&query, &name, &id, &crate::filters::item_tags(host, &stack))).then_some((name, id, n, item))
         })
         .collect();
     qio::sort_rows(&mut named, sort, descending);
@@ -343,7 +347,7 @@ fn open(host: &mut dyn ServerHost, player: PlayerRef, freq: String, hand: Hand, 
     if let Ok(mut o) = OPEN.lock() {
         let windows = read_grids(&*host, saved.as_ref());
         let grid = windows[0].clone();
-        o.get_or_insert_with(HashMap::new).insert(uuid, Open { window, freq, page: 0, rows: 1, search: String::new(), sort: 0, descending: false, shown: vec![None; VIEW], grid, windows, active: 0, hand, sent: None, freq_nbt: Compound::new() });
+        o.get_or_insert_with(HashMap::new).insert(uuid, Open { window, freq, page: 0, rows: 1, search: String::new(), sort: 0, descending: false, shown: vec![None; VIEW], grid, windows, active: 0, hand, drag: None, sent: None, freq_nbt: Compound::new() });
     }
     refresh(host, uuid);
 }
@@ -415,8 +419,11 @@ pub fn clicked(host: &mut dyn ServerHost, event: &mut mod_api::MenuClickedEvent)
     let Some(player) = host.player(event.uuid) else { return };
     let (slot, right, shift) = (event.slot, event.button == 1, event.mode == 1);
     if !matches!(event.mode, 0 | 1) {
+        other_click(host, event.uuid, player, &freq, event);
+        refresh(host, event.uuid);
         return;
     }
+    with_open(event.uuid, |o| o.drag = None);
     let Some((place, held)) = cursor(host, event.uuid) else { return };
     let max = |h: &dyn Host, s: &ItemStack| max_of(h, s);
     if (0..VIEW as i32).contains(&slot) {
@@ -449,7 +456,9 @@ pub fn clicked(host: &mut dyn ServerHost, event: &mut mod_api::MenuClickedEvent)
             }
         }
     } else if slot == RESULT as i32 {
-        let times = if shift { 64 } else { 1 };
+        let first = player.level(&*host).and_then(|l| qio::craft_output(&*host, l, &grid)).map(|(out, _)| out);
+        let counts: Vec<u32> = grid.iter().map(|s| s.as_ref().map_or(0, |s| s.count())).collect();
+        let times = first.as_ref().filter(|_| shift).map_or(1, |out| qio::shift_crafts(&counts, out.count(), max(&*host, out), true));
         for _ in 0..times {
             let Some(level) = player.level(&*host) else { break };
             let Some((out, _)) = qio::craft_output(&*host, level, &grid_now(event.uuid)) else { break };
@@ -461,6 +470,8 @@ pub fn clicked(host: &mut dyn ServerHost, event: &mut mod_api::MenuClickedEvent)
                 if !fits {
                     break;
                 }
+            } else if first.as_ref().is_none_or(|f| !f.stacks_with(&out) || f.count() != out.count()) || qio::room_for(&*host, player, &out, max(&*host, &out)) < out.count() {
+                break;
             }
             let Some(out) = craft(host, event.uuid, &freq) else { break };
             if shift {
@@ -488,6 +499,163 @@ pub fn clicked(host: &mut dyn ServerHost, event: &mut mod_api::MenuClickedEvent)
 
 fn grid_now(uuid: u128) -> Vec<Option<ItemStack>> {
     with_open(uuid, |s| s.grid.clone()).unwrap_or_default()
+}
+
+/// A slot of the open dashboard that holds its own stack: the crafting grid's, the player's.
+#[derive(Clone, Copy, PartialEq)]
+enum Spot {
+    Grid(usize),
+    Inventory(u32),
+}
+
+fn spot(slot: i32) -> Option<Spot> {
+    if usize::try_from(slot).is_ok_and(|s| GRID.contains(&s)) {
+        return Some(Spot::Grid(slot as usize - GRID.start));
+    }
+    inventory_slot(slot).map(Spot::Inventory)
+}
+
+fn held_at(host: &dyn Host, uuid: u128, player: PlayerRef, spot: Spot) -> Option<ItemStack> {
+    match spot {
+        Spot::Grid(g) => grid_now(uuid).get(g).cloned().flatten(),
+        Spot::Inventory(i) => player.inventory_slots(host)?.into_iter().find(|(s, _)| *s == i).map(|(_, s)| s),
+    }
+}
+
+fn put_at(host: &mut dyn ServerHost, uuid: u128, player: PlayerRef, spot: Spot, stack: Option<ItemStack>) -> bool {
+    match spot {
+        Spot::Grid(g) => with_open(uuid, |o| o.grid[g] = stack).is_some(),
+        Spot::Inventory(i) => player.set_inventory_slot(host, i, stack).is_ok(),
+    }
+}
+
+/// The end of a drag (`AbstractContainerMenu.doClick`, `QUICK_CRAFT`): a cursor of `cursor` over
+/// slots of (count, stack size), one each or split evenly. What each holds after, and the cursor.
+pub fn drag_counts(cursor: u32, one_each: bool, slots: &[(u32, u32)]) -> (Vec<u32>, u32) {
+    let each = if one_each { 1 } else { cursor / (slots.len() as u32).max(1) };
+    let mut left = cursor;
+    let after = slots
+        .iter()
+        .map(|&(n, max)| {
+            let gets = each.min(max.saturating_sub(n)).min(left);
+            left -= gets;
+            n + gets
+        })
+        .collect();
+    (after, left)
+}
+
+/// A double click (`PICKUP_ALL`): the cursor fills up to `max` from slots of the same item,
+/// those with less than a stack first. What each holds after, and the cursor.
+pub fn collect_counts(cursor: u32, max: u32, slots: &[u32]) -> (Vec<u32>, u32) {
+    let (mut after, mut cursor) = (slots.to_vec(), cursor);
+    for full in [false, true] {
+        for (n, _) in after.iter_mut().zip(slots).filter(|(_, was)| (**was >= max) == full) {
+            let took = (*n).min(max.saturating_sub(cursor));
+            *n -= took;
+            cursor += took;
+        }
+    }
+    (after, cursor)
+}
+
+fn some(stack: &ItemStack, count: u32) -> Option<ItemStack> {
+    (count > 0).then(|| stack.with_count(count))
+}
+
+/// Number keys (and the off-hand key), drags and double clicks, as vanilla's menu does them for
+/// Mekanism's crafting window and inventory slots. The item list takes none of them
+/// (`GuiSlotScroll` hears only mouse clicks).
+fn other_click(host: &mut dyn ServerHost, uuid: u128, player: PlayerRef, freq: &str, event: &mod_api::MenuClickedEvent) {
+    let Some((place, held)) = cursor(host, uuid) else { return };
+    match event.mode {
+        2 if matches!(event.button, 0..=8 | 40) => {
+            let key = Spot::Inventory(event.button as u32);
+            let own = held_at(&*host, uuid, player, key);
+            if event.slot == RESULT as i32 {
+                if own.is_none()
+                    && let Some(out) = craft(host, uuid, freq)
+                    && !put_at(host, uuid, player, key, Some(out.clone()))
+                {
+                    let _ = player.give_stack(host, out);
+                }
+            } else if let Some(at) = spot(event.slot).filter(|s| *s != key) {
+                let other = held_at(&*host, uuid, player, at);
+                if put_at(host, uuid, player, key, other) && !put_at(host, uuid, player, at, own.clone()) {
+                    put_at(host, uuid, player, key, own);
+                }
+            }
+        }
+        5 => drag(host, uuid, player, event, (place, held)),
+        6 => {
+            let Some(held) = held else { return };
+            let max = max_of(&*host, &held);
+            let mut at: Vec<(Spot, u32)> = Vec::new();
+            for s in (GRID.start as i32..MENU_SLOTS + 36).filter_map(spot) {
+                if let Some(own) = held_at(&*host, uuid, player, s).filter(|o| o.stacks_with(&held)) {
+                    at.push((s, own.count()));
+                }
+            }
+            // The right button collects from the last slot on.
+            if event.button == 1 {
+                at.reverse();
+            }
+            let (after, _) = collect_counts(held.count(), max, &at.iter().map(|(_, n)| *n).collect::<Vec<_>>());
+            let mut total = held.count();
+            for ((s, before), n) in at.into_iter().zip(after) {
+                if n != before && put_at(host, uuid, player, s, some(&held, n)) {
+                    total += before - n;
+                }
+            }
+            if total != held.count() && !set_cursor(host, &place, some(&held, total)) {
+                let _ = player.give_stack(host, held.with_count(total - held.count()));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A drag's three steps: the button's low two bits say start, slot or end, the next two how.
+fn drag(host: &mut dyn ServerHost, uuid: u128, player: PlayerRef, event: &mod_api::MenuClickedEvent, (place, held): (ItemPlace, Option<ItemStack>)) {
+    let (step, kind) = (event.button & 3, (event.button >> 2) & 3);
+    if step == 0 {
+        with_open(uuid, |o| o.drag = (kind < 2).then(|| (kind, Vec::new())));
+        return;
+    }
+    if step == 1 {
+        with_open(uuid, |o| {
+            if let Some((k, slots)) = &mut o.drag
+                && *k == kind
+                && !slots.contains(&event.slot)
+            {
+                slots.push(event.slot);
+            }
+        });
+        return;
+    }
+    let (Some(Some((kind, slots))), Some(held)) = (with_open(uuid, |o| o.drag.take()), held) else { return };
+    let max = max_of(&*host, &held);
+    let mut at: Vec<(Spot, u32)> = Vec::new();
+    for s in slots.into_iter().filter_map(spot) {
+        let own = held_at(&*host, uuid, player, s);
+        // No more slots than items, only empty ones or the same item's.
+        if at.len() < held.count() as usize && own.as_ref().is_none_or(|o| o.stacks_with(&held)) {
+            at.push((s, own.map_or(0, |o| o.count())));
+        }
+    }
+    let (after, left) = drag_counts(held.count(), kind == 1, &at.iter().map(|(_, n)| (*n, max)).collect::<Vec<_>>());
+    if left == held.count() || !set_cursor(host, &place, some(&held, left)) {
+        return;
+    }
+    let mut back = 0;
+    for ((s, before), n) in at.into_iter().zip(after) {
+        if n != before && !put_at(host, uuid, player, s, some(&held, n)) {
+            back += n - before;
+        }
+    }
+    if back > 0 {
+        set_cursor(host, &place, some(&held, left + back));
+    }
 }
 
 /// A typed search (`mekanism:text_entry`, prefixed `search:`), or a new frequency name
@@ -802,5 +970,20 @@ mod tests {
         for rows in qio::MIN_ROWS..=qio::MAX_ROWS {
             assert_eq!(slot_positions(rows).len(), SLOTS);
         }
+    }
+
+    #[test]
+    fn drags_split_the_cursor() {
+        assert_eq!(drag_counts(10, false, &[(0, 64), (0, 64), (0, 64)]), (vec![3, 3, 3], 1));
+        assert_eq!(drag_counts(10, true, &[(5, 64), (0, 64)]), (vec![6, 1], 8));
+        assert_eq!(drag_counts(64, false, &[(60, 64), (0, 64)]), (vec![64, 32], 28));
+        assert_eq!(drag_counts(5, false, &[(0, 64)]), (vec![5], 0));
+    }
+
+    #[test]
+    fn double_clicks_collect_small_stacks_first() {
+        assert_eq!(collect_counts(1, 64, &[64, 10, 20]), (vec![31, 0, 0], 64));
+        assert_eq!(collect_counts(60, 64, &[3, 10]), (vec![0, 9], 64));
+        assert_eq!(collect_counts(64, 64, &[3]), (vec![3], 64));
     }
 }

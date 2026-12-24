@@ -36,7 +36,7 @@
 //! dashboard is `portable_qio.rs`.
 
 use mod_api::{
-    BlockEntityEvent, BlockEntityTickEvent, Compound, Host, ItemResource, ItemStack, LevelRef, LevelSide, ModContainer, Registrar, Screen,
+    BlockEntityEvent, BlockEntityTickEvent, Compound, Flow, Host, ItemResource, ItemStack, LevelRef, LevelSide, ModContainer, Registrar, Screen,
     HostTransaction, ScreenDrawEvent, ScreenEvent, ServerHost, Tag,
 };
 use crate::machine::Stack;
@@ -172,16 +172,37 @@ pub fn sort_rows<T>(rows: &mut [(String, String, u64, T)], sort: usize, descendi
 
 /// What the dashboard sorts an item by: its custom name, else its id's path
 /// (`minecraft:iron_ingot` reads `iron ingot`).
-pub fn sort_name(host: &dyn Host, item: &Compound) -> String {
+pub fn sort_name(host: &dyn ServerHost, item: &Compound) -> String {
     let stack = ItemStack::from_nbt(host, item);
-    if let Some(name) = stack.as_ref().and_then(|s| s.display_name_plain(host)) {
-        return name;
-    }
+    let plain = !item.contains_key(&"components".into());
     let id = match item.get(&"id".into()) {
         Some(Tag::String(id)) => id.to_string_lossy(),
         _ => String::new(),
     };
+    if plain && let Some(name) = NAMES.with(|n| n.borrow().1.get(&id).cloned()) {
+        return name;
+    }
+    if let Some(name) = stack.as_ref().and_then(|s| host.text_string(&host.hover_name_text(s).ok()?).ok()).filter(|n| !n.is_empty()) {
+        if plain {
+            NAMES.with(|n| {
+                let mut n = n.borrow_mut();
+                if n.0.elapsed().as_secs() > 60 {
+                    *n = (std::time::Instant::now(), BTreeMap::new());
+                }
+                n.1.insert(id, name.clone());
+            });
+        }
+        return name;
+    }
     id.split(':').next_back().unwrap_or_default().replace('_', " ")
+}
+
+/// Names of items without components, and since when: dropped each minute as new ones come, so
+/// another language takes hold.
+type Names = (std::time::Instant, BTreeMap<String, String>);
+
+thread_local! {
+    static NAMES: std::cell::RefCell<Names> = std::cell::RefCell::new((std::time::Instant::now(), BTreeMap::new()));
 }
 
 struct Raw(&'static str);
@@ -379,18 +400,110 @@ fn set_filter_text(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text:
 /// Whether an item matches a dashboard search (`SearchQueryParser`, simplified): each word must
 /// be in the item's id (underscores as spaces), `@word` in its namespace, `#word` in one of its
 /// tags.
-pub fn search_matches(query: &str, id: &str, tags: &[String]) -> bool {
-    let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
-    let words = path.replace('_', " ");
-    query.split_whitespace().all(|w| {
-        if let Some(m) = w.strip_prefix('@') {
-            ns.contains(m)
-        } else if let Some(t) = w.strip_prefix('#') {
-            tags.iter().any(|tag| tag.contains(t))
-        } else {
-            words.contains(w) || path.contains(w)
+pub fn search_matches(query: &Search, name: &str, id: &str, tags: &[String]) -> bool {
+    let ns = id.split_once(':').map_or("minecraft", |(ns, _)| ns);
+    let name = name.to_lowercase();
+    query.is_empty()
+        || query.iter().any(|parts| {
+            parts.iter().all(|(kind, keys)| {
+                keys.iter().any(|k| match kind {
+                    '@' => ns.contains(k.as_str()),
+                    '#' => tags.iter().any(|t| t.contains(k.as_str())),
+                    _ => name.contains(k.as_str()),
+                })
+            })
+        })
+}
+
+/// Queries of which one must match; each is a list of kinds (`~` a name, or a prefix) with the
+/// keys of which one must match. Empty: everything (`ISearchQuery.INVALID`).
+pub type Search = Vec<Vec<(char, Vec<String>)>>;
+
+const PREFIXES: [char; 4] = ['~', '@', '$', '#'];
+
+/// `SearchQueryParser.parse`: `|` between queries, `@mod`, `#tag`, `$tooltip`, else a name with
+/// its spaces; a key may be quoted, or a list in parentheses.
+pub fn parse_search(text: &str) -> Search {
+    parse_queries(&text.to_lowercase().chars().collect::<Vec<_>>()).unwrap_or_default()
+}
+
+fn parse_queries(q: &[char]) -> Option<Search> {
+    let mut all: Search = Vec::new();
+    let mut cur: Vec<(char, Vec<String>)> = Vec::new();
+    let mut i = 0;
+    while i < q.len() {
+        match q[i] {
+            '|' => {
+                if !cur.is_empty() {
+                    all.push(std::mem::take(&mut cur));
+                }
+                i += 1;
+                continue;
+            }
+            ' ' => {
+                i += 1;
+                continue;
+            }
+            _ => {}
         }
-    })
+        let kind = if PREFIXES.contains(&q[i]) { q[i] } else { '~' };
+        i += usize::from(PREFIXES.contains(&q[i]));
+        let Some(&c) = q.get(i) else { break };
+        let keys = match c {
+            '(' => read_list(q, &mut i)?,
+            '"' | '\'' => vec![read_quote(q, &mut i)?],
+            _ => {
+                let start = i;
+                while i < q.len() && !['|', '(', '"', '\''].contains(&q[i]) && !PREFIXES.contains(&q[i]) && !(kind != '~' && q[i] == ' ') {
+                    i += 1;
+                }
+                vec![q[start..i].iter().collect::<String>().trim().to_owned()]
+            }
+        };
+        if !keys.is_empty() {
+            // A later key list of the same kind replaces the earlier one.
+            cur.retain(|(k, _)| *k != kind);
+            cur.push((kind, keys));
+        }
+    }
+    if !cur.is_empty() {
+        all.push(cur);
+    }
+    Some(all)
+}
+
+/// The text in quotes from `i` on, `i` then past its end; none when never closed.
+fn read_quote(q: &[char], i: &mut usize) -> Option<String> {
+    let len = q[*i + 1..].iter().position(|c| *c == q[*i])?;
+    let text = q[*i + 1..*i + 1 + len].iter().collect();
+    *i += len + 2;
+    Some(text)
+}
+
+/// The keys between parentheses, apart by `|`; none when never closed.
+fn read_list(q: &[char], i: &mut usize) -> Option<Vec<String>> {
+    let mut keys = Vec::new();
+    let mut key = String::new();
+    *i += 1;
+    loop {
+        match *q.get(*i)? {
+            c @ (')' | '|') => {
+                if !key.trim().is_empty() {
+                    keys.push(key.trim().to_owned());
+                }
+                key.clear();
+                *i += 1;
+                if c == ')' {
+                    return Some(keys);
+                }
+            }
+            '"' | '\'' => keys.push(read_quote(q, i)?),
+            c => {
+                key.push(c);
+                *i += 1;
+            }
+        }
+    }
 }
 
 use crate::filters::item_tags;
@@ -878,10 +991,57 @@ pub fn taken(shown: &[Option<(Compound, u32)>], now: &[Option<(Compound, u32)>])
     out
 }
 
+/// How often a shift-click crafts at most (`QIOCraftingWindow.calculateMaxCraftAmount`): as
+/// often as the grid holds ingredients, or, with a single one somewhere, up to a stack of the
+/// result, refilled from the frequency (`linked`).
+pub fn shift_crafts(grid: &[u32], out: u32, max: u32, linked: bool) -> u32 {
+    let least = grid.iter().copied().filter(|n| *n > 0).min().unwrap_or(1);
+    match least {
+        2.. => least,
+        _ if linked => (max / out.max(1)).max(1),
+        _ => 1,
+    }
+}
+
+/// How many of `stack` still fit the player's main inventory and hotbar.
+pub fn room_for(host: &dyn Host, player: mod_api::PlayerRef, stack: &ItemStack, max: u32) -> u32 {
+    let held: Vec<ItemStack> = player.inventory_slots(host).unwrap_or_default().into_iter().filter(|(i, _)| *i < 36).map(|(_, s)| s).collect();
+    let empty = 36 - held.len().min(36) as u32;
+    empty * max + held.iter().filter(|s| s.stacks_with(stack)).map(|s| max.saturating_sub(s.count())).sum::<u32>()
+}
+
+/// The dashboard's menu: a double click collects nothing from the crafting windows not shown.
+struct DashboardSlots;
+
+#[mod_api::horizon_part]
+impl mod_api::MenuPart for DashboardSlots {
+    fn menu_slot_pickup(&self, _: &dyn Host, event: &mut mod_api::MenuSlotPickupEvent<'_>) {
+        if event.container == mod_api::MenuContainer::Main && STORED_GRIDS.contains(&event.slot) {
+            event.may_pickup = false;
+        }
+    }
+}
+
+/// Who shift-clicked the crafting result of the dashboard at (dimension, position), for its
+/// next tick.
+static SHIFTED: Mutex<BTreeMap<(String, [i32; 3]), u128>> = Mutex::new(BTreeMap::new());
+
 #[mod_api::horizon_part]
 impl mod_api::BlockEntityPart for Dashboard {
     fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
         Some(Compound::new())
+    }
+
+    /// `VirtualCraftingOutputSlot.shiftClickSlot`: the game moves the result shown, and the next
+    /// tick crafts the rest of the batch. Adapted: a mod's `ItemStack` can't be empty, so this
+    /// hook has no way to say it took the whole stack.
+    fn menu_quick_move(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuQuickMoveEvent<'_>) -> Flow {
+        if event.slot == CRAFT_RESULT
+            && let Some(player) = host.players().acting_player()
+        {
+            SHIFTED.lock().unwrap().insert((host.dimension().to_owned(), event.pos), player.uuid());
+        }
+        Flow::Continue
     }
 
     fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
@@ -890,7 +1050,9 @@ impl mod_api::BlockEntityPart for Dashboard {
 
     fn can_place_item(&self, event: &mut mod_api::CanPlaceItemEvent<'_>) -> Option<bool> {
         let slot = event.slot as usize;
-        Some(slot == DEPOSIT || slot == DASH_FREQ || CRAFT_GRID.contains(&slot))
+        // With a named frequency the frequency item slot does nothing: a shift-click goes past it
+        // into the deposit slot, so into the frequency (`QIOItemViewerContainer.quickMoveStack`).
+        Some(slot == DEPOSIT || slot == DASH_FREQ && crate::frequencies::of(&event.entity.nbt).is_none() || CRAFT_GRID.contains(&slot))
     }
 
     fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
@@ -941,6 +1103,7 @@ impl mod_api::BlockEntityPart for Dashboard {
         let freq = freq_in(&*host, &fields.nbt, &fields.items, DASH_FREQ);
         window(&*host, &mut fields, event.pos, DASH_OWN);
         let shown = read_view(&fields.nbt);
+        let shifted = SHIFTED.lock().unwrap().remove(&(host.dimension().to_owned(), event.pos));
         let Some(freq) = freq else {
             for s in &mut fields.items[FIRST_VIEW..FIRST_VIEW + VIEW] {
                 *s = None;
@@ -979,16 +1142,35 @@ impl mod_api::BlockEntityPart for Dashboard {
         let result_now = fields.items[CRAFT_RESULT].as_ref().and_then(|s| Some((key_of(&*host, s)?, s.count())));
         if let Some(was) = shown_result
             && !result_now.as_ref().is_some_and(|(k, n)| *k == was && *n >= shown_count)
-            && let Some((_, remainders)) = craft_output(&*host, level, &fields.items[CRAFT_GRID])
+            && let Some((first, mut remainders)) = craft_output(&*host, level, &fields.items[CRAFT_GRID])
         {
-            let mut grid = fields.items[CRAFT_GRID].to_vec();
-            let spill = after_craft(&mut grid, &remainders, |held| key_of(&*host, held).is_some_and(|k| remove(host, &freq, &k, 1) == 1));
-            fields.items[CRAFT_GRID].clone_from_slice(&grid);
-            for r in spill {
-                if let Some(k) = key_of(&*host, &r) {
-                    add(host, &freq, &k, u64::from(r.count()));
-                }
+            // Part of a result taken (a double click collecting): the rest isn't lost.
+            if let Some((k, n)) = result_now.as_ref().filter(|(k, _)| *k == was) {
+                add(host, &freq, k, u64::from(*n));
             }
+            let mut grid = fields.items[CRAFT_GRID].to_vec();
+            let max = host.max_stack_size(first.item()).unwrap_or(64);
+            let counts: Vec<u32> = grid.iter().map(|s| s.as_ref().map_or(0, |s| s.count())).collect();
+            let player = shifted.and_then(|u| host.player(u));
+            // The craft just taken, then, for a shift-click, the others of its batch
+            // (`QIOCraftingWindow.performCraft`), while the result stays the same and fits.
+            let mut left = if player.is_some() { shift_crafts(&counts, first.count(), max, true) } else { 1 };
+            loop {
+                let spill = after_craft(&mut grid, &remainders, |held| key_of(&*host, held).is_some_and(|k| remove(host, &freq, &k, 1) == 1));
+                for r in spill {
+                    if let Some(k) = key_of(&*host, &r) {
+                        add(host, &freq, &k, u64::from(r.count()));
+                    }
+                }
+                left -= 1;
+                let Some(player) = player.filter(|_| left > 0) else { break };
+                let Some((out, rest)) = craft_output(&*host, level, &grid) else { break };
+                if !out.stacks_with(&first) || out.count() != first.count() || room_for(&*host, player, &out, max) < out.count() || player.give_stack(host, out).is_err() {
+                    break;
+                }
+                remainders = rest;
+            }
+            fields.items[CRAFT_GRID].clone_from_slice(&grid);
         }
         match craft_output(&*host, level, &fields.items[CRAFT_GRID]) {
             Some((out, _)) => {
@@ -1009,12 +1191,14 @@ impl mod_api::BlockEntityPart for Dashboard {
             _ => String::new(),
         };
         let (sort, descending) = ((nbt_int(&fields.nbt, "sort").max(0) as usize).min(SORTS.len() - 1), nbt_int(&fields.nbt, "descending") != 0);
+        let search = parse_search(&query);
         let mut rows: Vec<(String, String, u64, Compound)> = all
             .into_iter()
             .filter_map(|(item, n)| {
                 let st = ItemStack::from_nbt(&*host, &item)?;
                 let id = st.item().id(&*host);
-                (query.is_empty() || search_matches(&query, &id, &item_tags(&*host, &st))).then(|| (sort_name(&*host, &item), id, n, item))
+                let name = sort_name(&*host, &item);
+                (search.is_empty() || search_matches(&search, &name, &id, &item_tags(&*host, &st))).then_some((name, id, n, item))
             })
             .collect();
         sort_rows(&mut rows, sort, descending);
@@ -1859,6 +2043,7 @@ pub fn register(r: &mut dyn Registrar) {
     let be = r.block_entity_type(&crate::mek_id(DASHBOARD)).blocks(&[DASHBOARD]).build();
     r.block_entity_part(&be, Dashboard).expect("mekanism qio dashboard type");
     crate::own_block_part(r, block, Dashboard);
+    r.menu_part(DASHBOARD, DashboardSlots);
     crate::use_prediction::open_menu(r, block);
     crate::security_tab::secured(&be);
 
@@ -1980,16 +2165,28 @@ mod tests {
     }
 
     #[test]
-    fn dashboard_search_reads_ids_mods_and_tags() {
+    fn dashboard_search_reads_names_mods_and_tags() {
         let tags = vec!["c:ingots/iron".to_owned(), "minecraft:beacon_payment_items".to_owned()];
-        assert!(search_matches("iron", "minecraft:iron_ingot", &tags));
-        assert!(search_matches("iron ingot", "minecraft:iron_ingot", &tags));
-        assert!(!search_matches("gold", "minecraft:iron_ingot", &tags));
-        assert!(search_matches("@mek", "mekanism:ingot_osmium", &[]));
-        assert!(!search_matches("@mek", "minecraft:iron_ingot", &tags));
-        assert!(search_matches("#ingots", "minecraft:iron_ingot", &tags));
-        assert!(!search_matches("#ores", "minecraft:iron_ingot", &tags));
-        assert!(search_matches("", "minecraft:stone", &[]));
+        // The name as the language has it, not the id.
+        let iron = |q: &str| search_matches(&parse_search(q), "Lingot de fer", "minecraft:iron_ingot", &tags);
+        assert!(iron("lingot de") && iron("FER") && iron(""));
+        assert!(!iron("iron") && !iron("fer lingot"));
+        assert!(iron("@mine") && !iron("@mek"));
+        assert!(iron("#ingots") && !iron("#ores"));
+        assert!(iron("@mine fer") && iron("fer @mine") && !iron("@mek fer"));
+        assert!(iron("or|fer") && iron("@mek | #ingots") && !iron("or|cuivre"));
+        assert!(iron("(or|fer)") && iron("@(mek|minecraft) 'de fer'") && !iron("'or'"));
+        // Unfinished queries: everything, as `ISearchQuery.INVALID`.
+        assert!(iron("(or") && iron("\"or") && iron("@"));
+    }
+
+    #[test]
+    fn shift_clicks_craft_as_a_crafting_table_or_up_to_a_stack() {
+        assert_eq!(shift_crafts(&[16, 0, 12], 4, 64, true), 12);
+        assert_eq!(shift_crafts(&[1, 0, 12], 4, 64, true), 16);
+        assert_eq!(shift_crafts(&[1], 3, 64, true), 21);
+        assert_eq!(shift_crafts(&[1], 1, 1, true), 1);
+        assert_eq!(shift_crafts(&[1], 4, 64, false), 1);
     }
 
     #[test]
