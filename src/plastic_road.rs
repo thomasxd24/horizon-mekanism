@@ -6,9 +6,10 @@
 //! sides and on replayed ticks, as honey's 0.4 is). Vanilla multiplies the horizontal velocity by
 //! the factor after each move, then by the ground drag (0.6 × 0.91), so the steady speed on the
 //! ground is `acceleration / (1 − K × 0.546)`: it grows without bound at K = 1/0.546 ≈ 1.83.
-//! [`SPEED_FACTOR`] is picked so a sprinting player's steady speed (≈ 28 m/s) is Mekanism's
-//! (≈ 29 m/s); walking comes out a little slower than Mekanism's (≈ 21 against 27 m/s), and
-//! there is no push while standing still.
+//! [`SPEED_FACTOR`] is picked so a sprinting player's steady speed is close to Mekanism's:
+//! measured in game (Nightly 4d72ee1), 27.2 m/s on a road against 5.6 on stone, where Mekanism's
+//! push gives about 28.7. Walking comes out slower than Mekanism's (20.9 m/s measured against
+//! about 27), and there is no push while standing still.
 
 /// The roads' speed factor (vanilla blocks 1.0, honey 0.4).
 pub const SPEED_FACTOR: f32 = 1.66;

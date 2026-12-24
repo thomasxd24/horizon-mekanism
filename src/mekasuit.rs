@@ -568,9 +568,10 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
         use_energy(&mut energies[2], usage);
     }
     // Pants: the hydrostatic repulsor's swim boost draws its joules in water (`tickServer`:
-    // `useAllEnergy` with no player, so creative pays too), and works while a tick's are left.
-    if stacks[2].is_some() && swim_boost(&containers[2]) && entity.is_in_water(&*host).unwrap_or(false) {
-        energies[2] -= SWIM_USAGE.min(energies[2]);
+    // `useAllEnergy` with no wearer: all 500 J or none, creative pays too), and works while a
+    // tick's are left.
+    if stacks[2].is_some() && swim_boost(&containers[2]) && energies[2] >= SWIM_USAGE && entity.is_in_water(&*host).unwrap_or(false) {
+        energies[2] -= SWIM_USAGE;
     }
     {
         let mut boosted = SWIM_BOOSTED.lock().unwrap();
