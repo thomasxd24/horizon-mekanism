@@ -737,7 +737,13 @@ impl mod_api::BlockEntityPart for ChemMachine {
             let max = machine::join_data(d[data::MAX_ENERGY], d[data::MAX_ENERGY + 1]);
             let running = u32::from(d[data::PROGRESS] > 0);
             let redstone = crate::sides::shown_redstone(&d[data_count(self.0)..]);
-            event.lines.extend(crate::machine_screen::tooltip(host, &spec(self.0), running, energy, max, event.at, redstone));
+            if is_separator(self.0) {
+                let at = extra_at(self.0) + extra::TINT;
+                let used = d.get(at..at + 2).map_or(0, |u| machine::join_data(u[0], u[1]));
+                event.lines.extend(crate::machine_screen::tooltip_used(host, &spec(self.0), used, energy, max, event.at, redstone));
+            } else {
+                event.lines.extend(crate::machine_screen::tooltip(host, &spec(self.0), running, energy, max, event.at, redstone));
+            }
             if crate::machine_screen::window_covers(&spec(self.0), event.at) {
                 return;
             }
@@ -873,6 +879,8 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
     let mut issues = 0;
     let mut out_tint = 0;
     let mut shown = 0;
+    // `TileEntityExponentialMachine.clientEnergyUsed`: what this tick's operations cost.
+    let mut used = 0;
     // `TileEntityElectrolyticSeparator.canFunction`: not while both outputs dump their excess
     // and both are at the level they keep.
     let modes = if is_separator(def) { [dump::mode(&fields.nbt, 0), dump::mode(&fields.nbt, 1)] } else { [crate::logistics::DumpMode::Idle; 2] };
@@ -956,6 +964,7 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
                             issues |= short;
                             if ops > 0 {
                                 state.energy -= cost;
+                                used = cost;
                                 engine::apply(def, recipe, &mut inv, rotary, ops);
                                 active = true;
                             }
@@ -1066,7 +1075,8 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
         fields.data[sides_end] = i32::from(rotary == Rotary::Decondensentrate);
     }
     let at = extra_at(def);
-    let [t0, t1] = machine::split_data(i64::from(out_tint));
+    // The separator has no tinted arrow: it sends the joules it used instead.
+    let [t0, t1] = machine::split_data(if is_separator(def) { used } else { i64::from(out_tint) });
     fields.data[at..at + extra::COUNT].copy_from_slice(&[issues, t0, t1, shown]);
     if fields == before {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;
