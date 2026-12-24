@@ -159,6 +159,7 @@ mod helmet_hud;
 mod radial;
 mod paxel;
 mod transmitter_model;
+mod transporter_paths;
 mod visuals;
 mod looks;
 mod retrogen;
@@ -353,6 +354,11 @@ impl Hooks for Mekanism {
 
     fn server_stopped(&self, _: &mut dyn ServerHost, _: &mut mod_api::ServerStoppedEvent) {
         world_data::clear();
+        transporter_paths::clear();
+    }
+
+    fn block_changed(&self, _: &dyn mod_api::LevelHost, event: &mut mod_api::BlockChangedEvent) {
+        transporters::block_changed(event);
     }
 
     fn chunk_load(&self, host: &mut dyn ServerHost, event: &mut mod_api::ChunkLoadEvent<'_>) {

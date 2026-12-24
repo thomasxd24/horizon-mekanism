@@ -298,6 +298,12 @@ STRUCTURES.update({
         ((1, 0, 0), "mekanism:basic_logistical_transporter", {}, be("mekanism:basic_logistical_transporter")),
         ((2, 0, 0), "minecraft:chest", {"facing": "west"}, {"id": "minecraft:chest", "Items": []}),
     ],
+    # The same over 24 transporters: past every open side next to air on the way.
+    "transporter_long_line": [
+        ((0, 0, 0), "minecraft:hopper", {"facing": "east"}, {"id": "minecraft:hopper", "Items": [item(0, "minecraft:cobblestone", 4)]}),
+        *[((x, 0, 0), "mekanism:ultimate_logistical_transporter", {}, be("mekanism:ultimate_logistical_transporter")) for x in range(1, 25)],
+        ((25, 0, 0), "minecraft:chest", {"facing": "west"}, {"id": "minecraft:chest", "Items": []}),
+    ],
     "dynamic_tank": shell((3, 3, 3), "mekanism:dynamic_tank"),
     # Items in a casing that isn't the lowest corner, as worlds before 0.5.0 have them.
     "dynamic_tank_slots": [
