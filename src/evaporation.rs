@@ -532,8 +532,11 @@ impl mod_api::BlockEntityPart for TowerBlock {
                 crate::mb_render::write(&mut event.entity.nbt, &[]);
                 *event.reply = mod_api::BlockEntityTickReply::Changed;
             }
+            crate::active::show(host, level, event.pos, false);
             return;
         };
+        // `setActive(multiblock.isFormed())` (`TileEntityThermalEvaporationController`).
+        crate::active::show(host, level, event.pos, true);
         let original = s.clone();
         crate::sparkle::seen(host, level, tower.min, tower.max, event.pos);
         // `EvaporationMultiblockData.tick`: the output slot pair first, then the input pair.

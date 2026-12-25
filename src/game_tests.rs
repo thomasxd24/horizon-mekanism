@@ -265,12 +265,13 @@ pub const TESTS: &[Test] = &[
         checks: &[Check::TankRebuilt { pos: [0, 0, 0], wall: [2, 1, 1], amount: 5_000 }],
         known_failure: None,
     },
-    // A fuelwood heater burning coal beside a wall block of the smallest tower.
+    // A fuelwood heater burning coal beside a wall block of the smallest tower,
+    // whose controller is lit while it stands.
     Test {
         id: "heat/fuelwood_warms_tower",
         structure: "fuelwood_tower",
         setup_ticks: 160,
-        checks: &[Check::State { pos: [0, 0, 1], property: "active", value: "true" }, Check::TowerWarmer { pos: [1, 0, 0], above: 5.0 }],
+        checks: &[Check::State { pos: [0, 0, 1], property: "active", value: "true" }, Check::State { pos: [2, 1, 0], property: "active", value: "true" }, Check::TowerWarmer { pos: [1, 0, 0], above: 5.0 }],
         known_failure: None,
     },
     // 8 speed upgrades: 20 ticks an operation, so 60 ticks make at least two (an unupgraded
