@@ -30,7 +30,7 @@ Generators, Additions and Tools under their original namespaces (`mekanism`, `me
 
 ## Screenshots
 
-From the [showcase world](docs/SHOWCASE.md) (v2), a creative world with eight hall buildings of running machines.
+From the [showcase world](docs/SHOWCASE.md) (v3), a creative world with eight hall buildings of running machines.
 
 <table>
   <tr>
@@ -60,6 +60,14 @@ From the [showcase world](docs/SHOWCASE.md) (v2), a creative world with eight ha
   <tr>
     <td><img src="docs/images/gear-armour.webp" alt="Armour stands in Mekanism's material armour"><br><sub><b>Tools module</b> armour on stands.</sub></td>
     <td><img src="docs/images/gear-frames.webp" alt="Item frames with tools, paxels, gadgets and upgrades"><br><sub>Every tool, paxel, shield, gadget, upgrade and module.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/gear-wearers.webp" alt="A zombie, a skeleton and mannequins wearing the MekaSuit, jetpacks and scuba gear"><br><sub><b>Worn gear</b> on mannequins and mobs: MekaSuit, jetpacks, scuba gear, free runners.</sub></td>
+    <td><img src="docs/images/energy-robits.webp" alt="Three Robits on their chargepads"><br><sub><b>Robits</b> on their chargepads, three of the skins.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/fluids-paste-pit.webp" alt="A plenisher pouring pink paste into a glass-roofed pit"><br><sub><b>Nutritional liquifier</b> and fluidic plenisher filling a pit with paste.</sub></td>
+    <td><img src="docs/images/road-ride.webp" alt="Two lanes of coloured plastic road between glass walls"><br><sub><b>Road ride:</b> 162 blocks of plastic road each way.</sub></td>
   </tr>
   <tr>
     <td><img src="docs/images/gui-enrichment-upgrades.webp" alt="The enrichment chamber's upgrade window"><br><sub>Machine screens with Mekanism's sprites: the <b>upgrade window</b>.</sub></td>
