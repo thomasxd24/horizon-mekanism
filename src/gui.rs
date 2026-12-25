@@ -79,6 +79,7 @@ pub mod tab_color {
     pub const PLAIN: u32 = 0xFF_FF_FF_FF;
     pub const REDSTONE: u32 = 0xFF_C9_07_1F;
     pub const SECURITY: u32 = 0xFF_FF_A1_60;
+    pub const QIO_FREQUENCY: u32 = 0xFF_FF_FF_FF;
 }
 
 /// A side tab (`GuiInsetElement` on a `GuiSideHolder`): the 26-wide holder tinted `tint`, on the
@@ -307,6 +308,27 @@ pub fn scroll_text(draw: &mut dyn DrawContext, text: &str, at: [f32; 2], width: 
     }
 }
 
+/// [`scroll_text`] of runs in their own colours, at the text's own size.
+pub fn scroll_runs(draw: &mut dyn DrawContext, runs: &[(String, u32)], at: [f32; 2], width: f32) {
+    let over = runs.iter().map(|(t, _)| draw.text_width(t)).sum::<f32>() - width;
+    let clipped = over > 0.0 && draw.push_clip([at[0], at[1] - 1.0, width, 11.0]).is_ok();
+    let mut x = at[0] - if over > 0.0 { overflowed(f64::from(over), seconds_open()) as f32 } else { 0.0 };
+    for (text, color) in runs {
+        draw.text(text, [x, at[1]], *color, false);
+        x += draw.text_width(text);
+    }
+    if clipped {
+        let _ = draw.pop_clip();
+    }
+}
+
+/// A button in a colour of its own (`blitColor`).
+pub fn tinted_button(draw: &mut dyn DrawContext, rect: [f32; 4], tint: u32) {
+    if !sliced_tinted(draw, "mekanism:button", [200.0, 20.0], 2.0, rect, Some(tint)) {
+        draw.fill(rect, tint);
+    }
+}
+
 /// `GuiDigitalSwitch`, 15 × 17 at `at`: on above off, the state's half lit.
 pub fn digital_switch(host: &dyn mod_api::ClientHost, draw: &mut dyn DrawContext, at: [f32; 2], on: bool) {
     for (i, (lit, key)) in [(on, "boolean.mekanism.on"), (!on, "boolean.mekanism.off")].into_iter().enumerate() {
@@ -465,6 +487,8 @@ pub fn digital_bar(draw: &mut dyn DrawContext, rect: [f32; 4], fraction: f32) {
 pub enum Tip {
     /// `GuiVerticalPowerBar` / `GuiEnergyGauge`: stored / capacity in joules (`EnergyDisplay`).
     Energy(u64, u64),
+    /// A held item's energy in joules, without its capacity.
+    Stored(u64),
     /// A power bar whose screen gave only its fill.
     EnergyPercent(f32),
     /// A gauge whose screen gave only its fill.
@@ -531,6 +555,7 @@ pub fn tip_lines(host: &dyn mod_api::ClientHost, tip: &Tip) -> Vec<String> {
         Tip::Energy(0, _) | Tip::Amount { amount: 0, .. } => vec![tr("gui.mekanism.empty", &[])],
         Tip::Fill(f) if *f <= 0.0 => vec![tr("gui.mekanism.empty", &[])],
         Tip::Energy(stored, capacity) => vec![tr("generic.mekanism.fraction", &[&crate::mb_screen::joules(*stored), &crate::mb_screen::joules(*capacity)])],
+        Tip::Stored(stored) => vec![crate::mb_screen::joules(*stored)],
         Tip::EnergyPercent(f) => vec![tr("gui.mekanism.energy", &[&percent(*f)])],
         Tip::Fill(f) => vec![tr("gui.mekanism.storing", &[&percent(*f)])],
         Tip::Amount { key, amount } => {
@@ -995,7 +1020,7 @@ mod tests {
                     || text.contains("inventory_label(")
                     || text.contains("\"container.inventory\"")
                     || text.contains("dashboard_labels(")
-                    || ["tweaker.rs", "matrix_stats.rs", "portable_teleporter.rs", "mb_page.rs"].iter().any(|f| file == *f);
+                    || ["tweaker.rs", "matrix_stats.rs", "portable_teleporter.rs", "qio_select.rs", "mb_page.rs"].iter().any(|f| file == *f);
                 assert!(titled, "{file} declares a screen but draws no title");
                 assert!(labelled, "{file} declares a screen but draws no inventory label");
             }

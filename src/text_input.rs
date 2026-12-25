@@ -184,16 +184,6 @@ pub fn set_rules(menu: &'static str, max: usize, allowed: fn(char) -> bool) {
     });
 }
 
-/// Sets the prefix unless another field of the screen claimed it (a prefix other than the
-/// frequency window's `public:` / `private:`).
-pub fn set_default_prefix(menu: &'static str, prefix: &str) {
-    with(|f| {
-        if f.menu == Some(menu) && (f.prefix.is_empty() || f.prefix == "public:" || f.prefix == "private:") {
-            f.prefix = prefix.to_owned();
-        }
-    });
-}
-
 /// The prefix the field of `menu` sends with (which of a screen's fields has it).
 pub fn prefix(menu: &'static str) -> String {
     with(|f| if f.menu == Some(menu) { f.prefix.clone() } else { String::new() })

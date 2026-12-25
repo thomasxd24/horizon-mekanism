@@ -173,6 +173,7 @@ mod oredictionificator;
 mod oredict_filter;
 mod chem_items;
 mod item_chemicals;
+mod freq_select;
 mod frequencies;
 mod hud;
 mod helmet_hud;
@@ -276,6 +277,8 @@ impl Hooks for Mekanism {
         readers::register(r);
         portable_qio::register(r);
         portable_teleporter::register(r);
+        freq_select::register(r);
+        qio_select::register(r);
         balloons::register(r);
         flame::register(r);
         walkie::register(r);
@@ -291,17 +294,16 @@ impl Hooks for Mekanism {
                 (laser::AMPLIFIER, laser::set_amp_text),
                 (fission::ID, fission::set_rate_limit),
                 (fusion::ID, fusion::set_injection),
-                (entangloporter::ID, entangloporter::set_frequency),
+                (entangloporter::ID, freq_select::typed),
                 (oredictionificator::ID, oredictionificator::edit_filter),
                 (miner_config::ID, miner_config::text),
                 (portable_qio::ID, portable_qio::set_search),
-                (portable_teleporter::ID, portable_teleporter::set_frequency),
-                (teleporter::ID, teleporter::set_frequency),
-                (qio::DRIVE_ARRAY, qio::set_frequency),
-                (qio::DASHBOARD, qio::set_frequency),
-                (qio::IMPORTER, qio::set_frequency),
-                (qio::EXPORTER, qio::set_frequency),
-                (qio::REDSTONE_ADAPTER, qio::set_frequency),
+                (portable_teleporter::ID, freq_select::typed),
+                (teleporter::ID, freq_select::typed),
+                (qio_select::TILE_MENU, freq_select::typed),
+                (qio_select::ITEM_MENU, freq_select::typed),
+                (qio::DASHBOARD, qio::typed),
+                (qio::REDSTONE_ADAPTER, qio::typed),
             ],
         );
         alarm::register(r);
@@ -447,6 +449,9 @@ impl Hooks for Mekanism {
             obsidian_tnt::tick(host);
             portable_qio::tick(host);
             portable_teleporter::tick(host);
+            frequencies::tick();
+            freq_select::tick(host);
+            qio_select::tick(host);
             item_chemicals::tick();
         }
     }
@@ -460,6 +465,7 @@ impl Hooks for Mekanism {
     fn menu_closed(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuClosedEvent) {
         portable_qio::closed(host, event);
         portable_teleporter::closed(event);
+        freq_select::closed_menu(event);
         personal::closed(event);
         miner_config::closed(event);
         matrix_stats::closed(event);
@@ -656,6 +662,7 @@ impl Hooks for Mekanism {
         gear_sound::end_tick(&*host);
         text_input::client_tick(host);
         sorter_filters::client_tick(host);
+        freq_select::client_tick(host);
         security_tab::client_tick(host);
         machine_screen::client_tick(host);
         dropper::client_tick(host);
@@ -776,6 +783,7 @@ impl Hooks for Mekanism {
 
     fn screen_render_foreground(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenRenderForegroundEvent<'_>) {
         sorter_filters::render(host, event);
+        freq_select::render(host, event);
     }
 
     fn screen_mouse_button_pressed_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
@@ -783,6 +791,7 @@ impl Hooks for Mekanism {
         station::pressed(event);
         if machine_screen::clicked(host, event) == Flow::Cancel
             || sorter_filters::clicked(host, event) == Flow::Cancel
+            || freq_select::clicked(event) == Flow::Cancel
             || tweaker::clicked(host, event) == Flow::Cancel
             || radial::clicked(host, event) == Flow::Cancel
             || units::clicked(host, event) == Flow::Cancel
@@ -796,7 +805,7 @@ impl Hooks for Mekanism {
 
     fn screen_mouse_dragged_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseDraggedPreEvent<'_>) -> Flow {
         text_input::mouse_dragged(event.screen.mouse);
-        if windows::dragged(event.screen.mouse) == Flow::Cancel || qio_scroll::dragged(event) == Flow::Cancel || station::dragged(event) == Flow::Cancel {
+        if windows::dragged(event.screen.mouse) == Flow::Cancel || freq_select::dragged(event) == Flow::Cancel || qio_scroll::dragged(event) == Flow::Cancel || station::dragged(event) == Flow::Cancel {
             return Flow::Cancel;
         }
         tweaker::dragged(host, event)
@@ -806,6 +815,7 @@ impl Hooks for Mekanism {
         tweaker::released(event.screen);
         station::released();
         windows::released();
+        freq_select::released();
         qio_scroll::released();
         Flow::Continue
     }
@@ -819,8 +829,7 @@ impl Hooks for Mekanism {
         qio_scroll::closed();
         sorter_filters::closed();
         oredict_filter::closed();
-        frequencies::closed();
-        qio_select::closed();
+        freq_select::closed();
     }
 
     fn screen_key_released_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenKeyReleasedPreEvent<'_>) -> Flow {
@@ -834,7 +843,8 @@ impl Hooks for Mekanism {
             || tweaker::scrolled(host, event) == Flow::Cancel
             || station::scrolled(event) == Flow::Cancel
             || qio_scroll::scrolled(event) == Flow::Cancel
-            || sorter_filters::scrolled(event) == Flow::Cancel;
+            || sorter_filters::scrolled(event) == Flow::Cancel
+            || freq_select::scrolled(event) == Flow::Cancel;
         if taken {
             return Flow::Cancel;
         }
@@ -845,7 +855,7 @@ impl Hooks for Mekanism {
         if matches!(tweaker::key_pressed(host, event), Flow::Cancel) {
             return Flow::Cancel;
         }
-        if sorter_filters::key_pressed(event) == Flow::Cancel {
+        if sorter_filters::key_pressed(event) == Flow::Cancel || freq_select::key_pressed(event) == Flow::Cancel {
             return Flow::Cancel;
         }
         text_input::key_pressed(host, event)

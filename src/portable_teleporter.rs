@@ -1,18 +1,14 @@
 //! The portable teleporter's screen (`GuiPortableTeleporter`, `PortableTeleporterContainer`):
-//! using the item opens the teleporter frequencies the player may use (public ones and their
-//! own private ones) to pick, name, leave or colour; the item keeps the pick. The teleport
-//! button works while the status is ready, closes the screen and, after `portableTeleporterDelay`
-//! (a setting, 0 as in Mekanism), sends the player to the frequency's nearest teleporter
-//! (`PacketPortableTeleporterTeleport`, [`crate::teleporter::portable_jump`]). While the delay
-//! runs the player sees 100 portal particles a tick around them (`ClientTickHandler`).
-//!
-//! Adapted: the server counts the delay (Mekanism: the client, then a packet); the status is
-//! text on the screen (Mekanism: an icon with a tooltip); a teleporter linked by an item in its
-//! slot (from before named frequencies) is still linked by using the item on it.
+//! using the item opens the teleporter frequencies ([`crate::freq_select`]); the item keeps the
+//! pick. The teleport button works while the status is ready and closes the screen. The client
+//! then counts `portableTeleporterDelay` (a setting, 0 as in Mekanism) down with 100 portal
+//! particles a tick around the player (`ClientTickHandler.portableTeleport`), and asks the server
+//! for the jump to the frequency's nearest teleporter (`PacketPortableTeleporterTeleport`,
+//! [`crate::teleporter::portable_jump`]).
 
 use crate::entangloporter::Key;
-use crate::teleporter::{self, COLORS, Link as LINK, Status};
-use mod_api::{ClientHost, Compound, Hand, Host, ItemStack, MenuReplace, PayloadCodec, PayloadId, PlayerRef, Registrar, ServerHost, Tag, Text, ToClient};
+use crate::teleporter::{self, Link as LINK, Status};
+use mod_api::{ClientHost, Hand, Host, ItemStack, MenuReplace, PayloadCodec, PayloadId, PlayerRef, Registrar, ServerHost, Text, ToClient, ToServer};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -23,15 +19,11 @@ pub const SLOTS: usize = 1;
 const W: f32 = 176.0;
 const H: f32 = 172.0;
 const OFF: [f32; 2] = [-10_000.0, -10_000.0];
-const PANEL: crate::frequencies::Panel = crate::frequencies::Panel { at: [8.0, 14.0] };
-const STATUS: [f32; 4] = [8.0, 90.0, 126.0, 29.0];
-const COLOR_BUTTON: [f32; 4] = [138.0, 92.0, 18.0, 18.0];
-const POWER: [f32; 4] = [160.0, 88.0, 8.0, 54.0];
+const SELECTOR: crate::freq_select::Selector = crate::freq_select::Selector { menu: ID, y: 14.0, color: true, size: [W, H] };
+const POWER: [f32; 4] = [158.0, 26.0, 6.0, 54.0];
 /// `GuiPortableTeleporter`'s teleport button.
 const TELEPORT: [f32; 4] = [42.0, 147.0, 92.0, 20.0];
 const TELEPORT_BUTTON: i32 = 190;
-const NEXT_COLOR: i32 = 197;
-const PREVIOUS_COLOR: i32 = 198;
 /// Portal particles a tick while the delay runs.
 const PARTICLES: usize = 100;
 
@@ -39,19 +31,9 @@ const PARTICLES: usize = 100;
 struct Open {
     window: i32,
     hand: Hand,
-    /// The list's scroll, as [`crate::frequencies`] reads it.
-    nbt: Compound,
     sent: Option<Info>,
 }
 static OPEN: Mutex<BTreeMap<u128, Open>> = Mutex::new(BTreeMap::new());
-
-/// A jump waiting for its delay (`TeleportData`).
-struct Waiting {
-    hand: Hand,
-    freq: String,
-    ticks: i32,
-}
-static WAITING: Mutex<BTreeMap<u128, Waiting>> = Mutex::new(BTreeMap::new());
 
 /// What the screen shows.
 #[derive(PayloadCodec, Clone, PartialEq)]
@@ -59,35 +41,36 @@ pub struct Info {
     energy: i32,
     /// [`Status`] as a number.
     status: i32,
-    /// The named frequency's colour, or -1.
-    color: i32,
-    /// The item naming an item-slot frequency, else empty.
-    item: String,
-    /// The frequency list ([`crate::frequencies::menu_data`]).
-    freq: Vec<i32>,
+    /// The hand holding it, 0 the main one.
+    hand: i32,
+    /// The ticks a jump waits.
+    delay: i32,
 }
 
-/// Tells the client its delay started: the ticks to draw particles for.
-#[derive(PayloadCodec)]
-pub struct Delay {
-    ticks: i32,
+/// `PacketPortableTeleporterTeleport`.
+#[derive(PayloadCodec, Clone, Debug, PartialEq)]
+pub struct Teleport {
+    hand: i32,
+    /// [`Key::encode`].
+    key: String,
 }
+
+/// A jump the client counts down to (`TeleportData`).
+struct Waiting {
+    ticks: i32,
+    teleport: Teleport,
+}
+static WAITING: Mutex<Option<Waiting>> = Mutex::new(None);
 
 static INFO_TOKEN: OnceLock<ToClient<Info>> = OnceLock::new();
-static DELAY_TOKEN: OnceLock<ToClient<Delay>> = OnceLock::new();
+static TELEPORT_TOKEN: OnceLock<ToServer<Teleport>> = OnceLock::new();
 static PORTAL: OnceLock<mod_api::ParticleKey> = OnceLock::new();
 static MENU_KEY: OnceLock<mod_api::MenuKey> = OnceLock::new();
 static SHOWN: Mutex<Option<Info>> = Mutex::new(None);
-static PARTICLE_TICKS: AtomicU32 = AtomicU32::new(0);
 
-/// The named frequency a link names, else none (an item-slot one).
+/// The frequency a link names.
 fn named(link: &str) -> Option<Key> {
-    Key::decode(link.strip_prefix("named|")?)
-}
-
-/// `FrequencyType.getFrequency(identity, player)`: whether `player` may use the linked one.
-pub fn may_use(link: &str, player: u128) -> bool {
-    named(link).is_none_or(|k| k.usable_by(player))
+    crate::frequencies::of_link(link)
 }
 
 /// The status's order of checks (`PortableTeleporterContainer.addContainerTrackers`): `active`
@@ -111,13 +94,10 @@ fn held(host: &mut dyn ServerHost, player: PlayerRef, hand: Hand) -> Option<Item
     (stack.item().id(&*host) == ID && stack.count() == 1).then_some(stack)
 }
 
-fn link_of(stack: &ItemStack, player: u128) -> Option<String> {
-    stack.get(&LINK).filter(|l| may_use(l, player) && listed(l))
-}
-
-/// Whether the named frequency of a link still exists (`FrequencyLookup.getFrequency`).
-fn listed(link: &str) -> bool {
-    named(link).is_none_or(|k| crate::frequencies::all(teleporter::KIND).contains(&k))
+/// The frequency of `stack` (`FrequencyType.getFrequency(identity, player)`): one that exists and
+/// `player` may use.
+fn key_of(stack: &ItemStack, player: u128) -> Option<Key> {
+    named(&stack.get(&LINK)?).filter(|k| k.usable_by(player) && crate::frequencies::all(teleporter::KIND).contains(k))
 }
 
 /// Closes `player`'s open screen (`player.closeContainer()`).
@@ -184,14 +164,33 @@ pub fn open(host: &mut dyn ServerHost, player: PlayerRef, hand: Hand) -> Option<
     };
     let title = Text::translate("item.mekanism.portable_teleporter", vec![]);
     let window = player.open_mod_menu(host, key, title, Vec::new(), None, MenuReplace::CloseFirst).ok()??;
-    OPEN.lock().unwrap().insert(player.uuid(), Open { window, hand, nbt: Compound::new(), sent: None });
+    OPEN.lock().unwrap().insert(player.uuid(), Open { window, hand, sent: None });
     send(host, player.uuid());
+    crate::freq_select::opened(host, player.uuid(), ID, teleporter::KIND, crate::freq_select::Target::Item, window);
     Some(())
+}
+
+/// The frequency of the teleporter whose screen `player` has open.
+pub fn picked(host: &mut dyn ServerHost, uuid: u128) -> Option<Key> {
+    let hand = OPEN.lock().unwrap().get(&uuid).map(|o| o.hand)?;
+    let player = host.player(uuid)?;
+    key_of(&held(host, player, hand)?, uuid)
+}
+
+/// `key` picked on the screen: the item's.
+pub fn pick(host: &mut dyn ServerHost, uuid: u128, key: &Key) {
+    let Some(hand) = OPEN.lock().unwrap().get(&uuid).map(|o| o.hand) else { return };
+    let Some(player) = host.player(uuid) else { return };
+    let Some(mut stack) = held(host, player, hand) else { return };
+    if stack.set(&LINK, crate::frequencies::link(key)).is_ok() {
+        teleporter::set_held(host, player, hand, stack);
+        send(host, uuid);
+    }
 }
 
 /// Sends the open screen's data when it changed; closes it when the item left the hand.
 fn send(host: &mut dyn ServerHost, uuid: u128) {
-    let Some((hand, mut nbt)) = OPEN.lock().unwrap().get(&uuid).map(|o| (o.hand, o.nbt.clone())) else { return };
+    let Some(hand) = OPEN.lock().unwrap().get(&uuid).map(|o| o.hand) else { return };
     let Some(player) = host.player(uuid) else {
         OPEN.lock().unwrap().remove(&uuid);
         return;
@@ -201,22 +200,13 @@ fn send(host: &mut dyn ServerHost, uuid: u128) {
         OPEN.lock().unwrap().remove(&uuid);
         return;
     };
-    let link = link_of(&stack, uuid);
+    let link = key_of(&stack, uuid).map(|k| crate::frequencies::link(&k));
     let energy = crate::energy_items::stored(&stack).unwrap_or(0);
-    let key = link.as_deref().and_then(named);
-    if let Some(k) = &key {
-        nbt.insert("frequency".into(), Tag::String(k.encode().as_str().into()));
-    }
-    let item = match (&key, &link) {
-        (None, Some(l)) => l.split('|').next().unwrap_or_default().to_owned(),
-        _ => String::new(),
-    };
     let info = Info {
         energy: energy as i32,
         status: status_of(&*host, player, link.as_deref(), energy) as i32,
-        color: key.as_ref().map_or(-1, |k| teleporter::color_of(k) as i32),
-        item,
-        freq: crate::frequencies::menu_data(teleporter::KIND, &nbt, uuid, &|p| crate::frequencies::player_name(&*host, p)),
+        hand: i32::from(hand == Hand::Off),
+        delay: crate::server_config::get().portable_teleporter_delay,
     };
     {
         let mut all = OPEN.lock().unwrap();
@@ -231,80 +221,23 @@ fn send(host: &mut dyn ServerHost, uuid: u128) {
     }
 }
 
-/// Links the item in the hand of the open screen (none: leaves the frequency).
-fn set_link(host: &mut dyn ServerHost, uuid: u128, link: Option<String>) {
-    let Some(hand) = OPEN.lock().unwrap().get(&uuid).map(|o| o.hand) else { return };
-    let Some(player) = host.player(uuid) else { return };
-    let Some(mut stack) = held(host, player, hand) else { return };
-    match link {
-        Some(l) => {
-            let _ = stack.set(&LINK, l);
-        }
-        None => stack.remove(&LINK),
-    }
-    teleporter::set_held(host, player, hand, stack);
-    send(host, uuid);
-}
-
-/// A frequency typed into the screen: made if new, and the item's.
-pub fn set_frequency(host: &mut dyn ServerHost, player: u128, _: [i32; 3], text: &str) {
-    if !OPEN.lock().unwrap().contains_key(&player) {
-        return;
-    }
-    let Some(key) = crate::frequencies::parse(text, player) else { return };
-    crate::frequencies::add(teleporter::KIND, &key, player);
-    set_link(host, player, Some(crate::frequencies::link(&key)));
-}
-
-/// The teleport button (`ClientTickHandler.portableTeleport`): closes the screen, then jumps at
-/// once or after the delay.
-fn press_teleport(host: &mut dyn ServerHost, uuid: u128) -> Option<()> {
-    let hand = OPEN.lock().unwrap().get(&uuid).map(|o| o.hand)?;
+/// `PacketPortableTeleporterTeleport.handle`: the item must be in the hand, alone, and the
+/// player allowed to use it and the frequency.
+fn received(host: &mut dyn ServerHost, uuid: u128, t: &Teleport) -> Option<()> {
     let player = host.player(uuid)?;
+    let hand = if t.hand == 0 { Hand::Main } else { Hand::Off };
     let stack = held(host, player, hand)?;
-    let freq = link_of(&stack, uuid)?;
-    let energy = crate::energy_items::stored(&stack).unwrap_or(0);
-    if status_of(&*host, player, Some(&freq), energy) != Status::Ready {
+    if !crate::security::can_access(host, &crate::security::item_security(&stack), uuid) {
         return None;
     }
+    let key = Key::decode(&t.key).filter(|k| k.usable_by(uuid) && crate::frequencies::all(teleporter::KIND).contains(k))?;
+    teleporter::portable_jump(host, player, hand, &stack, &crate::frequencies::link(&key))?;
     close(host, player);
-    OPEN.lock().unwrap().remove(&uuid);
-    let ticks = crate::server_config::get().portable_teleporter_delay;
-    if ticks <= 0 {
-        return jump(host, uuid, hand, &freq);
-    }
-    WAITING.lock().unwrap().insert(uuid, Waiting { hand, freq, ticks });
-    if let Some(token) = DELAY_TOKEN.get() {
-        let _ = token.send(host, player, &Delay { ticks });
-    }
     Some(())
 }
 
-/// `PacketPortableTeleporterTeleport.handle`: the item must still be in the hand.
-fn jump(host: &mut dyn ServerHost, uuid: u128, hand: Hand, freq: &str) -> Option<()> {
-    let player = host.player(uuid)?;
-    let stack = held(host, player, hand)?;
-    if !may_use(freq, uuid) || !listed(freq) {
-        return None;
-    }
-    teleporter::portable_jump(host, player, hand, &stack, freq)
-}
-
-/// Counts the waiting jumps down one tick; those due.
-fn due(waiting: &mut BTreeMap<u128, Waiting>) -> Vec<(u128, Waiting)> {
-    for w in waiting.values_mut() {
-        w.ticks -= 1;
-    }
-    let done: Vec<u128> = waiting.iter().filter(|(_, w)| w.ticks <= 0).map(|(u, _)| *u).collect();
-    done.into_iter().filter_map(|u| waiting.remove(&u).map(|w| (u, w))).collect()
-}
-
-/// Every server tick: the jumps whose delay ended; every fifth, the open screens' data.
+/// Every fifth server tick: the open screens' data.
 pub fn tick(host: &mut dyn ServerHost) {
-    let ready = due(&mut WAITING.lock().unwrap());
-    for (uuid, w) in ready {
-        let _ = jump(host, uuid, w.hand, &w.freq);
-    }
     static TICKS: AtomicU32 = AtomicU32::new(0);
     if TICKS.fetch_add(1, Ordering::Relaxed).is_multiple_of(5) {
         let open: Vec<u128> = OPEN.lock().unwrap().keys().copied().collect();
@@ -326,23 +259,37 @@ fn particle_at(player: [f64; 3], r: [f64; 3]) -> [f64; 3] {
     [player[0] + r[0] - 0.5, player[1] + r[1] * 2.0 - 2.0, player[2] + r[2] - 0.5]
 }
 
-/// The portal particles around the local player while their delay runs.
+/// `ClientTickHandler.onTick`: the portal particles around the player while their jump waits, and
+/// the jump once its time has come.
 pub fn client_tick(host: &mut dyn ClientHost) {
     let Some(player) = host.local_player() else {
-        PARTICLE_TICKS.store(0, Ordering::Relaxed);
+        *WAITING.lock().unwrap() = None;
         return;
     };
-    let left = PARTICLE_TICKS.load(Ordering::Relaxed);
-    if left == 0 || host.is_paused() {
+    if host.is_paused() {
         return;
     }
-    PARTICLE_TICKS.store(left - 1, Ordering::Relaxed);
-    let (Some(key), Some(at)) = (PORTAL.get(), player.entity().position(&*host)) else { return };
-    let options = mod_api::ParticleOptions::simple(*key);
-    for _ in 0..PARTICLES {
-        let r = std::array::from_fn(|_| crate::gear::fx_random());
-        let _ = host.add_particle(&options, particle_at(at, r), [0.0, 1.0, 0.0]);
+    let (particles, due) = step(&mut WAITING.lock().unwrap());
+    if particles && let (Some(key), Some(at)) = (PORTAL.get(), player.entity().position(&*host)) {
+        let options = mod_api::ParticleOptions::simple(*key);
+        for _ in 0..PARTICLES {
+            let r = std::array::from_fn(|_| crate::gear::fx_random());
+            let _ = host.add_particle(&options, particle_at(at, r), [0.0, 1.0, 0.0]);
+        }
     }
+    if let (Some(teleport), Some(token)) = (due, TELEPORT_TOKEN.get()) {
+        let _ = token.send(host, &teleport);
+    }
+}
+
+/// A tick of the waiting jump: whether it shows particles, and the jump when it is due. One
+/// without a delay goes at once.
+fn step(waiting: &mut Option<Waiting>) -> (bool, Option<Teleport>) {
+    let Some(w) = waiting else { return (false, None) };
+    let particles = w.ticks > 0;
+    w.ticks -= 1;
+    let due = w.ticks <= 0;
+    (particles, if due { waiting.take().map(|w| w.teleport) } else { None })
 }
 
 struct Screen;
@@ -361,26 +308,23 @@ impl mod_api::MenuPart for Screen {
         Some(mod_api::Screen { width: W, height: H, slots: crate::machine::screen_slots(vec![Some(OFF); SLOTS]), inventory_x: OFF[0], inventory_y: OFF[1], own_background: true, own_labels: true, ..Default::default() })
     }
 
+    /// The teleport button (`ClientTickHandler.portableTeleport`): the server closes the screen, the
+    /// client counts the delay.
     fn menu_screen_click(&self, _: &dyn ClientHost, event: &mut mod_api::MenuScreenClickEvent<'_>) -> Option<i32> {
-        let shown = SHOWN.lock().unwrap().clone();
-        let info = shown?;
-        if crate::mb_screen::inside(event.at, TELEPORT) {
-            return (info.status == Status::Ready as i32).then_some(TELEPORT_BUTTON);
+        let info = SHOWN.lock().unwrap().clone()?;
+        if event.right || !crate::mb_screen::inside(event.at, TELEPORT) || info.status != Status::Ready as i32 {
+            return None;
         }
-        if crate::mb_screen::inside(event.at, COLOR_BUTTON) {
-            return (info.color >= 0).then_some(if event.right { PREVIOUS_COLOR } else { NEXT_COLOR });
-        }
-        PANEL.click(ID, event.at, &info.freq)
+        let key = crate::freq_select::current(ID)?;
+        *WAITING.lock().unwrap() = Some(Waiting { ticks: info.delay, teleport: Teleport { hand: info.hand, key } });
+        Some(TELEPORT_BUTTON)
     }
 
     fn menu_screen_tooltip(&self, host: &dyn ClientHost, event: &mut mod_api::MenuScreenTooltipEvent<'_>) {
-        if crate::mb_screen::inside(event.at, COLOR_BUTTON) {
-            let color = SHOWN.lock().unwrap().as_ref().map_or(-1, |i| i.color);
-            let key = match usize::try_from(color).ok().and_then(|c| COLORS.get(c)) {
-                Some((name, _)) => format!("color.mekanism.{name}"),
-                None => "gui.mekanism.none".to_owned(),
-            };
-            event.lines.push(crate::mb_screen::tr(host, &key, &[]));
+        SELECTOR.tooltip(host, event.at, event.lines);
+        if crate::mb_screen::inside(event.at, teleporter::STATUS) {
+            let status = SHOWN.lock().unwrap().as_ref().map_or(Status::NoFrequency as i32, |i| i.status);
+            event.lines.push(crate::mb_screen::tr(host, teleporter::status_key(status), &[]));
         } else if let Some(tip) = crate::gui::tip_at(event.at) {
             event.lines.extend(crate::gui::tip_lines(host, &tip));
         }
@@ -391,69 +335,26 @@ impl mod_api::MenuPart for Screen {
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
         crate::gui::background(&mut *event.draw, event.origin, [W, H], &[], |_| crate::gui::SlotKind::Normal, OFF);
         let draw = &mut *event.draw;
-        crate::text_input::attach(ID, [0, 0, 0], 16, crate::frequencies::valid_char);
-        crate::gui::title(draw, event.origin, &crate::mb_screen::tr(host, "item.mekanism.portable_teleporter", &[]), [0.0, W], 4.0);
-        let shown = SHOWN.lock().unwrap().clone();
-        let Some(info) = shown else { return };
-        PANEL.draw(host, draw, event.origin, ID, &info.freq);
-        let name = if info.item.is_empty() { crate::frequencies::current_line(host, &info.freq) } else { info.item.clone() };
-        let mut lines = vec![name, crate::mb_screen::tr(host, teleporter::status_key(info.status), &[])];
-        if info.item.is_empty() {
-            lines.push(crate::frequencies::owner_line(host, &info.freq));
-        }
-        crate::mb_screen::inner_screen(draw, at(STATUS), &lines, 0.8);
-        let ready = info.status == Status::Ready as i32;
-        if !ready {
-            draw.fill([ox + STATUS[0] + 1.0, oy + STATUS[1] + 12.0, 2.0, 8.0], 0xFF_FF_55_55);
-        }
-        crate::mb_screen::button(draw, at(COLOR_BUTTON), "", info.color >= 0, 0xFF_40_40_40);
-        if let Some(&(_, rgb)) = usize::try_from(info.color).ok().and_then(|c| COLORS.get(c)) {
-            let b = at(COLOR_BUTTON);
-            draw.fill([b[0] + 3.0, b[1] + 3.0, b[2] - 6.0, b[3] - 6.0], 0xFF00_0000 | rgb);
-        }
+        crate::gui::title(draw, event.origin, &crate::mb_screen::tr(host, "item.mekanism.portable_teleporter", &[]), [24.0, W], 4.0);
+        SELECTOR.draw(host, draw, event.origin);
+        let info = SHOWN.lock().unwrap().clone().unwrap_or(Info { energy: 0, status: Status::NoFrequency as i32, hand: 0, delay: 0 });
+        teleporter::draw_status(draw, event.origin, info.status);
         let capacity = crate::config::gear::PORTABLE_TELEPORTER_MAX_ENERGY.get().max(1);
-        crate::gui::power_bar(draw, at(POWER), info.energy as f32 / capacity as f32);
-        crate::gui::retip(crate::gui::Tip::Energy(info.energy.max(0) as u64, capacity as u64));
-        crate::mb_screen::button(draw, at(TELEPORT), &crate::mb_screen::tr(host, "button.mekanism.teleport", &[]), ready, 0xFF_40_40_40);
+        let level = info.energy as f32 / capacity as f32;
+        crate::gui::power_bar(draw, at(POWER), level);
+        crate::gui::retip(crate::gui::Tip::Stored(info.energy.max(0) as u64));
+        if info.status == Status::NeedsEnergy as i32 {
+            crate::gui::bar_warning(draw, at(POWER), level);
+        }
+        let label = crate::mb_screen::tr(host, "button.mekanism.teleport", &[]);
+        crate::miner_config::text_button(draw, at(TELEPORT), &label, info.status == Status::Ready as i32);
     }
 
     fn menu_button_click(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonClickEvent<'_>) {
-        let (uuid, id) = (event.context.player, event.context.id);
-        if id == TELEPORT_BUTTON {
-            let _ = press_teleport(host, uuid);
-            return;
-        }
-        let Some((hand, mut nbt)) = OPEN.lock().unwrap().get(&uuid).map(|o| (o.hand, o.nbt.clone())) else { return };
-        let Some(player) = host.player(uuid) else { return };
-        let Some(stack) = held(host, player, hand) else { return };
-        let key = link_of(&stack, uuid).as_deref().and_then(named);
-        if matches!(id, NEXT_COLOR | PREVIOUS_COLOR) {
-            if let Some(k) = &key {
-                teleporter::set_color(k, teleporter::step_color(teleporter::color_of(k), id == NEXT_COLOR));
-                send(host, uuid);
-            }
-            return;
-        }
-        if id == 199 {
-            set_link(host, uuid, None);
-            return;
-        }
-        // The list opens on the item's frequency's mode.
-        if let Some(k) = &key {
-            nbt.insert("frequency".into(), Tag::String(k.encode().as_str().into()));
-        }
-        if crate::frequencies::press(teleporter::KIND, &mut nbt, id, uuid, uuid) {
-            // The pick goes to the item; the scroll stays with the open screen.
-            let picked = crate::frequencies::of(&nbt);
-            nbt.remove(&"frequency".into());
-            if let Some(o) = OPEN.lock().unwrap().get_mut(&uuid) {
-                o.nbt = nbt;
-            }
-            if picked == key {
-                send(host, uuid);
-            } else {
-                set_link(host, uuid, picked.map(|k| crate::frequencies::link(&k)));
-            }
+        if event.context.id == TELEPORT_BUTTON
+            && let Some(player) = host.player(event.context.player)
+        {
+            close(host, player);
         }
     }
 }
@@ -466,11 +367,13 @@ pub fn register(r: &mut dyn Registrar) {
         Ok(())
     });
     let _ = INFO_TOKEN.set(info);
-    let delay = r.payload_handlers().registrar("1").play_to_client_typed::<Delay>(PayloadId("mekanism:portable_teleporter_delay".into()), |delay, _| {
-        PARTICLE_TICKS.store(delay.ticks.max(0) as u32, Ordering::Relaxed);
+    let teleport = r.payload_handlers().registrar("1").play_to_server_typed::<Teleport>(PayloadId("mekanism:portable_teleporter_teleport".into()), |value, cx| {
+        let uuid = cx.player().map_err(|e| format!("{e:?}"))?.uuid();
+        let host = cx.server_host().map_err(|e| format!("{e:?}"))?;
+        let _ = received(host, uuid, &value);
         Ok(())
     });
-    let _ = DELAY_TOKEN.set(delay);
+    let _ = TELEPORT_TOKEN.set(teleport);
 }
 
 #[cfg(test)]
@@ -488,21 +391,14 @@ mod tests {
     }
 
     #[test]
-    fn only_the_owner_uses_a_private_frequency() {
-        let link = |owner| crate::frequencies::link(&Key { owner, trusted: false, name: "home".into() });
-        assert!(may_use(&link(None), 7));
-        assert!(may_use(&link(Some(7)), 7));
-        assert!(!may_use(&link(Some(8)), 7));
-        assert!(may_use("minecraft:stick|", 7));
-    }
-
-    #[test]
     fn a_jump_waits_out_its_delay() {
-        let mut w = BTreeMap::from([(1, Waiting { hand: Hand::Main, freq: "a".into(), ticks: 2 }), (2, Waiting { hand: Hand::Off, freq: "b".into(), ticks: 1 })]);
-        let first = due(&mut w);
-        assert_eq!(first.iter().map(|(u, _)| *u).collect::<Vec<_>>(), [2]);
-        assert_eq!(due(&mut w).len(), 1);
-        assert!(w.is_empty() && due(&mut w).is_empty());
+        let jump = |ticks| Some(Waiting { ticks, teleport: Teleport { hand: 1, key: "public:base".into() } });
+        let mut now = jump(0);
+        let (particles, due) = step(&mut now);
+        assert!(!particles && due.is_some_and(|t| t.hand == 1 && t.key == "public:base") && now.is_none());
+        let mut later = jump(2);
+        assert_eq!(step(&mut later), (true, None));
+        assert!(matches!(step(&mut later), (true, Some(_))) && step(&mut later) == (false, None));
     }
 
     #[test]
@@ -513,7 +409,7 @@ mod tests {
 
     #[test]
     fn the_screens_parts_do_not_overlap() {
-        let parts = [[8.0, 14.0, 160.0, 70.0], STATUS, COLOR_BUTTON, POWER, TELEPORT];
+        let parts = [[27.0, 14.0, 122.0, 131.0], teleporter::STATUS, POWER, TELEPORT];
         for (i, a) in parts.iter().enumerate() {
             assert!(a[0] + a[2] <= W && a[1] + a[3] <= H);
             for b in &parts[i + 1..] {

@@ -1,9 +1,7 @@
 //! The portable QIO dashboard (`ItemPortableQIODashboard`, `GuiPortableQIODashboard`): a QIO
 //! dashboard in the hand.
 //!
-//! Its frequency is taken from a QIO block by sneak-using it on the block (its named frequency
-//! or frequency item), or from the frequency item in the other hand by sneak-using it in the
-//! air. Using it opens Mekanism's dashboard screen (its own menu type, no block): the
+//! Using it opens Mekanism's dashboard screen (its own menu type, no block): the
 //! frequency's items 45 a page, a search field (`GuiQIOItemViewer`: words of the id, `@mod`,
 //! `#tag`), sorting by name, count, mod or item id, ascending or descending (`ListSortType`,
 //! `SortDirection`), the items and types stored, and three crafting windows (`QIOCraftingWindow`,
@@ -15,14 +13,14 @@
 //! cursor as vanilla slots do; taking the result crafts one (shift: as many as fit), refilling
 //! the grid from the frequency.
 //!
-//! The frequency tab on the right opens the frequency list (`GuiQIOFrequencySelect` from
-//! `GuiQIOFrequencyTab`): pick a public or own frequency, type a new name, or leave; the item
-//! keeps the pick.
+//! The frequency tab opens the frequency screen (`GuiQIOItemFrequencySelect`, `qio_select.rs`);
+//! the item keeps the pick.
 //!
 //! Adapted: the crafting windows are tabs beside one grid (Mekanism: floating windows); when the
 //! dashboard left the hand before the screen closed, the grids empty into the frequency; drags,
 //! number keys and double clicks do nothing; search matches ids, not translated names.
 
+use crate::entangloporter::Key;
 use crate::machine::Stack;
 use crate::qio;
 use mod_api::{
@@ -93,37 +91,56 @@ struct Open {
     drag: Option<(i32, Vec<i32>)>,
     /// What was last sent (slots, then the info), so an unchanged refresh sends nothing.
     sent: Option<(Vec<Option<ItemStack>>, String)>,
-    /// The frequency list's scroll (`frequency_scroll`) in a compound [`crate::frequencies`]
-    /// reads, with the named frequency picked.
-    freq_nbt: Compound,
 }
 
-/// The named frequency a link names (`named|<key>`), else none (an item-slot frequency).
-fn named(freq: &str) -> Option<crate::entangloporter::Key> {
-    crate::entangloporter::Key::decode(freq.strip_prefix("named|")?).filter(|k| !crate::frequencies::deleted("qio", k))
+/// The frequency of the dashboard `player` has in `hand`: one that exists and is theirs to use.
+fn key_of(stack: &ItemStack, player: u128) -> Option<Key> {
+    crate::frequencies::of_link(&stack.get(&Link)?).filter(|k| k.usable_by(player) && crate::frequencies::all(qio::KIND).contains(k))
 }
 
-/// The frequency list's data for `viewer`: the picked one from `freq`, the scroll from `nbt`.
-fn freq_data(host: &dyn ServerHost, freq: &str, nbt: &Compound, viewer: u128) -> Vec<i32> {
-    let mut c = nbt.clone();
-    match named(freq) {
-        Some(k) => {
-            c.insert("frequency".into(), Tag::String(k.encode().as_str().into()));
-        }
-        None => {
-            c.remove(&"frequency".into());
-        }
+fn held(host: &dyn ServerHost, uuid: u128, hand: Hand) -> Option<ItemStack> {
+    let living = host.living(host.player(uuid)?.entity())?;
+    living.hand_item(host, hand).filter(|s| s.item().id(host) == ID)
+}
+
+pub fn holds(host: &dyn ServerHost, uuid: u128, hand: Hand) -> bool {
+    held(host, uuid, hand).is_some()
+}
+
+pub fn key_in(host: &dyn ServerHost, uuid: u128, hand: Hand) -> Option<Key> {
+    key_of(&held(host, uuid, hand)?, uuid)
+}
+
+/// Puts the dashboard in `hand` on `key`.
+pub fn link(host: &mut dyn ServerHost, uuid: u128, hand: Hand, key: &Key) -> Option<()> {
+    let mut stack = held(host, uuid, hand)?;
+    stack.set(&Link, crate::frequencies::link(key)).ok()?;
+    let living = host.living(host.player(uuid)?.entity())?;
+    living.set_hand_item(host, hand, Some(stack)).ok()?;
+    Some(())
+}
+
+/// Opens the dashboard in `hand`, on its frequency if it still has one.
+pub fn open_held(host: &mut dyn ServerHost, uuid: u128, hand: Hand) -> Option<()> {
+    let key = key_in(host, uuid, hand);
+    if let Some(k) = &key {
+        // One from before named frequencies names an item.
+        link(host, uuid, hand, k)?;
     }
-    crate::qio_select::window_data(&c, viewer, [0, 0, 0], &|p| crate::frequencies::player_name(host, p))
+    let mut stack = held(host, uuid, hand)?;
+    if key.is_none() && stack.get(&Link).is_some() {
+        stack.remove(&Link);
+        let living = host.living(host.player(uuid)?.entity())?;
+        let _ = living.set_hand_item(host, hand, Some(stack.clone()));
+    }
+    let player = host.player(uuid)?;
+    open(host, player, key.map(|k| crate::frequencies::link(&k)).unwrap_or_default(), hand, stack.get(&Grids));
+    Some(())
 }
 
 thread_local! {
     /// Whether the search field (not the frequency name) has the typing.
     static SEARCHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-fn freq_window() -> crate::qio_select::Window {
-    crate::qio_select::Window { menu: ID, width: qio::WIDTH }
 }
 
 struct Grids;
@@ -326,8 +343,6 @@ pub struct Info {
     descending: bool,
     into_window: bool,
     window: i32,
-    /// The frequency list ([`crate::frequencies::window_data`]).
-    freq: Vec<i32>,
 }
 
 static INFO_TOKEN: OnceLock<ToClient<Info>> = OnceLock::new();
@@ -340,8 +355,8 @@ fn refresh(host: &mut dyn ServerHost, uuid: u128) {
 }
 
 fn send(host: &mut dyn ServerHost, uuid: u128, force: bool) {
-    let Some((window, freq, page, search, (sort, descending, into_window), grid, active, freq_nbt)) =
-        with_open(uuid, |s| (s.window, s.freq.clone(), s.page, s.search.clone(), (s.sort, s.descending, s.into_window), s.grid.clone(), s.active, s.freq_nbt.clone()))
+    let Some((window, freq, page, search, (sort, descending, into_window), grid, active)) =
+        with_open(uuid, |s| (s.window, s.freq.clone(), s.page, s.search.clone(), (s.sort, s.descending, s.into_window), s.grid.clone(), s.active))
     else {
         return;
     };
@@ -370,9 +385,8 @@ fn send(host: &mut dyn ServerHost, uuid: u128, force: bool) {
         descending,
         into_window,
         window: active as i32,
-        freq: freq_data(&*host, &freq, &freq_nbt, uuid),
     };
-    let key = format!("{} {} {} {} {} {} {} {into_window} {} {:?}", info.page, info.pages, info.items, info.types, info.search, info.sort, info.descending, info.window, info.freq);
+    let key = format!("{} {} {} {} {} {} {} {into_window} {}", info.page, info.pages, info.items, info.types, info.search, info.sort, info.descending, info.window);
     let sent = (items.clone(), key);
     let changed = with_open(uuid, |s| {
         s.shown = shown;
@@ -408,7 +422,7 @@ fn open(host: &mut dyn ServerHost, player: PlayerRef, freq: String, hand: Hand, 
         let windows = read_grids(&*host, saved.as_ref());
         let grid = windows[0].clone();
         let into_window = read_target(saved.as_ref());
-        o.get_or_insert_with(HashMap::new).insert(uuid, Open { window, freq, page: 0, rows: 1, search: String::new(), sort: 0, descending: false, shown: vec![None; VIEW], grid, windows, active: 0, hand, into_window, drag: None, sent: None, freq_nbt: Compound::new() });
+        o.get_or_insert_with(HashMap::new).insert(uuid, Open { window, freq, page: 0, rows: 1, search: String::new(), sort: 0, descending: false, shown: vec![None; VIEW], grid, windows, active: 0, hand, into_window, drag: None, sent: None });
     }
     refresh(host, uuid);
 }
@@ -749,16 +763,8 @@ fn drag(host: &mut dyn ServerHost, uuid: u128, player: PlayerRef, event: &mod_ap
     }
 }
 
-/// A typed search (`mekanism:text_entry`, prefixed `search:`), or a new frequency name
-/// (`public:`, `trusted:` or `private:`).
+/// A typed search (`mekanism:text_entry`, prefixed `search:`).
 pub fn set_search(host: &mut dyn ServerHost, player: u128, _: [i32; 3], text: &str) {
-    if !text.starts_with(SEARCH_PREFIX)
-        && let Some(key) = crate::frequencies::parse(text, player)
-    {
-        crate::frequencies::add("qio", &key, player);
-        set_link(host, player, Some(crate::frequencies::link(&key)));
-        return;
-    }
     if let Some((sort, descending)) = qio::parse_sort(text) {
         with_open(player, |s| (s.sort, s.descending) = (sort, descending));
         refresh(host, player);
@@ -773,31 +779,6 @@ pub fn set_search(host: &mut dyn ServerHost, player: u128, _: [i32; 3], text: &s
     {
         refresh(host, player);
     }
-}
-
-/// Puts the open dashboard on `freq` (none: off any), in the menu and the item in the hand.
-fn set_link(host: &mut dyn ServerHost, uuid: u128, freq: Option<String>) {
-    let Some((hand, old)) = with_open(uuid, |s| (s.hand, s.freq.clone())) else { return };
-    // The grids stay with the dashboard; the list shows the new frequency.
-    with_open(uuid, |s| {
-        s.freq = freq.clone().unwrap_or_default();
-        s.page = 0;
-    });
-    if let Some(player) = host.player(uuid)
-        && let Some(living) = host.living(player.entity())
-        && let Some(mut stack) = living.hand_item(&*host, hand)
-        && stack.item().id(&*host) == ID
-        && stack.get(&Link).unwrap_or_default() == old
-    {
-        match &freq {
-            Some(f) => {
-                let _ = stack.set(&Link, f.clone());
-            }
-            None => stack.remove(&Link),
-        }
-        let _ = living.set_hand_item(host, hand, Some(stack));
-    }
-    refresh(host, uuid);
 }
 
 /// Every half second the open dashboards show the frequency as it is now (Mekanism syncs the
@@ -873,8 +854,7 @@ impl mod_api::MenuPart for Screen {
 
     fn menu_screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::MenuScreenClickEvent<'_>) -> Option<i32> {
         SEARCHING.with(|s| s.set(false));
-        let freq = SHOWN.lock().unwrap().as_ref().map(|i| i.freq.clone()).unwrap_or_default();
-        if let Some(b) = freq_window().click(event.at, event.right, &freq) {
+        if let Some(b) = crate::qio_select::tab_click(event.at, event.right) {
             return Some(b);
         }
         if crate::mb_screen::inside(event.at, SEARCH_FIELD) {
@@ -890,9 +870,8 @@ impl mod_api::MenuPart for Screen {
     fn menu_screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::MenuScreenTooltipEvent<'_>) {
         let guard = SHOWN.lock().unwrap();
         let (sort, descending, into_window) = guard.as_ref().map_or((0, false, false), |i| (i.sort, i.descending, i.into_window));
-        let freq = guard.as_ref().map(|i| i.freq.clone()).unwrap_or_default();
         drop(guard);
-        freq_window().tooltip(host, event.at, &freq, event.lines);
+        crate::qio_select::tab_tooltip(host, event.at, event.lines);
         qio::auto_focus_tooltip(host, event.at, event.lines);
         qio::target_tooltip(host, event.at, into_window, event.lines);
         crate::qio_scroll::tooltip(host, event.at, ROWS.load(Ordering::Relaxed), event.lines);
@@ -915,6 +894,7 @@ impl mod_api::MenuPart for Screen {
                 qio::focus_search(ID);
             }
         }
+        crate::qio_select::draw_tab(draw, event.origin);
         qio::auto_focus_tab(host, draw, event.origin);
         qio::send_sort(host, ID, [0, 0, 0]);
         let guard = SHOWN.lock().unwrap();
@@ -945,31 +925,15 @@ impl mod_api::MenuPart for Screen {
         qio::dashboard_labels(host, draw, low);
         if let Some(i) = info {
             qio::draw_sort_and_windows(host, draw, low, i.sort, i.descending, i.window);
-            freq_window().draw(host, draw, event.origin, &i.freq);
         }
     }
 
     fn menu_button_click(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonClickEvent<'_>) {
         let uuid = event.context.player;
         let id = event.context.id;
-        if crate::qio_select::is_button(id) {
-            // The frequency select window (`GuiQIOItemFrequencySelect`): mode, scroll, leave,
-            // pick, delete or colour.
-            let Some((mut nbt, freq)) = with_open(uuid, |s| (s.freq_nbt.clone(), s.freq.clone())) else { return };
-            let before = named(&freq);
-            if let Some(k) = &before {
-                nbt.insert("frequency".into(), Tag::String(k.encode().as_str().into()));
-            }
-            if crate::qio_select::press(&mut nbt, id, uuid, uuid) {
-                let picked = crate::frequencies::of(&nbt);
-                nbt.remove(&"frequency".into());
-                with_open(uuid, |s| s.freq_nbt = nbt);
-                // Deleting another than the picked one keeps the link (or the item-slot one).
-                if id == 199 || picked != before {
-                    set_link(host, uuid, picked.map(|k| crate::frequencies::link(&k)));
-                } else {
-                    refresh(host, uuid);
-                }
+        if id == crate::qio_select::OPEN {
+            if let Some(hand) = with_open(uuid, |s| s.hand) {
+                let _ = crate::qio_select::open_item(host, uuid, hand);
             }
             return;
         }
@@ -997,43 +961,9 @@ struct Portable;
 
 #[mod_api::horizon_part]
 impl mod_api::ItemPart for Portable {
-    /// Sneak-used on a QIO block: takes that block's frequency.
-    fn use_on(&self, host: HostSide<'_>, event: &mut mod_api::UseOnEvent<'_>) -> Option<InteractionResult> {
-        let HostSide::Server(host) = host else { return None };
-        let player = host.player(event.player)?;
-        if player.entity().is_crouching(&*host) != Some(true) {
-            return None;
-        }
-        let level = player.level(&*host)?;
-        let freq = qio::block_frequency(&*host, level, event.pos)?;
-        let mut stack = event.stack.clone();
-        stack.set(&Link, freq).ok()?;
-        let living = host.living(player.entity())?;
-        let _ = living.set_hand_item(host, event.hand, Some(stack));
-        crate::configurator::actionbar(host, player, "{\"translate\":\"qio.mekanism.set_frequency\",\"color\":\"green\"}");
-        Some(InteractionResult::Success)
-    }
-
     fn use_item(&self, host: HostSide<'_>, event: &mut mod_api::UseItemEvent<'_>) -> Option<InteractionResult> {
         let HostSide::Server(host) = host else { return Some(InteractionResult::Consume) };
-        let player = host.player(event.player)?;
-        let living = host.living(player.entity())?;
-        if player.entity().is_crouching(&*host) == Some(true) {
-            // Link to the frequency of the item in the other hand.
-            let other = if event.hand == Hand::Main { Hand::Off } else { Hand::Main };
-            let freq_item = living.hand_item(&*host, other)?;
-            let freq = crate::teleporter::frequency(&*host, &freq_item);
-            let mut stack = event.stack.clone();
-            stack.set(&Link, freq).ok()?;
-            let _ = living.set_hand_item(host, event.hand, Some(stack));
-            crate::configurator::actionbar(host, player, "{\"translate\":\"qio.mekanism.set_frequency\",\"color\":\"green\"}");
-            return Some(InteractionResult::SuccessServer);
-        }
-        // Without one, or with one deleted or no longer theirs, it opens to pick one.
-        let usable = |f: &String| named(f).is_none_or(|k| k.usable_by(event.player) && crate::frequencies::all("qio").contains(&k));
-        let freq = event.stack.get(&Link).filter(usable).unwrap_or_default();
-        let saved = event.stack.get(&Grids);
-        open(host, player, freq, event.hand, saved);
+        open_held(host, event.player, event.hand)?;
         Some(InteractionResult::SuccessServer)
     }
 }

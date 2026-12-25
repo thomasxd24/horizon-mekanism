@@ -8,19 +8,14 @@
 //! destination's own frame spot, facing out of a sideways frame, and isn't sent back until it
 //! leaves that frame. Players get Mekanism's `teleport` advancement trigger.
 //!
-//! The frequency is named in the teleporter's screen (public or private, `frequencies.rs`); with
-//! none named, the item in its frequency slot links teleporters (the same item with the same
-//! name, the port's first workaround).
-//!
-//! A named frequency has a colour (purple at first), stepped with the colour button on the
-//! screen; a ready teleporter draws its portal across the frame in that colour
+//! The frequency is picked on the teleporter's screen (`GuiTeleporter`, `freq_select.rs`). It has
+//! a colour (purple at first), stepped with the colour button there; a ready teleporter draws its portal across the frame in that colour
 //! (`RenderTeleporter`). An anchor upgrade in its upgrade slot keeps its chunk loaded
 //! (`TileComponentChunkLoader`).
 //!
 //! As in Mekanism, teleporters are found while loaded: `TeleporterFrequency.activeCoords` isn't
 //! saved, and a block entity leaves it when removed or unloaded (`TileComponentFrequency.invalidate`),
-//! so a destination in an unloaded chunk needs an anchor. Adapted: the portal is two
-//! flat faces of Mekanism's texture, tinted opaque (Mekanism: 75% alpha); no particles shown.
+//! so a destination in an unloaded chunk needs an anchor.
 
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, Compound, Host, ItemStack, LevelRef, LevelSide, ModContainer, ModEnergyBuffer, Registrar, Screen, ScreenDrawEvent,
@@ -399,29 +394,44 @@ struct Teleporter;
 
 #[mod_api::horizon_part]
 impl mod_api::BlockPart for Teleporter {
-    /// Its placer owns it, so its screen lists their private frequencies.
+    /// Its placer owns it, as `AttributeSecurity` has it.
     fn set_placed_by(&self, host: &mut dyn ServerHost, event: &mut mod_api::SetPlacedByEvent<'_>) {
         crate::frequencies::own(host, event);
     }
 }
 
-/// Menu data: energy (2), status, position (6), then the frequency panel, then the colour,
-/// then the redstone control.
+/// Menu data: energy (2), status, position (6), whether it is on a frequency, then the redstone
+/// control.
 const D_POS: usize = 3;
 const D_FREQ: usize = D_POS + 6;
-const D_COLOR: usize = D_FREQ + crate::frequencies::DATA;
-const D_REDSTONE: usize = D_COLOR + 1;
+const D_REDSTONE: usize = D_FREQ + 1;
 pub(crate) const DATA: usize = D_REDSTONE + 1;
-/// The colour button (`ColorButton`), right of the status screen.
-const COLOR_BUTTON: [f32; 4] = [138.0, 116.0, 18.0, 18.0];
 /// Saved portal for clients: frame side (index in `DIRECTIONS`), turned, RGB.
 const PORTAL: &str = "portal";
 pub(crate) const KIND: &str = "teleporter";
-const PANEL: crate::frequencies::Panel = crate::frequencies::Panel { at: [8.0, 14.0] };
+/// `GuiTeleporter`: 176 × 240, the selector 14 down.
+const SIZE: [f32; 2] = [176.0, 240.0];
+const INVENTORY: [f32; 2] = [8.0, 158.0];
+const SELECTOR: crate::freq_select::Selector = crate::freq_select::Selector { menu: ID, y: 14.0, color: true, size: SIZE };
+const POWER: [f32; 4] = [158.0, 26.0, 6.0, 54.0];
+/// `GuiTeleporterStatus`.
+pub(crate) const STATUS: [f32; 4] = [6.0, 6.0, 18.0, 18.0];
 
-/// The frequency a teleporter links by: its named one, else its slot's item.
-fn linked(host: &dyn Host, nbt: &Compound, item: Option<&ItemStack>) -> Option<String> {
-    crate::frequencies::of(nbt).map(|k| crate::frequencies::link(&k)).or_else(|| item.map(|s| frequency(host, s)))
+/// The status icon: a button's frame that is never pressed.
+pub(crate) fn draw_status(draw: &mut dyn mod_api::DrawContext, origin: [f32; 2], status: i32) {
+    let icon = match status {
+        1 => "mekanism:teleporter/ready",
+        2 => "mekanism:teleporter/no_frame",
+        3 => "mekanism:teleporter/no_link",
+        4 => "mekanism:teleporter/needs_energy",
+        _ => "mekanism:teleporter/no_frequency",
+    };
+    crate::gui::image_button(draw, [origin[0] + STATUS[0], origin[1] + STATUS[1], STATUS[2], STATUS[3]], icon, true);
+}
+
+/// The link of the frequency a teleporter is on.
+fn linked(nbt: &Compound) -> Option<String> {
+    crate::frequencies::of(nbt).map(|k| crate::frequencies::link(&k))
 }
 
 #[mod_api::horizon_part]
@@ -441,7 +451,7 @@ impl mod_api::BlockEntityPart for Teleporter {
         let before = (*event.entity).clone();
         let mut fields = before.clone();
         fields.items.resize(fields.items.len().max(slot::COUNT), None);
-        fields.data.resize(fields.data.len().max(DATA), 0);
+        fields.data.resize(DATA, 0);
         let mut energy = match fields.nbt.get(&"energy".into()) {
             Some(Tag::Long(v)) => *v,
             Some(Tag::Int(v)) => i64::from(*v),
@@ -449,8 +459,10 @@ impl mod_api::BlockEntityPart for Teleporter {
         }
         .clamp(0, capacity());
         crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut energy, capacity());
-        crate::frequencies::prune(KIND, &mut fields.nbt, crate::mb_screen::viewed(host.dimension(), event.pos));
-        let freq = linked(&*host, &fields.nbt, fields.items[slot::FREQUENCY].as_ref());
+        crate::frequencies::prune(KIND, &mut fields.nbt);
+        // Before named frequencies an item in the slot linked teleporters.
+        crate::frequencies::adopt_item(host, level, event.pos, KIND, &mut fields.nbt, &mut fields.items[slot::FREQUENCY]);
+        let freq = linked(&fields.nbt);
         let can_function = crate::redstone::check(&*host, level, event.pos, &mut fields.nbt);
         let status = tick(host, level, event.pos, &mut energy, freq, can_function);
         fields.nbt.insert("energy".into(), Tag::Long(energy));
@@ -485,9 +497,8 @@ impl mod_api::BlockEntityPart for Teleporter {
                 fields.data[D_POS + 2 * i] = v >> 16;
                 fields.data[D_POS + 2 * i + 1] = v & 0xFFFF;
             }
-            let owner = crate::frequencies::owner(&fields.nbt);
-            fields.data[D_FREQ..D_COLOR].copy_from_slice(&crate::frequencies::menu_data(KIND, &fields.nbt, owner, &|p| crate::frequencies::player_name(&*host, p)));
-            fields.data[D_COLOR] = if named.is_some() { color as i32 } else { -1 };
+            fields.data[D_FREQ] = i32::from(named.is_some());
+            crate::freq_select::watch(host.dimension(), event.pos, ID, KIND);
             fields.data[D_REDSTONE] = crate::redstone::data(&fields.nbt);
         }
         if fields == before {
@@ -562,40 +573,19 @@ impl mod_api::BlockEntityPart for Teleporter {
         draw.unlit(false);
     }
 
-    /// 199 leaves the named frequency, 200 + i picks listed one i; 197 and 198 step its colour.
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
-        {
-            let mut fields = (*event.entity).clone();
-            if crate::machine_screen::press(host, &mut fields.items, &mut fields.nbt, slot::UPGRADES, event.context) {
-                *event.entity = fields;
-                return;
-            }
-        }
-        if matches!(event.context.id, 197 | 198) {
-            if let Some(k) = crate::frequencies::of(&event.entity.nbt) {
-                set_color(&k, step_color(color_of(&k), event.context.id == 197));
-            }
-            return;
-        }
         let mut fields = (*event.entity).clone();
-        let owner = crate::frequencies::owner(&fields.nbt);
-        if crate::redstone::press(&mut fields.nbt, event.context.id) || crate::frequencies::press(KIND, &mut fields.nbt, event.context.id, event.context.player, owner) {
+        if crate::machine_screen::press(host, &mut fields.items, &mut fields.nbt, slot::UPGRADES, event.context) || crate::redstone::press(&mut fields.nbt, event.context.id) {
             *event.entity = fields;
         }
     }
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
-        Some(Screen { width: 176.0, height: 220.0, slots: crate::machine::screen_slots(SCREEN_SLOTS.to_vec()), inventory_y: 138.0, inventory_x: 8.0, own_background: true, own_labels: true, ..Default::default() })
+        Some(Screen { width: SIZE[0], height: SIZE[1], slots: crate::machine::screen_slots(SCREEN_SLOTS.to_vec()), inventory_y: INVENTORY[1], inventory_x: INVENTORY[0], own_background: true, own_labels: true, ..Default::default() })
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        if let Some(b) = crate::machine_screen::click(&spec(), event.at, event.right) {
-            return Some(b);
-        }
-        if crate::mb_screen::inside(event.at, COLOR_BUTTON) {
-            return (event.data.get(D_COLOR).is_some_and(|c| *c >= 0)).then_some(if event.right { 198 } else { 197 });
-        }
-        PANEL.click(ID, event.at, event.data.get(D_FREQ..).unwrap_or_default())
+        crate::machine_screen::click(&spec(), event.at, event.right)
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
@@ -605,12 +595,11 @@ impl mod_api::BlockEntityPart for Teleporter {
         if crate::machine_screen::window_covers(&spec(), event.at) || !event.lines.is_empty() {
             return;
         }
-        if crate::mb_screen::inside(event.at, COLOR_BUTTON) {
-            let line = match event.data.get(D_COLOR).copied().filter(|c| *c >= 0) {
-                Some(c) => crate::mb_screen::tr(host, &format!("color.mekanism.{}", COLORS[(c as usize).min(COLORS.len() - 1)].0), &[]),
-                None => crate::mb_screen::tr(host, "gui.mekanism.none", &[]),
-            };
-            event.lines.push(line);
+        SELECTOR.tooltip(host, event.at, event.lines);
+        if crate::mb_screen::inside(event.at, STATUS)
+            && let Some(&status) = event.data.get(2)
+        {
+            event.lines.push(crate::mb_screen::tr(host, status_key(status), &[]));
         }
         crate::gui::screen_tooltip(host, event);
     }
@@ -621,23 +610,17 @@ impl mod_api::BlockEntityPart for Teleporter {
             return;
         }
         let [ox, oy] = event.origin;
-        let kinds = [crate::gui::SlotKind::Power, crate::gui::SlotKind::Extra, crate::gui::SlotKind::Normal];
-        crate::gui::background(&mut *event.draw, event.origin, [176.0, 220.0], &SCREEN_SLOTS[..2], |i| kinds[i], [8.0, 138.0]);
-        let pos: [i32; 3] = std::array::from_fn(|i| (d[D_POS + 2 * i] << 16) | (d[D_POS + 2 * i + 1] & 0xFFFF));
-        crate::text_input::attach(ID, pos, 16, crate::frequencies::valid_char);
+        let kinds = [crate::gui::SlotKind::Power];
+        crate::gui::background(&mut *event.draw, event.origin, SIZE, &SCREEN_SLOTS[..1], |i| kinds[i], INVENTORY);
         let draw = &mut *event.draw;
-        PANEL.draw(host, draw, event.origin, ID, &d[D_FREQ..]);
+        SELECTOR.draw(host, draw, event.origin);
+        draw_status(draw, event.origin, d[2]);
         let energy = crate::machine::join_data(d[0], d[1]) as f32;
-        crate::gui::power_bar(draw, [ox + 160.0, oy + 86.0, 8.0, 48.0], energy / capacity() as f32);
-        let key = status_key(d[2]);
-        let text = host.translate(key).unwrap_or_else(|| key.to_owned());
-        let lines = [crate::frequencies::current_line(host, &d[D_FREQ..]), text, crate::frequencies::owner_line(host, &d[D_FREQ..])];
-        crate::mb_screen::inner_screen(draw, [ox + 30.0, oy + 86.0, 126.0, 29.0], &lines, 0.8);
-        // The colour button: the frequency's colour, or blank with none named.
-        let b = [ox + COLOR_BUTTON[0], oy + COLOR_BUTTON[1], COLOR_BUTTON[2], COLOR_BUTTON[3]];
-        crate::mb_screen::button(draw, b, "", d[D_COLOR] >= 0, 0xFF_40_40_40);
-        if let Some(&(_, rgb)) = usize::try_from(d[D_COLOR]).ok().and_then(|c| COLORS.get(c)) {
-            draw.fill([b[0] + 3.0, b[1] + 3.0, b[2] - 6.0, b[3] - 6.0], 0xFF00_0000 | rgb);
+        let bar = [ox + POWER[0], oy + POWER[1], POWER[2], POWER[3]];
+        crate::gui::power_bar(draw, bar, energy / capacity() as f32);
+        crate::gui::retip(crate::gui::Tip::Energy(energy.max(0.0) as u64, capacity() as u64));
+        if d[2] == Status::NeedsEnergy as i32 {
+            crate::gui::bar_warning(draw, bar, energy / capacity() as f32);
         }
         // The title, inventory label, upgrade window (anchor), redstone and security tabs.
         crate::machine_screen::draw(host, spec(), draw, event.origin, crate::redstone::shown(d[D_REDSTONE]));
@@ -646,7 +629,7 @@ impl mod_api::BlockEntityPart for Teleporter {
 
 /// The machine frame; the anchor upgrade lives in the upgrade window.
 fn spec() -> crate::machine_screen::Spec {
-    crate::machine_screen::Spec { title_y: 4.0, inventory_label: [8.0, 127.0], ..crate::machine_screen::Spec::with("teleporter", 0, slot::UPGRADES, false) }
+    crate::machine_screen::Spec { title_y: 4.0, inventory_label: [8.0, 147.0], title_span: Some((24.0, 152.0, false)), ..crate::machine_screen::Spec::with("teleporter", 0, slot::UPGRADES, false) }
 }
 
 /// The lang key of a [`Status`] number.
@@ -769,33 +752,6 @@ pub(crate) fn portable_jump(host: &mut dyn ServerHost, player: mod_api::PlayerRe
 
 #[mod_api::horizon_part]
 impl mod_api::ItemPart for Portable {
-    /// Used on a teleporter (sneaking, as its screen opens otherwise): takes its frequency, when
-    /// the player may use it. The only way to one named by the item in the teleporter's slot.
-    fn use_on(&self, host: mod_api::HostSide<'_>, event: &mut mod_api::UseOnEvent<'_>) -> Option<mod_api::InteractionResult> {
-        let mod_api::HostSide::Server(host) = host else { return None };
-        let player = host.player(event.player)?;
-        let level = player.level(&*host)?;
-        if level.block_state(&*host, event.pos)?.block().id(&*host) != ID {
-            return None;
-        }
-        let entity = host.block_entity(level, event.pos)?;
-        let nbt = entity.data(&*host).unwrap_or_default();
-        let item = entity.item_slot(&*host, slot::FREQUENCY as u32).ok().flatten();
-        let freq = linked(&*host, &nbt, item.as_ref())?;
-        if !crate::portable_teleporter::may_use(&freq, event.player) {
-            return None;
-        }
-        let shown = match crate::frequencies::of(&nbt) {
-            Some(k) => k.name,
-            None => freq.split('|').next().unwrap_or_default().to_owned(),
-        };
-        let mut stack = event.stack.clone();
-        stack.set(&Link, freq).ok()?;
-        set_held(host, player, event.hand, stack);
-        let _ = player.tell(host, mod_api::Text::translate("frequency.mekanism.format", vec![mod_api::Text::literal(shown)]));
-        Some(mod_api::InteractionResult::Success)
-    }
-
     /// Used in the air: claims it, or opens its screen (`ItemSecurityUtils.claimOrOpenGui`).
     fn use_item(&self, host: mod_api::HostSide<'_>, event: &mut mod_api::UseItemEvent<'_>) -> Option<mod_api::InteractionResult> {
         let mod_api::HostSide::Server(host) = host else { return Some(mod_api::InteractionResult::Consume) };
@@ -805,9 +761,8 @@ impl mod_api::ItemPart for Portable {
 }
 
 /// The upgrade slot sits off the screen (it is in the upgrade window).
-// Adapted: Mekanism's energy slot is at (153, 7), where this panel has its Private button; here
-// it stands under the frequency item's slot, above the inventory label at y 127.
-const SCREEN_SLOTS: [Option<[f32; 2]>; 4] = [Some([8.0, 105.0]), Some([8.0, 86.0]), Some([-10_000.0, -10_000.0]), Some([-10_000.0, -10_000.0])];
+/// So does the one an item linked it by before named frequencies.
+const SCREEN_SLOTS: [Option<[f32; 2]>; 4] = [Some([153.0, 7.0]), Some([-10_000.0, -10_000.0]), Some([-10_000.0, -10_000.0]), Some([-10_000.0, -10_000.0])];
 
 /// Only an anchor upgrade goes in the upgrade slot.
 struct TeleporterSlots;
@@ -816,12 +771,10 @@ struct TeleporterSlots;
 impl mod_api::MenuPart for TeleporterSlots {
     fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
         crate::upgrade_install::slot_rule(host, "teleporter", slot::UPGRADES, event);
+        if event.container == mod_api::MenuContainer::Main && event.slot == slot::FREQUENCY {
+            event.may_place = false;
+        }
     }
-}
-
-/// A frequency typed into a teleporter's screen: made if new, and the teleporter's.
-pub fn set_frequency(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text: &str) {
-    crate::frequencies::set_typed(host, KIND, &[ID], player, pos, text);
 }
 
 pub fn register(r: &mut dyn Registrar) {
@@ -856,8 +809,7 @@ mod tests {
 
     #[test]
     fn the_slots_stand_clear_of_the_inventory_label() {
-        crate::gui::assert_slots_inside("teleporter", [176.0, 220.0], 138.0, &SCREEN_SLOTS);
-        assert!(SCREEN_SLOTS.iter().flatten().all(|p| p[1] + 17.0 <= 127.0));
+        crate::gui::assert_slots_inside("teleporter", SIZE, INVENTORY[1], &SCREEN_SLOTS);
     }
 
     #[test]

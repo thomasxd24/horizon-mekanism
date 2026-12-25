@@ -335,7 +335,7 @@ fn freq_in(nbt: &Compound) -> Option<String> {
     crate::frequencies::of(nbt).filter(|k| !crate::frequencies::deleted(KIND, k)).map(|k| crate::frequencies::link(&k))
 }
 
-const KIND: &str = "qio";
+pub const KIND: &str = "qio";
 const IDS: [&str; 5] = [DRIVE_ARRAY, DASHBOARD, IMPORTER, EXPORTER, REDSTONE_ADAPTER];
 
 /// The frequency of the QIO block at `pos`, if one is there and on a frequency.
@@ -348,7 +348,7 @@ pub fn block_frequency(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Optio
 }
 
 /// A frequency typed in a QIO block's frequency window.
-pub fn set_frequency(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text: &str) {
+pub fn typed(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text: &str) {
     if let Some(digits) = text.strip_prefix(COUNT_PREFIX) {
         let _ = set_adapter_count(host, player, pos, digits);
         return;
@@ -359,9 +359,7 @@ pub fn set_frequency(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], tex
     }
     if let Some((sort, descending)) = parse_sort(text) {
         let _ = set_sort(host, player, pos, sort, descending);
-        return;
     }
-    crate::frequencies::set_typed(host, KIND, &IDS, player, pos, text);
 }
 
 /// What the dashboard's search field sends.
@@ -510,36 +508,27 @@ fn read_list(q: &[char], i: &mut usize) -> Option<Vec<String>> {
 
 use crate::filters::item_tags;
 
-/// Every tick: the block's colour, and the frequency window's data at `at` while someone has the
-/// screen open.
+/// Every tick: the block's colour, and its frequency for its screen at `at` while someone has
+/// that open.
 fn window(host: &dyn ServerHost, fields: &mut mod_api::item::containers::ModBlockEntityFields, pos: [i32; 3], at: usize) {
-    let viewed = crate::mb_screen::viewed(host.dimension(), pos);
-    crate::frequencies::prune(KIND, &mut fields.nbt, viewed);
+    crate::frequencies::prune(KIND, &mut fields.nbt);
     crate::qio_select::update_block(&mut fields.nbt);
-    if viewed {
-        let d = crate::qio_select::window_data(&fields.nbt, crate::frequencies::owner(&fields.nbt), pos, &|p| crate::frequencies::player_name(host, p));
-        fields.data[at..at + crate::frequencies::WINDOW_DATA].copy_from_slice(&d);
+    if crate::mb_screen::viewed(host.dimension(), pos) {
+        fields.data[at..at + crate::frequencies::WINDOW_DATA].copy_from_slice(&crate::frequencies::window_data(&fields.nbt, pos));
     }
 }
 
-fn press(event: &mut mod_api::MenuButtonEvent<'_>) -> bool {
-    let mut fields = (*event.entity).clone();
-    let owner = crate::frequencies::owner(&fields.nbt);
-    if crate::qio_select::press(&mut fields.nbt, event.context.id, event.context.player, owner) {
-        *event.entity = fields;
-        return true;
+/// The frequency tab pressed: its screen.
+fn press(host: &mut dyn ServerHost, event: &mod_api::MenuButtonEvent<'_>) {
+    if event.context.id == crate::qio_select::OPEN {
+        let _ = crate::qio_select::open_tile(host, event.context.player, event.context.pos);
     }
-    false
-}
-
-fn window_of(id: &'static str) -> crate::qio_select::Window {
-    crate::qio_select::Window { menu: id, width: if id == DASHBOARD { WIDTH } else { 176.0 } }
 }
 
 fn resize(fields: &mut mod_api::item::containers::ModBlockEntityFields, slots: usize, data: usize) {
-    let (n, m) = (fields.items.len().max(slots), fields.data.len().max(data));
+    let n = fields.items.len().max(slots);
     fields.items.resize(n, None);
-    fields.data.resize(m, 0);
+    fields.data.resize(data, 0);
 }
 
 fn finish(before: &mod_api::item::containers::ModBlockEntityFields, fields: mod_api::item::containers::ModBlockEntityFields, event: &mut BlockEntityTickEvent<'_>) {
@@ -711,7 +700,7 @@ impl mod_api::BlockEntityPart for DriveArray {
         // and its label for the items and for the types.
         let own = &d[ARRAY_OWN..];
         let line = if own[6] != 0 {
-            crate::mb_screen::tr(host, "frequency.mekanism.format", &[&crate::mb_screen::unpack_text(&own[8..8 + crate::frequencies::NAME])])
+            crate::mb_screen::tr(host, "frequency.mekanism.format", &[&crate::frequencies::current(&own[6..]).map(|(name, _)| name).unwrap_or_default()])
         } else {
             String::new()
         };
@@ -726,11 +715,11 @@ impl mod_api::BlockEntityPart for DriveArray {
         // `GuiMekanismTile`: the title at y 6, the inventory label 94 above the bottom.
         crate::gui::title(&mut *event.draw, event.origin, &tr("block.mekanism.qio_drive_array"), [0.0, 176.0], 6.0);
         crate::gui::inventory_label(&mut *event.draw, event.origin, &tr("container.inventory"), [8.0, ARRAY_SIZE[1] - 94.0]);
-        window_of(DRIVE_ARRAY).draw(host, &mut *event.draw, event.origin, &d[ARRAY_OWN..]);
+        crate::qio_select::draw_tab(&mut *event.draw, event.origin);
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
-        window_of(DRIVE_ARRAY).tooltip(host, event.at, event.data.get(ARRAY_OWN..).unwrap_or_default(), event.lines);
+        crate::qio_select::tab_tooltip(host, event.at, event.lines);
         let d = event.data;
         // The bars' tooltips, only with a frequency.
         if d.len() < ARRAY_DATA || d[ARRAY_OWN + 6] == 0 && join(d, 2) == 0 {
@@ -744,11 +733,11 @@ impl mod_api::BlockEntityPart for DriveArray {
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        window_of(DRIVE_ARRAY).click(event.at, event.right, event.data.get(ARRAY_OWN..).unwrap_or_default())
+        crate::qio_select::tab_click(event.at, event.right)
     }
 
-    fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
-        press(event);
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
+        press(host, event);
     }
 }
 
@@ -1114,7 +1103,7 @@ impl mod_api::BlockEntityPart for Dashboard {
         let mut fields = (*event.entity).clone();
         resize(&mut fields, DASH_SLOTS, DASH_DATA);
         let Some(next) = crate::qio_scroll::asked(id, fields.data[1].max(1) as usize) else {
-            press(event);
+            press(host, event);
             return;
         };
         fields.data[0] = next as i32;
@@ -1272,7 +1261,7 @@ impl mod_api::BlockEntityPart for Dashboard {
             crate::text_input::set_focus(DASHBOARD, false);
             crate::text_input::set_prefix(DASHBOARD, "");
         }
-        if let Some(b) = window_of(DASHBOARD).click(event.at, event.right, event.data.get(DASH_OWN..).unwrap_or_default()) {
+        if let Some(b) = crate::qio_select::tab_click(event.at, event.right) {
             return Some(b);
         }
         if crate::mb_screen::inside(event.at, SEARCH_FIELD) {
@@ -1287,7 +1276,7 @@ impl mod_api::BlockEntityPart for Dashboard {
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         let d = event.data;
         if d.len() >= DASH_DATA {
-            window_of(DASHBOARD).tooltip(host, event.at, &d[DASH_OWN..], event.lines);
+            crate::qio_select::tab_tooltip(host, event.at, event.lines);
             auto_focus_tooltip(host, event.at, event.lines);
             let (descending, into_window) = flags(d[DASH_DESCENDING]);
             target_tooltip(host, event.at, into_window, event.lines);
@@ -1351,7 +1340,7 @@ impl mod_api::BlockEntityPart for Dashboard {
         draw.text_scaled(&format!("{types}: {} / {}", d[6], d[7]), [ox + 8.0, low[1] + 124.0], 0xFF_40_40_40, false, 0.7);
         dashboard_labels(host, draw, low);
         draw_sort_and_windows(host, draw, low, d[DASH_SORT], flags(d[DASH_DESCENDING]).0, d[DASH_WINDOW]);
-        window_of(DASHBOARD).draw(host, draw, event.origin, &d[DASH_OWN..]);
+        crate::qio_select::draw_tab(draw, event.origin);
     }
 }
 
@@ -1895,7 +1884,6 @@ impl mod_api::BlockEntityPart for Mover {
         let [ox, oy] = event.origin;
         let d = event.data;
         crate::gui::background(&mut *event.draw, event.origin, IO_SIZE, &io_slots(), |_| crate::gui::SlotKind::Extra, IO_INVENTORY);
-        let id = if self.export { EXPORTER } else { IMPORTER };
         // `GuiQIOFilterHandler`: the title at y 6, the inventory label at (38, 146).
         let tr = |k: &str| host.translate(k).unwrap_or_else(|| k.to_owned());
         let title = tr(if self.export { "block.mekanism.qio_exporter" } else { "block.mekanism.qio_importer" });
@@ -1917,7 +1905,7 @@ impl mod_api::BlockEntityPart for Mover {
                 crate::gui::screen_switch(host, &mut *event.draw, at(r), &tr(key), d[slot] != 0);
             }
         }
-        window_of(id).draw(host, &mut *event.draw, event.origin, event.data);
+        crate::qio_select::draw_tab(&mut *event.draw, event.origin);
         if let Some(&v) = d.get(IO_REDSTONE) {
             crate::redstone::draw_tab(&mut *event.draw, event.origin, IO_SIZE[0], crate::redstone::shown(v));
         }
@@ -1925,7 +1913,6 @@ impl mod_api::BlockEntityPart for Mover {
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        let id = if self.export { EXPORTER } else { IMPORTER };
         // `GuiScreenSwitch`: beeps off when it was on.
         let beep = |slot: usize| crate::gui::beep(host, event.data.get(slot).is_none_or(|v| *v == 0));
         if let Some(b) = crate::machine_screen::click(&io_spec(self.export), event.at, event.right) {
@@ -1938,7 +1925,7 @@ impl mod_api::BlockEntityPart for Mover {
                 return Some(button);
             }
         }
-        if let Some(b) = window_of(id).click(event.at, event.right, event.data) {
+        if let Some(b) = crate::qio_select::tab_click(event.at, event.right) {
             return Some(b);
         }
         let own = [0.0, 0.0, IO_SIZE[0], IO_INVENTORY[1] - 1.0];
@@ -1946,11 +1933,10 @@ impl mod_api::BlockEntityPart for Mover {
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
-        let id = if self.export { EXPORTER } else { IMPORTER };
         if io_switches(self.export).get(1).is_some_and(|r| crate::mb_screen::inside(event.at, *r)) {
             event.lines.push(host.translate("qio.mekanism.exporter.round_robin.description").unwrap_or_default());
         }
-        window_of(id).tooltip(host, event.at, event.data, event.lines);
+        crate::qio_select::tab_tooltip(host, event.at, event.lines);
         crate::sorter_filters::tooltip(host, event.at, None, event.lines);
         // `getFrequencyTooltip`.
         if crate::mb_screen::inside(event.at, IO_SCREEN) && event.data.len() >= IO_DATA && event.data[6] != 0 {
@@ -1989,7 +1975,7 @@ impl mod_api::BlockEntityPart for Mover {
             *event.entity = fields;
             return;
         }
-        press(event);
+        press(host, event);
     }
 }
 
@@ -2206,7 +2192,7 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
         let [ox, oy] = event.origin;
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
         crate::gui::background(&mut *event.draw, event.origin, RA_SIZE, &RA_SLOTS.map(Some), |_| crate::gui::SlotKind::Normal, [8.0, RA_SIZE[1] - 82.0]);
-        window_of(REDSTONE_ADAPTER).draw(host, &mut *event.draw, event.origin, event.data);
+        crate::qio_select::draw_tab(&mut *event.draw, event.origin);
         let d = event.data;
         if d.len() < ra::DATA {
             return;
@@ -2216,7 +2202,7 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
         // `GuiQIOFilterHandler.getFrequencyText`.
         let named = d.get(6).is_some_and(|v| *v != 0);
         let freq = if named {
-            let name = crate::mb_screen::unpack_text(&d[6 + 2..6 + 2 + crate::frequencies::NAME]);
+            let name = crate::frequencies::current(&d[6..]).map(|(name, _)| name).unwrap_or_default();
             tr("frequency.mekanism.format", &[&name])
         } else {
             tr("frequency.mekanism.none", &[])
@@ -2261,7 +2247,7 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        if let Some(b) = window_of(REDSTONE_ADAPTER).click(event.at, event.right, event.data) {
+        if let Some(b) = crate::qio_select::tab_click(event.at, event.right) {
             return Some(b);
         }
         if crate::mb_screen::inside(event.at, RA_FIELD) {
@@ -2289,7 +2275,7 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
-        window_of(REDSTONE_ADAPTER).tooltip(host, event.at, event.data, event.lines);
+        crate::qio_select::tab_tooltip(host, event.at, event.lines);
         if crate::mb_screen::inside(event.at, RA_TOGGLE) {
             event.lines.push(crate::mb_screen::tr(host, "redstone_adapter.mekanism.toggle_signal", &[]));
         } else if crate::mb_screen::inside(event.at, RA_FUZZY_BUTTON) {
@@ -2316,7 +2302,7 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
             RA_INVERT => "inverse",
             RA_FUZZY => "fuzzy",
             _ => {
-                press(event);
+                press(host, event);
                 return;
             }
         };

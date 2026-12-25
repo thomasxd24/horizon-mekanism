@@ -16,7 +16,7 @@
 
 use crate::chemical::{ChemicalStack, ChemicalTank};
 use crate::heat::{self, Capacitor, HeatHandler, Spec};
-use crate::mb_screen::{self, Tank};
+use crate::mb_screen;
 use crate::personal::Security;
 use crate::sides::{self, BlockSides, DataType, Transmission};
 use crate::tanks::FluidTank;
@@ -205,8 +205,8 @@ struct Store {
     pending: Vec<Pending>,
     next_id: i64,
     dirty: bool,
-    /// The game tick each frequency's heat last went to the air.
-    cooled: HashMap<Key, i64>,
+    /// The joules each entangloporter's faces took since its last tick (`trackLastEnergy`).
+    taken: HashMap<(mod_api::DimensionKey, [i32; 3]), u64>,
 }
 
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
@@ -245,7 +245,7 @@ fn with_store<T>(f: impl FnOnce(&mut Store) -> T) -> T {
     let mut guard = STORE.lock().unwrap();
     if guard.as_ref().is_none_or(|s| s.generation != generation) {
         let frequencies = crate::world_data::section("entangloporter").map(|c| decode_all(&c)).unwrap_or_default();
-        *guard = Some(Store { generation, frequencies, pending: Vec::new(), next_id: 1, dirty: false, cooled: HashMap::new() });
+        *guard = Some(Store { generation, frequencies, pending: Vec::new(), next_id: 1, dirty: false, taken: HashMap::new() });
     }
     f(guard.as_mut().expect("loaded"))
 }
@@ -295,6 +295,9 @@ fn settle(host: &mut dyn ServerHost, own: Option<([i32; 3], &Compound)>) {
     let kept: Vec<Pending> = pending.into_iter().filter(|p| marked(host, p, own)).collect();
     with_store(|s| {
         for p in kept {
+            if let Change::Energy(n @ 1..) = p.change {
+                *s.taken.entry((p.level.dimension(), p.pos)).or_default() += n as u64;
+            }
             s.frequencies.entry(p.key).or_default().apply(&p.change);
             s.dirty = true;
         }
@@ -601,7 +604,7 @@ fn faces(data: &Compound, facing: Direction, t: Transmission, kinds: fn(DataType
 /// (`can_function` false) it ejects nothing but still passes heat: items' ejector
 /// `setCanEject(type -> hasFrequency() && canFunction())`, and `InventoryFrequency.handleEject`
 /// skips a QE that can't function for energy, fluids and chemicals.
-fn eject(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], data: &Compound, key: &Key, can_function: bool) {
+fn eject(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], data: &Compound, key: &Key, can_function: bool) -> (f64, f64) {
     let facing = sides::facing(&*host, level, pos);
     let mut c = with_store(|s| s.frequencies.get(key).cloned().unwrap_or_default());
     let before = c.clone();
@@ -639,7 +642,8 @@ fn eject(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], data: &Compo
         let took: Result<u32, ()> = host.transaction(|h, tx| Ok(cap.insert(h, tx, offer)));
         c.energy -= u64::from(took.unwrap_or(0).min(offer));
     }
-    // Heat: to cooler neighbours on heat faces, and to the air once a tick per frequency.
+    // Heat (`simulate`): to cooler neighbours on heat faces, then to the air, both in kelvin.
+    let mut transfer = 0.0;
     let mut cap = Capacitor { heat: c.heat, spec: HEAT_SPEC };
     for side in faces(data, facing, Transmission::Heat, |d| d == DataType::InputOutput) {
         let Some(h) = level.capability(host, &heat::HEAT, transfer::offset(pos, side), Some(side.opposite())) else { continue };
@@ -649,13 +653,13 @@ fn eject(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], data: &Compo
             let ok: Result<bool, ()> = host.transaction(|hh, tx| Ok(h.handle_heat(hh, tx, given)));
             if ok.unwrap_or(false) {
                 cap.handle(-given);
+                transfer += given / HEAT_SPEC.capacity;
             }
         }
     }
-    let now = level.game_time(&*host).unwrap_or(0);
-    if with_store(|s| s.cooled.insert(key.clone(), now) != Some(now)) {
-        heat::simulate(&mut cap, &[], heat::ambient_at(&*host, level, pos));
-    }
+    let warm = cap.heat;
+    heat::simulate(&mut cap, &[], heat::ambient_at(&*host, level, pos));
+    let environment = ((warm - cap.heat) / HEAT_SPEC.capacity).max(0.0);
     c.heat = cap.heat;
     if c != before {
         // Applied as changes, so what others did through faces this tick isn't lost.
@@ -681,47 +685,43 @@ fn eject(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], data: &Compo
             change_now(key, &change);
         }
     }
+    (transfer, environment)
 }
 
-/// Menu data: the frequency list's ([`crate::frequencies::menu_data`]); the item's count and id;
-/// fluid and chemical gauges; energy; temperature; side configuration.
-const D_ITEM: usize = crate::frequencies::DATA;
-const D_FLUID: usize = D_ITEM + 1 + mb_screen::TEXT;
-const D_CHEM: usize = D_FLUID + mb_screen::TANK;
-const D_ENERGY: usize = D_CHEM + mb_screen::TANK;
-const D_TEMP: usize = D_ENERGY + 4;
-const D_POS: usize = D_TEMP + 2;
-const SIDE_DATA: usize = D_POS + 6;
+/// Menu data: position; what the frequency holds and took last tick, in joules; the heat lost to
+/// neighbours and to the air, as `f64`s; side configuration.
+const D_POS: usize = 0;
+const D_ENERGY: usize = D_POS + 6;
+const D_RATE: usize = D_ENERGY + 4;
+const D_TRANSFER: usize = D_RATE + 4;
+const D_ENVIRONMENT: usize = D_TRANSFER + 4;
+const SIDE_DATA: usize = D_ENVIRONMENT + 4;
 pub(crate) const DATA: usize = SIDE_DATA + sides::MENU_SLOTS;
 
-const PANEL: crate::frequencies::Panel = crate::frequencies::Panel { at: [8.0, 14.0] };
+/// `GuiQuantumEntangloporter`: 176 × 240, the selector 14 down.
+const SIZE: [f32; 2] = [176.0, 240.0];
+const INVENTORY: [f32; 2] = [8.0, 158.0];
+const SELECTOR: crate::freq_select::Selector = crate::freq_select::Selector { menu: ID, y: 14.0, color: false, size: SIZE };
 
-fn menu_data(host: &mut dyn ServerHost, pos: [i32; 3], nbt: &Compound, viewer: Option<u128>) -> Vec<i32> {
-    let key = Key::read(nbt);
+/// What an entangloporter did in its last tick.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Rates {
+    /// `TileEntityMekanism.getInputRate`: the joules its faces took.
+    input: u64,
+    /// `lastTransferLoss` and `lastEnvironmentLoss`.
+    transfer: f64,
+    environment: f64,
+}
+
+fn menu_data(host: &mut dyn ServerHost, pos: [i32; 3], nbt: &Compound, rates: Rates) -> Vec<i32> {
     let mut d = vec![0; DATA];
-    let owner = viewer.or_else(|| Security::read(nbt).owner).unwrap_or(0);
-    d[..D_ITEM].copy_from_slice(&crate::frequencies::menu_data(KIND, nbt, owner, &|p| crate::frequencies::player_name(&*host, p)));
-    let c = key.as_ref().map(|k| view(host, k)).unwrap_or_default();
-    if let Some((item, n)) = &c.item {
-        d[D_ITEM] = (*n).min(32_767) as i32;
-        let id = match item.get(&"id".into()) {
-            Some(Tag::String(s)) => s.to_string_lossy(),
-            _ => String::new(),
-        };
-        d[D_ITEM + 1..D_ITEM + 1 + mb_screen::TEXT].copy_from_slice(&mb_screen::pack_text(&id));
-    }
-    let fluid = Tank { kind: i32::from(c.fluid.amount > 0), amount: u64::from(c.fluid.amount), capacity: u64::from(fluid_capacity()), tint: 0xFF_3F_76_E4, id: c.fluid.fluid.clone().unwrap_or_default() };
-    d[D_FLUID..D_FLUID + mb_screen::TANK].copy_from_slice(&fluid.write());
-    let chem_id = c.chemical.chemical.clone().filter(|_| c.chemical.amount > 0).unwrap_or_default();
-    let chem = Tank { kind: if chem_id.is_empty() { 0 } else { 2 }, amount: c.chemical.amount, capacity: chemical_capacity(), tint: crate::chemical::tint(&chem_id), id: chem_id };
-    d[D_CHEM..D_CHEM + mb_screen::TANK].copy_from_slice(&chem.write());
-    d[D_ENERGY..D_ENERGY + 4].copy_from_slice(&mb_screen::split64(c.energy));
-    let kelvin = (c.heat / HEAT_SPEC.capacity).round().clamp(0.0, f64::from(u32::MAX)) as u32;
-    d[D_TEMP] = (kelvin & 0xFFFF) as i32;
-    d[D_TEMP + 1] = (kelvin >> 16) as i32;
     for (i, v) in pos.iter().enumerate() {
         d[D_POS + 2 * i] = v >> 16;
         d[D_POS + 2 * i + 1] = v & 0xFFFF;
+    }
+    let energy = Key::read(nbt).map_or(0, |k| view(host, &k).energy);
+    for (at, v) in [(D_ENERGY, energy), (D_RATE, rates.input), (D_TRANSFER, rates.transfer.to_bits()), (D_ENVIRONMENT, rates.environment.to_bits())] {
+        d[at..at + 4].copy_from_slice(&mb_screen::split64(v));
     }
     if let Some(s) = SIDES.get() {
         d[SIDE_DATA..DATA].copy_from_slice(&sides::menu_data(nbt, s));
@@ -760,6 +760,7 @@ impl mod_api::BlockEntityPart for Qe {
         let before = (*event.entity).clone();
         let mut fields = before.clone();
         settle(host, Some((pos, &fields.nbt)));
+        let mut rates = Rates { input: with_store(|s| s.taken.remove(&(level.dimension(), pos))).unwrap_or(0), ..Rates::default() };
         fields.nbt.remove(&"qe_ops".into());
         // An anchor upgrade keeps its chunk loaded.
         fields.items.resize(fields.items.len().max(SLOTS), None);
@@ -767,17 +768,18 @@ impl mod_api::BlockEntityPart for Qe {
         crate::upgrade_install::send(host, pos, &mut fields.nbt);
         let want = if anchored { vec![[pos[0] >> 4, pos[2] >> 4]] } else { vec![] };
         crate::stabilizer::keep_forced(host, level, pos, &mut fields.nbt, &want);
-        crate::frequencies::prune(KIND, &mut fields.nbt, mb_screen::viewed(host.dimension(), pos));
+        crate::frequencies::prune(KIND, &mut fields.nbt);
         let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
         if let Some(key) = Key::read(&fields.nbt) {
-            eject(host, level, pos, &fields.nbt, &key, can_function);
+            (rates.transfer, rates.environment) = eject(host, level, pos, &fields.nbt, &key, can_function);
         }
         if level.game_time(&*host).unwrap_or(0) % 100 == 0 {
             flush();
         }
-        fields.data.resize(fields.data.len().max(DATA), 0);
+        fields.data.resize(DATA, 0);
         if mb_screen::viewed(host.dimension(), pos) {
-            let d = menu_data(host, pos, &fields.nbt, None);
+            crate::freq_select::watch(host.dimension(), pos, ID, KIND);
+            let d = menu_data(host, pos, &fields.nbt, rates);
             fields.data[..DATA].copy_from_slice(&d);
         }
         if fields == before {
@@ -787,7 +789,7 @@ impl mod_api::BlockEntityPart for Qe {
         }
     }
 
-    /// The frequency list's ([`crate::frequencies::press`]), then the side configuration's.
+    /// The upgrade window's, then the side configuration's.
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
         let id = event.context.id;
@@ -795,12 +797,7 @@ impl mod_api::BlockEntityPart for Qe {
             *event.entity = fields;
             return;
         }
-        let owner = crate::frequencies::owner(&fields.nbt);
-        let done = if crate::frequencies::is_button(id) {
-            crate::frequencies::press(KIND, &mut fields.nbt, id, event.context.player, owner)
-        } else {
-            SIDES.get().is_some_and(|s| sides::press(&mut fields.nbt, s, id))
-        };
+        let done = SIDES.get().is_some_and(|s| sides::press(&mut fields.nbt, s, id));
         if !done {
             return;
         }
@@ -810,23 +807,30 @@ impl mod_api::BlockEntityPart for Qe {
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
         // The upgrades live in the upgrade window: their real slots sit off the screen.
         let slots = vec![None, Some([-10_000.0, -10_000.0]), Some([-10_000.0, -10_000.0])];
-        Some(mod_api::Screen { width: 176.0, height: 220.0, slots, inventory_x: 8.0, inventory_y: 138.0, own_background: true, own_labels: true, ..Default::default() })
+        Some(mod_api::Screen { width: SIZE[0], height: SIZE[1], slots, inventory_x: INVENTORY[0], inventory_y: INVENTORY[1], own_background: true, own_labels: true, ..Default::default() })
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
         if let Some(b) = crate::side_screen::screen_click(host, event, SIDE_DATA, 176.0) {
             return Some(b);
         }
-        if let Some(b) = crate::machine_screen::click(&spec(), event.at, event.right) {
-            return Some(b);
-        }
-        PANEL.click(ID, event.at, event.data)
+        crate::machine_screen::click(&spec(), event.at, event.right)
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         crate::side_screen::screen_tooltip(host, event, SIDE_DATA, 176.0);
         if event.data.len() >= DATA {
             event.lines.extend(crate::machine_screen::tooltip(host, &spec(), 0, 0, 0, event.at, sides::shown_redstone(&event.data[SIDE_DATA..])));
+            SELECTOR.tooltip(host, event.at, event.lines);
+            let read = |at: usize| mb_screen::join64(&event.data[at..at + 4]);
+            let line = |key: &str, value: &str| mb_screen::tr(host, key, &[value]);
+            if mb_screen::inside(event.at, crate::machine_screen::ENERGY_TAB) {
+                event.lines.push(line("gui.mekanism.storing", &mb_screen::joules(read(D_ENERGY))));
+                event.lines.push(line("matrix.mekanism.input_rate", &mb_screen::joules(read(D_RATE))));
+            } else if mb_screen::inside(event.at, crate::gui::HEAT_TAB) {
+                event.lines.push(line("gui.mekanism.transferred_rate", &crate::units::change(f64::from_bits(read(D_TRANSFER)))));
+                event.lines.extend(crate::gui::heat_tab_tooltip(host, event.at, f64::from_bits(read(D_ENVIRONMENT))));
+            }
         }
     }
 
@@ -836,41 +840,16 @@ impl mod_api::BlockEntityPart for Qe {
             return;
         }
         let [ox, oy] = event.origin;
-        let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
-        crate::gui::background(&mut *event.draw, event.origin, [176.0, 220.0], &[], |_| crate::gui::SlotKind::Normal, [8.0, 138.0]);
-        let pos: [i32; 3] = std::array::from_fn(|i| (d[D_POS + 2 * i] << 16) | (d[D_POS + 2 * i + 1] & 0xFFFF));
-        crate::text_input::attach(ID, pos, 16, crate::frequencies::valid_char);
+        crate::gui::background(&mut *event.draw, event.origin, SIZE, &[], |_| crate::gui::SlotKind::Normal, INVENTORY);
         let draw = &mut *event.draw;
-        let tr = |k: &str, a: &[&str]| mb_screen::tr(host, k, a);
-        // `GuiQuantumEntangloporter`: the title at y 4, the inventory label 1 lower than vanilla's.
-        crate::gui::title(draw, [ox, oy], &tr("block.mekanism.quantum_entangloporter", &[]), [0.0, 176.0], 4.0);
-        crate::gui::inventory_label(draw, [ox, oy], &tr("container.inventory", &[]), [8.0, 220.0 - 94.0 + 1.0]);
-        PANEL.draw(host, draw, event.origin, ID, d);
-        // Readout.
-        let none = tr("gui.mekanism.none", &[]);
-        let freq_line = crate::frequencies::current_line(host, d);
-        let item = if d[D_ITEM] > 0 {
-            let id = mb_screen::unpack_text(&d[D_ITEM + 1..D_ITEM + 1 + mb_screen::TEXT]);
-            let key = id.replacen(':', ".", 1);
-            let name = host.translate(&format!("item.{key}")).or_else(|| host.translate(&format!("block.{key}"))).unwrap_or(id);
-            format!("{name} x{}", d[D_ITEM])
-        } else {
-            none.clone()
-        };
-        let tank_line = |t: Option<Tank>| match t {
-            Some(t) if t.kind != 0 => format!("{} {} mB", t.name(host), mb_screen::format(t.amount)),
-            _ => none.clone(),
-        };
-        let kelvin = (d[D_TEMP] as u32 & 0xFFFF) | ((d[D_TEMP + 1] as u32) << 16);
-        let lines = [
-            freq_line,
-            crate::frequencies::owner_line(host, d),
-            item,
-            tank_line(Tank::read(&d[D_FLUID..D_FLUID + mb_screen::TANK])),
-            tank_line(Tank::read(&d[D_CHEM..D_CHEM + mb_screen::TANK])),
-            format!("{} / {} · {}", mb_screen::joules(mb_screen::join64(&d[D_ENERGY..D_ENERGY + 4])), mb_screen::joules(energy_capacity()), crate::units::temperature(f64::from(kelvin))),
-        ];
-        mb_screen::inner_screen(draw, at([8.0, 84.0, 160.0, 42.0]), &lines, 0.6);
+        let tr = |k: &str| mb_screen::tr(host, k, &[]);
+        // The title 2 higher than vanilla's, the inventory label 1 lower.
+        crate::gui::title(draw, [ox, oy], &tr("block.mekanism.quantum_entangloporter"), [0.0, SIZE[0]], 4.0);
+        crate::gui::inventory_label(draw, [ox, oy], &tr("container.inventory"), [8.0, SIZE[1] - 94.0 + 1.0]);
+        SELECTOR.draw(host, draw, event.origin);
+        let e = crate::machine_screen::ENERGY_TAB;
+        crate::gui::energy_tab(draw, [ox + e[0], oy + e[1], e[2], e[3]]);
+        crate::gui::heat_tab(draw, event.origin);
         crate::redstone::draw_tab(draw, event.origin, 176.0, sides::shown_redstone(&d[SIDE_DATA..]));
         crate::machine_screen::draw_tab(spec(), draw, event.origin);
         crate::side_screen::screen_draw(host, event, SIDE_DATA, 176.0);
@@ -893,13 +872,6 @@ impl mod_api::MenuPart for QeSlots {
     fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
         crate::upgrade_install::slot_rule(host, "quantum_entangloporter", UPGRADES, event);
     }
-}
-
-/// `PacketSetFrequency`: the player at the entangloporter at `pos` entered `text`
-/// (`public:<name>`, `trusted:<name>` or `private:<name>`): its frequency becomes that one,
-/// made if new.
-pub fn set_frequency(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text: &str) {
-    crate::frequencies::set_typed(host, KIND, &[ID], player, pos, text);
 }
 
 pub fn register(r: &mut dyn Registrar) {
@@ -969,7 +941,6 @@ mod tests {
     #[test]
     fn the_screen_data_fits() {
         const { assert!(DATA < 250) };
-        assert_eq!(mb_screen::unpack_text(&mb_screen::pack_text("Base 1")[..crate::frequencies::NAME]), "Base 1");
         let all: BTreeMap<Key, Contents> = [(Key { owner: None, trusted: false, name: "a".into() }, Contents::default())].into_iter().collect();
         assert_eq!(decode_all(&encode_all(&all)), all);
     }
