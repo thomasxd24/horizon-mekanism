@@ -517,7 +517,7 @@ impl mod_api::MenuPart for CubeSlots {
             return;
         }
         match event.slot {
-            cube_slot::CHARGE => event.may_place &= crate::energy_items::capacity(host, event.stack).is_some(),
+            cube_slot::CHARGE => event.may_place &= crate::energy_items::takes(event.stack),
             cube_slot::DISCHARGE => event.may_place &= crate::machines::charges(host, event.stack),
             _ => {}
         }
@@ -649,7 +649,7 @@ struct GeneratorSlot(String);
 impl mod_api::MenuPart for GeneratorSlot {
     fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
         if event.container == mod_api::MenuContainer::Main && event.slot == 0 {
-            event.may_place &= crate::energy_items::capacity(host, event.stack).is_some();
+            event.may_place &= crate::energy_items::takes(event.stack);
         }
         crate::upgrade_install::slot_rule(host, &self.0, GEN_UPGRADES, event);
     }
@@ -725,10 +725,7 @@ pub fn peak_for(temperature: f32, downfall: f32, rains: bool, y: i32, sea_level:
 /// Sets the generator's `active` state (`TileEntityMekanism.setActive`), which clients light,
 /// sound and animate from.
 fn show_active(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], on: bool) {
-    let want = if on { "true" } else { "false" };
-    if level.block_property(&*host, pos, "active").is_some_and(|v| v != want) {
-        host.set_block_property(pos, "active", want);
-    }
+    crate::active::show(host, level, pos, on);
 }
 
 fn solar_production(host: &dyn Host, level: LevelRef, checks: &[[i32; 3]], peaks: &[f32], max: i64) -> i64 {
@@ -806,6 +803,11 @@ fn wind_multiplier(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> f64 {
     wind_at(top[1], d.min_y, d.height, d.logical_height)
 }
 
+/// The generators here and what they hold (`GeneratorsStorageConfig`): the solar ones, and the
+/// wind generator's 5 a tick for a second.
+pub const GENERATOR_ENERGY: [(&str, i64); 3] =
+    [("mekanismgenerators:solar_generator", 40), ("mekanismgenerators:advanced_solar_generator", 240), ("mekanismgenerators:wind_generator", 100)];
+
 pub fn register(r: &mut dyn Registrar) {
     let _ = LAVA.set(r.block_key("minecraft:lava"));
     let mut holders: Vec<(String, &'static str, HolderKind, i64)> = Vec::new();
@@ -821,10 +823,9 @@ pub fn register(r: &mut dyn Registrar) {
         let creative = cube.name == "creative";
         holders.push((id, "energy_cube", HolderKind::Cube { output: cube.output, creative }, cube.capacity));
     }
-    holders.push(("mekanismgenerators:solar_generator".into(), "solar_generator", HolderKind::Solar { max: 2 }, 40));
-    holders.push(("mekanismgenerators:advanced_solar_generator".into(), "advanced_solar_generator", HolderKind::Solar { max: 12 }, 240));
-    // `GeneratorsStorageConfig.windGenerator`: 5 a tick for a second.
-    holders.push(("mekanismgenerators:wind_generator".into(), "wind_generator", HolderKind::Wind, 100));
+    for ((id, most), kind) in GENERATOR_ENERGY.into_iter().zip([HolderKind::Solar { max: 2 }, HolderKind::Solar { max: 12 }, HolderKind::Wind]) {
+        holders.push((id.to_owned(), id.trim_start_matches("mekanismgenerators:"), kind, most));
+    }
 
     for (id, family, kind, capacity) in holders {
         let block = r.block_key(&id);

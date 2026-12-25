@@ -29,8 +29,8 @@
 //! - Bodyarmor: gravitational modulation's speed boost with the boost key while flying (four
 //!   times the flight's energy).
 //!
-//! Adapted: armour's share comes off before armour rather than after it; vision enhancement is
-//! night vision; the HUD (dosimeter, geiger) is not ported (PORT.md).
+//! Adapted: a hit the suit takes whole is cancelled before armour, so it is billed on its damage
+//! before armour; vision enhancement is night vision.
 
 use crate::modules::{self, Container, Kind};
 use mod_api::{EquipmentSlot, HostSide, ItemStack, PayloadCodec, PayloadId, PlayerRef, ServerHost, ToServer};
@@ -48,8 +48,16 @@ pub fn absorption(kind: Kind) -> f32 {
     }
 }
 
-/// `mekaSuit*EnergyUsageDamage`: joules per point of damage absorbed, every piece.
-pub const DAMAGE_USAGE: f32 = 1.0;
+/// `mekaSuit*EnergyUsageDamage`: joules per point of damage a piece absorbs.
+pub fn damage_usage(kind: Kind) -> f32 {
+    match kind {
+        Kind::Helmet => &config::MEKASUIT_HELMET_ENERGY_USAGE_DAMAGE,
+        Kind::Legs => &config::MEKASUIT_LEGGINGS_ENERGY_USAGE_DAMAGE,
+        Kind::Feet => &config::MEKASUIT_BOOTS_ENERGY_USAGE_DAMAGE,
+        _ => &config::MEKASUIT_CHESTPLATE_ENERGY_USAGE_DAMAGE,
+    }
+    .get() as f32
+}
 use crate::config::gear as config;
 /// `solarRechargingRate`.
 pub const SOLAR_RATE: f64 = 500.0;
@@ -304,7 +312,7 @@ pub fn damage_absorbed(pieces: &[Piece; 4], amount: f32, armor: Option<f32>) -> 
     {
         for (i, p) in pieces.iter().enumerate() {
             let Some(kind) = p.kind else { continue };
-            ratio += absorb_one(&mut energy[i], amount, absorption(kind) * r, ratio, DAMAGE_USAGE);
+            ratio += absorb_one(&mut energy[i], amount, absorption(kind) * r, ratio, damage_usage(kind));
             if ratio >= 1.0 {
                 break;
             }
@@ -335,19 +343,46 @@ type Worn = (Option<Kind>, i64, Container);
 static WORN: Mutex<BTreeMap<i32, [Worn; 4]>> = Mutex::new(BTreeMap::new());
 /// Joules each piece owes for hits it took, by entity id.
 static BILLS: Mutex<BTreeMap<i32, [i64; 4]>> = Mutex::new(BTreeMap::new());
+/// The wearer's armour value and toughness this tick, by entity id.
+static ARMOR: Mutex<BTreeMap<i32, [f32; 2]>> = Mutex::new(BTreeMap::new());
+/// The last hit a suit took whole (`lastHurt`) and the ticks its `invulnerableTime` has left
+/// before another as big counts, by entity id.
+static STOPPED: Mutex<BTreeMap<i32, (f32, u8)>> = Mutex::new(BTreeMap::new());
+/// `invulnerableTime` 20, of which a hit no bigger is ignored while more than 10 are left.
+const COOLDOWN: u8 = 10;
+
+/// `CombatRules.getDamageAfterAbsorb`: what armour `[value, toughness]` leaves of `damage`, with
+/// Breach `breach` on the weapon (`modifyArmorEffectiveness`: 15% a level).
+pub fn after_armor(damage: f32, armor: [f32; 2], breach: i32) -> f32 {
+    let [value, toughness] = [armor[0].floor(), armor[1]];
+    let effective = (value - damage / (2.0 + toughness / 4.0)).clamp(value * 0.2, 20.0) / 25.0;
+    damage * (1.0 - (effective - 0.15 * breach as f32).clamp(0.0, 1.0))
+}
 
 /// `onEntityAttacked`, first half: a suit that takes a hit whole stops it here, without the
-/// knock and the flash (`setShouldCauseSideEffects(false)`, which Horizon doesn't act on).
-/// Adapted: such a hit is billed as it came in, before armour. The joules are billed on the
-/// wearer's next tick. Any other hit is left to [`damage_pre`].
+/// knock and the flash (`setShouldCauseSideEffects(false)`, which Horizon doesn't act on), paid
+/// for what the armour would leave of it. Within half a second only what a hit has more than the
+/// last counts (`LivingEntity.hurtServer`'s `lastHurt`), which a stopped hit doesn't tell the
+/// game. The joules are billed on the wearer's next tick. Any other hit is left to
+/// [`damage_pre`].
 pub fn incoming_damage(level: &dyn mod_api::LevelRandomHost, event: &mut mod_api::LivingIncomingDamageEvent<'_>) -> mod_api::Flow {
-    if crate::gear::masked(event.entity) && classify(event.source.damage_type, Some(level.tags())).preventable_magic {
+    let tags = classify(event.source.damage_type, Some(level.tags()));
+    if crate::gear::masked(event.entity) && tags.preventable_magic {
         return mod_api::Flow::Cancel;
     }
-    match absorb(&classify(event.source.damage_type, Some(level.tags())), event.entity, event.container.new_damage(), true) {
-        ratio if ratio >= 1.0 => mod_api::Flow::Cancel,
-        _ => mod_api::Flow::Continue,
+    let damage = event.container.new_damage();
+    let last = STOPPED.lock().unwrap().get(&event.entity).filter(|(_, left)| *left > 0).map_or(0.0, |(d, _)| *d);
+    if damage <= last {
+        return mod_api::Flow::Cancel;
     }
+    let breach = event.weapon.map_or(0, |w| w.enchantments().iter().find(|(id, _)| id.as_str() == "minecraft:breach").map_or(0, |(_, l)| *l as i32));
+    let armor = if tags.bypasses_armor { [0.0; 2] } else { ARMOR.lock().unwrap().get(&event.entity).copied().unwrap_or_default() };
+    if absorb(&tags, event.entity, after_armor(damage - last, armor, breach), true) < 1.0 {
+        return mod_api::Flow::Continue;
+    }
+    let left = if last > 0.0 { STOPPED.lock().unwrap().get(&event.entity).map_or(COOLDOWN, |(_, l)| *l) } else { COOLDOWN };
+    STOPPED.lock().unwrap().insert(event.entity, (damage, left));
+    mod_api::Flow::Cancel
 }
 
 /// `onEntityAttacked`'s armour reduction: the suit takes its share of what the armour left of
@@ -447,8 +482,41 @@ pub fn solar(count: u8, sky: bool, day_time: i64, raining: bool) -> i64 {
     (SOLAR_RATE * factor * factor * f64::from(count)) as i64
 }
 
-/// NeoForge's `fluid_temperatures` data map above ambient (300 K): lava and Mekanism's own hot
-/// fluids. Adapted: Horizon has no such map, so another mod's fluids count as ambient.
+/// NeoForge's `fluid_temperatures` data map (`data/neoforge/data_maps/fluid/`), in kelvin.
+struct Temperatures;
+impl mod_api::DataMap for Temperatures {
+    type Entry = mod_api::FluidKey;
+    type Value = f64;
+    fn id(&self) -> &str {
+        "neoforge:fluid_temperatures"
+    }
+    fn decode(&self, value: &mod_api::Tag) -> Option<f64> {
+        kelvin(value)
+    }
+}
+
+/// `FluidTemperature`: `{"temperature": 1300}`, or the number alone.
+fn kelvin(value: &mod_api::Tag) -> Option<f64> {
+    use mod_api::Tag;
+    match value {
+        Tag::Compound(c) => match c.get(&"temperature".into())? {
+            Tag::Compound(_) => None,
+            number => kelvin(number),
+        },
+        Tag::Int(v) => Some(f64::from(*v)),
+        Tag::Long(v) => Some(*v as f64),
+        Tag::Double(v) => Some(f64::from_bits(*v)),
+        _ => None,
+    }
+}
+
+/// `data_map_types`.
+pub fn data_map_types(event: &mut mod_api::DataMapTypesEvent<'_>) {
+    event.types.push(mod_api::DataMap::ty(&Temperatures));
+}
+
+/// How hot a fluid is without a data pack's word: lava and Mekanism's own fluids above ambient
+/// (300 K).
 const HOT_FLUIDS: [(&str, f64); 8] = [
     ("minecraft:lava", 1_300.0),
     ("mekanism:lithium", 454.0),
@@ -463,6 +531,18 @@ const HOT_FLUIDS: [(&str, f64); 8] = [
 /// A fluid's id without `flowing_` (`FluidState.typeHolder`).
 fn still(fluid: &str) -> String {
     fluid.replacen(":flowing_", ":", 1)
+}
+
+/// A still fluid's temperature: the data map's, else [`HOT_FLUIDS`]' or ambient.
+fn temperature(mapped: Option<f64>, fluid: &str) -> f64 {
+    mapped.or_else(|| HOT_FLUIDS.iter().find(|(hot, _)| *hot == fluid).map(|(_, kelvin)| *kelvin)).unwrap_or(300.0)
+}
+
+/// [`temperature`] of `fluid` with the world's data packs.
+fn fluid_temperature(host: &dyn mod_api::Host, fluid: &str) -> f64 {
+    let id = mod_api::DataMap::id(&Temperatures);
+    let mapped = mod_api::data_map_value(host, "minecraft:fluid", fluid, id).ok().flatten();
+    temperature(mapped.and_then(|v| mod_api::DataMap::decode(&Temperatures, &v)), fluid)
 }
 
 /// `MekanismUtils.getFluidsIn` with `FluidInDetails.getMaxHeight`: how deep each fluid stands in
@@ -496,14 +576,12 @@ pub fn fluids_in(bounds: [[f64; 3]; 2], legs: f64, fluid: &dyn Fn([i32; 3]) -> O
 /// The geothermal generator's joules a tick (`ModuleGeothermalGeneratorUnit.tickServer`): by how
 /// far above ambient the hottest fluid around the legs is, times the part of them it covers; at
 /// least 200 degrees when burning.
-pub fn geothermal(count: u8, fluids: &BTreeMap<String, f64>, legs: f64, on_fire: bool) -> i64 {
+pub fn geothermal(count: u8, fluids: &BTreeMap<String, f64>, kelvin: &dyn Fn(&str) -> f64, legs: f64, on_fire: bool) -> i64 {
     let mut degrees = if on_fire { 200.0 } else { 0.0_f64 };
     for (id, height) in fluids {
         // Barely in it doesn't count.
-        if *height >= 0.25
-            && let Some((_, kelvin)) = HOT_FLUIDS.iter().find(|(hot, _)| hot == id)
-        {
-            degrees = degrees.max((kelvin - 300.0) * height / legs);
+        if *height >= 0.25 {
+            degrees = degrees.max((kelvin(id) - 300.0) * height / legs);
         }
     }
     (f64::from(count) * GEOTHERMAL_RATE * degrees) as i64
@@ -526,7 +604,7 @@ fn leg_fluids(host: &dyn mod_api::Host, entity: mod_api::EntityRef, legs: f64) -
 /// Adapted: the API can't shorten an effect, so it is taken away and given again; the hearts
 /// that would go or come with that (absorption, health boost) are put back.
 pub fn speed_up(host: &mut dyn ServerHost, living: mod_api::LivingRef, e: &mod_api::ActiveEffect) {
-    if !crate::effect_tags::should_speed_up(&e.id.id(&*host)) {
+    if !crate::effect_tags::should_speed_up(&*host, &e.id.id(&*host)) {
         return;
     }
     let left = e.duration - 9;
@@ -573,8 +651,18 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
         WORN.lock().unwrap().remove(&id);
         BILLS.lock().unwrap().remove(&id);
         SWIM_BOOSTED.lock().unwrap().remove(&entity.id());
+        ARMOR.lock().unwrap().remove(&id);
+        STOPPED.lock().unwrap().remove(&id);
         return None;
     }
+    {
+        let mut stopped = STOPPED.lock().unwrap();
+        if let Some((_, left)) = stopped.get_mut(&id) {
+            *left = left.saturating_sub(1);
+        }
+    }
+    let armor = ["minecraft:armor", "minecraft:armor_toughness"].map(|a| living.attribute_value(&*host, a).unwrap_or(0.0) as f32);
+    ARMOR.lock().unwrap().insert(id, armor);
     let original = stacks.clone();
     let mut energies: [i64; 4] = std::array::from_fn(|i| stacks[i].as_ref().map_or(0, energy));
     let caps: [i64; 4] = std::array::from_fn(|i| stacks[i].as_ref().and_then(modules::capacity_of).unwrap_or(0));
@@ -683,7 +771,7 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
         && energies[2] < caps[2]
     {
         let legs = if entity.is_crouching(&*host) == Some(true) { 0.6 } else { 0.7 };
-        let gain = geothermal(m.amount, &leg_fluids(&*host, entity, legs), legs, entity.is_on_fire(&*host).unwrap_or(false));
+        let gain = geothermal(m.amount, &leg_fluids(&*host, entity, legs), &|fluid| fluid_temperature(&*host, fluid), legs, entity.is_on_fire(&*host).unwrap_or(false));
         energies[2] = (energies[2] + gain).min(caps[2]);
     }
     // Pants: locomotive boosting, paid while sprinting (the client pushes itself).
@@ -716,14 +804,18 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
             && let Some(mut a) = player.abilities(&*host) {
                 if flight && a.flying {
                     use_energy(&mut energies[1], gravity_usage);
+                    let mut boosted = false;
                     // The boost key held: the speed boost costs four times the flight
                     // (`BOOST_ENERGY_MULTIPLIER`); the client pushes itself.
                     if let Some(m) = containers[1].enabled("mekanism:gravitational_modulating_unit")
                         && modules::SPRINT_BOOST[m.choice("speed_boost")] > 0.0
                         && BOOSTING.lock().unwrap().contains(&player.uuid())
                     {
-                        use_energy(&mut energies[1], (FLIGHT_BOOST_MULTIPLIER - 1) * gravity_usage);
+                        let extra = (FLIGHT_BOOST_MULTIPLIER - 1) * gravity_usage;
+                        boosted = energies[1] >= extra;
+                        use_energy(&mut energies[1], extra);
                     }
+                    crate::vibrations::gravity(host, player, boosted);
                 }
                 let allowed = flight && energies[1] >= gravity_usage;
                 if a.may_fly != allowed {
@@ -831,7 +923,7 @@ fn attract(host: &mut dyn ServerHost, player: PlayerRef, size: f64, usage: i64, 
         }
         let v: [f64; 3] = std::array::from_fn(|a| (diff[a].min(1.0) - motion[a]) * 0.2);
         let _ = e.set_velocity(host, v);
-        crate::lightning::send(host, level, crate::lightning::Preset::MagneticAttraction, [at[0], at[1] + 0.2, at[2]], p);
+        crate::lightning::send(host, level, crate::lightning::Preset::MagneticAttraction(e.id()), [at[0], at[1] + 0.2, at[2]], p);
     }
 }
 
@@ -1160,13 +1252,28 @@ mod tests {
         assert_eq!(solar(2, false, 6_000, false), 0);
         assert_eq!(solar(1, true, 18_000, false), 0);
         let deep = |id: &str, height: f64| BTreeMap::from([(id.to_owned(), height)]);
-        assert_eq!(geothermal(1, &deep("minecraft:lava", 0.7), 0.7, false), 10_000);
-        assert_eq!(geothermal(1, &deep("minecraft:lava", 0.35), 0.7, true), 5_000, "half in");
-        assert_eq!(geothermal(1, &deep("minecraft:lava", 0.2), 0.7, false), 0, "barely in");
-        assert_eq!(geothermal(1, &deep("mekanism:superheated_sodium", 0.7), 0.7, false), 17_000);
-        assert_eq!(geothermal(1, &deep("mekanism:steam", 0.7), 0.7, true), 2_000, "the fire is hotter");
-        assert_eq!(geothermal(2, &BTreeMap::new(), 0.7, true), 4_000);
-        assert_eq!(geothermal(8, &deep("minecraft:water", 0.7), 0.7, false), 0);
+        let own = |fluid: &str| temperature(None, fluid);
+        assert_eq!(geothermal(1, &deep("minecraft:lava", 0.7), &own, 0.7, false), 10_000);
+        assert_eq!(geothermal(1, &deep("minecraft:lava", 0.35), &own, 0.7, true), 5_000, "half in");
+        assert_eq!(geothermal(1, &deep("minecraft:lava", 0.2), &own, 0.7, false), 0, "barely in");
+        assert_eq!(geothermal(1, &deep("mekanism:superheated_sodium", 0.7), &own, 0.7, false), 17_000);
+        assert_eq!(geothermal(1, &deep("mekanism:steam", 0.7), &own, 0.7, true), 2_000, "the fire is hotter");
+        assert_eq!(geothermal(2, &BTreeMap::new(), &own, 0.7, true), 4_000);
+        assert_eq!(geothermal(8, &deep("minecraft:water", 0.7), &own, 0.7, false), 0);
+        assert_eq!(geothermal(1, &deep("other:molten_iron", 0.7), &|f| temperature(Some(1_800.0), f), 0.7, false), 15_000, "a data pack's");
+    }
+
+    #[test]
+    fn fluid_temperatures_decode_and_override_the_defaults() {
+        use mod_api::Tag;
+        let record = |t: Tag| Tag::Compound([("temperature".into(), t)].into_iter().collect());
+        assert_eq!(kelvin(&record(Tag::Int(1_800))), Some(1_800.0));
+        assert_eq!(kelvin(&Tag::Int(500)), Some(500.0));
+        assert_eq!(kelvin(&Tag::Compound(mod_api::Compound::new())), None);
+        assert_eq!(kelvin(&record(record(Tag::Int(1)))), None);
+        assert_eq!(temperature(Some(400.0), "minecraft:lava"), 400.0);
+        assert_eq!(temperature(None, "minecraft:lava"), 1_300.0);
+        assert_eq!(temperature(None, "other:molten_iron"), 300.0);
     }
 
     #[test]
@@ -1191,6 +1298,10 @@ mod tests {
 
     #[test]
     fn a_hit_is_billed_once() {
+        // `CombatRules.getDamageAfterAbsorb` of netherite (20, 12): 10 damage leaves 2.8.
+        assert!((after_armor(10.0, [20.0, 12.0], 0) - 2.8).abs() < 1e-4);
+        assert!((after_armor(10.0, [20.0, 12.0], 4) - 8.8).abs() < 1e-4);
+        assert_eq!(after_armor(10.0, [0.0, 0.0], 0), 10.0);
         let id = -4_242;
         let tags = classify("minecraft:mob_attack", None);
         // A lone charged chestplate can't stop a hit whole: nothing is taken before the armour.
@@ -1201,7 +1312,7 @@ mod tests {
         let ratio = absorb(&tags, id, 4.0, false);
         assert!((ratio - absorption(Kind::Chest)).abs() < 1e-6);
         let billed = BILLS.lock().unwrap().remove(&id).unwrap();
-        assert_eq!(billed[1], (DAMAGE_USAGE * 4.0 * ratio).ceil() as i64);
+        assert_eq!(billed[1], (damage_usage(Kind::Chest) * 4.0 * ratio).ceil() as i64);
         WORN.lock().unwrap().remove(&id);
     }
 

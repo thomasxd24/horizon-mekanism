@@ -311,13 +311,16 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
             let _ = e.set_remaining_fire_ticks(host, value as i32);
         }
         let health = living.and_then(|l| l.health(&*host));
+        let player = e.uuid(host).filter(|u| host.player(*u).is_some());
+        let totems = player.and_then(|u| crate::hardcore::totems(&*host, u));
         if e.hurt(host, "mekanism:laser", damage, None, None) == Some(true) {
             if let (Some(l), Some(before)) = (living, health) {
                 let after = l.health(&*host).unwrap_or(0.0);
                 damage = (before - after).clamp(0.0, damage);
-                // A player hurt (or killed) by the laser: `mekanism:damage` (laser_death).
-                if let Some(uuid) = e.uuid(host).filter(|u| host.player(*u).is_some()) {
-                    let killed = after <= 0.0 || e.is_alive(&*host) == Some(false);
+                // A player hurt (or killed) by the laser: `mekanism:damage` (laser_death). A totem
+                // used in a hardcore world counts as a death.
+                if let Some(uuid) = player {
+                    let killed = after <= 0.0 || e.is_alive(&*host) == Some(false) || crate::hardcore::totem_used(&*host, uuid, totems);
                     crate::advancements::fire_damage(host, uuid, "mekanism:laser", killed);
                 }
             }
@@ -582,10 +585,7 @@ impl mod_api::BlockEntityPart for Laser {
         };
         if !amplifier && !tractor {
             // The laser's `active` state (`setActive`): clients play its hum from it.
-            let want = if firing > 0 { "true" } else { "false" };
-            if level.block_property(&*host, pos, "active").is_some_and(|v| v != want) {
-                host.set_block_property(pos, "active", want);
-            }
+            crate::active::show(host, level, pos, firing > 0);
         }
         if firing > 0 {
             crate::power::set_energy(&mut event.entity.nbt, stored - firing);

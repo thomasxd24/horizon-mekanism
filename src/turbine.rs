@@ -514,6 +514,7 @@ impl mod_api::BlockEntityPart for TurbineBlock {
         if turbine.cuboid.min != pos {
             return;
         }
+        crate::sparkle::seen(host, level, turbine.cuboid.min, turbine.cuboid.max, pos);
         let mut s = State::read(&event.entity.nbt);
         let before = s.clone();
         s.run(&turbine);

@@ -828,11 +828,10 @@ fn yes_no(host: &dyn ClientHost, b: bool) -> String {
     tr(host, if b { "boolean.mekanism.yes" } else { "boolean.mekanism.no" }, &[])
 }
 
-/// `TranslationButton`: Mekanism's button frame with its label centred.
+/// `TranslationButton`: Mekanism's button frame with its label centred, scrolling when too long.
 pub(crate) fn text_button(draw: &mut dyn DrawContext, r: [f32; 4], label: &str, active: bool) {
     crate::gui::button_frame(draw, r, active);
-    let w = draw.text_width(label);
-    draw.text(label, [r[0] + (r[2] - w) / 2.0, r[1] + (r[3] - 8.0) / 2.0], if active { 0xFF_FF_FF_FF } else { 0xFF_A0_A0_A0 }, true);
+    crate::widgets::button_label(draw, r, label, if active { 0xFF_FF_FF_FF } else { 0xFF_A0_A0_A0 });
 }
 
 /// `GuiTextField` with the digital border: `text` (with a cursor while focused).

@@ -4,7 +4,7 @@
 //! the waste barrel's decay. The world's side reads them once a second ([`refresh`]); the
 //! code reads the cached values ([`get`]), so tests and the client see the defaults until then.
 //!
-//! Capacities (tanks per block, buffers) stay fixed: they size menus and saved tanks.
+//! Capacities (tanks per block, buffers) are in `config.rs`.
 
 use mod_api::{Host, Registrar, SettingSpec};
 use std::sync::RwLock;
@@ -57,16 +57,17 @@ pub fn get() -> Values {
 }
 
 /// (key, label, min, max, step, default) of each setting, in `Values`' order. The sliders keep
-/// Mekanism's bounds where a slider can (the barrel's ticks and amount stop at 1,200 and 1,000).
+/// Mekanism's bounds, or stop at 100 times the default as `config.rs`'s do (the barrel's ticks and
+/// amount at 1,200 and 1,000).
 const SPECS: [(&str, &str, f64, f64, f64, f64); 12] = [
     ("radiation_chunk_check_radius", "Radiation reach, in chunks (server)", 1.0, 100.0, 1.0, 5.0),
     ("radiation_source_decay_rate", "Radiation source decay rate (server)", 0.0, 1.0, 0.0001, 0.9995),
     ("radiation_target_decay_rate", "Radiation dose decay rate (server)", 0.0, 1.0, 0.0001, 0.9995),
     ("radiation_negative_effects_min_severity", "Radiation sickness minimum severity (server)", 0.0, 1.0, 0.01, 0.1),
-    ("evaporation_heat_dissipation", "Evaporation heat dissipation (server)", 0.001, 1.0, 0.001, 0.02),
-    ("evaporation_solar_multiplier", "Evaporation solar multiplier (server)", 0.001, 10.0, 0.001, 0.2),
-    ("evaporation_temp_multiplier", "Evaporation temperature multiplier (server)", 0.001, 10.0, 0.001, 0.4),
-    ("evaporation_heat_capacity", "Evaporation heat capacity per layer (server)", 1.0, 1_000.0, 1.0, 100.0),
+    ("evaporation_heat_dissipation", "Evaporation heat dissipation (server)", 0.001, 2.0, 0.001, 0.02),
+    ("evaporation_solar_multiplier", "Evaporation solar multiplier (server)", 0.001, 20.0, 0.001, 0.2),
+    ("evaporation_temp_multiplier", "Evaporation temperature multiplier (server)", 0.001, 40.0, 0.001, 0.4),
+    ("evaporation_heat_capacity", "Evaporation heat capacity per layer (server)", 1.0, 10_000.0, 1.0, 100.0),
     ("boiler_water_conductivity", "Boiler water conductivity (server)", 0.01, 1.0, 0.01, 0.7),
     ("waste_barrel_process_ticks", "Waste barrel ticks per decay (server)", 1.0, 1_200.0, 1.0, 20.0),
     ("waste_barrel_decay_amount", "Waste barrel decay per step, mB (server)", 0.0, 1_000.0, 1.0, 1.0),

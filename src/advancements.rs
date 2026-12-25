@@ -64,6 +64,19 @@ pub fn fire_damage(host: &mut dyn ServerHost, player: u128, damage: &'static str
     award(host, player, "mekanism:damage", |c| damage_matches(c, damage, killed));
 }
 
+/// Whether a `mekanism:use_gauge_dropper` criterion's `conditions` pass for `action` (`fill`,
+/// `drain` or `dump`): the same action, or `any`.
+pub fn action_matches(conditions: &str, action: &str) -> bool {
+    let Ok(c) = mod_api::serde_json::from_str::<mod_api::serde_json::Value>(conditions) else { return false };
+    c["action"].as_str().is_some_and(|want| want == "any" || want == action)
+}
+
+/// Fires `mekanism:use_gauge_dropper` (`UseGaugeDropperTrigger`) for `action`.
+pub fn fire_dropper(host: &mut dyn ServerHost, player: u128, action: &str) {
+    let Some(player) = host.player(player) else { return };
+    award(host, player, "mekanism:use_gauge_dropper", |c| action_matches(c, action));
+}
+
 /// The triggers Mekanism's advancements use, and whether the port fires them yet.
 #[cfg_attr(not(test), allow(dead_code))]
 pub const TRIGGERS: [(&str, bool); 12] = [
@@ -85,6 +98,13 @@ pub const TRIGGERS: [(&str, bool); 12] = [
 mod tests {
     use super::*;
     use mod_api::serde_json::Value;
+
+    #[test]
+    fn dropper_criteria_ask_for_one_action_or_any() {
+        assert!(action_matches(r#"{"action":"any"}"#, "dump"));
+        assert!(action_matches(r#"{"action":"fill"}"#, "fill"));
+        assert!(!action_matches(r#"{"action":"fill"}"#, "drain"));
+    }
 
     #[test]
     fn damage_criteria_need_their_type_and_a_death_when_they_ask_for_one() {

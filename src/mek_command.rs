@@ -1,10 +1,8 @@
 //! `/mek` (`CommandMek`): `radiation` (add, addEntity, get, heal, reduce, removeAll), `tp` and
-//! `tpop`, `testrules`, `debug`, `givegear`, `retrogen` and `chunk` (watch, unwatch, clear).
+//! `tpop`, `testrules`, `debug`, `givegear`, `retrogen` and `chunk` (watch, unwatch, clear, flush).
 //! Every subcommand needs operator level 2 (`nodeOpCommand`).
 //!
-//! `build` is in `mek_build`. Not ported: `chunk flush`. No host call makes the server drop its
-//! unneeded chunks: `ChunkRef` only reads or forces, `LevelRef::delete_chunks` erases saved
-//! chunks and skips loaded ones, and `RuntimeLevels::unload` closes a whole mod level.
+//! `build` is in `mek_build`.
 
 use mod_api::{Command, CommandArgumentValue, CommandInvocation, CommandSource, EntityRef, Flow, GameRuleValue, ServerHost, Text};
 use std::collections::HashMap;
@@ -41,6 +39,7 @@ pub fn usages() -> Vec<Command> {
         "mek chunk unwatch",
         "mek chunk unwatch <pos:column_pos>",
         "mek chunk clear",
+        "mek chunk flush",
         "mek build remove",
     ]
     .iter()
@@ -361,7 +360,56 @@ fn chunk(host: &mut dyn ServerHost, c: &CommandInvocation, sub: &str) {
             drop(guard);
             say(host, "command.mekanism.chunk.clear", vec![Text::literal(n.to_string())]);
         }
+        "flush" => {
+            drop(guard);
+            let dimension = host.dimension().to_owned();
+            let count = host.level(&dimension).and_then(|l| l.loaded_chunks(&*host)).map_or(0, |c| c.len());
+            let player = source_player(host, c).and_then(|e| e.uuid(host));
+            FLUSHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(Flush { dimension, player, count, ticks: 0 });
+        }
         _ => {}
+    }
+}
+
+/// A `chunk flush` that waits for its answer.
+struct Flush {
+    dimension: String,
+    player: Option<u128>,
+    /// The chunks loaded when it ran.
+    count: usize,
+    ticks: u8,
+}
+
+static FLUSHES: Mutex<Vec<Flush>> = Mutex::new(Vec::new());
+
+/// `chunk flush` on the server's `level_tick_post`: Mekanism ticks the chunk source once more
+/// (`ServerChunkCache.tick`, its `queueUnloadAll` is commented out) and tells how many chunks that
+/// unloaded. Here the source's next tick is the one counted.
+pub fn tick(host: &mut dyn ServerHost, level: mod_api::LevelRef) {
+    let done: Vec<Flush> = {
+        let mut all = FLUSHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if all.is_empty() {
+            return;
+        }
+        for flush in all.iter_mut().filter(|f| f.dimension == host.dimension()) {
+            flush.ticks += 1;
+        }
+        // The tick the command ran in ends first.
+        let (done, left) = std::mem::take(&mut *all).into_iter().partition(|f| f.ticks > 1);
+        *all = left;
+        done
+    };
+    for flush in done {
+        let now = level.loaded_chunks(&*host).map_or(0, |c| c.len());
+        let text = Text::translate("command.mekanism.chunk.flush", vec![Text::literal(flush.count.saturating_sub(now).to_string())]);
+        match flush.player.and_then(|p| host.player(p)) {
+            Some(player) => {
+                let _ = player.tell(host, text);
+            }
+            None => {
+                let _ = host.commands().feedback_broadcast(text);
+            }
+        }
     }
 }
 

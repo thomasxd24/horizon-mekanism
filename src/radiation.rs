@@ -485,9 +485,13 @@ pub fn player_tick(host: &mut dyn ServerHost, player: PlayerRef) {
         && player.entity().is_alive(&*host).unwrap_or(false)
     {
         let (damage, exhaustion) = effect(d, roll(), roll() < 0.5);
+        let totems = crate::hardcore::totems(&*host, uuid);
         if damage > 0.0 && player.entity().hurt(host, "mekanism:radiation", damage, None, None) == Some(true) {
-            // `radiation_poisoning_death` asks for the hit that killed.
-            let killed = player.entity().is_alive(&*host) == Some(false) || host.living(player.entity()).and_then(|l| l.health(&*host)).is_some_and(|h| h <= 0.0);
+            // `radiation_poisoning_death` asks for the hit that killed, or used a totem in a
+            // hardcore world.
+            let killed = player.entity().is_alive(&*host) == Some(false)
+                || host.living(player.entity()).and_then(|l| l.health(&*host)).is_some_and(|h| h <= 0.0)
+                || crate::hardcore::totem_used(&*host, uuid, totems);
             crate::advancements::fire_damage(host, uuid, "mekanism:radiation", killed);
         }
         if exhaustion > 0.0 {

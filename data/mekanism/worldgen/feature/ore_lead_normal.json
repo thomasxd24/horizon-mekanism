@@ -1,6 +1,4 @@
 {
-  "discard_chance_on_air_exposure": 0.25,
-  "size": 9,
   "targets": [
     {
       "state": "mekanism:lead_ore",
@@ -41,5 +39,6 @@
       }
     }
   ],
-  "type": "minecraft:ore"
+  "type": "mekanism:ore",
+  "vein": "ore_lead_normal"
 }

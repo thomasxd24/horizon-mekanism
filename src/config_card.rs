@@ -7,7 +7,8 @@
 //! chemicals per face), redstone control (`redstone_control`) and named frequency (`frequency`,
 //! `TileComponentFrequency.writeConfiguredFrequencies`: QIO blocks, teleporter, entangloporter).
 //! A pasted frequency is taken only if it is public or the player's own; a card without one
-//! clears the block's (`readConfiguredFrequencies`).
+//! leaves the block's (`readConfiguredFrequencies`). Any other setting a card has none of goes
+//! back to its default.
 //!
 //! The digital miner's card also carries its sustained data (`writeSustainedData`): radius, Y
 //! range, auto-eject and auto-pull, silk touch, inverse mode and its replacement, and the filters;
@@ -20,8 +21,9 @@
 //! A card written while the QIO importer's and exporter's filters were nine rows with real items
 //! still pastes: they become the list's.
 
-use mod_api::{Compound, Hand, HostSide, InteractionResult, ItemStack, ServerHost, Tag};
+use mod_api::{BlockKey, Compound, Hand, Host, HostSide, InteractionResult, ItemStack, ServerHost, Tag};
 
+const ID: &str = "mekanism:configuration_card";
 /// The card's data component: `{name, type, config}` (`ConfigurationData`).
 pub const COMPONENT: &str = "mekanism:configuration_data";
 /// The block entity data keys a card carries.
@@ -32,7 +34,7 @@ const MINER_KEYS: [&str; 10] = ["radius", "min_y", "max_y", "eject", "pull", "si
 
 /// Blocks a card works on besides those with side configuration: every other block with
 /// redstone control or a frequency (`TileEntityMekanism` is `IConfigCardAccess`).
-const EXTRA: [&str; 21] = [
+const EXTRA: [&str; 23] = [
     "mekanism:digital_miner",
     "mekanism:oredictionificator",
     "mekanism:teleporter",
@@ -54,6 +56,8 @@ const EXTRA: [&str; 21] = [
     "mekanismgenerators:solar_generator",
     "mekanismgenerators:advanced_solar_generator",
     "mekanismgenerators:wind_generator",
+    crate::fission::ADAPTER,
+    crate::fusion::ADAPTER,
 ];
 
 /// Blocks with a named frequency.
@@ -80,6 +84,9 @@ fn sustained(id: &str) -> &'static [&'static str] {
         "mekanism:qio_importer" => &["without_filter", crate::sorter_filters::KEY],
         "mekanism:qio_exporter" => &["without_filter", "round_robin", crate::sorter_filters::KEY],
         "mekanism:qio_redstone_adapter" => &["inverse", "fuzzy", "amount", crate::qio::RA_ITEM],
+        "mekanism:qio_dashboard" => &[crate::qio::INTO_WINDOW],
+        crate::fission::ADAPTER => &["logic"],
+        crate::fusion::ADAPTER => &["logic", "active_cooled"],
         _ if id.ends_with("_factory") => &[crate::factory_sort::KEY],
         _ if id.ends_with("_chemical_tank") => &["dumping"],
         _ if id.ends_with("_fluid_tank") => &[crate::dynamic_tank::MODE_KEY],
@@ -105,15 +112,23 @@ pub fn compatible(id: &str, from: &str) -> bool {
     id == from || factory_type(id).is_some_and(|t| factory_type(from) == Some(t))
 }
 
-/// The block data a card pastes onto `data` of block `id` by `player`: the copied keys, a
-/// frequency only if `player` may use it, and none when the card has none.
+/// The block data a card pastes onto `data` of block `id` by `player`: the copied keys, the
+/// defaults of those the card has none of, and a frequency only if `player` may use it.
 pub fn paste(id: &str, data: &Compound, config: &Compound, player: u128) -> Compound {
     let mut out = data.clone();
+    // `readSustainedData`: an absent setting is its default. A card's filters from before the
+    // ghost items make new ones from their ids.
+    for &k in KEYS.iter().filter(|k| **k != FREQUENCY).chain(sustained(id)) {
+        if !config.contains_key(&k.into()) {
+            out.remove(&k.into());
+        }
+    }
     for (k, v) in config.iter() {
         if k.to_string_lossy() != FREQUENCY {
             out.insert(k.clone(), v.clone());
         }
     }
+    // A card from when the filters were rows with item slots.
     if SLOT_FILTERS.contains(&id) && config.contains_key(&"filter_config".into()) {
         let items: Vec<String> = crate::filters::read(config, FILTER_COUNT)
             .iter()
@@ -122,20 +137,10 @@ pub fn paste(id: &str, data: &Compound, config: &Compound, player: u128) -> Comp
         crate::sorter_filters::write(&mut out, &crate::sorter_filters::from_legacy(config, &items));
         out.remove(&"filter_config".into());
     }
-    // `readSustainedData`: a card without the mode is one with the default (`BOTH`).
-    if id.ends_with("_fluid_tank") && !config.contains_key(&crate::dynamic_tank::MODE_KEY.into()) {
-        out.remove(&crate::dynamic_tank::MODE_KEY.into());
-    }
-    if FREQUENCY_HOLDERS.contains(&id) {
-        match crate::frequencies::of(config) {
-            Some(key) if key.usable_by(player) => {
-                out.insert(FREQUENCY.into(), Tag::String(key.encode().as_str().into()));
-            }
-            Some(_) => {}
-            None => {
-                out.remove(&FREQUENCY.into());
-            }
-        }
+    if FREQUENCY_HOLDERS.contains(&id)
+        && let Some(key) = crate::frequencies::of(config).filter(|k| k.usable_by(player))
+    {
+        out.insert(FREQUENCY.into(), Tag::String(key.encode().as_str().into()));
     }
     if id == crate::miner::ID {
         let mut s = crate::miner::State::read(&out);
@@ -238,15 +243,37 @@ fn text_with(key: &str, color: &str, with: &str) -> String {
 
 struct ConfigurationCard;
 
+/// Whether a card works on `block` (`Capabilities.CONFIG_CARD`).
+fn takes_card(block: BlockKey, id: &str) -> bool {
+    crate::sides::configurable(block) || EXTRA.contains(&id) || FREQUENCY_HOLDERS.contains(&id) || !sustained(id).is_empty()
+}
+
+/// Whether a click on `block` with `held` in the main hand goes to the card instead of opening
+/// the block's screen (`TileEntityMekanism.openGui`).
+pub(crate) fn skips_screen(host: &dyn Host, block: BlockKey, held: &ItemStack) -> bool {
+    held.item().id(host) == ID && takes_card(block, &block.id(host))
+}
+
 #[mod_api::horizon_part]
 impl mod_api::ItemPart for ConfigurationCard {
     fn use_on(&self, host: HostSide<'_>, event: &mut mod_api::UseOnEvent<'_>) -> Option<InteractionResult> {
-        let HostSide::Server(host) = host else { return None };
+        let host = match host {
+            HostSide::Server(host) => host,
+            HostSide::Client(host) => {
+                // Answered here too, or the client goes on to use the card in the air, which
+                // clears it.
+                let host: &dyn Host = &*host;
+                let player = host.player(event.player)?;
+                let block = player.level(host)?.block(host, event.pos)?;
+                let used = player.entity().is_shift_key_down(host) == Some(true) || Card::of(event.stack).is_some();
+                return (used && takes_card(block, &block.id(host))).then_some(InteractionResult::SuccessServer);
+            }
+        };
         let player = host.player(event.player)?;
         let level = player.level(&*host)?;
         let block = level.block(&*host, event.pos)?;
         let id = block.id(&*host);
-        if !crate::sides::configurable(block) && !EXTRA.contains(&id.as_str()) && !FREQUENCY_HOLDERS.contains(&id.as_str()) && sustained(&id).is_empty() {
+        if !takes_card(block, &id) {
             return None;
         }
         // `ItemConfigurationCard.useOn`: only on blocks the player may access.
@@ -262,12 +289,12 @@ impl mod_api::ItemPart for ConfigurationCard {
             set_hand(host, player, event.hand, stack);
             crate::configurator::actionbar(host, player, &text_with("configuration_card.mekanism.got", "dark_purple", &name_key(&id)));
             fire(host, player, true);
-            return Some(InteractionResult::Success);
+            return Some(InteractionResult::SuccessServer);
         }
         let card = Card::of(event.stack)?;
         if !compatible(&id, &card.block) {
             crate::configurator::actionbar(host, player, "{\"translate\":\"configuration_card.mekanism.unequal\",\"color\":\"red\"}");
-            return Some(InteractionResult::Success);
+            return Some(InteractionResult::SuccessServer);
         }
         let uuid = event.player;
         let pasted = paste(&id, &data, &card.config, uuid);
@@ -276,11 +303,17 @@ impl mod_api::ItemPart for ConfigurationCard {
         }
         crate::configurator::actionbar(host, player, &text_with("configuration_card.mekanism.set", "dark_purple", &name_key(&card.block)));
         fire(host, player, false);
-        Some(InteractionResult::Success)
+        Some(InteractionResult::SuccessServer)
     }
 
     fn use_item(&self, host: HostSide<'_>, event: &mut mod_api::UseItemEvent<'_>) -> Option<InteractionResult> {
-        let HostSide::Server(host) = host else { return None };
+        let host = match host {
+            HostSide::Server(host) => host,
+            HostSide::Client(host) => {
+                let player = host.player(event.player)?;
+                return (player.entity().is_shift_key_down(&*host) == Some(true)).then_some(InteractionResult::SuccessServer);
+            }
+        };
         let player = host.player(event.player)?;
         if player.entity().is_shift_key_down(&*host) != Some(true) {
             return None;
@@ -289,12 +322,12 @@ impl mod_api::ItemPart for ConfigurationCard {
         stack.remove(&Raw);
         set_hand(host, player, event.hand, stack);
         crate::configurator::actionbar(host, player, "{\"translate\":\"configuration_card.mekanism.cleared\",\"color\":\"gray\"}");
-        Some(InteractionResult::Success)
+        Some(InteractionResult::SuccessServer)
     }
 }
 
 pub fn register(r: &mut dyn mod_api::Registrar) {
-    let key = r.item_key("mekanism:configuration_card");
+    let key = r.item_key(ID);
     r.item_part(key, ConfigurationCard);
 }
 
@@ -334,6 +367,9 @@ mod tests {
         let c = copy("mekanism:crusher", &data);
         assert_eq!(c.len(), 2);
         assert!(!c.contains_key(&"energy".into()));
+        // A block that never had either set: the paste gives both their defaults back.
+        let reset = paste("mekanism:crusher", &data, &Compound::new(), 1);
+        assert_eq!((reset.len(), reset.contains_key(&"energy".into())), (1, true));
         let card = Card { block: "mekanism:crusher".into(), config: c };
         let Tag::Compound(t) = card.to_tag() else { panic!() };
         assert_eq!(string(&t, "name").as_deref(), Some("block.mekanism.crusher"));
@@ -375,8 +411,20 @@ mod tests {
         assert_eq!(other.get(&"redstone_control".into()), Some(&Tag::String("low".into())));
         let mut tuned = Compound::new();
         tuned.insert("frequency".into(), Tag::String("public:x".into()));
-        assert!(crate::frequencies::of(&paste(qio, &tuned, &Compound::new(), 7)).is_none(), "a card without one clears it");
+        assert!(crate::frequencies::of(&paste(qio, &tuned, &Compound::new(), 7)).is_some(), "a card without one leaves it");
         assert!(crate::frequencies::of(&paste("mekanism:crusher", &tuned, &Compound::new(), 7)).is_some());
+    }
+
+    #[test]
+    fn a_card_carries_a_logic_adapters_and_a_dashboards_settings() {
+        for (id, key) in [(crate::fission::ADAPTER, "logic"), (crate::fusion::ADAPTER, "active_cooled"), ("mekanism:qio_dashboard", crate::qio::INTO_WINDOW)] {
+            let mut data = Compound::new();
+            data.insert(key.into(), Tag::Byte(1));
+            data.insert("powered".into(), Tag::Byte(1));
+            let card = copy(id, &data);
+            assert_eq!((card.len(), card.contains_key(&key.into())), (1, true), "{id}");
+            assert!(!paste(id, &data, &Compound::new(), 1).contains_key(&key.into()), "{id}");
+        }
     }
 
     #[test]

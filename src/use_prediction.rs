@@ -50,14 +50,25 @@ fn answer_of(block: BlockKey) -> Option<Answer> {
 }
 
 /// The global hook: on the client, a click whose use the server answers with a success ends
-/// here with `Success` (the hand swings, the held block is not predicted into place).
+/// here with `Success` (the hand swings, the held block is not predicted into place). On both
+/// sides, a configuration card in the main hand passes the block's use and goes to the card.
 pub(crate) fn use_item_on_block(host: HostSide<'_>, event: &mut UseItemOnBlockEvent<'_>) -> Flow {
-    let HostSide::Client(host) = host else { return Flow::Continue };
     if event.phase != UsePhase::Block {
         return Flow::Continue;
     }
-    let host: &dyn Host = &*host;
     let click = event.click;
+    let carded = |host: &dyn Host| {
+        let block = || host.player(click.player)?.level(host)?.block(host, click.pos);
+        click.hand == Hand::Main && click.stack.is_some_and(|s| block().is_some_and(|b| crate::config_card::skips_screen(host, b, s)))
+    };
+    let host: &dyn Host = match host {
+        HostSide::Client(host) if !carded(&*host) => host,
+        HostSide::Server(host) if !carded(&*host) => return Flow::Continue,
+        _ => {
+            *event.cancellation_result = InteractionResult::Pass;
+            return Flow::Cancel;
+        }
+    };
     let Some(level) = host.level(host.dimension()) else { return Flow::Continue };
     let Some(state) = level.block_state(host, click.pos) else { return Flow::Continue };
     let takes = match answer_of(state.block()) {

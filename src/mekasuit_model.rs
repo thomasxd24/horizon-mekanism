@@ -1,6 +1,7 @@
 //! The MekaSuit's body model (`MekaSuitArmor`): Mekanism's own OBJ model of the suit
-//! (`models/entity/mekasuit.obj`), drawn on a player over each worn piece as a layer on the
-//! player renderers, each of its parts following the humanoid part it belongs to.
+//! (`models/entity/mekasuit.obj`), drawn in place of the body parts each worn piece covers, as a
+//! layer on the player renderers and those of the humanoid mobs that wear armour (`MOBS`), each
+//! of its parts following the humanoid part it belongs to.
 //!
 //! Each OBJ object names its piece (`helmet`, `chest`, `leggings`, `boots`) and the body part it
 //! sits on (`head`, `body`, `left_arm`, `right_arm`, `left_leg`, `right_leg`, `ModelPos`). Parts
@@ -11,16 +12,19 @@
 //! The modules' own models (`mekasuit_modules.obj`, `ModuleModelSpec`): the chest's jetpack unit,
 //! gravitational modulating unit and elytra unit (open wings while gliding, folded on the arms
 //! otherwise) and the helmet's solar recharging unit (Generators' `mekasuit_modules.obj`) add
-//! their parts, and an `override_<module>_` part takes the place of the suit part
-//! it names. Each piece is tinted with its colour modulation unit's colour (lit parts aren't),
+//! their parts while enabled, and an `override_<module>_` part takes the place of the suit part
+//! it names. The parts a held Meka-Tool's own arm model replaces aren't drawn, the gravitational
+//! modulator's tank is see-through with two small bolts in it, and open wings spread with the
+//! glide (`ModelPos.translateWings`).
+//! Each piece is tinted with its colour modulation unit's colour (lit parts aren't),
 //! shows the armour glint when enchanted, and the chest's arm is drawn in first person.
 //!
-//! Adapted: the Meka-Tool arm overrides and the gravitational modulator's bolts aren't drawn; a
-//! baby isn't scaled down; only players show it
-//! (Mekanism: any humanoid wearing it); translucent parts draw as opaque.
+//! Adapted: armour stands don't show it (Horizon refuses layers on them); the bolts are opaque
+//! (Mekanism: 80%), and the tank shows no glint.
 
-use mod_api::{EquipmentSlot, HumanoidPart, ModelPart, ModelPolygon, ModelVertex, PartPose, Tag};
-use std::collections::HashMap;
+use mod_api::{EquipmentSlot, HumanoidPart, ModelPart, ModelPolygon, ModelRef, ModelVertex, PartPose, Tag};
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 // The native build stages only the .rs files of src/, so the OBJ text lives in Rust files.
@@ -39,11 +43,33 @@ const WORN: &str = "mekanism:mekasuit_worn";
 const MODULES: &str = "mekanism:mekasuit_modules";
 const COLOURS: &str = "mekanism:mekasuit_colours";
 const FOIL: &str = "mekanism:mekasuit_foil";
+const WINGS: &str = "mekanism:mekasuit_wings";
+
+/// The humanoid mobs whose renderers have vanilla's armour layer.
+pub(crate) const MOBS: [&str; 14] = [
+    "minecraft:zombie",
+    "minecraft:husk",
+    "minecraft:drowned",
+    "minecraft:zombie_villager",
+    "minecraft:skeleton",
+    "minecraft:stray",
+    "minecraft:wither_skeleton",
+    "minecraft:bogged",
+    "minecraft:parched",
+    "minecraft:piglin",
+    "minecraft:piglin_brute",
+    "minecraft:zombified_piglin",
+    "minecraft:giant",
+    "minecraft:mannequin",
+];
+/// Which of `MOBS` took the suit's layer this load: only their own bodies are hidden under it.
+static DRESSED: AtomicU32 = AtomicU32::new(0);
 
 /// The module models (`ClientRegistration.addMekaSuitModuleModelSpec`, and
 /// `GeneratorsClientRegistration`'s on the helmet): the name in part names, the module and its
-/// piece (index in `PIECES`). Bit `i` of the module bits is module `i` installed; bit 4 is the
-/// wearer gliding (the elytra's `isFallFlying`).
+/// piece (index in `PIECES`). Bit `i` of the module bits is module `i` enabled; bit 4 is the
+/// wearer gliding (the elytra's `isFallFlying`), bits 5 and 6 a Meka-Tool in its left and right
+/// hand.
 const SPECS: [(&str, &str, usize); 4] = [
     ("jetpack", "mekanism:jetpack_unit", 1),
     ("modulator", "mekanism:gravitational_modulating_unit", 1),
@@ -51,6 +77,19 @@ const SPECS: [(&str, &str, usize); 4] = [
     ("solar_helmet", "mekanismgenerators:solar_recharging_unit", 0),
 ];
 const GLIDING: u8 = 1 << 4;
+const TOOL_LEFT: u8 = 1 << 5;
+const TOOL_RIGHT: u8 = 1 << 6;
+const MODULATOR: u8 = 1 << 1;
+
+/// The arm parts the Meka-Tool's model has its own of (`getOverrideMekaToolParts`).
+const TOOL_PARTS: [&str; 6] = ["finger1", "finger2", "finger3", "finger4", "lower_plate", "exo_brace3"];
+
+/// Whether the Meka-Tool in a hand of `modules` replaces the suit part `name`.
+fn tool_replaces(name: &str, modules: u8) -> bool {
+    [("chest_left_arm_", TOOL_LEFT), ("chest_right_arm_", TOOL_RIGHT)]
+        .iter()
+        .any(|(arm, bit)| modules & bit != 0 && name.strip_prefix(arm).is_some_and(|p| TOOL_PARTS.contains(&p)))
+}
 
 /// `ICustomArmor` slots, with the piece name in part names, the adjacent slot, and the
 /// `EquipmentSlot` ordinal (feet 2, legs 3, chest 4, head 5).
@@ -193,9 +232,10 @@ pub fn module_parts(objects: &[Object], piece: usize, modules: u8) -> (Vec<&Obje
 }
 
 /// A drawable part: the humanoid part it follows, the piece it belongs to (index in `PIECES`),
-/// its sprite, whether it glows, and its quads.
+/// its `ModelPos` (index in `POS`), its sprite, whether it glows, and its quads.
 struct Piece {
     on: HumanoidPart,
+    at: usize,
     piece: usize,
     sprite: &'static str,
     glows: bool,
@@ -211,8 +251,9 @@ fn build(objects: &[Object], modules_obj: &[Object], worn: u8, modules: u8) -> V
             continue;
         }
         let (extra, replaced) = module_parts(modules_obj, piece, modules);
-        let suit = objects.iter().filter(|o| draws(piece, &o.name, worn) && !replaced.contains(&o.name));
-        for o in suit.chain(extra) {
+        let suit = objects.iter().filter(|o| draws(piece, &o.name, worn) && !replaced.contains(&o.name) && !tool_replaces(&o.name, modules));
+        // The see-through tank is a model of its own (`GLASS`).
+        for o in suit.chain(extra).filter(|o| !o.name.contains("glass")) {
             let Some(at) = pos_of(&o.name) else { continue };
             let pivot = POS[at].2;
             for (material, quad) in &o.quads {
@@ -231,16 +272,16 @@ fn build(objects: &[Object], modules_obj: &[Object], worn: u8, modules: u8) -> V
     }
     let mut out: Vec<Piece> = groups
         .into_iter()
-        .map(|((at, piece, sprite, glows), polygons)| Piece { on: POS[at].1, piece, sprite, glows, part: ModelPart::new(polygons, Vec::new(), PartPose::ZERO) })
+        .map(|((at, piece, sprite, glows), polygons)| Piece { on: POS[at].1, at, piece, sprite, glows, part: ModelPart::new(polygons, Vec::new(), PartPose::ZERO) })
         .collect();
-    out.sort_by_key(|p| (p.on as usize, p.piece, p.sprite, p.glows));
+    out.sort_by_key(|p| (p.at, p.piece, p.sprite, p.glows));
     out
 }
 
 static OBJECTS: OnceLock<Vec<Object>> = OnceLock::new();
 static MODULE_OBJECTS: OnceLock<Vec<Object>> = OnceLock::new();
 /// Built parts by worn pieces and module bits.
-type Built = Arc<Mutex<Vec<Piece>>>;
+type Built = Arc<Vec<Piece>>;
 static BUILT: Mutex<Option<HashMap<(u8, u8), Built>>> = Mutex::new(None);
 
 /// Mekanism's and Generators' module models.
@@ -254,18 +295,59 @@ fn built(worn: u8, modules: u8) -> Built {
     let mut b = BUILT.lock().unwrap();
     b.get_or_insert_with(HashMap::new)
         .entry((worn, modules))
-        .or_insert_with(|| Arc::new(Mutex::new(build(OBJECTS.get_or_init(|| parse(OBJ)), MODULE_OBJECTS.get_or_init(module_objects), worn, modules))))
+        .or_insert_with(|| Arc::new(build(OBJECTS.get_or_init(|| parse(OBJ)), MODULE_OBJECTS.get_or_init(module_objects), worn, modules)))
         .clone()
 }
 
+/// The modulator's tank (`modulator_body_glass_tank`) as a model of its own, in the OBJ's
+/// frame, so that it draws translucent.
+const GLASS: &str = "mekanism:entity/mekasuit_glass_tank";
+static GLASS_MODEL: Mutex<Option<ModelRef>> = Mutex::new(None);
+
+pub fn standalone_models(event: &mut mod_api::StandaloneModelsEvent<'_>) {
+    event.models.push(GLASS.to_owned());
+}
+
+pub fn resolve(host: &dyn mod_api::ClientHost) {
+    let model = mod_api::Identifier::parse(GLASS).ok().and_then(|id| host.render_assets().model(&id).ok());
+    *GLASS_MODEL.lock().unwrap() = model;
+}
+
 /// What a wearer shows: worn pieces, module bits, each piece's colour (0xRRGGBB) and the
-/// enchanted pieces (a bit each).
+/// enchanted pieces (a bit each), and how far its wings are spread (0 to 1).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Look {
     worn: u8,
     modules: u8,
     colours: [u32; 4],
     foil: u8,
+    wings: f32,
+}
+
+/// How far the wings should spread: folded in a dive, whole in a level glide or a fast climb,
+/// by the climb when pointing steeply up (`registerRenderStateModifiers`).
+pub fn wing_target(gliding: bool, pitch: f32, climb: f64) -> f32 {
+    if !gliding || pitch >= 45.0 {
+        0.0
+    } else if pitch > -45.0 || climb > 1.0 {
+        1.0
+    } else {
+        climb.max(0.0) as f32
+    }
+}
+
+/// Each player's spread, easing by a hundredth of the way a frame (`MEKASUIT_WING_YROT`).
+static SPREAD: Mutex<Option<HashMap<u32, f32>>> = Mutex::new(None);
+
+fn eased(player: u32, target: f32) -> f32 {
+    let mut spread = SPREAD.lock().unwrap();
+    let spread = spread.get_or_insert_default();
+    if spread.len() > 1024 {
+        spread.clear();
+    }
+    let at = spread.entry(player).or_insert(0.0);
+    *at += (target - *at) * 0.01;
+    *at
 }
 
 /// `getColor`: the colour modulation unit's colour, white without one.
@@ -278,16 +360,44 @@ pub(crate) fn colour_of(stack: &mod_api::ItemStack) -> u32 {
     }
 }
 
-/// The colour being picked in the module tweaker, for one worn piece of the local player:
-/// bit 63 set, the piece in bits 32.., the colour below. 0 without one.
-static PREVIEW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// A suit piece whose colour is being picked in the module tweaker, worn or not.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Preview {
+    /// Index in `PIECES`.
+    piece: usize,
+    colour: u32,
+    modules: u8,
+    foil: bool,
+}
 
-/// `ArmorPreview.updatePreviewNoCopy`: shows piece `i` (0 the helmet) in `argb` until `None`.
-/// Adapted: Mekanism colours an armour stand's copy; here the local player's own suit, on their
-/// screen only, as the suit's model hangs on players.
-pub(crate) fn preview_colour(piece: Option<(usize, u32)>) {
-    let v = piece.map_or(0, |(i, argb)| 1 << 63 | (i as u64) << 32 | u64::from(if argb >> 24 == 0 { 0xFF_FF_FF } else { argb & 0xFF_FF_FF }));
-    PREVIEW.store(v, std::sync::atomic::Ordering::Relaxed);
+impl Preview {
+    /// `stack` in `argb`; `None` when it isn't a suit piece.
+    pub(crate) fn of(host: &dyn mod_api::ClientHost, stack: &mod_api::ItemStack, argb: u32) -> Option<Self> {
+        let id = stack.item().id(host);
+        let piece = ITEMS.iter().position(|i| id == *i)?;
+        let colour = if argb >> 24 == 0 { 0xFF_FF_FF } else { argb & 0xFF_FF_FF };
+        Some(Self { piece, colour, modules: module_bits(stack, piece), foil: has_foil(stack) })
+    }
+}
+
+static PREVIEW: Mutex<Option<Preview>> = Mutex::new(None);
+
+/// `ArmorPreview.updatePreviewNoCopy`: shows the local player in this piece, in place of what
+/// they wear there, until `None`.
+/// Adapted: Mekanism dresses an armour stand; here the local player, on their screen only, as
+/// the suit's model hangs on players.
+pub(crate) fn preview(piece: Option<Preview>) {
+    *PREVIEW.lock().unwrap() = piece;
+}
+
+/// The bits of the enabled modules (`hasEnabled`) in `stack`, piece `i`, that have parts of their own.
+fn module_bits(stack: &mod_api::ItemStack, i: usize) -> u8 {
+    if i >= 2 {
+        return 0;
+    }
+    let c = crate::modules::Container::of(stack);
+    let bits = SPECS.iter().enumerate().filter(|(_, (_, module, piece))| *piece == i && c.enabled(module).is_some());
+    bits.fold(0, |all, (bit, _)| all | 1 << bit)
 }
 
 /// `ItemStack.hasFoil`: enchanted, or a glint override on.
@@ -305,69 +415,338 @@ pub(crate) fn has_foil(stack: &mod_api::ItemStack) -> bool {
     }
 }
 
-fn look(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef) -> Option<Look> {
+/// What `entity` shows; with `previewed`, the local player shows the piece of [`preview`].
+fn look(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef, previewed: bool) -> Option<Look> {
     let living = host.living(entity)?;
+    let shown = *PREVIEW.lock().unwrap();
+    let shown = shown.filter(|_| previewed && host.local_player().is_some_and(|p| p.entity() == entity));
     let mut l = Look::default();
     for (i, slot) in SLOTS.iter().enumerate() {
-        let Some(stack) = living.equipment(host, *slot).filter(|s| s.item().id(host) == ITEMS[i]) else { continue };
+        let foil = if let Some(p) = shown.filter(|p| p.piece == i) {
+            l.colours[i] = p.colour;
+            l.modules |= p.modules;
+            p.foil
+        } else {
+            let Some(stack) = living.equipment(host, *slot).filter(|s| s.item().id(host) == ITEMS[i]) else { continue };
+            l.colours[i] = colour_of(&stack);
+            l.modules |= module_bits(&stack, i);
+            has_foil(&stack)
+        };
         l.worn |= 1 << i;
-        l.colours[i] = colour_of(&stack);
-        let preview = PREVIEW.load(std::sync::atomic::Ordering::Relaxed);
-        if preview >> 63 == 1 && (preview >> 32 & 0xFF) as usize == i && host.local_player().is_some_and(|p| p.entity() == entity) {
-            l.colours[i] = preview as u32;
-        }
-        if has_foil(&stack) {
+        if foil {
             l.foil |= 1 << i;
         }
-        if i < 2 {
-            let c = crate::modules::Container::of(&stack);
-            for (bit, (_, module, piece)) in SPECS.iter().enumerate() {
-                if *piece == i && c.get(module).is_some() {
-                    l.modules |= 1 << bit;
-                }
-            }
-            if i == 1 && entity.pose(host) == Some("fall_flying") {
+        if i == 1 {
+            if entity.pose(host) == Some("fall_flying") {
                 l.modules |= GLIDING;
+            }
+            let left_handed = entity.main_arm(host) == Some(mod_api::MainHand::Left);
+            for (slot, left) in [(EquipmentSlot::MainHand, left_handed), (EquipmentSlot::OffHand, !left_handed)] {
+                if living.equipment(host, slot).is_some_and(|s| crate::modules::kind_of(&s) == Some(crate::modules::Kind::Tool)) {
+                    l.modules |= if left { TOOL_LEFT } else { TOOL_RIGHT };
+                }
             }
         }
     }
     (l.worn != 0).then_some(l)
 }
 
-fn draw_piece(draw: &mut dyn mod_api::BlockEntityDrawContext, p: &mut Piece, pose: PartPose, l: &Look) {
-    p.part.load_pose(pose);
+/// The spread of a wearer's wings this frame, advancing a player's.
+fn wings(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef, l: &Look, player: bool) -> f32 {
+    // The elytra unit's bit.
+    if l.modules & (1 << 2) == 0 {
+        return 0.0;
+    }
+    let pitch = entity.rotation(host).map_or(0.0, |r| r[1]);
+    let climb = entity.velocity(host).map_or(0.0, |v| v[1]);
+    let target = wing_target(l.modules & GLIDING != 0, pitch, climb);
+    if player { eased(entity.id(), target) } else { target }
+}
+
+/// Hides the body parts the worn suit covers, and a player's cape under a chest piece
+/// (`registerRenderStateModifiers`). The hat, jacket, sleeves and trousers go with their parts.
+fn hide(host: &dyn mod_api::ClientHost, id: u32, hidden: &mut mod_api::HiddenParts, player: bool) {
+    let Some(living) = host.entity(id).and_then(|e| host.living(e)) else { return };
+    let worn = |i: usize| living.equipment(host, SLOTS[i]).map(|s| s.item().id(host).to_string());
+    if worn(0).as_deref() == Some(ITEMS[0]) {
+        hidden.hide(HumanoidPart::Head);
+    }
+    let chest = worn(1);
+    let suit = chest.as_deref() == Some(ITEMS[1]);
+    if suit {
+        for part in [HumanoidPart::Body, HumanoidPart::LeftArm, HumanoidPart::RightArm] {
+            hidden.hide(part);
+        }
+    }
+    if player && (suit || chest.as_deref().is_some_and(crate::gear_model::is_chest_gear)) {
+        let _ = hidden.hide_named("cape");
+    }
+    if worn(2).as_deref() == Some(ITEMS[2]) {
+        hidden.hide(HumanoidPart::LeftLeg);
+        hidden.hide(HumanoidPart::RightLeg);
+    }
+}
+
+pub fn player_pre(host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderPlayerPreEvent<'_>) {
+    hide(host, event.player.id, event.hidden, true);
+}
+
+pub fn living_pre(host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderLivingPreEvent<'_>) {
+    let dressed = MOBS.iter().position(|k| *k == event.entity.kind).is_some_and(|i| DRESSED.load(Ordering::Relaxed) & (1 << i) != 0);
+    if dressed {
+        hide(host, event.entity.id, event.hidden, false);
+    }
+}
+
+/// `ModelPos.scaleBaby`: where a baby's part `at` (index in `POS`) moves after it is scaled.
+pub fn baby_offset(at: usize) -> [f32; 3] {
+    match POS[at].0 {
+        "body" => [0.0, -0.55, 0.0],
+        "left_arm" | "left_wing" => [-0.15625, 0.0, 0.0],
+        "right_arm" | "right_wing" => [0.15625, 0.0, 0.0],
+        "left_leg" => [-0.0625, -0.25, 0.0],
+        "right_leg" => [0.0625, -0.25, 0.0],
+        _ => [0.0; 3],
+    }
+}
+
+/// `ModelPos.translateWings`: the left wing's move in texels and its turns about y, then z, in
+/// degrees, `scale` spread. The right wing's x, y turn and z turn are the other way.
+pub fn wing_pose(scale: f32, right: bool) -> ([f32; 3], f32, f32) {
+    let side = if right { -scale } else { scale };
+    ([side, -2.5 * scale, 5.0 * scale], 45.0 * side, 25.0 * side)
+}
+
+/// `ModelPos.translate` and `scaleBaby`, from the model frame to part `at`'s; `baby` is a baby's
+/// age scale.
+fn enter(draw: &mut dyn mod_api::BlockEntityDrawContext, at: usize, pose: &PartPose, baby: Option<f32>, wings: f32) {
+    crate::gear_model::apply_pose(draw, pose);
+    if at >= 6 {
+        let (by, y, z) = wing_pose(wings, at == 7);
+        draw.translate(by.map(|v| v / 16.0));
+        draw.rotate_about([0.0, 1.0, 0.0], y, [0.0; 3]);
+        draw.rotate_about([0.0, 0.0, 1.0], z, [0.0; 3]);
+    }
+    if let Some(scale) = baby {
+        if at != 0 {
+            draw.scale([scale; 3]);
+        }
+        draw.translate(baby_offset(at));
+    }
+}
+
+fn draw_piece(draw: &mut dyn mod_api::BlockEntityDrawContext, p: &Piece, l: &Look) {
     draw.unlit(p.glows);
     draw.set_glint(l.foil & (1 << p.piece) != 0);
     draw.model_part(&p.part, p.sprite, if p.glows { 0xFF_FF_FF } else { l.colours[p.piece] });
 }
 
-/// `renderArm`: the chest's arm (with its modules' arm parts) on the first-person arm.
-pub fn render_arm(host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderArmEvent<'_>) {
-    let Some(entity) = host.entity(event.player_entity_id as u32) else { return };
-    let Some(l) = look(host, entity) else { return };
+/// `renderArm`: the chest's arm (with its modules' arm parts) as the first-person arm. True
+/// when it took the place of vanilla's.
+pub fn render_arm(host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderArmEvent<'_>) -> bool {
+    let Some(entity) = host.entity(event.player_entity_id as u32) else { return false };
+    let Some(l) = look(host, entity, false) else { return false };
     if l.worn & 2 == 0 {
-        return;
+        return false;
     }
     let arm = if event.left { HumanoidPart::LeftArm } else { HumanoidPart::RightArm };
-    let built = built(l.worn & 2, l.modules);
-    let mut pieces = built.lock().unwrap();
-    for p in pieces.iter_mut().filter(|p| p.on == arm) {
-        draw_piece(&mut *event.draw, p, PartPose::ZERO, &l);
+    for p in built(l.worn, l.modules).iter().filter(|p| p.on == arm && p.piece == 1) {
+        draw_piece(&mut *event.draw, p, &l);
     }
     event.draw.unlit(false);
     event.draw.set_glint(false);
+    true
 }
 
-/// Notes on each player's frame which MekaSuit pieces it wears.
-struct Worn;
+type Point = [f32; 3];
+
+fn add(a: Point, b: Point) -> Point {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+fn sub(a: Point, b: Point) -> Point {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn mul(a: Point, s: f32) -> Point {
+    a.map(|v| v * s)
+}
+
+fn cross(a: Point, b: Point) -> Point {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn length(a: Point) -> f32 {
+    (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
+}
+
+fn normal(a: Point) -> Point {
+    mul(a, 1.0 / length(a).max(1e-9))
+}
+
+/// The gravitational modulator's bolts in the body's frame (`LEFT_GRAV_BOLT`,
+/// `RIGHT_GRAV_BOLT`): their starts and ends.
+const BOLTS: [(Point, Point); 2] = [([-0.01, 0.35, 0.37], [-0.01, 0.15, 0.37]), ([0.025, 0.35, 0.37], [0.025, 0.15, 0.37])];
+const BOLT_SEGMENTS: f32 = 10.0;
+const BOLT_SIZE: f32 = 0.012;
+const BOLT_LIFE: f64 = 6.0;
+const BOLT_SPRITE: &str = "minecraft:block/white_concrete";
+const BOLT_RGB: u32 = 0x8A_E8_FF;
+
+/// The three edges of a bolt's segment at one of its ends (`QuadCache`).
+type Edge = [Point; 3];
+/// A bolt's segment: the edges at its start and end.
+type Segment = (Edge, Edge);
+
+/// `BoltEffect.generate` with `BoltRenderInfo.ELECTRICITY`: noise 0.2 along the bolt and across
+/// it, branching 0.1 and continuing 0.6, spread by a sine with a memory of 0.9.
+fn generate(start: Point, end: Point, rng: &mut crate::sps_render::Rng) -> Vec<Segment> {
+    let diff = sub(end, start);
+    let total = length(diff);
+    let mut out = Vec::new();
+    // Where a segment starts, its progress and move across, the last one's edge, and whether it
+    // is a branch.
+    let mut queue: VecDeque<(Point, f32, Point, Option<Edge>, bool)> = VecDeque::from([(start, 0.0, [0.0; 3], None, false)]);
+    while let Some((from, progress, mut across, edge, branch)) = queue.pop_front() {
+        let progress = progress + (1.0 / BOLT_SEGMENTS) * (0.8 + rng.float() * 0.4);
+        let to = if progress >= 1.0 {
+            end
+        } else {
+            let most = 0.2 * (std::f32::consts::PI * progress).sin() * total;
+            let side = normal(cross(diff, [rng.float() - 0.5, rng.float() - 0.5, rng.float() - 0.5]));
+            let step = mul(side, most * 0.1 * rng.gaussian());
+            let mut moved = add(across, step);
+            let far = length(moved);
+            if far > most {
+                moved = mul(moved, most / far);
+            }
+            across = add(moved, step);
+            add(add(start, mul(diff, progress)), across)
+        };
+        let size = BOLT_SIZE * (0.5 + (1.0 - progress) * 0.5);
+        let along = sub(to, from);
+        let right = mul(normal(cross(along, [0.5; 3])), size);
+        let back = add(mul(normal(cross(along, right)), size), mul(right, 0.5));
+        let edges = |p: Point| [p, add(p, right), add(p, back)];
+        let last = edges(to);
+        out.push((edge.unwrap_or_else(|| edges(from)), last));
+        if progress >= 1.0 {
+            break;
+        }
+        if !branch || rng.float() < 0.6 {
+            queue.push_back((to, progress, across, Some(last), branch));
+        }
+        while rng.float() < 0.1 * (1.0 - progress) {
+            queue.push_back((to, progress, across, Some(last), true));
+        }
+    }
+    out
+}
+
+/// `FadeFunction.fade(0.5)`: which of `total` segments show at `life` (0 to 1) of a bolt.
+pub fn faded(total: usize, life: f32) -> (usize, usize) {
+    let n = total as f32;
+    let start = if life > 0.5 { (n * (life - 0.5) / 0.5) as usize } else { 0 };
+    let end = if life < 0.5 { (n * (life / 0.5)) as usize } else { total };
+    (start.min(end), end.min(total))
+}
+
+/// One of a wearer's two bolts (`BoltOwnerData`): when the last one came, how long until the
+/// next, and those alive with when they came.
+#[derive(Default)]
+struct Sparks {
+    last: f64,
+    delay: f64,
+    alive: Vec<(f64, Vec<Segment>)>,
+}
+
+/// A wearer's `BoltRenderer`.
+struct Arcs {
+    rng: crate::sps_render::Rng,
+    refreshed: f64,
+    seen: f64,
+    sparks: [Sparks; 2],
+}
+
+impl Arcs {
+    fn new(seed: u64) -> Self {
+        Arcs { rng: crate::sps_render::Rng::new(seed), refreshed: 0.0, seen: 0.0, sparks: Default::default() }
+    }
+
+    /// `update` for both bolts while the unit is `on` (`SpawnFunction.noise(3, 1)`), then
+    /// `collectBoltStates`: the segments showing at `now`, in ticks.
+    fn frame(&mut self, now: f64, on: bool) -> Vec<Segment> {
+        if now < self.seen {
+            // Another world, whose time is behind.
+            self.refreshed = 0.0;
+            self.sparks = Default::default();
+        }
+        self.seen = now;
+        // Bolts end on a refresh, three times a tick.
+        let refresh = now - self.refreshed >= 1.0 / 3.0;
+        if refresh {
+            self.refreshed = now;
+        }
+        let mut out = Vec::new();
+        for (s, (start, end)) in self.sparks.iter_mut().zip(BOLTS) {
+            if on && now - s.last >= s.delay {
+                s.alive.push((now, generate(start, end, &mut self.rng)));
+                s.delay = f64::from(2.0 + 2.0 * self.rng.float());
+                s.last = now;
+            }
+            if refresh {
+                s.alive.retain(|(born, _)| now - born < BOLT_LIFE);
+            }
+            for (born, segments) in &s.alive {
+                let (a, b) = faded(segments.len(), ((now - born) / BOLT_LIFE) as f32);
+                out.extend_from_slice(&segments[a..b]);
+            }
+        }
+        out
+    }
+}
+
+static ARCS: Mutex<Option<HashMap<u32, Arcs>>> = Mutex::new(None);
+
+/// Draws a wearer's bolts, under the body's pose.
+fn draw_bolts(draw: &mut dyn mod_api::BlockEntityDrawContext, id: u32, on: bool) {
+    let now = draw.game_time() as f64 + f64::from(draw.partial());
+    let segments = {
+        let mut arcs = ARCS.lock().unwrap();
+        let arcs = arcs.get_or_insert_default();
+        if !on && !arcs.contains_key(&id) {
+            return;
+        }
+        if arcs.len() > 256 {
+            // Forgets the wearers unseen for five seconds (`MAX_OWNER_TRACK_TIME`).
+            arcs.retain(|_, a| (now - a.seen).abs() < 100.0);
+        }
+        arcs.entry(id).or_insert_with(|| Arcs::new(u64::from(id) ^ now.to_bits())).frame(now, on)
+    };
+    if segments.is_empty() {
+        return;
+    }
+    draw.unlit(true);
+    for (a, b) in segments {
+        for q in [[a[0], b[0], b[1], a[1]], [a[1], b[1], b[2], a[2]]] {
+            draw.quad(BOLT_SPRITE, q, [0.0, 0.0, 16.0, 16.0], BOLT_RGB);
+            draw.quad(BOLT_SPRITE, [q[3], q[2], q[1], q[0]], [0.0, 0.0, 16.0, 16.0], BOLT_RGB);
+        }
+    }
+    draw.unlit(false);
+}
+
+/// Notes on each wearer's frame which MekaSuit pieces it wears; whether it is a player's.
+struct Worn(bool);
 
 impl mod_api::EntityRenderStateModifier for Worn {
     fn modify(&self, host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef, values: &mut mod_api::EntityRenderStateValues) -> Result<(), String> {
-        match look(host, entity) {
+        match look(host, entity, true) {
             None => {
                 values.remove(WORN);
             }
             Some(l) => {
+                values.set(WINGS, Tag::Float(wings(host, entity, &l, self.0).to_bits()));
                 values.set(WORN, Tag::Byte(l.worn as i8));
                 values.set(MODULES, Tag::Byte(l.modules as i8));
                 values.set(FOIL, Tag::Byte(l.foil as i8));
@@ -397,18 +776,43 @@ impl mod_api::EntityRenderLayer for Layer {
             Some(Tag::IntArray(c)) if c.len() == 4 => [c[0] as u32, c[1] as u32, c[2] as u32, c[3] as u32],
             _ => [0xFF_FF_FF; 4],
         };
-        let l = Look { worn, modules: byte(MODULES), colours, foil: byte(FOIL) };
-        let built = built(worn, l.modules);
-        let mut pieces = built.lock().unwrap();
-        for p in pieces.iter_mut() {
+        let wings = match entity.values.get(WINGS) {
+            Some(Tag::Float(bits)) => f32::from_bits(*bits),
+            _ => 0.0,
+        };
+        let l = Look { worn, modules: byte(MODULES), colours, foil: byte(FOIL), wings };
+        let baby = entity.living.as_ref().filter(|s| s.is_baby).map(|s| s.age_scale);
+        // Vanilla's part is hidden under the suit, so whether it shows says nothing here
+        // (`isVisible`); its pose is kept.
+        for p in built(worn, l.modules).iter() {
             let Some(posed) = parts.get(p.on) else { continue };
-            if !posed.visible {
-                continue;
-            }
-            draw_piece(draw, p, posed.pose, &l);
+            draw.push();
+            enter(draw, p.at, &posed.pose, baby, l.wings);
+            draw_piece(draw, p, &l);
+            draw.pop();
         }
         draw.set_glint(false);
         draw.unlit(false);
+        if worn & 2 != 0
+            && let Some(body) = parts.get(HumanoidPart::Body)
+        {
+            let on = l.modules & MODULATOR != 0;
+            draw.push();
+            crate::gear_model::apply_pose(draw, &body.pose);
+            draw_bolts(draw, entity.id, on);
+            draw.pop();
+            let glass = *GLASS_MODEL.lock().unwrap();
+            if on && let Some(glass) = glass {
+                draw.push();
+                enter(draw, 1, &body.pose, baby, 0.0);
+                // From the OBJ's frame, as `to_model`.
+                draw.translate([0.0, 1.5, 0.0]);
+                draw.scale([-1.0, -1.0, 1.0]);
+                // An alpha under 255 sends the model to the translucent pass.
+                let _ = draw.terrain_model_colored(glass, mod_api::TerrainModelOptions::default(), 0xFE_FF_FF_FF);
+                draw.pop();
+            }
+        }
         Ok(())
     }
 }
@@ -417,10 +821,26 @@ pub fn register_layers(event: &mut mod_api::RegisterEntityLayersEvent<'_>) {
     for model in [mod_api::PlayerModel::Wide, mod_api::PlayerModel::Slim] {
         let _ = event.layers.add(mod_api::LayerTarget::Player(model), Arc::new(Layer));
     }
+    let mut dressed = 0;
+    for (i, kind) in MOBS.iter().enumerate() {
+        if wears_armour(&*event.layers, kind) && event.layers.add(mod_api::LayerTarget::Entity((*kind).to_owned()), Arc::new(Layer)).is_ok() {
+            dressed |= 1 << i;
+        }
+    }
+    DRESSED.store(dressed, Ordering::Relaxed);
+}
+
+/// Whether `kind`'s renderer has vanilla's armour layer this load.
+pub(crate) fn wears_armour(layers: &dyn mod_api::EntityLayers, kind: &str) -> bool {
+    let armour = mod_api::StockLayer::Armor(mod_api::ArmorLayerSlot::Chest, mod_api::ArmorLayerPass::Base);
+    layers.stock_layers(&mod_api::LayerTarget::Entity(kind.to_owned())).contains(&armour)
 }
 
 pub fn register_modifiers(event: &mut mod_api::RegisterEntityRenderStateModifiersEvent<'_>) {
-    event.modifiers.register("minecraft:player".to_owned(), Arc::new(Worn));
+    event.modifiers.register("minecraft:player".to_owned(), Arc::new(Worn(true)));
+    for kind in MOBS {
+        event.modifiers.register(kind.to_owned(), Arc::new(Worn(false)));
+    }
 }
 
 #[cfg(test)]
@@ -507,5 +927,65 @@ mod tests {
         let built = build(&parse(OBJ), &[], both, 0);
         assert!(built.iter().all(|p| matches!(p.on, HumanoidPart::LeftLeg | HumanoidPart::RightLeg | HumanoidPart::Body)));
         assert!(!built.is_empty());
+    }
+
+    #[test]
+    fn a_held_meka_tool_replaces_its_arms_parts() {
+        let suit = parse(OBJ);
+        let gone = |modules: u8| suit.iter().filter(|o| tool_replaces(&o.name, modules)).map(|o| o.name.as_str()).collect::<Vec<_>>();
+        assert!(gone(0).is_empty());
+        assert_eq!(gone(TOOL_LEFT).len(), 6);
+        assert!(gone(TOOL_LEFT).iter().all(|n| n.starts_with("chest_left_arm_")));
+        assert_eq!(gone(TOOL_LEFT | TOOL_RIGHT).len(), 12);
+        assert!(!tool_replaces("chest_left_arm_finger5", TOOL_LEFT));
+    }
+
+    #[test]
+    fn wings_spread_with_the_glide_and_mirror() {
+        assert_eq!(wing_target(false, 0.0, 2.0), 0.0);
+        assert_eq!(wing_target(true, 45.0, 0.0), 0.0);
+        assert_eq!(wing_target(true, 0.0, -1.0), 1.0);
+        assert_eq!(wing_target(true, -60.0, 0.5), 0.5);
+        assert_eq!(wing_target(true, -60.0, -0.5), 0.0);
+        assert_eq!(wing_target(true, -60.0, 1.5), 1.0);
+        assert_eq!(wing_pose(1.0, false), ([1.0, -2.5, 5.0], 45.0, 25.0));
+        assert_eq!(wing_pose(1.0, true), ([-1.0, -2.5, 5.0], -45.0, -25.0));
+        assert!((eased(u32::MAX, 1.0) - 0.01).abs() < 1e-6);
+        assert!((eased(u32::MAX, 1.0) - 0.0199).abs() < 1e-6);
+        assert_eq!(baby_offset(0), [0.0; 3]);
+        assert_eq!(baby_offset(6), baby_offset(2));
+    }
+
+    #[test]
+    fn bolts_join_their_ends_fade_and_expire() {
+        let (start, end) = BOLTS[0];
+        for seed in 0..50 {
+            let bolt = generate(start, end, &mut crate::sps_render::Rng::new(seed));
+            assert!(bolt.len() >= 8);
+            assert_eq!(bolt[0].0[0], start);
+            assert_eq!(bolt.last().map(|s| s.1[0]), Some(end));
+            assert!(bolt.iter().all(|(a, b)| a.iter().chain(b).all(|p| p.iter().all(|v| v.is_finite()) && length(sub(*p, start)) < 0.4)));
+        }
+        assert_eq!(faded(10, 0.0), (0, 0));
+        assert_eq!(faded(10, 0.25), (0, 5));
+        assert_eq!(faded(10, 0.5), (0, 10));
+        assert_eq!(faded(10, 0.75), (5, 10));
+        let mut arcs = Arcs::new(1);
+        assert!(arcs.frame(100.0, true).is_empty());
+        assert!(!arcs.frame(103.0, true).is_empty());
+        assert!(arcs.frame(120.0, false).is_empty());
+    }
+
+    #[test]
+    fn the_tanks_model_is_the_objs() {
+        let objects = module_objects();
+        let tank = objects.iter().find(|o| o.name == "modulator_body_glass_tank").unwrap();
+        assert_eq!(tank.quads.len(), 3);
+        // `mekasuit_glass_tank.json` spans these texels of the OBJ's frame.
+        for (axis, lo, hi) in [(0, -3.0, 3.0), (1, 17.5, 22.5), (2, 5.5, 7.5)] {
+            let on = tank.quads.iter().flat_map(|(_, q)| q.iter().map(|(p, _)| p[axis] * 16.0));
+            let (a, b) = on.fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
+            assert_eq!((a, b), (lo, hi));
+        }
     }
 }

@@ -113,6 +113,23 @@ pub fn message(holiday: Holiday, name: &str, year: i64) -> Vec<String> {
     out
 }
 
+/// `CommonPlayerTracker.ALPHA_WARNING`, a line of chat for a player who joins.
+const ALPHA_WARNING: &str = concat!(
+    r#"{"translate":"constants.mekanism.log_format","color":"red","with":[{"translate":"constants.mekanism.mod_name"},"#,
+    r#"{"translate":"constants.mekanism.alpha_warning","color":"gray","with":[{"translate":"constants.mekanism.alpha_warning.here","#,
+    r##""color":"#559EFF","underlined":true,"click_event":{"action":"open_url","url":"https://github.com/mekanism/Mekanism#alpha-status"}}]}]}"##
+);
+
+/// Tells a player who joined that Mekanism is in alpha (`onPlayerLoginEvent`).
+pub fn alpha_warning(host: &mut dyn ServerHost, player: u128) {
+    if !crate::config::general::ENABLE_ALPHA_WARNING.get() {
+        return;
+    }
+    if let Some(name) = host.player(player).and_then(|p| p.name(&*host)) {
+        let _ = host.commands().run_command(&format!("tellraw {name} {ALPHA_WARNING}"));
+    }
+}
+
 /// Players greeted today: (day, names).
 static GREETED: Mutex<Option<(i64, HashSet<String>)>> = Mutex::new(None);
 
@@ -142,6 +159,12 @@ pub fn logged_in(host: &mut dyn ServerHost, player: u128) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_alpha_warning_is_a_text() {
+        let text: mod_api::serde_json::Value = mod_api::serde_json::from_str(ALPHA_WARNING).unwrap();
+        assert_eq!(text["with"][1]["with"][0]["click_event"]["action"], "open_url");
+    }
 
     #[test]
     fn dates_come_out_of_the_day_count() {

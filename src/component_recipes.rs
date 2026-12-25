@@ -220,19 +220,23 @@ fn paxel_damage(result_max: u32, inputs: &[(u32, u32)]) -> Option<Option<u32>> {
 }
 
 /// Data a `mek_data` result takes from its ingredients (`MekanismShapedRecipe.assemble` with
-/// `RecipeUpgradeData`): summed joules (capped at what the result holds), the first kept block
-/// contents with every ingredient's slot items moved into the result's slots (`ItemRecipeData`),
-/// the owner and the most restrictive mode of the ingredients (`SECURITY`), the chemicals of
+/// `RecipeUpgradeData`): summed joules (capped at what the result holds), every ingredient's
+/// slot items moved into the result's slots (`ItemRecipeData`), their tanks' contents, installed
+/// upgrades and auto-sort, the owner and the most restrictive mode of the ingredients
+/// (`SECURITY`), the chemicals of
 /// chemical items (`CHEMICAL`), the bins' contents and lock (`LOCK`) and the QIO drives' items
-/// (`QIO_DRIVE`). False when the data doesn't fit the result, which Mekanism answers with no
-/// result at all.
+/// (`QIO_DRIVE`). Only what the result itself can have (`getSupportedTypes`); other settings
+/// (sides, redstone, modes) start afresh. False when the data doesn't fit the result, which
+/// Mekanism answers with no result at all.
 fn merge_data(result: &mut ItemStack, inputs: &[&ItemStack], info: Option<&ItemInfo>) -> bool {
     let comp = |s: &ItemStack, id: &str| s.components().and_then(|c| c.as_nbt().get(&id.into()).cloned());
     let id_of = |s: &ItemStack| info.and_then(|i| i.ids.get(&s.item()).cloned()).unwrap_or_default();
     let mut patch = result.components().map(|c| c.as_nbt().clone()).unwrap_or_default();
     let keeps = crate::keep::item_keeps(result.item());
+    let parts = crate::tooltips::kept_parts(&id_of(result));
+    let has = |part: u8| parts & part != 0;
     let capacity = crate::energy_items::capacity_of(result);
-    if keeps || capacity.is_some() {
+    if (keeps && has(crate::tooltips::ENERGY)) || capacity.is_some() {
         let joules: i64 = inputs.iter().filter_map(|s| crate::energy_items::stored(s)).fold(0i64, i64::saturating_add);
         let joules = capacity.map_or(joules, |c| joules.min(c));
         if joules > 0 {
@@ -247,26 +251,36 @@ fn merge_data(result: &mut ItemStack, inputs: &[&ItemStack], info: Option<&ItemI
                 _ => None,
             })
             .collect();
-        if let Some((_, first)) = saved.first() {
-            let mut out = first.clone();
-            out.remove(&"items".into());
-            let securities: Vec<crate::personal::Security> = saved.iter().map(|(_, c)| crate::personal::Security::read(c)).collect();
-            match merge_security(&securities) {
-                None => return false,
-                Some(Some(security)) => security.write(&mut out),
-                Some(None) => {}
+        if !saved.is_empty() {
+            let mut out = Compound::new();
+            // `SortingRecipeData`: a factory sorts when one of the ingredients did.
+            if id_of(result).ends_with("_factory")
+                && let Some(sorting) = saved.iter().find(|(_, c)| crate::factory_sort::is_on(c)).and_then(|(_, c)| c.get(&crate::factory_sort::KEY.into()))
+            {
+                out.insert(crate::factory_sort::KEY.into(), sorting.clone());
+            }
+            if has(crate::tooltips::SECURITY) {
+                let securities: Vec<crate::personal::Security> = saved.iter().map(|(_, c)| crate::personal::Security::read(c)).collect();
+                match merge_security(&securities) {
+                    None => return false,
+                    Some(Some(security)) => security.write(&mut out),
+                    Some(None) => {}
+                }
             }
             // `UpgradesRecipeData`: installed upgrades add up; too many of a kind and the craft fails.
-            out.remove(&crate::upgrade_install::KEY.into());
-            match crate::upgrade_install::merged(saved.iter().map(|(_, c)| c), &id_of(result)) {
-                None => return false,
-                Some(Some(upgrades)) => {
-                    out.insert(crate::upgrade_install::KEY.into(), upgrades);
+            if has(crate::tooltips::UPGRADE_BITS) {
+                match crate::upgrade_install::merged(saved.iter().map(|(_, c)| c), &id_of(result)) {
+                    None => return false,
+                    Some(Some(upgrades)) => {
+                        out.insert(crate::upgrade_install::KEY.into(), upgrades);
+                    }
+                    Some(None) => {}
                 }
-                Some(None) => {}
             }
             let held: Vec<(String, Vec<(u32, Compound)>)> = saved.iter().map(|(id, c)| (id.clone(), saved_items(c))).collect();
-            if held.iter().any(|(_, items)| !items.is_empty()) {
+            // Personal storage takes items too, though its loot table doesn't list them.
+            let takes_items = has(crate::tooltips::ITEMS) || id_of(result).starts_with("mekanism:personal_");
+            if takes_items && held.iter().any(|(_, items)| !items.is_empty()) {
                 let max_stack = |item: &Compound| {
                     let id = match item.get(&"id".into()) {
                         Some(Tag::String(s)) => s.to_string_lossy(),
@@ -330,29 +344,33 @@ fn one_tank(held: &[(String, u64)], capacity: u64) -> Option<Option<(String, u64
 }
 
 /// `out` with the ingredients' tanks (`saved`) in the tank of `result`: a chemical or fluid
-/// tank's, or a factory's; a machine's own tanks (`merge_machine_tanks`). A block whose tanks
-/// aren't known here takes the one ingredient's tanks that holds something as they are. `None`
-/// when the craft fails.
+/// tank's, or a machine's, factory's or generator's own (`merge_machine_tanks`). A block without
+/// tanks ignores what the ingredients held, as Mekanism does. `None` when the craft fails.
 fn merge_tanks(out: Compound, saved: &[&Compound], result: &ItemStack, id: &str) -> Option<Compound> {
-    let chemical = match crate::chem_items::holds(result) {
-        Some(h) if h.store == crate::chem_items::Store::SavedTank => Some(h.capacity),
-        _ if id.ends_with("_factory") => crate::factories::all().iter().find(|f| f.id == id).map(|f| f.tank_capacity()).filter(|c| *c > 0),
-        _ => None,
-    };
-    if let Some(capacity) = chemical {
+    if let Some(h) = crate::chem_items::holds(result)
+        && h.store == crate::chem_items::Store::SavedTank
+    {
         let held: Vec<(String, u64)> = saved.iter().filter_map(|c| crate::chem_items::saved_tank(c)).collect();
-        let (id, amount) = one_tank(&held, capacity)?.unwrap_or_default();
-        return Some(crate::chem_items::with_saved_tank(out, &id, amount));
+        // A chemical tank takes anything but radioactive chemicals.
+        if held.iter().any(|(chemical, n)| *n > 0 && crate::radiation::radioactivity(chemical) > 0.0) {
+            return None;
+        }
+        return Some(match one_tank(&held, h.capacity)? {
+            Some((id, amount)) => crate::chem_items::with_saved_tank(out, &id, amount),
+            None => out,
+        });
     }
     if let Some((capacity, false)) = crate::fluid_tank_item::tank_info(result.item()) {
         let held: Vec<(String, u64)> = saved.iter().filter_map(|c| crate::fluid_tank_item::saved_fluid(c)).map(|(f, n)| (f, u64::from(n))).collect();
-        let (id, amount) = one_tank(&held, u64::from(capacity))?.unwrap_or_default();
-        return Some(crate::fluid_tank_item::with_fluid(out, &id, amount as u32, capacity));
+        return Some(match one_tank(&held, u64::from(capacity))? {
+            Some((id, amount)) => crate::fluid_tank_item::with_fluid(out, &id, amount as u32, capacity),
+            None => out,
+        });
     }
-    if let Some(tanks) = crate::chem_machines::item_tanks(id) {
-        return merge_machine_tanks(out, saved, &tanks);
+    match crate::chem_machines::item_tanks(id) {
+        Some(tanks) => merge_machine_tanks(out, saved, &tanks),
+        None => Some(out),
     }
-    merge_kept_tanks(out, saved)
 }
 
 /// `ResourceRecipeData.insertInto`: puts everything `held` into tanks of these capacities, tanks
@@ -422,26 +440,6 @@ fn merge_machine_tanks(mut out: Compound, saved: &[&Compound], to: &crate::chem_
             })
             .collect();
         crate::tanks::write_fluids(&mut out, &tanks);
-    }
-    Some(out)
-}
-
-/// `out` with the ingredients' one filled chemical tank list and one filled fluid tank list.
-fn merge_kept_tanks(mut out: Compound, saved: &[&Compound]) -> Option<Compound> {
-    // Chemicals and fluids each on their own: a filled chemical tank and a filled fluid tank
-    // both go into a rotary condensentrator.
-    for key in ["chemicals", "fluids"] {
-        let mut full = saved.iter().filter_map(|c| c.get(&key.into())).filter(|tag| {
-            let mut only = Compound::new();
-            only.insert(key.into(), (*tag).clone());
-            crate::keep::holds_something(&only)
-        });
-        if let Some(tag) = full.next() {
-            if full.next().is_some() {
-                return None;
-            }
-            out.insert(key.into(), tag.clone());
-        }
     }
     Some(out)
 }
@@ -990,14 +988,34 @@ mod tests {
     }
 
     #[test]
+    fn every_result_with_tanks_is_known() {
+        let tanks = |id: &str| crate::chem_machines::item_tanks(id).map(|t| (t.chemicals, t.fluids));
+        // A factory's tank: its machine's times its processes.
+        assert_eq!(tanks("mekanism:basic_injecting_factory"), Some((vec![630], vec![])));
+        assert_eq!(tanks("mekanism:ultimate_enriching_factory"), Some((vec![], vec![])));
+        assert_eq!(tanks("mekanism:laser"), None);
+        assert_eq!(tanks("mekanism:nutritional_liquifier"), Some((vec![], vec![10_000])));
+        let gas = crate::chem_machines::item_tanks("mekanismgenerators:gas_burning_generator").unwrap();
+        assert!(gas.takes_chemical(0, "mekanism:hydrogen") && !gas.takes_chemical(0, "mekanism:oxygen"));
+        let heat = crate::chem_machines::item_tanks("mekanismgenerators:heat_generator").unwrap();
+        assert!(heat.takes_fluid("minecraft:lava") && !heat.takes_fluid("minecraft:water"));
+        // Every block that keeps chemicals or fluids has its tanks here, or is a tank itself.
+        for (id, bits) in crate::generated::KEPT_PARTS {
+            if bits & (crate::tooltips::CHEMICALS | crate::tooltips::FLUIDS) != 0 && !id.ends_with("_tank") {
+                assert!(tanks(id).is_some(), "{id}");
+            }
+        }
+    }
+
+    #[test]
     fn ingredients_tanks_add_up_in_the_result() {
-        // A filled chemical tank and a filled fluid tank both stay; two chemical ones don't craft.
+        // A machine takes what it has tanks for and ignores the rest.
         let gas = crate::chem_items::with_saved_tank(Compound::new(), "mekanism:hydrogen", 5_000);
         let water = crate::fluid_tank_item::with_fluid(Compound::new(), "minecraft:water", 4_000, 32_000);
-        let both = merge_kept_tanks(gas.clone(), &[&gas, &water]).unwrap();
-        assert_eq!(crate::chem_items::saved_tank(&both), Some(("mekanism:hydrogen".into(), 5_000)));
-        assert_eq!(crate::fluid_tank_item::saved_fluid(&both), Some(("minecraft:water".into(), 4_000)));
-        assert!(merge_kept_tanks(gas.clone(), &[&gas, &gas]).is_none());
+        let pump = crate::chem_machines::item_tanks("mekanism:electric_pump").unwrap();
+        let pumped = merge_machine_tanks(Compound::new(), &[&gas, &water], &pump).unwrap();
+        assert_eq!(crate::chem_items::saved_tank(&pumped), None, "no chemical tank: ignored");
+        assert_eq!(crate::fluid_tank_item::saved_fluid(&pumped), Some(("minecraft:water".into(), 4_000)));
         let o = |n| ("mekanism:oxygen".to_owned(), n);
         assert_eq!(one_tank(&[], 100), Some(None));
         assert_eq!(one_tank(&[o(40), o(60)], 100), Some(Some(o(100))));

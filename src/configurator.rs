@@ -148,27 +148,39 @@ pub fn mouse_scrolling(host: &mut dyn mod_api::ClientHost, event: &mut mod_api::
     mod_api::Flow::Cancel
 }
 
+/// Whether the mode key steps the mode of a held item (`MekanismKeyHandler.handModeSwitchKey`):
+/// the main hand's, or the off hand's when the main hand has no mode item. One with a radial
+/// menu isn't stepped by the key.
+fn key_steps(host: &dyn mod_api::ClientHost) -> bool {
+    let Some(living) = host.local_player().and_then(|p| host.living(p.entity())) else { return false };
+    let mode_item = |hand: Hand| living.hand_item(host, hand).filter(|s| held_mode_item(host, s));
+    mode_item(Hand::Main).or_else(|| mode_item(Hand::Off)).is_some_and(|s| !crate::radial::has_ring(host, &s))
+}
+
+/// `IModeItem.isModeItem` in a hand: a Meka-Tool only with an enabled module that has modes
+/// (`handlesAnyModeChange`).
+fn held_mode_item(host: &dyn mod_api::ClientHost, stack: &ItemStack) -> bool {
+    let id = stack.item().id(host);
+    if id == "mekanism:meka_tool" {
+        return crate::modules::Container::of(stack).modules.iter().any(|m| m.enabled && m.def().is_some_and(|d| d.mode_key));
+    }
+    is_mode_item(&id)
+}
+
 /// Client side: each press of the mode key asks the server to step the mode, backwards with
-/// sneak held.
-/// Held, it opens the radial menu for items that have one (`radial.rs`).
+/// sneak held. For items with a radial menu it opens that instead (`radial.rs`).
 pub fn client_tick(host: &mut dyn mod_api::ClientHost, _: &mut ClientTickPostEvent) {
     let mut clicks = 0;
     while host.consume_click(MOD, KEY) {
         clicks += 1;
     }
-    let down = host.is_down(MOD, KEY);
-    crate::radial::key_tick(host, down, clicks, |host| {
+    crate::radial::key_tick(host, clicks, |host| {
+        if !key_steps(&*host) {
+            return;
+        }
         let back = host.mapping("key.sneak").ok().flatten().is_some_and(|m| m.down);
         if let Some(token) = MODE_CHANGE.get() {
             let _ = token.send(host, &ModeChange { back });
-        }
-        let held = host.local_player().and_then(|p| host.living(p.entity())).and_then(|l| l.hand_item(&*host, Hand::Main));
-        let mode = held.is_some_and(|s| {
-            let id = s.item().id(&*host);
-            if id == "mekanism:meka_tool" { crate::gear::is_mode_item_for(&id, &s, mod_api::EquipmentSlot::MainHand) } else { is_mode_item(&id) }
-        });
-        if mode {
-            crate::gear::hydraulic(host);
         }
     });
 }

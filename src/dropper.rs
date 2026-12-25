@@ -1,21 +1,21 @@
 //! The gauge dropper (`ItemGaugeDropper`): holds up to 16,000 mB of one chemical
 //! (`mekanism:chemicals`) or one fluid (`mekanism:dropper_fluid`), never both (`MergedTank`).
-//! Used on a block with chemical or fluid tanks, an empty dropper draws from it (chemicals
-//! first) and a filled one empties into it; a sneaking use in the air dumps what it holds. Each
-//! fires `mekanism:use_gauge_dropper`. Its fluid is an item fluid tank too, so machines' fluid
-//! container slots fill and empty it.
+//! A sneaking use dumps what it holds (radiation leaks out at the player); a use on a block does
+//! nothing of its own. Its fluid is an item fluid tank too, so machines' fluid container slots
+//! and a click on a fluid tank fill and empty it. Its bar shows how full it is, in its contents'
+//! colour.
 //!
 //! On a screen, the dropper on the cursor clicked on a tank gauge (`GuiTankGauge`) works on that
 //! gauge's own tank ([`act_on`]): a left click fills the dropper (`FILL_DROPPER`: what it already
 //! holds, or anything when empty), a right click empties it into the tank (`DRAIN_DROPPER`), a
 //! shift left click voids the tank (`DUMP_TANK`, radiation leaks out; not on a creative tank
 //! unless the player is in creative). As by hand in Mekanism, input tanks give their contents
-//! back and output tanks take nothing.
+//! back and output tanks take nothing. Only these clicks fire `mekanism:use_gauge_dropper`, with
+//! what they did (`PacketDropperUse`).
 
-use crate::chemical::ChemicalStack;
 use crate::gear::{chemical_list, CHEMICALS};
 use crate::transfer::CHEMICAL;
-use mod_api::{Compound, Direction, FluidResource, FluidStack, Hand, HostSide, HostTransaction, InteractionResult, ItemPlace, ItemStack, PlayerRef, ResourceHandler, ServerHost, Tag, Transaction, FLUIDS};
+use mod_api::{Compound, FluidResource, FluidStack, Hand, HostSide, HostTransaction, InteractionResult, ItemPlace, ItemStack, PlayerRef, ResourceHandler, ServerHost, Tag, Transaction, FLUIDS};
 
 /// `gaugeDropperCapacity`.
 pub fn capacity() -> u64 {
@@ -102,57 +102,6 @@ fn with_fluid(stack: &ItemStack, fluid: &str, amount: u32) -> ItemStack {
     out
 }
 
-/// Which way a use moves: what the dropper holds goes into the block, an empty one draws.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Move {
-    EmptyChemical,
-    EmptyFluid,
-    Draw,
-}
-
-pub fn way(chemical: bool, fluid: bool) -> Move {
-    if chemical {
-        Move::EmptyChemical
-    } else if fluid {
-        Move::EmptyFluid
-    } else {
-        Move::Draw
-    }
-}
-
-/// Puts up to `amount` of `fluid` in `handler`'s tanks: how much went.
-fn fill(host: &mut dyn ServerHost, handler: &dyn ResourceHandler<FluidResource>, fluid: &FluidResource, amount: u32) -> u32 {
-    let went: Result<u32, ()> = host.transaction(|h, tx| {
-        let mut left = amount;
-        for i in 0..handler.size(h) {
-            if left == 0 {
-                break;
-            }
-            left -= handler.insert(h, tx, i, fluid, left).min(left);
-        }
-        Ok(amount - left)
-    });
-    went.unwrap_or(0)
-}
-
-/// Takes up to `amount` of the first fluid `handler` holds.
-fn draw(host: &mut dyn ServerHost, handler: &dyn ResourceHandler<FluidResource>, amount: u32) -> Option<(FluidResource, u32)> {
-    let got: Result<Option<(FluidResource, u32)>, ()> = host.transaction(|h, tx: &Transaction| {
-        for i in 0..handler.size(h) {
-            let Some(r) = handler.resource(h, i) else { continue };
-            if handler.amount(h, i) == 0 {
-                continue;
-            }
-            let came = handler.extract(h, tx, i, &r, amount);
-            if came > 0 {
-                return Ok(Some((r, came)));
-            }
-        }
-        Ok(None)
-    });
-    got.ok().flatten()
-}
-
 fn put_back(host: &mut dyn ServerHost, player: PlayerRef, hand: Hand, stack: ItemStack) {
     if let Some(living) = host.living(player.entity()) {
         let _ = living.set_hand_item(host, hand, Some(stack));
@@ -170,6 +119,15 @@ pub enum Action {
 impl Action {
     fn of(n: u8) -> Option<Self> {
         [Action::Fill, Action::Drain, Action::Dump].get(usize::from(n)).copied()
+    }
+
+    /// Its name in the advancement trigger (`UseDropperAction`).
+    fn name(self) -> &'static str {
+        match self {
+            Action::Fill => "fill",
+            Action::Drain => "drain",
+            Action::Dump => "dump",
+        }
     }
 
     /// What a click on a gauge does (`GuiTankGauge.onClick`).
@@ -313,6 +271,25 @@ fn fluid_by_hand(host: &mut dyn ServerHost, at: (mod_api::LevelRef, [i32; 3]), i
     Some(entity.merge_data(host, patch).is_ok() && cap.amount(host, i) == want)
 }
 
+/// The middle of the box from `min` to `max` (`VoxelCuboid.getCenter`, whole numbers rounded to 0).
+fn middle(min: [i32; 3], max: [i32; 3]) -> [i32; 3] {
+    std::array::from_fn(|i| (min[i] + max[i]) / 2)
+}
+
+/// The middle of the formed multiblock the block at `pos` is part of, where what a dump leaks
+/// goes (`structure.getBounds().getCenter()`).
+fn multiblock_middle(host: &dyn ServerHost, level: mod_api::LevelRef, pos: [i32; 3]) -> Option<[i32; 3]> {
+    let cuboid = crate::dynamic_tank::tank_at(host, level, pos)
+        .or_else(|| crate::boiler::boiler_at(host, level, pos).map(|b| b.cuboid))
+        .or_else(|| crate::turbine::turbine_at(host, level, pos).map(|t| t.cuboid))
+        .or_else(|| crate::fission::reactor_at(host, level, pos).map(|r| r.cuboid))
+        .or_else(|| crate::fusion::reactor_at(host, level, pos));
+    cuboid
+        .map(|c| middle(c.min, c.max))
+        .or_else(|| crate::evaporation::tower_at(host, level, pos).map(|t| middle(t.min, t.max)))
+        .or_else(|| crate::sps::sps_at(host, level, pos).map(|s| middle(s.min, s.min.map(|v| v + crate::sps::SIZE - 1))))
+}
+
 /// A gauge click on the screen of the block at `pos` with a dropper on `player`'s cursor
 /// (`PacketDropperUse.handle`): `action` on tank `tank`.
 pub fn gauge_click(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], action: Action, tank: u8) -> Option<()> {
@@ -346,8 +323,11 @@ pub fn gauge_click(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], actio
     });
     let after = after.filter(|_| saved)?;
     if action == Action::Dump {
-        crate::radiation::radiate(host, pos, leak);
-        crate::advancements::fire(host, player, "mekanism:use_gauge_dropper");
+        if leak > 0.0 {
+            let at = multiblock_middle(&*host, level, pos).unwrap_or(pos);
+            crate::radiation::radiate(host, at, leak);
+        }
+        crate::advancements::fire_dropper(host, player, action.name());
         return Some(());
     }
     let empty = with_fluid(&with(&stack, "", 0), "", 0);
@@ -361,7 +341,7 @@ pub fn gauge_click(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], actio
     if done != Ok(true) {
         return None;
     }
-    crate::advancements::fire(host, player, "mekanism:use_gauge_dropper");
+    crate::advancements::fire_dropper(host, player, action.name());
     Some(())
 }
 
@@ -406,68 +386,46 @@ pub fn client_tick(host: &mut dyn mod_api::ClientHost) {
     }
 }
 
+/// The bar of a dropper holding `amount` (`StorageUtils.getBarWidth`): hidden while empty.
+fn bar_width(amount: u64) -> i32 {
+    ((13.0 * amount as f64 / capacity().max(1) as f64).round() as i32).clamp(0, 13)
+}
+
 struct GaugeDropper;
 
 #[mod_api::horizon_part]
 impl mod_api::ItemPart for GaugeDropper {
-    fn use_on(&self, host: HostSide<'_>, event: &mut mod_api::UseOnEvent<'_>) -> Option<InteractionResult> {
-        let HostSide::Server(host) = host else { return None };
-        let player = host.player(event.player)?;
-        let level = player.level(&*host)?;
-        let side = Direction::ALL.into_iter().find(|d| d.normal() == event.face)?;
-        let chem = held(event.stack);
-        let fluid = fluid_held(event.stack);
-        let centre = event.pos.map(|v| f64::from(v) + 0.5);
-        let next = match way(chem.is_some(), fluid.is_some()) {
-            Move::Draw => {
-                let from_chemicals = level.capability(host, &CHEMICAL, event.pos, Some(side)).and_then(|cap| {
-                    let got: Result<Option<ChemicalStack>, ()> = host.transaction(|h, tx| Ok(cap.extract(h, tx, None, capacity())));
-                    got.ok().flatten().filter(|c| c.amount > 0)
-                });
-                match from_chemicals {
-                    Some(came) => with(event.stack, &came.id, came.amount),
-                    None => {
-                        let cap = level.capability(host, &FLUIDS, event.pos, Some(side))?;
-                        let (r, came) = draw(host, &*cap, fluid_capacity())?;
-                        let id = r.fluid().key()?.id(&*host);
-                        mod_api::fluid_util::trigger_sound_and_game_event(host, &r, level, centre, Some(player), true);
-                        with_fluid(event.stack, &id, came)
-                    }
-                }
-            }
-            Move::EmptyFluid => {
-                let (id, amount) = fluid?;
-                let cap = level.capability(host, &FLUIDS, event.pos, Some(side))?;
-                let r = FluidResource::of(&FluidStack::new(host.fluid_key(&id)?, 1));
-                let went = fill(host, &*cap, &r, amount);
-                if went == 0 {
-                    return None;
-                }
-                mod_api::fluid_util::trigger_sound_and_game_event(host, &r, level, centre, Some(player), false);
-                with_fluid(event.stack, &id, amount - went.min(amount))
-            }
-            Move::EmptyChemical => {
-                let (chemical, amount) = chem?;
-                let cap = level.capability(host, &CHEMICAL, event.pos, Some(side))?;
-                let went: Result<u64, ()> = host.transaction(|h, tx| Ok(cap.insert(h, tx, &chemical, amount)));
-                let went = went.ok().filter(|w| *w > 0)?;
-                with(event.stack, &chemical, amount - went.min(amount))
-            }
+    /// `ItemGaugeDropper.isBarVisible`, `getBarWidth`, `getBarColor`.
+    fn item_bar(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ItemBarEvent<'_>) {
+        let shown = match fluid_held(event.stack) {
+            // `FluidContainerType.getRGBDurabilityForDisplay`: lava has its own colour.
+            Some((id, n)) => Some((u64::from(n), if id == "minecraft:lava" { 0xDB_6B_19 } else { crate::chem_machines::fluid_tint(&id) })),
+            None => held(event.stack).map(|(id, n)| (n, crate::chemical::tint(&id))),
         };
-        put_back(host, player, event.hand, next);
-        crate::advancements::fire(host, event.player, "mekanism:use_gauge_dropper");
-        Some(InteractionResult::Success)
+        *event.bar = shown.map(|(n, argb)| (bar_width(n), argb & 0x00FF_FFFF));
     }
 
     fn use_item(&self, host: HostSide<'_>, event: &mut mod_api::UseItemEvent<'_>) -> Option<InteractionResult> {
-        let HostSide::Server(host) = host else { return None };
+        let host = match host {
+            HostSide::Server(host) => host,
+            HostSide::Client(host) => {
+                let player = host.player(event.player)?;
+                return (player.entity().is_shift_key_down(&*host) == Some(true)).then_some(InteractionResult::SuccessServer);
+            }
+        };
         let player = host.player(event.player)?;
-        if player.entity().is_shift_key_down(&*host) != Some(true) || (held(event.stack).is_none() && fluid_held(event.stack).is_none()) {
+        if player.entity().is_shift_key_down(&*host) != Some(true) {
             return None;
         }
+        if held(event.stack).is_none() && fluid_held(event.stack).is_none() {
+            return Some(InteractionResult::SuccessServer);
+        }
+        // `ContainerType.CHEMICAL.tryDumpContents` at the player's block.
+        if let (Some((id, n)), Some(at)) = (held(event.stack), player.entity().position(&*host)) {
+            crate::radiation::radiate(host, at.map(|v| v.floor() as i32), crate::radiation::radioactivity(&id) * n as f64);
+        }
         put_back(host, player, event.hand, with_fluid(&with(event.stack, "", 0), "", 0));
-        crate::advancements::fire(host, event.player, "mekanism:use_gauge_dropper");
-        Some(InteractionResult::Success)
+        Some(InteractionResult::SuccessServer)
     }
 }
 
@@ -535,10 +493,13 @@ mod tests {
         assert_eq!(parse(&chemical_list("mekanism:oxygen", 1_000)), Some(("mekanism:oxygen".into(), 1_000)));
         assert_eq!(parse(&chemical_list("mekanism:oxygen", 0)), None, "empty");
         assert_eq!((capacity(), fluid_capacity()), (16_000, 16_000));
-        // A chemical empties first, then a fluid; an empty one draws.
-        assert_eq!(way(true, false), Move::EmptyChemical);
-        assert_eq!(way(false, true), Move::EmptyFluid);
-        assert_eq!(way(false, false), Move::Draw);
+    }
+
+    #[test]
+    fn the_bar_and_the_leak_follow_mekanism() {
+        assert_eq!([bar_width(0), bar_width(8_000), bar_width(16_000)], [0, 7, 13]);
+        assert_eq!(middle([0, 60, -10], [6, 66, -5]), [3, 63, -7]);
+        assert_eq!([Action::Fill, Action::Drain, Action::Dump].map(Action::name), ["fill", "drain", "dump"]);
     }
 
     #[test]

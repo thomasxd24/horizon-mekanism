@@ -89,7 +89,7 @@ struct EnergyConversion {
 static CONVERSIONS: RwLock<Vec<EnergyConversion>> = RwLock::new(Vec::new());
 
 /// Charges a machine from the item in its energy slot: an item that holds Mekanism energy gives
-/// what fits; an item with an energy conversion recipe (redstone) is used up whole once its
+/// what fits, at its rate; an item with an energy conversion recipe (redstone) is used up whole once its
 /// joules fit, as Mekanism's energy slot does.
 pub(crate) fn charge_from_slot(host: &dyn Host, items: &mut [Option<ItemStack>], slot: usize, energy: &mut i64, capacity: i64) {
     let Some(stack) = items.get(slot).cloned().flatten() else { return };
@@ -97,12 +97,10 @@ pub(crate) fn charge_from_slot(host: &dyn Host, items: &mut [Option<ItemStack>],
     if room <= 0 {
         return;
     }
-    if let Some(stored) = crate::energy_items::stored(&stack) {
-        let (taken, rest) = crate::energy_items::discharge(&stack, stored, room);
-        if taken > 0 {
-            *energy += taken;
-            items[slot] = Some(rest);
-        }
+    let (taken, rest) = crate::energy_items::drain(&stack, room);
+    if taken > 0 {
+        *energy += taken;
+        items[slot] = Some(rest);
         return;
     }
     let conversions = CONVERSIONS.read().unwrap();
@@ -196,8 +194,8 @@ pub fn register(r: &mut dyn Registrar) {
 /// energy conversion recipe takes it (`EnergyInventorySlot.fillOrConvert`'s insert rule; such an
 /// item also stays in the slot against automation).
 pub(crate) fn charges(host: &dyn Host, stack: &ItemStack) -> bool {
-    if let Some(stored) = crate::energy_items::stored(stack) {
-        return stored > 0;
+    if crate::energy_items::drain(stack, i64::MAX).0 > 0 {
+        return true;
     }
     CONVERSIONS.read().unwrap().iter().any(|c| c.ingredient.test(host, stack))
 }
@@ -425,8 +423,7 @@ impl mod_api::BlockEntityPart for Machine {
             fill_tank(def, recipes, host, &mut fields.items, &mut state.tank, slots.extra);
             let found = find_recipe(def, recipes, host, &fields.items, &state.tank, proc);
             let can_run = found.is_some_and(|r| outputs_fit(r, &fields.items, host, proc));
-            let base_total = crate::energy::base_chemical_usage(def.base_ticks, &upgrades, def.chemical_upgrades);
-            let use_now = crate::energy::constant_use(base_total, state.used_so_far, ticks_required, state.progress);
+            let use_now = crate::energy::chemical_use(def.id, def.base_ticks, &upgrades, def.chemical_upgrades, state.used_so_far, state.progress);
             issues = recipe_issues(def, recipes, host, &fields.items, &state.tank, proc, u64::from(use_now), state.energy < per_tick);
             // Chemical a per-tick recipe uses this tick, checked before the energy is spent.
             let mut chemical_now = 0;
@@ -457,11 +454,8 @@ impl mod_api::BlockEntityPart for Machine {
         drop(guard);
 
         // Mekanism's `active` block state lights the machine's front while it runs.
-        let active_text = if active { "true" } else { "false" };
         if let Some(level) = host.level(host.dimension()) {
-            if level.block_property(host, event.pos, "active").is_some_and(|v| v != active_text) {
-                server.set_block_property(event.pos, "active", active_text);
-            }
+            crate::active::show(server, level, event.pos, active);
             if let Some(items) = &self.1.items {
                 crate::sides::eject_items(server, level, event.pos, &fields.nbt, items, &mut fields.items);
             }

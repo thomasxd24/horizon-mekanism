@@ -347,7 +347,7 @@ impl mod_api::BlockEntityPart for Station {
         LISTED.with(|n| n.set(items.len()));
         let row = selected(&items);
         widgets::module_list(host, draw, at(LIST), &items, row, SCROLL.with(Cell::get), MOUSE.with(Cell::get));
-        crate::mb_screen::button(draw, at(REMOVE), &tr(host, "button.mekanism.remove"), row.is_some(), 0xFF_40_40_40);
+        crate::miner_config::text_button(draw, at(REMOVE), &tr(host, "button.mekanism.remove"), row.is_some());
     }
 }
 

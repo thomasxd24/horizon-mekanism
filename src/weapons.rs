@@ -1,8 +1,8 @@
 //! The electric bow (`ItemElectricBow`) and the flamethrower (`ItemFlamethrower`, `EntityFlame`).
 //!
 //! The electric bow is a bow (its template is `minecraft:bow`) that needs 1 J a shot (5 J in
-//! fire mode): without it, it doesn't draw. The mode key toggles fire mode, which is the bow's
-//! Flame enchantment.
+//! fire mode): without it, it doesn't draw. The mode key toggles fire mode, in which the bow
+//! counts as enchanted with Flame ([`get_enchantment_level`]), without a glint.
 //!
 //! The flamethrower holds 24,000 mB of hydrogen (filled by a click on a block giving it, as the
 //! jetpack) and burns 1 mB a tick while used, shooting a flame each (`flame.rs`): Combat burns
@@ -12,8 +12,10 @@ use crate::energy_items;
 use mod_api::{
     Compound, Hand, Host, HostSide, InteractionResult, ItemStack, PlayerRef, Registrar, ServerHost, Tag, UseAnimation,
 };
+use std::sync::OnceLock;
 
 pub const BOW: &str = "mekanism:electric_bow";
+static BOW_KEY: OnceLock<mod_api::ItemKey> = OnceLock::new();
 pub const FLAMETHROWER: &str = "mekanism:flamethrower";
 /// `gear.electricBow.maxEnergy`.
 /// `gear.electricBow.energyUsage`, `energyUsageFlame`.
@@ -161,21 +163,47 @@ impl mod_api::ItemPart for Bow {
             set_hand(host, player, hand, energy_items::with_stored(&held, (stored - need).max(0)));
         }
     }
+
+    /// Bows of older worlds had fire mode's Flame stored on them.
+    fn inventory_tick(&self, host: &mut dyn ServerHost, event: &mut mod_api::InventoryTickEvent<'_>) {
+        let Some(clean) = without_flame(event.stack) else { return };
+        let Some(player) = host.acting_player() else { return };
+        if event.slot == OFF_HAND_SLOT {
+            set_hand(host, player, Hand::Off, clean);
+        } else if let Ok(slot @ 0..36) = u32::try_from(event.slot) {
+            let _ = player.set_inventory_slot(host, slot, Some(clean));
+        }
+    }
 }
 
-/// Fire mode as the bow's Flame enchantment (`getAllEnchantments` adds Flame in fire mode;
-/// Flame can't be put on otherwise, `supportsEnchantment`).
-fn set_flame(stack: &mut ItemStack, on: bool) -> bool {
-    let mut levels = match stack.get(&RawTag(ENCHANTMENTS)) {
-        Some(Tag::Compound(c)) => c,
-        _ => Compound::new(),
-    };
-    if on {
-        levels.insert("minecraft:flame".into(), Tag::Int(1));
-    } else {
-        levels.remove(&"minecraft:flame".into());
+/// The off hand's slot as `Inventory` saves it.
+const OFF_HAND_SLOT: i32 = -106;
+const FLAME: &str = "minecraft:flame";
+
+/// Fire mode as the bow's Flame enchantment (`getAllEnchantments`).
+pub fn get_enchantment_level(event: &mut mod_api::GetEnchantmentLevelEvent<'_>) {
+    if BOW_KEY.get() != Some(&event.stack.item()) || !fire_mode(event.stack) {
+        return;
     }
-    stack.set(&RawTag(ENCHANTMENTS), Tag::Compound(levels)).is_ok()
+    let Ok(id) = mod_api::Identifier::parse(FLAME) else { return };
+    if event.target.is_none_or(|t| *t == id) {
+        event.enchantments.upgrade(id, 1);
+    }
+}
+
+/// The levels without Flame, which can't be put on the bow (`supportsEnchantment`); none when
+/// there is nothing to take off.
+fn levels_without_flame(mut levels: Compound) -> Option<Compound> {
+    levels.remove(&FLAME.into())?;
+    Some(levels)
+}
+
+/// The stack without a stored Flame, its other enchantments kept; none when it has none.
+fn without_flame(stack: &ItemStack) -> Option<ItemStack> {
+    let Some(Tag::Compound(levels)) = stack.get(&RawTag(ENCHANTMENTS)) else { return None };
+    let mut clean = stack.clone();
+    clean.set(&RawTag(ENCHANTMENTS), Tag::Compound(levels_without_flame(levels)?)).ok()?;
+    Some(clean)
 }
 
 const ENCHANTMENTS: &str = "minecraft:enchantments";
@@ -201,9 +229,10 @@ pub fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, back: bool) -> 
     let id = stack.item().id(&*host);
     let json = if id == BOW {
         let on = !fire_mode(&stack);
-        if stack.set(&Flag(BOW_MODE), on).is_err() || !set_flame(&mut stack, on) {
+        if stack.set(&Flag(BOW_MODE), on).is_err() {
             return true;
         }
+        stack = without_flame(&stack).unwrap_or(stack);
         let state = if on { "on" } else { "off" };
         format!(
             "{{\"translate\":\"tooltip.mekanism.fire_mode\",\"color\":\"light_purple\",\"with\":[{{\"translate\":\"boolean.mekanism.{state}\",\"color\":\"{}\"}}]}}",
@@ -275,6 +304,7 @@ impl mod_api::ItemPart for Flamethrower {
 pub fn register(r: &mut dyn Registrar) {
     let bow = r.item_key(BOW);
     r.item_part(bow, Bow);
+    let _ = BOW_KEY.set(bow);
     let flamethrower = r.item_key(FLAMETHROWER);
     r.item_part(flamethrower, Flamethrower);
     r.item_part(flamethrower, crate::gear::hydrogen_tank(flamethrower_capacity()));
@@ -289,6 +319,15 @@ mod tests {
     fn fire_mode_costs_five_times_a_shot() {
         assert_eq!((bow_usage(true), bow_usage(false)), (5, 1));
         assert_eq!(ENCHANTMENTS, "minecraft:enchantments");
+    }
+
+    #[test]
+    fn only_flame_comes_off_an_old_bow() {
+        let levels: Compound = [("minecraft:flame".into(), Tag::Int(1)), ("minecraft:power".into(), Tag::Int(3))].into_iter().collect();
+        let kept = levels_without_flame(levels).unwrap();
+        assert!(matches!(kept.get(&"minecraft:power".into()), Some(Tag::Int(3))));
+        assert_eq!(kept.len(), 1);
+        assert_eq!(levels_without_flame(kept), None, "nothing left to take");
     }
 
     #[test]

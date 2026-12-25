@@ -304,10 +304,7 @@ impl mod_api::BlockEntityPart for Pump {
             let rate = BASE_OUTPUT * (upgrades.speed + 1);
             transfer::emit_fluid(host, level, pos, &[Direction::Up], &mut tank, rate);
         }
-        let active_text = if active { "true" } else { "false" };
-        if level.block_property(&*host, pos, "active").is_some_and(|v| v != active_text) {
-            host.set_block_property(pos, "active", active_text);
-        }
+        crate::active::show(host, level, pos, active);
         state.write(&mut fields.nbt);
         let fill = (u64::from(tank.amount) * 1000 / u64::from(TANK)) as i32;
         // `TileEntityElectricPump.getRedstoneLevel`: its fluid tank.

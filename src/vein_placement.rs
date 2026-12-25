@@ -5,10 +5,8 @@
 //! They are placement modifiers of the placed features (`tools/convert.py`, `fix_worldgen`) in
 //! the place of vanilla's `count` and `height_range`, and draw the same random numbers, so with
 //! Mekanism's defaults a seed gives the same ores as before. Each names its vein; a change
-//! counts for chunks generated afterwards.
-//!
-//! Adapted: the size and air exposure of a vein and the size of the salt disks are written in
-//! the features (`minecraft:ore`, `minecraft:disk`), so those options aren't settings.
+//! counts for chunks generated afterwards. The sizes are read by the features themselves
+//! (`ore_feature.rs`).
 
 use crate::config::{OreVein, world};
 use mod_api::feature::RandomSource;
@@ -16,7 +14,7 @@ use mod_api::{DatapackField, DatapackFieldKind, DatapackValue, FeatureError, Pla
 
 const SALT: &str = "salt";
 
-fn vein(name: &str) -> Option<&'static OreVein> {
+pub(crate) fn vein(name: &str) -> Option<&'static OreVein> {
     world::VEINS.iter().find(|v| v.feature == name)
 }
 

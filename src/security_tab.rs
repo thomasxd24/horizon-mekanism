@@ -49,6 +49,8 @@ pub struct Frequencies {
     trusted: Vec<String>,
     /// The server lets this player into every secured block.
     open: bool,
+    /// Protection is off on the server (`allowProtection`): tooltips show everything public.
+    unprotected: bool,
 }
 
 static INFO_TOKEN: OnceLock<ToClient<Info>> = OnceLock::new();
@@ -181,6 +183,7 @@ pub fn send_frequencies(host: &mut dyn ServerHost, player: Option<u128>) {
     let bypass = crate::settings::server_bool(&*host, crate::settings::OPS_BYPASS, false);
     for p in targets {
         payload.open = !protection || (bypass && host.operator_level(p.uuid()).unwrap_or(0) >= 2);
+        payload.unprotected = !protection;
         let _ = token.send(host, p, &payload);
     }
 }
@@ -215,6 +218,19 @@ pub fn break_speed(host: HostSide<'_>, event: &mut mod_api::PlayerBreakSpeedEven
         event.new_speed = 0.0;
         event.cancelled = true;
     }
+}
+
+/// Whether the server this client is on has protection off.
+static CLIENT_UNPROTECTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether security counts at all, as the server last said (client side).
+pub fn client_protection() -> bool {
+    !CLIENT_UNPROTECTED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `owner`'s frequency as the server last sent it (client side).
+pub fn client_frequency(owner: u128) -> Option<Frequency> {
+    CLIENT_FREQUENCIES.lock().unwrap().as_ref().and_then(|(_, map)| map.get(&owner).cloned())
 }
 
 /// `CommonWorldTickHandler.onBlockBreak`: a player who may not access a secured block, or the
@@ -424,6 +440,7 @@ pub fn register(r: &mut dyn Registrar) {
     let _ = INFO_TOKEN.set(info);
     let freq = r.payload_handlers().registrar("1").play_to_client_typed::<Frequencies>(PayloadId("mekanism:security_frequencies".into()), |p, _| {
         *CLIENT_FREQUENCIES.lock().unwrap() = Some((p.open, decode_frequencies(&p)));
+        CLIENT_UNPROTECTED.store(p.unprotected, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     });
     let _ = FREQ_TOKEN.set(freq);

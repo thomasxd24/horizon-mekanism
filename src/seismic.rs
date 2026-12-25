@@ -80,12 +80,10 @@ impl mod_api::BlockEntityPart for Vibrator {
             stored -= usage();
             let now = level.game_time(&*host).unwrap_or(0);
             mark(host.dimension(), pos, now);
+            crate::vibrations::seismic(host, level, pos, now);
         }
         crate::power::set_energy(&mut fields.nbt, stored);
-        let text = if active { "true" } else { "false" };
-        if level.block_property(&*host, pos, "active").is_some_and(|v| v != text) {
-            host.set_block_property(pos, "active", text);
-        }
+        crate::active::show(host, level, pos, active);
         let mut data = vec![i32::from(active)];
         data.extend(crate::mb_screen::split64(stored as u64));
         data.push(crate::redstone::data(&fields.nbt));

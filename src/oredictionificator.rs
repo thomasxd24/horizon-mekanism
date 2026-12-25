@@ -42,7 +42,7 @@ pub struct Filter {
 
 /// Whether `tag` is under a valid prefix (`isPossibleFilter`).
 pub fn possible_filter(tag: &str) -> bool {
-    tag.split_once(':').is_some_and(|(ns, path)| ns == "c" && crate::config::oredict_prefixes().any(|p| path.starts_with(p)))
+    tag.split_once(':').is_some_and(|(ns, path)| ns == "c" && crate::config::oredict_valid(path))
 }
 
 /// Why a typed tag can't be a filter (`GuiOredictionificatorFilter.setText`), or the tag.

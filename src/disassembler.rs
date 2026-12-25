@@ -176,7 +176,7 @@ fn with_energy(stack: &ItemStack, energy: i64) -> ItemStack {
 
 /// `mineBlock`: a block broken with the disassembler in hand costs its energy.
 /// In creative the game never calls it.
-pub fn destroyed(host: &mut dyn ServerHost, pos: [i32; 3], hardness: f32, roll: f64) {
+pub fn destroyed(host: &mut dyn ServerHost, pos: [i32; 3], hardness: f32) {
     if crate::mekatool::is_breaking() {
         return;
     }
@@ -187,7 +187,7 @@ pub fn destroyed(host: &mut dyn ServerHost, pos: [i32; 3], hardness: f32, roll: 
         return;
     }
     let m = mode(&stack);
-    if m == Mode::Off || (m == Mode::Slow && roll >= config::DISASSEMBLER_SLOW_ENERGY_CHANCE.get()) {
+    if m == Mode::Off || (m == Mode::Slow && !crate::mekatool::lucky(host, player, config::DISASSEMBLER_SLOW_ENERGY_CHANCE.get())) {
         return;
     }
     let held = energy(&stack);

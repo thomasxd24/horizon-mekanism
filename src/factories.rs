@@ -298,12 +298,11 @@ impl mod_api::BlockEntityPart for Factory {
                 let lookup = SortLookup { def, recipes, host, tank: &state.tank };
                 crate::factory_sort::sort(&mut fields.items, &inputs, &lookup);
             }
-            let base_total = energy::base_chemical_usage(m.base_ticks, &upgrades, m.chemical_upgrades);
             for p in (0..l.processes).filter(|_| can_function) {
                 let proc = l.proc(p);
                 let found = machines::find_recipe(m, recipes, host, &fields.items, &state.tank, proc);
                 let mut can_run = found.is_some_and(|r| machines::outputs_fit(r, &fields.items, host, proc));
-                let use_now = energy::constant_use(base_total, state.used_so_far[p], ticks_required, state.progress[p]);
+                let use_now = energy::chemical_use(m.id, m.base_ticks, &upgrades, m.chemical_upgrades, state.used_so_far[p], state.progress[p]);
                 issues[p] = machines::recipe_issues(m, recipes, host, &fields.items, &state.tank, proc, u64::from(use_now), state.energy < per_tick);
                 let mut chemical_now = 0;
                 let mut units = 0;
@@ -332,11 +331,8 @@ impl mod_api::BlockEntityPart for Factory {
         }
         drop(guard);
 
-        let active_text = if active { "true" } else { "false" };
         if let Some(level) = host.level(host.dimension()) {
-            if level.block_property(host, event.pos, "active").is_some_and(|v| v != active_text) {
-                server.set_block_property(event.pos, "active", active_text);
-            }
+            crate::active::show(server, level, event.pos, active);
             if let Some(items) = &self.1.items {
                 crate::sides::eject_items(server, level, event.pos, &fields.nbt, items, &mut fields.items);
             }
@@ -596,6 +592,7 @@ fn draw(host: &dyn mod_api::ClientHost, def: &FactoryDef, event: &mut ScreenDraw
         if d[data::ISSUES] & machines::warn::EXTRA != 0 {
             crate::gui::bar_warning(draw, r, frac);
         }
+        crate::gui::tank_bar(r, 0);
         let name = crate::chemical::resource_name(host, d[data::TINT], true);
         crate::gui::hover(r, crate::gui::Tip::Amount { key: name, amount: d[data::TANK].max(0) as u64 });
     }

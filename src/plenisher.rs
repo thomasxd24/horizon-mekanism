@@ -285,10 +285,7 @@ impl mod_api::BlockEntityPart for Plenisher {
                 active = !state.finished;
             }
         }
-        let active_text = if active { "true" } else { "false" };
-        if level.block_property(&*host, pos, "active").is_some_and(|v| v != active_text) {
-            host.set_block_property(pos, "active", active_text);
-        }
+        crate::active::show(host, level, pos, active);
         state.write(&mut fields.nbt);
         let fill = (u64::from(tank.amount) * 1000 / u64::from(TANK)) as i32;
         // `TileEntityFluidicPlenisher.getRedstoneLevel`: its fluid tank.

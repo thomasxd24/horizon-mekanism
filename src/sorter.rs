@@ -325,10 +325,7 @@ impl mod_api::BlockEntityPart for Sorter {
             delay = DELAY;
         }
         fields.nbt.insert("delay".into(), Tag::Int(delay));
-        let text = if active { "true" } else { "false" };
-        if level.block_property(&*host, pos, "active").is_some_and(|v| v != text) {
-            host.set_block_property(pos, "active", text);
-        }
+        crate::active::show_after(host, level, pos, active, crate::active::SHORT);
         // `TileEntityLogisticalSorter.getRedstoneLevel`: full while active.
         crate::comparator::report(host, level, pos, if active { 15 } else { 0 });
         let mut d = s.data(pos, sorter_filters::hash(&sorter_filters::read(&fields.nbt)));

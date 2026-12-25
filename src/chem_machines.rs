@@ -308,6 +308,16 @@ fn max_energy(def: &ChemDef, usage: u32, ticks: u32, upgrades: &Upgrades) -> i64
     crate::energy::block_energy_per_tick(def.id, usage, upgrades).saturating_mul(crate::energy::storage_multiplier(crate::energy::ticks_required(ticks, upgrades), 1))
 }
 
+/// What the machine's item holds (`LazyUsageStorage`; `LazySeparatorStorage` with hydrogen in a
+/// tank: twice as much for each speed upgrade).
+pub fn item_energy(def: &ChemDef, saved: &Compound, upgrades: &Upgrades) -> i64 {
+    let hydrogen = || crate::tanks::read_chemicals(saved, def.layout.chems).iter().any(|t| t.amount > 0 && t.chemical.as_deref() == Some("mekanism:hydrogen"));
+    if is_separator(def) && hydrogen() {
+        return i64::from(def.usage()) * crate::energy::STORAGE_MULTIPLIER * (1 << upgrades.speed.min(crate::energy::MAX_UPGRADES));
+    }
+    max_energy(def, def.usage(), own_ticks(def), upgrades)
+}
+
 /// The machine's own ticks an operation.
 fn own_ticks(def: &ChemDef) -> u32 {
     match def.timing {
@@ -581,9 +591,8 @@ pub fn total_slots(def: &ChemDef) -> usize {
     def.layout.slots + chem_slots(def).len() + fluid_slots(def).map_or(0, |f| f.count())
 }
 
-/// Whether some recipe of `def` uses `fluid` as its input.
-/// The tanks a crafted machine's item holds (`MekanismBlocks`' attachment containers), for
-/// `component_recipes`.
+/// The tanks a crafted machine's item holds (`MekanismBlocks`' and `GeneratorsBlocks`' attachment
+/// containers), for `component_recipes`.
 pub struct ItemTanks {
     pub chemicals: Vec<u64>,
     pub fluids: Vec<u64>,
@@ -593,33 +602,44 @@ pub struct ItemTanks {
 enum TanksOf {
     Chem(&'static ChemDef),
     Machine(&'static crate::machine::MachineDef),
-    /// The pump's and plenisher's tank takes any fluid.
+    /// The pump's, plenisher's and liquifier's tank takes any fluid.
     Any,
+    /// A heat or bio-generator's tank takes this fluid only.
+    Fluid(&'static str),
+    /// A gas-burning generator's tank takes fuels.
+    Fuel,
 }
 
 impl ItemTanks {
     /// Whether tank `i` takes `chemical`: an input tank what its recipes use (either side's for
-    /// the infuser and pigment mixer), an output tank anything.
+    /// the infuser and pigment mixer), an output tank anything. No tank of an item takes a
+    /// radioactive chemical (`ChemicalAttributeValidator.DEFAULT`).
     pub fn takes_chemical(&self, i: usize, chemical: &str) -> bool {
+        if crate::radiation::radioactivity(chemical) > 0.0 {
+            return false;
+        }
         match self.of {
             TanksOf::Chem(def) => !def.layout.chem_in.contains(&i) || (0..def.layout.chem_in.len()).any(|k| accepts(def, k, chemical)),
             TanksOf::Machine(def) => crate::machines::RECIPES.read().unwrap().as_ref().is_some_and(|all| {
                 def.recipe_types.iter().flat_map(|k| all.get(k).into_iter().flatten()).any(|r| r.chemical().is_some_and(|c| c.ingredient.test(chemical)))
             }),
-            TanksOf::Any => true,
+            TanksOf::Fuel => crate::fuel_generators::GAS_FUELS.iter().any(|f| f.chemical == chemical),
+            TanksOf::Any | TanksOf::Fluid(_) => true,
         }
     }
 
-    /// Whether the fluid tank takes `fluid`: what the machine's recipes use.
+    /// Whether the fluid tank takes `fluid`: what the machine's recipes use, or its fuel.
     pub fn takes_fluid(&self, fluid: &str) -> bool {
         match self.of {
             TanksOf::Chem(def) => recipes_use_fluid(def, fluid, &|f, tag| TAG_FLUIDS.read().unwrap().get(tag).is_some_and(|ids| ids.contains(f))),
+            TanksOf::Fluid(only) => fluid == only,
             _ => true,
         }
     }
 }
 
-/// `id`'s tanks; none for a block that isn't one of these machines.
+/// `id`'s tanks; none for a block whose item has none in Mekanism. The chemical and fluid tanks
+/// aren't here: their own items know their capacity.
 pub fn item_tanks(id: &str) -> Option<ItemTanks> {
     if let Some(def) = CHEM_MACHINES.iter().find(|d| d.id == id) {
         return Some(ItemTanks { chemicals: def.layout.chems.to_vec(), fluids: def.layout.fluids.iter().map(|f| u64::from(*f)).collect(), of: TanksOf::Chem(def) });
@@ -627,7 +647,24 @@ pub fn item_tanks(id: &str) -> Option<ItemTanks> {
     if ["mekanism:electric_pump", "mekanism:fluidic_plenisher"].contains(&id) {
         return Some(ItemTanks { chemicals: Vec::new(), fluids: vec![u64::from(crate::pump::TANK)], of: TanksOf::Any });
     }
-    let def = crate::machine::MACHINES.iter().find(|d| id.strip_prefix("mekanism:") == Some(d.id))?;
+    let fluid = |capacity: u32, of: TanksOf| Some(ItemTanks { chemicals: Vec::new(), fluids: vec![u64::from(capacity)], of });
+    match id {
+        crate::liquifier::ID => return fluid(crate::liquifier::TANK, TanksOf::Any),
+        "mekanismgenerators:heat_generator" => return fluid(crate::fuel_generators::LAVA_TANK, TanksOf::Fluid("minecraft:lava")),
+        "mekanismgenerators:bio_generator" => return fluid(crate::fuel_generators::BIO_TANK, TanksOf::Fluid("mekanismgenerators:bioethanol")),
+        "mekanismgenerators:gas_burning_generator" => {
+            return Some(ItemTanks { chemicals: vec![crate::fuel_generators::GAS_TANK], fluids: Vec::new(), of: TanksOf::Fuel });
+        }
+        _ => {}
+    }
+    let name = id.strip_prefix("mekanism:")?;
+    // A factory's one tank holds its machine's times its processes, of what the machine takes.
+    if name.ends_with("_factory") {
+        let factory = crate::factories::all().into_iter().find(|f| f.id == name)?;
+        let chemicals = Some(factory.tank_capacity()).filter(|c| *c > 0).into_iter().collect();
+        return Some(ItemTanks { chemicals, fluids: Vec::new(), of: TanksOf::Machine(factory.machine) });
+    }
+    let def = crate::machine::MACHINES.iter().find(|d| d.id == name)?;
     let chemicals = if def.chemical_capacity > 0 { vec![def.chemical_capacity] } else { Vec::new() };
     Some(ItemTanks { chemicals, fluids: Vec::new(), of: TanksOf::Machine(def) })
 }
@@ -1074,8 +1111,7 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
                                 let mut chemical_now = 0;
                                 let mut units = 0;
                                 if let Some(chemical) = engine::per_tick_chemical(recipe) {
-                                    let base_total = crate::energy::base_chemical_usage(base, &upgrades, true);
-                                    units = crate::energy::constant_use(base_total, state.used_so_far, ticks_required, state.progress);
+                                    units = crate::energy::chemical_use(def.id, base, &upgrades, true, state.used_so_far, state.progress);
                                     chemical_now = chemical.amount * u64::from(units);
                                     let tank = l.chem_in.first().map(|&i| &inv.chems[i]);
                                     if tank.is_none_or(|t| t.amount < chemical_now) {
@@ -1172,10 +1208,7 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
         if let Some(items) = &sides.items {
             crate::sides::eject_items(server, level, pos, &fields.nbt, items, &mut inv.items);
         }
-        let active_text = if active { "true" } else { "false" };
-        if level.block_property(&*server, pos, "active").is_some_and(|v| v != active_text) {
-            server.set_block_property(pos, "active", active_text);
-        }
+        crate::active::show(server, level, pos, active);
     }
 
     if let Some(level) = level {

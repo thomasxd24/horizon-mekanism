@@ -661,6 +661,7 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         };
         let mut s = State::read(&event.entity.nbt);
         let before = s.clone();
+        crate::sparkle::seen(host, level, reactor.min, reactor.max, pos);
         let air = ambient(&*host, level, &reactor);
         // The reactor slot (85,39): a full hohlraum there lights the plasma. One put in by a
         // click before the slot existed moves into it.
@@ -896,7 +897,7 @@ impl mod_api::BlockEntityPart for ReactorBlock {
     }
 }
 
-const ADAPTER: &str = "mekanismgenerators:fusion_reactor_logic_adapter";
+pub const ADAPTER: &str = "mekanismgenerators:fusion_reactor_logic_adapter";
 /// The logic adapter's screen width.
 const WIDTH: f32 = 196.0;
 /// Menu data: burning, injection rate, plasma and case temperature, energy, passive

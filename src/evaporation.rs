@@ -535,6 +535,7 @@ impl mod_api::BlockEntityPart for TowerBlock {
             return;
         };
         let original = s.clone();
+        crate::sparkle::seen(host, level, tower.min, tower.max, event.pos);
         // `EvaporationMultiblockData.tick`: the output slot pair first, then the input pair.
         let before_fields = (*event.entity).clone();
         let mut fields = before_fields.clone();

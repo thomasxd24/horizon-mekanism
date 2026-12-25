@@ -334,6 +334,12 @@ pub fn energy_per_tick(base: i64, s: &State, world_height: i32) -> i64 {
     (per_tick * (1.0 + radius_cost) * (1.0 + height_cost)).ceil() as i64
 }
 
+/// What the item holds (`LazyMinerStorage`), in a world 256 blocks high as Java has it there.
+pub fn item_energy(saved: &Compound, upgrades: &Upgrades) -> i64 {
+    let per_tick = energy_per_tick(energy::energy_per_tick(base_usage(), upgrades), &State::read(saved), 256);
+    per_tick * energy::storage_multiplier(energy::ticks_required(base_ticks(), upgrades), 1)
+}
+
 /// Whether a block is mined: a filter matched it, flipped in inverse mode (`inverse ==
 /// (matchingFilter == null)`).
 pub fn wanted(matched: bool, inverse: bool) -> bool {
@@ -908,10 +914,7 @@ impl mod_api::BlockEntityPart for Miner {
         let mining = (s.running && s.search == Search::Finished && s.mine_cursor >= 0).then(|| s.position(pos, s.mine_cursor));
         let want = if installed.has("mekanism:anchor") { anchored_chunks(pos, mining) } else { Vec::new() };
         crate::stabilizer::keep_forced(host, level, pos, &mut fields.nbt, &want);
-        let active_text = if active { "true" } else { "false" };
-        if level.block_property(&*host, pos, "active").is_some_and(|v| v != active_text) {
-            host.set_block_property(pos, "active", active_text);
-        }
+        crate::active::show(host, level, pos, active);
         s.write(&mut fields.nbt);
         // `getRedstoneLevel` over `getInventorySlots`: the main slots and the energy slot.
         let signal = crate::comparator::from_items(&*host, &fields.items[..=slot::ENERGY]);

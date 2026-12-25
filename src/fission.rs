@@ -726,6 +726,7 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         if reactor.cuboid.min != pos {
             return;
         }
+        crate::sparkle::seen(host, level, reactor.cuboid.min, reactor.cuboid.max, pos);
         let Some(keys) = KEYS.get() else { return };
         let mut s = State::read(&event.entity.nbt);
         let before = s.clone();

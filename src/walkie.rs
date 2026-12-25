@@ -83,10 +83,12 @@ impl mod_api::ItemPart for Walkie {
 
     fn tooltip(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::TooltipEvent<'_>) {
         let (channel, running) = data(event.stack);
-        let (key, color) = if running { ("boolean.mekanism.on_caps", 0xFF_55_FF_55) } else { ("boolean.mekanism.off_caps", 0xFF_FF_55_55) };
+        // `EnumColor`'s bright green and red, dark aqua with a gray number, and dark red.
+        let (key, color) = if running { ("boolean.mekanism.on_caps", 0xFF_75_FF_89) } else { ("boolean.mekanism.off_caps", 0xFF_FF_38_3C) };
         event.lines.push((Text::translate(key, vec![]), color));
-        event.lines.push((Text::translate("walkie.mekanismadditions.channel", vec![Text::literal(channel.to_string())]), 0xFF_00_AA_AA));
-        event.lines.push((Text::translate("walkie.mekanismadditions.disabled", vec![]), 0xFF_AA_00_00));
+        let number = crate::tooltips::styled(Text::literal(channel.to_string()), 0xCF_CF_CF);
+        event.lines.push((Text::translate("walkie.mekanismadditions.channel", vec![number]), 0xFF_00_F3_D0));
+        event.lines.push((Text::translate("walkie.mekanismadditions.disabled", vec![]), 0xFF_C9_07_1F));
     }
 }
 

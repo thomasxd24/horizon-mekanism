@@ -31,6 +31,10 @@
       "prefix": "entity/shield/",
       "source": "entity/shield",
       "type": "minecraft:directory"
+    },
+    {
+      "resource": "mekanism:entity/armor/mekasuit_gravitational_modulator",
+      "type": "minecraft:single"
     }
   ]
 }

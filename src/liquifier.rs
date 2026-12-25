@@ -275,10 +275,7 @@ impl mod_api::BlockEntityPart for Liquifier {
                 crate::sides::eject_items(host, level, pos, &fields.nbt.clone(), items, &mut fields.items);
             }
         }
-        let active_text = if active { "true" } else { "false" };
-        if level.block_property(&*host, pos, "active").is_some_and(|v| v != active_text) {
-            host.set_block_property(pos, "active", active_text);
-        }
+        crate::active::show(host, level, pos, active);
         state.write(&mut fields.nbt);
         let fill = (u64::from(tank.amount) * 1000 / u64::from(TANK)) as i32;
         tanks::write_fluids(&mut fields.nbt, &[tank]);
@@ -451,8 +448,8 @@ impl ResourceHandler<FluidResource> for CanteenTank {
         if !Self::paste(resource, &*host) {
             return 0;
         }
-        // `canteenTransferRate`, `mekaSuitNutritionalTransferRate`. Adapted: per transfer, not
-        // summed over the tick.
+        // `canteenTransferRate`, `mekaSuitNutritionalTransferRate`. Per transfer: Mekanism's
+        // `RateLimitTracker` belongs to the handler, which each transfer asks for anew.
         self.0.insert(host, tx, i, resource, amount.min(self.1.fluid_amount()))
     }
     fn extract(&self, host: &mut dyn ServerHost, tx: &Transaction, i: usize, resource: &FluidResource, amount: u32) -> u32 {

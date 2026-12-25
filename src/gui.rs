@@ -588,6 +588,11 @@ pub fn tank(tank: u8) {
     }
 }
 
+/// [`tank`] for a bar drawn at `rect` (`GuiTankBar`).
+pub fn tank_bar(rect: [f32; 4], tank: u8) {
+    TANKS.with(|t| t.borrow_mut().0.push((rect, tank)));
+}
+
 /// The tank of the gauge at `at` on the last frame; `None` off the gauges and on those that
 /// show no tank (energy, heat).
 pub fn tank_at(at: [f32; 2]) -> Option<u8> {

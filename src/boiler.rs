@@ -323,13 +323,12 @@ fn light_elements(host: &mut dyn ServerHost, level: LevelRef, boiler: &Boiler, t
     }
     let Some(keys) = KEYS.get() else { return };
     let (a, b) = (boiler.cuboid.min, boiler.cuboid.max);
-    let text = if hot { "true" } else { "false" };
     for x in a[0] + 1..b[0] {
         for y in a[1] + 1..b[1] {
             for z in a[2] + 1..b[2] {
                 let p = [x, y, z];
-                if level.block(&*host, p) == Some(keys.element) && level.block_property(&*host, p, "active").is_some_and(|v| v != text) {
-                    host.set_block_property(p, "active", text);
+                if level.block(&*host, p) == Some(keys.element) {
+                    crate::active::show(host, level, p, hot);
                 }
             }
         }
@@ -570,6 +569,7 @@ impl mod_api::BlockEntityPart for BoilerBlock {
             return;
         };
         let own = pos == boiler.cuboid.min;
+        crate::sparkle::seen(host, level, boiler.cuboid.min, boiler.cuboid.max, pos);
         // The ticking corner reads its own data from the tick, not through the host.
         let (corner, mut s) = if own {
             (None, State::read(&event.entity.nbt))

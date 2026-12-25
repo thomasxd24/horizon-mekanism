@@ -571,6 +571,7 @@ impl mod_api::BlockEntityPart for TankBlock {
             crate::mb_slots::close(host, level, pos);
         }
         let Some(tank) = formed else { return };
+        crate::sparkle::seen(host, level, tank.min, tank.max, pos);
         {
             let entity = &mut *event.entity;
             if crate::mb_slots::settle(host, "dynamic_tank", tank.min, tank.max, tank.min, pos, &mut entity.items, &mut entity.nbt) {

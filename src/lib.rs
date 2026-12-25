@@ -40,14 +40,18 @@ pub(crate) fn own_block_part<P: mod_api::BlockPart>(
     mod_api::BlocksRegistrar::attach_block_part(r, block, kind, std::sync::Arc::new(part));
 }
 
+mod active;
+mod armor;
 pub mod chem_engine;
 mod chem_fluid_slots;
 pub mod chem_recipe;
 pub mod chemical;
 pub mod config;
 pub mod vein_placement;
+mod ore_feature;
 pub mod energy;
-pub mod energy_items;
+pub mod energy_blocks;
+mod energy_items;
 mod boiler;
 mod chem_machines;
 pub mod machine;
@@ -85,6 +89,7 @@ mod pump;
 mod configurator;
 mod cuboid;
 mod dynamic_tank;
+mod dictionary;
 mod evaporation;
 mod fission;
 mod fusion;
@@ -127,6 +132,7 @@ mod station;
 mod config_card;
 mod cardboard;
 mod dropper;
+mod hardcore;
 mod personal;
 mod plenisher;
 mod stabilizer;
@@ -185,7 +191,9 @@ mod visuals;
 mod looks;
 mod effect_tags;
 mod lightning;
+mod sparkle;
 mod retrogen;
+mod vibrations;
 mod tooltips;
 mod creative;
 mod game_tests;
@@ -200,7 +208,7 @@ struct Mekanism;
 #[mod_api::horizon_mod]
 impl Hooks for Mekanism {
     fn add_server_reload_listeners(&self, _: &dyn mod_api::Host, event: &mut mod_api::AddServerReloadListenersEvent<'_>) {
-        effect_tags::add_listener(event);
+        dictionary::add_listeners(event);
     }
 
     fn register(&self, r: &mut dyn Registrar, ctx: &RegistrationContext) {
@@ -208,7 +216,9 @@ impl Hooks for Mekanism {
         // First: what's declared below is sized by the options.
         config::register(r, ctx);
         vein_placement::register(r);
+        ore_feature::register(r);
         lightning::register(r);
+        sparkle::register(r);
         // Mekanism's recipe types: registered so their recipes load; the machines read the
         // JSON themselves (`recipe.rs`). Each type is its own serializer, as in Mekanism.
         for kind in generated::RECIPE_TYPES {
@@ -244,6 +254,7 @@ impl Hooks for Mekanism {
         transporters::register(r);
         alloys::register(r);
         gear::register(r);
+        armor::register(r);
         bounding::register(r);
         bounding_ports::register(r);
         miner::register(r);
@@ -275,6 +286,7 @@ impl Hooks for Mekanism {
         assemblicator::register(r);
         weapons::register(r);
         readers::register(r);
+        dictionary::register(r);
         portable_qio::register(r);
         portable_teleporter::register(r);
         freq_select::register(r);
@@ -313,7 +325,6 @@ impl Hooks for Mekanism {
         comparator::register(r);
         block_fx::register(r);
         portal_fx::register(r);
-        retrogen::register(r);
         tooltips::register(r);
         settings::register(r);
         server_config::register(r);
@@ -327,8 +338,16 @@ impl Hooks for Mekanism {
         game_tests::register(event);
     }
 
+    fn data_map_types(&self, _: &mut dyn ServerHost, event: &mut mod_api::DataMapTypesEvent<'_>) {
+        mekasuit::data_map_types(event);
+    }
+
     fn item_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ItemTooltipEvent<'_>) {
         tooltips::item_tooltip(host, event);
+    }
+
+    fn item_attribute_modifier(&self, event: &mut mod_api::ItemAttributeModifierEvent<'_>) {
+        armor::attributes(event);
     }
 
     fn living_entity_use_item_finish(&self, host: HostSide<'_>, event: &mut mod_api::LivingEntityUseItemFinishEvent<'_>) {
@@ -380,6 +399,7 @@ impl Hooks for Mekanism {
 
     fn get_enchantment_level(&self, event: &mut mod_api::GetEnchantmentLevelEvent<'_>) {
         modules::get_enchantment_level(event);
+        weapons::get_enchantment_level(event);
     }
 
     fn living_fall(&self, context: &dyn mod_api::LoopContext, event: &mut mod_api::LivingFallEvent<'_>) -> Flow {
@@ -403,13 +423,21 @@ impl Hooks for Mekanism {
         world_data::level_save(host, event.dimension);
     }
 
+    fn server_stopping(&self, host: &mut dyn ServerHost, _: &mut mod_api::ServerStoppingEvent) {
+        flame::settle_resets(host);
+    }
+
     fn server_stopped(&self, _: &mut dyn ServerHost, _: &mut mod_api::ServerStoppedEvent) {
         world_data::clear();
+        active::clear();
+        retrogen::clear();
         transporter_paths::clear();
+        sparkle::clear();
     }
 
     fn block_changed(&self, _: &dyn mod_api::LevelHost, event: &mut mod_api::BlockChangedEvent) {
         transporters::block_changed(event);
+        sparkle::block_changed(event);
     }
 
     fn chunk_load(&self, host: &mut dyn ServerHost, event: &mut mod_api::ChunkLoadEvent<'_>) {
@@ -435,7 +463,10 @@ impl Hooks for Mekanism {
             keep::tick(host);
             retrogen::tick(host, event.level);
             heat::tick_networks(host, event.level);
+            active::tick(host, event.level);
+            mek_command::tick(host, event.level);
             baby_mobs::tick(host, event.level);
+            flame::tick_resets(host, event.level);
         }
     }
 
@@ -449,6 +480,8 @@ impl Hooks for Mekanism {
             obsidian_tnt::tick(host);
             portable_qio::tick(host);
             portable_teleporter::tick(host);
+            dictionary::tick(host);
+            sparkle::server_tick();
             frequencies::tick();
             freq_select::tick(host);
             qio_select::tick(host);
@@ -465,6 +498,7 @@ impl Hooks for Mekanism {
     fn menu_closed(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuClosedEvent) {
         portable_qio::closed(host, event);
         portable_teleporter::closed(event);
+        dictionary::menu_closed(event);
         freq_select::closed_menu(event);
         personal::closed(event);
         miner_config::closed(event);
@@ -512,9 +546,8 @@ impl Hooks for Mekanism {
 
     fn player_destroyed_block(&self, host: &mut dyn ServerHost, event: &mut mod_api::PlayerDestroyedBlockEvent) {
         let hardness = mod_api::HostBlockStates::block_states(&*host).destroy_speed(event.state).unwrap_or(1.0);
-        let roll = (event.pos[0].wrapping_mul(73_856_093) ^ event.pos[1].wrapping_mul(19_349_663) ^ event.pos[2].wrapping_mul(83_492_791)) as u32 as f64 / f64::from(u32::MAX);
-        disassembler::destroyed(host, event.pos, hardness, roll);
-        mekatool::destroyed(host, event.pos, hardness, roll);
+        disassembler::destroyed(host, event.pos, hardness);
+        mekatool::destroyed(host, event.pos, hardness);
     }
 
     fn tnt_primed(&self, host: &mut dyn ServerHost, event: &mut mod_api::TntPrimedEvent) -> Flow {
@@ -581,6 +614,7 @@ impl Hooks for Mekanism {
     }
 
     fn player_logged_in(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedInEvent<'_>) {
+        holiday::alpha_warning(host, event.player);
         advancements::fire(host, event.player, "mekanism:logged_in");
         holiday::logged_in(host, event.player);
         security_tab::send_frequencies(host, Some(event.player));
@@ -644,6 +678,7 @@ impl Hooks for Mekanism {
         balloons::draw(host, event);
         flame::draw(host, event);
         sps_render::draw(host, event);
+        lightning::draw(host, event);
     }
 
     fn mouse_scrolling(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::MouseScrollingEvent) -> Flow {
@@ -657,7 +692,7 @@ impl Hooks for Mekanism {
         units::client_tick(&*host);
         tweaker::client_tick(host);
         gear::client_tick(host);
-        lightning::client_tick(host);
+        sparkle::client_tick(host);
         portable_teleporter::client_tick(host);
         gear_sound::end_tick(&*host);
         text_input::client_tick(host);
@@ -681,6 +716,7 @@ impl Hooks for Mekanism {
         visuals::standalone_models(event);
         looks::standalone_models(event);
         gear_model::standalone_models(event);
+        mekasuit_model::standalone_models(event);
         balloons::standalone_models(event);
         flame::standalone_models(event);
     }
@@ -690,6 +726,7 @@ impl Hooks for Mekanism {
         visuals::resolve(&*host);
         looks::resolve(&*host);
         gear_model::resolve(&*host);
+        mekasuit_model::resolve(&*host);
         balloons::resolve(&*host);
         flame::resolve(&*host);
     }
@@ -742,6 +779,12 @@ impl Hooks for Mekanism {
 
     fn render_living_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderLivingPreEvent<'_>) -> Flow {
         baby_models::pre(host, event);
+        mekasuit_model::living_pre(host, event);
+        Flow::Continue
+    }
+
+    fn render_player_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderPlayerPreEvent<'_>) -> Flow {
+        mekasuit_model::player_pre(host, event);
         Flow::Continue
     }
 
@@ -755,12 +798,12 @@ impl Hooks for Mekanism {
     }
 
     fn render_arm(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderArmEvent<'_>) -> Flow {
-        mekasuit_model::render_arm(host, event);
-        Flow::Continue
+        if mekasuit_model::render_arm(host, event) { Flow::Cancel } else { Flow::Continue }
     }
 
     fn entity_interact(&self, host: HostSide<'_>, event: &mut mod_api::EntityInteractEvent<'_>) -> Option<mod_api::InteractionResult> {
-        balloons::interact(host, event)
+        let mut host = host;
+        balloons::interact(host.reborrow(), event).or_else(|| readers::interact(host, event))
     }
 
     fn attack_entity(&self, host: &mut dyn ServerHost, event: &mut mod_api::AttackEntityEvent<'_>) -> Flow {
@@ -771,10 +814,17 @@ impl Hooks for Mekanism {
         hud::draw(host, event.layer, &mut *event.draw);
     }
 
+    fn gui_layer_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::GuiLayerPreEvent<'_>) -> Flow {
+        // `RenderTickHandler.renderCrosshair`.
+        if event.layer == "minecraft:crosshair" && radial::hides_crosshair(host) { Flow::Cancel } else { Flow::Continue }
+    }
+
     fn screen_render_post(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenRenderPostEvent<'_>) {
+        widgets::tick(host);
         tweaker::frame(event.screen);
         station::frame(event.screen);
         seismic::render(host, event);
+        dictionary::render(host, event);
         radial::render(host, event);
         security_tab::render(host, event);
         machine_screen::render(host, event);
@@ -793,10 +843,11 @@ impl Hooks for Mekanism {
             || sorter_filters::clicked(host, event) == Flow::Cancel
             || freq_select::clicked(event) == Flow::Cancel
             || tweaker::clicked(host, event) == Flow::Cancel
-            || radial::clicked(host, event) == Flow::Cancel
+            || radial::clicked(host) == Flow::Cancel
             || units::clicked(host, event) == Flow::Cancel
             || security_tab::clicked(host, event) == Flow::Cancel
             || dropper::clicked(host, event) == Flow::Cancel
+            || dictionary::clicked(host, event) == Flow::Cancel
         {
             return Flow::Cancel;
         }
@@ -805,7 +856,7 @@ impl Hooks for Mekanism {
 
     fn screen_mouse_dragged_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseDraggedPreEvent<'_>) -> Flow {
         text_input::mouse_dragged(event.screen.mouse);
-        if windows::dragged(event.screen.mouse) == Flow::Cancel || freq_select::dragged(event) == Flow::Cancel || qio_scroll::dragged(event) == Flow::Cancel || station::dragged(event) == Flow::Cancel {
+        if windows::dragged(event.screen.mouse) == Flow::Cancel || freq_select::dragged(event) == Flow::Cancel || qio_scroll::dragged(event) == Flow::Cancel || station::dragged(event) == Flow::Cancel || dictionary::dragged(event) == Flow::Cancel {
             return Flow::Cancel;
         }
         tweaker::dragged(host, event)
@@ -817,10 +868,12 @@ impl Hooks for Mekanism {
         windows::released();
         freq_select::released();
         qio_scroll::released();
+        dictionary::released();
         Flow::Continue
     }
 
     fn screen_closing(&self, _: &dyn mod_api::ClientHost, _: &mut mod_api::ScreenClosingEvent<'_>) {
+        widgets::screen_closed();
         gui::closed();
         tweaker::closed();
         station::closed();
@@ -829,21 +882,20 @@ impl Hooks for Mekanism {
         qio_scroll::closed();
         sorter_filters::closed();
         oredict_filter::closed();
+        dictionary::closed();
         freq_select::closed();
     }
 
-    fn screen_key_released_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenKeyReleasedPreEvent<'_>) -> Flow {
-        radial::key_released(host, event)
-    }
-
     fn screen_mouse_scrolled_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> Flow {
-        let taken = machine_screen::scrolled(host, event) == Flow::Cancel
+        let taken = radial::scrolled(host, event) == Flow::Cancel
+            || machine_screen::scrolled(host, event) == Flow::Cancel
             || fission::scrolled(event) == Flow::Cancel
             || miner_config::scrolled(event) == Flow::Cancel
             || tweaker::scrolled(host, event) == Flow::Cancel
             || station::scrolled(event) == Flow::Cancel
             || qio_scroll::scrolled(event) == Flow::Cancel
             || sorter_filters::scrolled(event) == Flow::Cancel
+            || dictionary::scrolled(event) == Flow::Cancel
             || freq_select::scrolled(event) == Flow::Cancel;
         if taken {
             return Flow::Cancel;
@@ -852,7 +904,7 @@ impl Hooks for Mekanism {
     }
 
     fn screen_key_pressed_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenKeyPressedPreEvent<'_>) -> Flow {
-        if matches!(tweaker::key_pressed(host, event), Flow::Cancel) {
+        if radial::key_pressed(host) == Flow::Cancel || matches!(tweaker::key_pressed(host, event), Flow::Cancel) {
             return Flow::Cancel;
         }
         if sorter_filters::key_pressed(event) == Flow::Cancel || freq_select::key_pressed(event) == Flow::Cancel {
@@ -861,8 +913,8 @@ impl Hooks for Mekanism {
         text_input::key_pressed(host, event)
     }
 
-    fn screen_char_typed_pre(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenCharTypedPreEvent<'_>) -> Flow {
-        if tweaker::char_typed(event) == Flow::Cancel {
+    fn screen_char_typed_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenCharTypedPreEvent<'_>) -> Flow {
+        if tweaker::char_typed(host, event) == Flow::Cancel {
             return Flow::Cancel;
         }
         text_input::char_typed(event)

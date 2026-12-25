@@ -1229,6 +1229,8 @@ class Converter:
                     sources.append({"type": "minecraft:single", "resource": "mekanism:particle/laser"})
                     # Banner patterns on the shields' models (`shield_patterns`).
                     sources.append({"type": "minecraft:directory", "source": "entity/shield", "prefix": "entity/shield/"})
+                    # The MekaSuit's see-through modulator tank (src/mekasuit_model.rs).
+                    sources.append({"type": "minecraft:single", "resource": "mekanism:entity/armor/mekasuit_gravitational_modulator"})
                 dump(dst, {"sources": sources})
             elif parts[1] == "blockstates" and rel.endswith(".json"):
                 dump(dst, self.fix_blockstate(load(src), rel))
@@ -1874,11 +1876,6 @@ class Converter:
 
         return walk(d)
 
-    def ore_config(self, ore: dict):
-        ores = self.stats["ores"]
-        cfg = ores[ore["type"]][ore["index"]]
-        return cfg
-
     @staticmethod
     def anchor(a):
         kind, value = a
@@ -1899,17 +1896,10 @@ class Converter:
             return placed
         kind = d.get("type") or ("placed" if "feature" in d and "placement" in d else None)
         if d.get("type") == "mekanism:ore":
-            cfg = self.ore_config(d["ore_type"])
-            return {"type": "minecraft:ore", "targets": d["targets"], "size": cfg["max_vein"], "discard_chance_on_air_exposure": cfg["discard"]}
+            # `src/ore_feature.rs`: the sizes are options (`WorldConfig`), read by the vein's name.
+            return {"type": "mekanism:ore", "vein": name, "targets": d["targets"]}
         if d.get("type") == "mekanism:disk":
-            salt = self.stats["salt"]
-            return {
-                "type": "minecraft:disk",
-                "state_provider": d["state_provider"],
-                "target": d["target"],
-                "radius": {"type": "minecraft:uniform", "min_inclusive": salt["min_radius"], "max_inclusive": salt["max_radius"]},
-                "half_height": salt["half_height"],
-            }
+            return {"type": "mekanism:disk", "vein": name, "state_provider": d["state_provider"], "target": d["target"]}
         if kind == "placed":
             placement = []
             ore = None
@@ -2215,6 +2205,21 @@ class Converter:
             if m:
                 upgrades[f"{m.group(1)}:{m.group(2)}"] = load(src)
         dump(gen / "upgrades.json", upgrades)
+        # The MekaSuit modules' one see-through part (`modulator_body_glass_tank`) as a model of its
+        # own, each side seen from both faces.
+        def pane(at, to, front, back, uv):
+            flipped = [uv[2], uv[1], uv[0], uv[3]]
+            return {"from": at, "to": to, "faces": {front: {"texture": "#tank", "uv": uv}, back: {"texture": "#tank", "uv": flipped}}}
+        tank = "mekanism:entity/armor/mekasuit_gravitational_modulator"
+        dump(self.out / "assets/mekanism/models/entity/mekasuit_glass_tank.json", {
+            "render_type": "minecraft:translucent",
+            "textures": {"tank": tank, "particle": tank},
+            "elements": [
+                pane([3, 17.5, 5.5], [3, 22.5, 7.5], "east", "west", [15, 0, 16, 3]),
+                pane([-3, 17.5, 7.5], [3, 22.5, 7.5], "south", "north", [13.5, 0, 16, 3]),
+                pane([-3, 17.5, 5.5], [-3, 22.5, 7.5], "west", "east", [15, 0, 16, 3]),
+            ],
+        })
         # The MekaSuit's OBJ model, which `src/mekasuit_model.rs` draws itself (the native build
         # stages only the .rs files of src/, so it is written as a Rust string constant there).
         for ns, name, rust, const in (

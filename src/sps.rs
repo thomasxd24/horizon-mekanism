@@ -553,6 +553,7 @@ impl mod_api::BlockEntityPart for SpsBlock {
         let signal = opened.as_ref().map_or(0, |(_, _, s)| crate::comparator::from_contents(u128::from(s.input), u128::from(input_capacity())));
         crate::comparator::report(host, level, pos, signal);
         let Some((sps, keeper, mut s)) = opened else { return };
+        crate::sparkle::seen(host, level, sps.min, sps.min.map(|v| v + SIZE - 1), pos);
         let before = s.clone();
         let index = sps.ports.iter().position(|(p, _)| *p == pos);
         let coiled = find_coiled(&sps, host, level);

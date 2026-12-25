@@ -441,6 +441,7 @@ impl mod_api::BlockEntityPart for MatrixBlock {
             crate::matrix_stats::close(host, pos);
         }
         let Some(m) = formed else { return };
+        crate::sparkle::seen(host, level, m.cuboid.min, m.cuboid.max, pos);
         {
             let entity = &mut *event.entity;
             if crate::mb_slots::settle(host, "induction", m.cuboid.min, m.cuboid.max, m.cuboid.min, pos, &mut entity.items, &mut entity.nbt) {

@@ -49,6 +49,7 @@ mod tests {
             (crate::teleporter::ID.into(), crate::teleporter::slot::COUNT, crate::teleporter::DATA),
             (crate::portable_qio::ID.into(), crate::portable_qio::SLOTS, 0),
             (crate::portable_teleporter::ID.into(), crate::portable_teleporter::SLOTS, 0),
+            (crate::dictionary::ID.into(), crate::dictionary::SLOTS, 0),
             (crate::miner_config::ID.into(), crate::miner_config::SLOTS, 0),
             (crate::qio_select::TILE_MENU.into(), 1, 0),
             (crate::qio_select::ITEM_MENU.into(), 1, 0),

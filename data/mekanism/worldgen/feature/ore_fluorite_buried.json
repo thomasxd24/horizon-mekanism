@@ -1,6 +1,4 @@
 {
-  "discard_chance_on_air_exposure": 1.0,
-  "size": 13,
   "targets": [
     {
       "state": "mekanism:fluorite_ore",
@@ -41,5 +39,6 @@
       }
     }
   ],
-  "type": "minecraft:ore"
+  "type": "mekanism:ore",
+  "vein": "ore_fluorite_buried"
 }

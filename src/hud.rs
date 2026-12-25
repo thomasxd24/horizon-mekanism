@@ -138,7 +138,7 @@ fn tool_lines(c: &crate::modules::Container, tr: &dyn Fn(&str, &[&str]) -> Strin
         }
         _ => None,
     };
-    c.modules.iter().filter(|m| m.enabled).filter_map(line).collect()
+    c.modules.iter().filter(|m| m.enabled && m.hud).filter_map(line).collect()
 }
 
 fn held(host: &dyn ClientHost) -> Option<Vec<(Option<EquipmentSlot>, ItemStack)>> {
@@ -167,6 +167,9 @@ pub fn draw(host: &dyn ClientHost, layer: &str, draw: &mut dyn DrawContext) {
 }
 
 fn energy_level(host: &dyn ClientHost, draw: &mut dyn DrawContext) {
+    if !crate::config::client::HUD_RENDER_MEKASUIT_ENERGY_BAR.get() {
+        return;
+    }
     let Some(items) = held(host) else { return };
     let (mut stored, mut capacity) = (0u64, 0u64);
     for (slot, stack) in &items {
@@ -182,10 +185,16 @@ fn energy_level(host: &dyn ClientHost, draw: &mut dyn DrawContext) {
         return;
     }
     let [w, h] = draw.size();
-    let (x, y) = ((w / 2.0).floor() - 91.0, h - 57.0);
-    draw.fill([x, y, 81.0, 6.0], 0xFF_00_00_00);
-    draw.fill([x + 1.0, y + 1.0, 79.0, 4.0], 0xFF_3B_3B_3B);
-    draw.fill([x + 1.0, y + 1.0, bar_length(stored, capacity) as f32, 4.0], 0xFF_3C_FE_9A);
+    // `leftHeight + 2` above the armour icons, the top of the health layer (more hearts push
+    // them up).
+    let top = host.hud_layer_bounds("minecraft:player_health").map_or(h - 49.0, |b| b[1]);
+    let (x, y) = ((w / 2.0).floor() - 91.0, top - 8.0);
+    // `blitSprite` of `GuiBar.BAR`, then of `GuiHorizontalPowerBar.ENERGY_BAR`.
+    crate::gui::sliced(draw, "mekanism:bar/base", [5.0, 5.0], 1.0, [x, y, 81.0, 6.0]);
+    let length = bar_length(stored, capacity) as f32;
+    if length > 0.0 {
+        crate::gui::whole(draw, "mekanism:bar/horizontal_power", [x + 1.0, y + 1.0, length, 4.0], None);
+    }
 }
 
 fn hud(host: &dyn ClientHost, draw: &mut dyn DrawContext) {

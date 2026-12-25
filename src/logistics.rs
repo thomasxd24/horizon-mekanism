@@ -33,8 +33,7 @@ pub fn pipes() -> [(&'static str, u32, u32); 4] {
 }
 /// Chemical tank tiers: capacity and output per tick, mB (Mekanism wiki, Chemical Tanks).
 pub fn chemical_tanks() -> [(&'static str, u64, u64); 5] {
-    let output = |i: usize| if i == 4 { i64::MAX } else { tiers::CHEMICAL_TANK_OUTPUT[i].get() };
-    std::array::from_fn(|i| (TIERS[i], tiers::CHEMICAL_TANK_CAPACITY[i].get() as u64, output(i) as u64))
+    std::array::from_fn(|i| (TIERS[i], tiers::CHEMICAL_TANK_CAPACITY[i].get() as u64, tiers::CHEMICAL_TANK_OUTPUT[i].get() as u64))
 }
 /// Fluid tank tiers: capacity and output per tick, mB (`assumed`, PORT.md).
 pub fn fluid_tanks() -> [(&'static str, u32, u32); 5] {
@@ -112,6 +111,28 @@ fn tank_light(host: &dyn Host, nbt: &Compound, capacity: u32) -> u8 {
         .and_then(|f| host.fluid_key(&f))
         .and_then(|k| mod_api::HostFluidStates::fluid_states(host).type_properties(k))
         .map_or(0, |p| p.light_level.min(15))
+}
+
+/// When a tank emptied of a glowing fluid is relit, as a game time (`lightUpdateDelay`).
+const RELIGHT_AT: &str = "relight_at";
+
+#[derive(Debug, PartialEq, Eq)]
+enum Relight {
+    Now,
+    At(i64),
+    No,
+}
+
+/// `TileEntityFluidTank.checkLight`: a glowing fluid lights its tank at once, one that is gone
+/// stops after `blockDeactivationDelay`, unless light is back by then.
+fn relight(changed: bool, light: u8, due: Option<i64>, now: i64) -> Relight {
+    match due {
+        Some(at) if now >= at => Relight::Now,
+        Some(_) => Relight::No,
+        None if changed && light > 0 => Relight::Now,
+        None if changed => Relight::At(now + crate::config::general::BLOCK_DEACTIVATION_DELAY.get()),
+        None => Relight::No,
+    }
 }
 
 /// Notes a tank's light; whether it changed.
@@ -234,8 +255,20 @@ impl mod_api::BlockEntityPart for Holder {
                 // `TileEntityFluidTank.checkLight`: a glowing fluid coming or going relights it.
                 tanks::write_fluids(&mut nbt, &[tank]);
                 let light = tank_light(&*host, &nbt, capacity);
-                if note_light(host.dimension(), pos, light) {
-                    let _ = level.check_light(host, pos);
+                let now = level.game_time(&*host).unwrap_or(0);
+                let due = match nbt.get(&RELIGHT_AT.into()) {
+                    Some(mod_api::Tag::Long(at)) => Some(*at),
+                    _ => None,
+                };
+                match relight(note_light(host.dimension(), pos, light), light, due, now) {
+                    Relight::Now => {
+                        nbt.remove(&RELIGHT_AT.into());
+                        let _ = level.check_light(host, pos);
+                    }
+                    Relight::At(at) => {
+                        nbt.insert(RELIGHT_AT.into(), mod_api::Tag::Long(at));
+                    }
+                    Relight::No => {}
                 }
             }
         }
@@ -361,6 +394,7 @@ impl mod_api::BlockEntityPart for Holder {
         // `GuiChemicalBar` at 42, 16, 116 × 10, filling to the right.
         let bar = [ox + 42.0, oy + 16.0, 116.0, 10.0];
         draw.fill(bar, 0xFF_37_37_37);
+        crate::gui::tank_bar(bar, 0);
         let w = ((bar[2] - 2.0) * tank.fill()).round();
         if w > 0.0 {
             crate::gui::fill_with(draw, [bar[0] + 1.0, bar[1] + 1.0, w, bar[3] - 2.0], tank.look(), tank.tint);
@@ -763,6 +797,15 @@ mod tests {
         for (t, ..) in fluid_tanks() {
             assert!(root.join(format!("{t}_fluid_tank.json")).exists());
         }
+    }
+
+    #[test]
+    fn a_tanks_light_goes_out_after_the_delay() {
+        assert_eq!(relight(true, 15, None, 100), Relight::Now);
+        assert_eq!(relight(true, 0, None, 100), Relight::At(160));
+        assert_eq!(relight(false, 0, Some(160), 159), Relight::No);
+        assert_eq!(relight(false, 0, Some(160), 160), Relight::Now);
+        assert_eq!(relight(false, 0, None, 200), Relight::No);
     }
 
     #[test]

@@ -126,6 +126,11 @@ enum Kind {
     Bio,
 }
 
+/// What each generator's item holds.
+pub fn item_energy() -> [(&'static str, i64); 3] {
+    [Kind::Heat, Kind::Gas, Kind::Bio].map(|k| (k.id(), k.capacity()))
+}
+
 impl Kind {
     fn id(self) -> &'static str {
         match self {
@@ -355,10 +360,7 @@ impl mod_api::BlockEntityPart for Generator {
         if can_function {
             energy -= push_energy(host, level, pos, &sides, energy);
         }
-        let active_text = if active { "true" } else { "false" };
-        if level.block_property(&*host, pos, "active").is_some_and(|v| v != active_text) {
-            host.set_block_property(pos, "active", active_text);
-        }
+        crate::active::show(host, level, pos, active);
         fields.nbt.insert("energy".into(), Tag::Int(crate::energy::clamp_i32(energy)));
         let [e0, e1] = machine::split_data(energy);
         let [m0, m1] = machine::split_data(cap);
@@ -445,6 +447,7 @@ impl mod_api::BlockEntityPart for Generator {
                 // `GuiFluidBar` 7,15 4×52 and the inner screen 48,23 80×40.
                 let r = at(BIO_BAR);
                 draw.fill(r, 0xFF_37_37_37);
+                crate::gui::tank_bar(r, 0);
                 let h = ((r[3] - 2.0) * v.tank.fill()).round();
                 crate::gui::fill_with(draw, [r[0] + 1.0, r[1] + r[3] - 1.0 - h, r[2] - 2.0, h], v.tank.look(), v.tank.tint);
                 let producing = crate::mb_screen::joules(v.production.max(0) as u64);

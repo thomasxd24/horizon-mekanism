@@ -540,10 +540,7 @@ fn finish(before: &mod_api::item::containers::ModBlockEntityFields, fields: mod_
 }
 
 fn set_active(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], on: bool) {
-    let want = if on { "true" } else { "false" };
-    if level.block_property(&*host, pos, "active").as_deref() != Some(want) {
-        host.set_block_property(pos, "active", want);
-    }
+    crate::active::show(host, level, pos, on);
 }
 
 fn split(v: u64) -> [i32; 2] {
@@ -1393,7 +1390,7 @@ pub fn send_sort(host: &dyn mod_api::ClientHost, menu: &'static str, pos: [i32; 
 
 /// The block's NBT: shift-clicks fill the crafting window before the frequency. Absent, the
 /// frequency comes first (`TileEntityQIODashboard.DEFAULT_INSERT_INTO_FREQUENCY`).
-const INTO_WINDOW: &str = "insert_into_window";
+pub const INTO_WINDOW: &str = "insert_into_window";
 
 fn pack_flags(descending: bool, into_window: bool) -> i32 {
     i32::from(descending) | i32::from(into_window) << 1

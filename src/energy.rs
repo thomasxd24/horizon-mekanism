@@ -109,6 +109,41 @@ pub fn base_chemical_usage(base: u32, upgrades: &Upgrades, takes_chemical_upgrad
     (f64::from(base) * max_upgrade_multiplier().powf(exponent)).round() as u32
 }
 
+/// `useStatisticalMechanics`: the machines whose chemical use a tick is drawn at random with
+/// `randomizedConsumption`, factories by their base machine.
+fn is_statistical(machine: &str) -> bool {
+    matches!(machine.trim_start_matches("mekanism:"), "purification_chamber" | "chemical_injection_chamber" | "chemical_dissolution_chamber")
+}
+
+/// `UpgradeUtils.getGasPerTickMeanMultiplier`: the mean of a random use.
+pub fn mean_chemical_use(upgrades: &Upgrades, takes_chemical_upgrades: bool) -> f64 {
+    let speed = upgrades.speed_fraction();
+    max_upgrade_multiplier().powf(if takes_chemical_upgrades { 2.0 * speed - upgrades.chemical_fraction() } else { speed })
+}
+
+/// `StatUtils.inversePoisson`: a Poisson draw of `mean` from `random` in 0..1.
+pub fn inverse_poisson(mean: f64, random: f64) -> u32 {
+    let target = random * mean.exp();
+    let (mut m, mut p) = (0u32, 1.0);
+    let bound = 3.0 * mean.ceil();
+    while p < target && f64::from(m) < bound {
+        m += 1;
+        let n = f64::from(m);
+        p += (1.0 / std::f64::consts::TAU.sqrt()) / n.sqrt() * (mean * std::f64::consts::E / n).powf(n);
+    }
+    m
+}
+
+/// The chemical a per-tick recipe of `machine` uses this tick (its `ChemicalUsageMultiplier`):
+/// spread evenly over the operation, or drawn at random.
+pub fn chemical_use(machine: &str, base: u32, upgrades: &Upgrades, takes_chemical_upgrades: bool, used_so_far: u32, operating_ticks: u32) -> u32 {
+    if is_statistical(machine) && crate::config::usage::RANDOMIZED_CONSUMPTION.get() {
+        return inverse_poisson(mean_chemical_use(upgrades, takes_chemical_upgrades), crate::gear::fx_random());
+    }
+    let total = base_chemical_usage(base, upgrades, takes_chemical_upgrades);
+    constant_use(total, used_so_far, ticks_required(base, upgrades), operating_ticks)
+}
+
 /// Energy cube tiers (`EnergyCubeTier`): capacity and transfer per tick, in joules
 /// (Mekanism 10.8's defaults: the transfer rate is a tenth of the capacity).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,6 +233,15 @@ mod tests {
 
     #[test]
     fn chemical_usage_follows_speed_and_chemical_upgrades() {
+        // `StatUtils.inversePoisson`: over many draws the mean is the one asked for.
+        for mean in [1.0, 3.2, 10.0] {
+            let total: u32 = (0..10_000).map(|i| inverse_poisson(mean, (f64::from(i) + 0.5) / 10_000.0)).sum();
+            assert!((f64::from(total) / 10_000.0 - mean).abs() < 0.1 * mean + 0.05, "{mean}: {total}");
+        }
+        assert_eq!(inverse_poisson(1.0, 0.0), 0);
+        assert!((mean_chemical_use(&Upgrades { speed: 8, chemical: 8, ..Default::default() }, true) - 10.0).abs() < 1e-9);
+        // The nucleosynthesizer and the like stay even.
+        assert!(!is_statistical("antiprotonic_nucleosynthesizer") && is_statistical("mekanism:chemical_dissolution_chamber"));
         let up = Upgrades { speed: 8, chemical: 8, ..Default::default() };
         assert_eq!(base_chemical_usage(200, &up, true), 200);
         let up = Upgrades { chemical: 8, ..Default::default() };

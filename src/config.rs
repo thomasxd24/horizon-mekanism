@@ -156,7 +156,7 @@ impl Entry {
         match self.file {
             File::Usage => !self.path.starts_with("teleporter."),
             // The tiers' numbers are kept by block when the holders are declared.
-            File::Storage | File::Tiers => true,
+            File::Storage | File::Tiers | File::Startup => true,
             _ => RESTART.iter().any(|(file, path)| *file == self.file && *path == self.path),
         }
     }
@@ -236,6 +236,10 @@ impl List {
     const fn new(file: File, path: &'static str, default: &'static [&'static str], comment: &'static str) -> Self {
         Self(Entry::new(file, path, Kind::List(default), comment))
     }
+    /// The stored list, none while it is the default one.
+    pub fn stored(&self) -> Option<Vec<String>> {
+        self.0.list.lock().unwrap().clone()
+    }
     /// Whether the stored list names `value`, else the default one.
     pub fn has(&self, value: &str) -> bool {
         let Kind::List(default) = self.0.kind else { return false };
@@ -253,8 +257,9 @@ fn list_of(text: &str) -> Vec<String> {
 }
 
 /// The lists read here. A settings page has no kind of row for one, so a list is set in the
-/// setting's file (`horizon-mods/.horizon-mod-data/<mod>/general.cardboard_box.mod_blacklist`).
-static LISTS: [&List; 1] = [&general::CARDBOARD_MOD_BLACKLIST];
+/// setting's file (`horizon-mods/.horizon-mod-data/<mod>/general.cardboard_box.mod_blacklist`,
+/// `general.oredictionificator.validItemFilters.c`).
+static LISTS: [&List; 2] = [&general::CARDBOARD_MOD_BLACKLIST, &general::VALID_OREDICTIONIFICATOR_FILTERS];
 
 /// `VerticalAnchor`'s kinds and `HeightShape`, as `WorldConfig` names them.
 const ANCHORS: [&str; 3] = ["ABSOLUTE", "ABOVE_BOTTOM", "BELOW_TOP"];
@@ -293,26 +298,19 @@ pub use table::*;
 /// Whether the code reads this option through [`table`], which is what makes it a setting.
 pub fn wired(e: &Entry) -> bool {
     match e.file {
-        // The chemical a machine uses is spread evenly here (`energy::constant_use`), not drawn
-        // from a Poisson distribution, so there is nothing to turn off.
-        File::Usage => e.path != "randomizedConsumption",
-        // A creative chemical tank gives without a limit here.
-        File::Tiers => e.path != "chemical_tanks.creativeOutput",
-        File::Storage => true,
+        File::Usage => true,
+        File::Tiers | File::Storage => true,
         File::General => GENERAL.contains(&e.path),
         File::Gear => GEAR.contains(&e.path),
         File::Client => CLIENT.contains(&e.path),
-        // The features keep the sizes; `settings.rs` has retrogen's switch (`vein_placement.rs`).
-        File::World => {
-            const SIZES: [&str; 5] = [".maxVeinSize", ".discardChanceOnAirExposure", ".minRadius", ".maxRadius", ".halfHeight"];
-            e.path.contains('.') && !SIZES.iter().any(|s| e.path.ends_with(s))
-        }
-        _ => false,
+        File::World | File::Startup => true,
     }
 }
 
 /// `GeneralConfig`'s options read here (`settings.rs` and `server_config.rs` hold older ones).
 const GENERAL: &[&str] = &[
+    "alphaWarning",
+    "blockDeactivationDelay",
     "prefilled.fluidTanks",
     "prefilled.chemicalTanks",
     "energy_conversion.maxEnergyPerSteam",
@@ -344,6 +342,7 @@ const GENERAL: &[&str] = &[
     "thermal_evaporation.outputTankCapacity",
     "heater.resistiveEfficiency",
     "heater.heatPerFuelTick",
+    "heater.fuelwoodTickMultiplier",
     "pump.maxPlenisherNodes",
     "pump.range",
     "pump.heavyWaterAmount",
@@ -356,13 +355,19 @@ const GENERAL: &[&str] = &[
 const CLIENT: &[&str] = &[
     "rendering.energyColor",
     "rendering.berRange",
+    "hud.renderMekaSuitEnergyBar",
     "rendering.particle.machineEffects",
+    "rendering.particle.multiblockFormation",
     "rendering.particle.radiationParticleRadius",
     "rendering.particle.radiationParticleCount",
+    "rendering.particle.magneticAttraction",
+    "rendering.particle.toolAOE",
+    "accessibility.whiteRadialText",
 ];
 
 /// `GearConfig`'s options read here.
 const GEAR: &[&str] = &[
+    "baseItemChargeRate",
     "jetpack.fillRate",
     "scuba_tank.fillRate",
     "flamethrower.fillRate",
@@ -373,6 +378,7 @@ const GEAR: &[&str] = &[
     "mekatool.baseDamage",
     "mekatool.attackSpeed",
     "mekasuit.nutritionalTransferRate",
+    "mekasuit.jetpackTransferRate",
     "mekasuit.damage_absorption.unspecifiedDamageReductionRatio",
     "mekasuit.damage_absorption.fallDamageReductionRatio",
     "mekasuit.energy_usage.fall",
@@ -446,6 +452,12 @@ const GEAR: &[&str] = &[
     "mekasuit.energy_usage.hydrostaticRepulsion",
     "mekasuit.energy_usage.nutritionalInjection",
     "mekasuit.energy_usage.itemAttraction",
+    "mekasuit.energy_usage.helmetDamage",
+    "mekasuit.energy_usage.chestplateDamage",
+    "mekasuit.energy_usage.leggingsDamage",
+    "mekasuit.energy_usage.bootsDamage",
+    "mekasuit.gravitationalVibrations",
+    "flamethrower.destroyItems",
 ];
 
 fn each_wired(f: &mut dyn FnMut(&'static Entry)) {
@@ -493,7 +505,7 @@ const fn prefix(path: &'static str) -> Bool {
 }
 
 /// `validOredictionificatorFilters`. Adapted: a mod's settings have no text or list, so each of
-/// Mekanism's prefixes is a switch and other ones can't be added.
+/// Mekanism's prefixes is a switch; other ones go in the list's file ([`LISTS`]).
 static OREDICT_PREFIXES: [Bool; 6] = [
     prefix("oredictionificator.validItemFilters.c.ingots"),
     prefix("oredictionificator.validItemFilters.c.ores"),
@@ -503,10 +515,13 @@ static OREDICT_PREFIXES: [Bool; 6] = [
     prefix("oredictionificator.validItemFilters.c.raw_materials"),
 ];
 
-/// The tag prefixes a filter may have, in the namespace `c`.
-pub fn oredict_prefixes() -> impl Iterator<Item = &'static str> {
+/// Whether a filter may name the tag `c:<path>`: by the stored list, else by the switches.
+pub fn oredict_valid(path: &str) -> bool {
     const NAMES: [&str; 6] = ["ingots/", "ores/", "dusts/", "nuggets/", "storage_blocks/", "raw_materials/"];
-    NAMES.into_iter().zip(&OREDICT_PREFIXES).filter(|(_, on)| on.get()).map(|(name, _)| name)
+    match general::VALID_OREDICTIONIFICATOR_FILTERS.stored() {
+        Some(list) => list.iter().any(|p| path.starts_with(p.as_str())),
+        None => NAMES.into_iter().zip(&OREDICT_PREFIXES).any(|(name, on)| on.get() && path.starts_with(name)),
+    }
 }
 
 static TICKS: AtomicU32 = AtomicU32::new(0);
@@ -514,7 +529,12 @@ static TICKS: AtomicU32 = AtomicU32::new(0);
 /// Reads the settings where the world runs, once a second (called every server tick).
 pub fn refresh(host: &dyn Host) {
     if TICKS.fetch_add(1, Ordering::Relaxed).is_multiple_of(20) {
-        each_wired(&mut |e| e.read(host.setting(crate::MOD_ID, &e.key()).as_deref()));
+        each_wired(&mut |e| {
+            // `gameRestart()`: the start-up options keep the value the game started with.
+            if e.file != File::Startup {
+                e.read(host.setting(crate::MOD_ID, &e.key()).as_deref());
+            }
+        });
         for list in LISTS {
             let key = list.0.key();
             list.0.read(host.setting(crate::MOD_ID, &key).or_else(|| stored(&key)).as_deref());

@@ -8,12 +8,13 @@
 //! The radiation the client shows comes from the server once a second when it changes by what
 //! the display shows (`PacketEnvironmentalRadiationData`, `PacketPlayerRadiationData`).
 //!
-//! Adapted: the compass is drawn flat with the GUI's triangles (Mekanism: its ring texture in a
-//! tilted picture-in-picture); it doesn't avoid the subtitles. Colours, opacity, jitter and the
-//! compass are settings (`settings.rs`), as `ClientConfig`'s.
+//! The compass is Mekanism's ring texture turned and tilted back 60° as `CompassPiP` does (an
+//! orthographic tilt, so a GUI pose that turns it and halves its height). Colours, opacity, jitter
+//! and the compass are settings (`settings.rs`), as `ClientConfig`'s.
 
 use crate::modules::{Container, Kind};
-use mod_api::{ClientHost, DrawContext, EquipmentSlot, GuiVertex, ItemStack, PayloadCodec, PayloadId, Registrar, ToClient};
+use mod_api::client::hud_layout::{Blend, PoseOp};
+use mod_api::{ClientHost, DrawContext, EquipmentSlot, GuiDraw, ItemStack, PayloadCodec, PayloadId, Registrar, Text, ToClient};
 use std::sync::{Mutex, OnceLock};
 
 /// `client.hudColor`, `hudWarningColor`, `hudDangerColor` at `hudOpacity` 0.4.
@@ -122,7 +123,7 @@ fn elements(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Element> {
         tr("generic.mekanism.with_parenthesis", &[&text, &time])
     };
     let mut out = Vec::new();
-    for m in &Container::of(stack).modules {
+    for m in Container::of(stack).modules.iter().filter(|m| m.hud) {
         match m.id.as_str() {
             "mekanism:vision_enhancement_unit" => out.push(on_off("vision_enhancement_unit", m.enabled)),
             "mekanism:gravitational_modulating_unit" => out.push(on_off("gravitational_modulation_unit", m.enabled)),
@@ -160,10 +161,32 @@ fn elements(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Element> {
 /// Where the compass letters go: `shift` round from north, for a player facing `yaw`, on a ring
 /// of `radius` tilted back 60° (`CompassPiP`), from the compass centre in GUI pixels.
 pub fn letter_at(yaw: f32, shift: f32, radius: f32) -> [f32; 2] {
-    let angle = std::f32::consts::PI - yaw.to_radians() + shift;
+    let angle = compass_angle(yaw) + shift;
     let (s, c) = angle.sin_cos();
     // R(angle)·(0, −radius), then the tilt halves y.
     [radius * s, -radius * c * 0.5]
+}
+
+/// How far the ring is turned for a player facing `yaw` degrees (`CompassPiP.State.angle`).
+pub fn compass_angle(yaw: f32) -> f32 {
+    std::f32::consts::PI - yaw.to_radians()
+}
+
+/// The compass's ring and letters (`CompassPiP.renderToTexture`) about `centre`: the 100 pixel
+/// ring turned and tilted, each letter upright on the ring's plane, so half as high.
+fn compass(centre: [f32; 2], yaw: f32, letters: [String; 4], argb: u32) -> Vec<GuiDraw> {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let mut out = Vec::with_capacity(15);
+    for (letter, shift) in letters.into_iter().zip([0.0, FRAC_PI_2, PI, -FRAC_PI_2]) {
+        let at = letter_at(yaw, shift, 50.0);
+        out.push(GuiDraw::Push(vec![PoseOp::Translate(centre[0] + at[0], centre[1] + at[1]), PoseOp::Scale(1.0, 0.5), PoseOp::Translate(-2.5, -4.0)]));
+        out.push(GuiDraw::Text { text: Text::literal(letter), x: 0, y: 0, color: argb, shadow: false });
+        out.push(GuiDraw::Pop);
+    }
+    out.push(GuiDraw::Push(vec![PoseOp::Translate(centre[0], centre[1]), PoseOp::Scale(1.0, 0.5), PoseOp::Rotate(compass_angle(yaw))]));
+    out.push(GuiDraw::Sprite { sprite: "mekanism:hud/compass".into(), x: -50, y: -50, w: 100, h: 100, region: None, color: argb, blend: Blend::Textured });
+    out.push(GuiDraw::Pop);
+    out
 }
 
 /// The sway (`HUDRenderer.update`): the last frame's lagging rotation and game tick.
@@ -177,48 +200,41 @@ thread_local! {
     static SWAY: std::cell::RefCell<Option<Sway>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Follows the rotation by 1/6 a frame and gives the offset (`−√|Δ|` keeping the sign).
+/// Follows the rotation by `1/jitter` a frame, then gives the offset from there (`−√|Δ|`
+/// keeping the sign), as `renderHUD` updates before it reads.
 pub fn sway(prev: [f32; 2], now: [f32; 2], jitter: f32) -> ([f32; 2], [f32; 2]) {
     let abs_sqrt = |v: f32| if v < 0.0 { -v.abs().sqrt() } else { v.sqrt() };
-    let offset = [-abs_sqrt(now[0] - prev[0]), -abs_sqrt(now[1] - prev[1])];
     let next = [prev[0] + (now[0] - prev[0]) / jitter, prev[1] + (now[1] - prev[1]) / jitter];
+    let offset = [-abs_sqrt(now[0] - next[0]), -abs_sqrt(now[1] - next[1])];
     (offset, next)
-}
-
-fn ellipse(draw: &mut dyn DrawContext, centre: [f32; 2], radius: f32, width: f32, argb: u32, dashes: bool) {
-    const N: usize = 64;
-    let mut tris = Vec::new();
-    for i in 0..N {
-        if dashes && i % 8 >= 6 {
-            continue;
-        }
-        let at = |k: usize, r: f32| {
-            let a = k as f32 / N as f32 * std::f32::consts::TAU;
-            GuiVertex { pos: [centre[0] + r * a.sin(), centre[1] - r * a.cos() * 0.5], argb }
-        };
-        let (a, b, c, d) = (at(i, radius), at(i + 1, radius), at(i + 1, radius - width), at(i, radius - width));
-        tris.push([a, b, c]);
-        tris.push([a, c, d]);
-    }
-    draw.triangles(&tris);
 }
 
 /// The compass centre: 75 pixels from the left, or from the right with the HUD reversed, above
 /// the text HUD (`HUDRenderer.renderHUD`'s `posX`, `posY` and the middle of its 100 pixels).
-pub fn compass_centre(size: [f32; 2], text_top: f32, reverse: bool) -> [f32; 2] {
-    [if reverse { size[0] - 75.0 } else { 75.0 }, (size[1] - 20.0).min(text_top) - 30.0]
+/// On the right it stands clear of the subtitles, `subtitles` wide.
+pub fn compass_centre(size: [f32; 2], text_top: f32, reverse: bool, subtitles: f32) -> [f32; 2] {
+    [if reverse { size[0] - 75.0 - subtitles } else { 75.0 }, (size[1] - 20.0).min(text_top) - 30.0]
 }
 
 /// Where a module readout `text` pixels wide has its icon and its text
 /// (`renderMekaSuitModuleIcons`): the icon last at the right edge, first at the left one when
-/// the HUD is reversed.
-pub fn readout_at(width: f32, text: f32, reverse: bool) -> [f32; 2] {
+/// the HUD is reversed. On the right it stands clear of the subtitles, `subtitles` wide.
+pub fn readout_at(width: f32, text: f32, reverse: bool, subtitles: f32) -> [f32; 2] {
     if reverse {
         [10.0, 28.0]
     } else {
-        let left = width - 10.0 - (24.0 + text);
+        let left = width - 10.0 - (subtitles + 24.0 + text);
         [left + text + 2.0, left]
     }
+}
+
+/// `getAudibleSubtitlesWidth`: how wide the subtitles shown are, 0 for none or with
+/// `hudAvoidSoundSubtitleOverlay` off. Their box has a pixel more on each side.
+fn subtitles_width(host: &dyn ClientHost) -> f32 {
+    if !crate::config::client::HUD_AVOID_SOUND_SUBTITLE_OVERLAY.get() {
+        return 0.0;
+    }
+    host.hud_layer_bounds("minecraft:subtitle_overlay").map_or(0.0, |b| (b[2] - 2.0).max(0.0))
 }
 
 /// Draws the helmet's HUD; `text_top` is where the text HUD starts, and `reverse` swaps the
@@ -232,40 +248,39 @@ pub fn draw(host: &dyn ClientHost, draw: &mut dyn DrawContext, text_top: f32, re
     if crate::modules::kind_of(&helmet) != Some(Kind::Helmet) {
         return;
     }
-    // `HUDRenderer.renderHUD`: nothing below 5% opacity.
-    if crate::settings::client_f64(host, crate::settings::HUD_OPACITY, 0.4) < 0.05 {
-        return;
-    }
     let jitter = crate::settings::client_f64(host, crate::settings::HUD_JITTER, f64::from(JITTER)).clamp(1.0, 100.0) as f32;
     let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
     let rotation = entity.rotation(host).unwrap_or_default();
     let tick = entity.level(host).and_then(|l| l.game_time(host)).unwrap_or(0);
+    let frozen = host.tick_rate().is_some_and(|t| t.frozen && t.frozen_ticks_to_run <= 0);
     let offset = SWAY.with(|s| {
         let mut s = s.borrow_mut();
         let prev = match s.as_ref() {
-            Some(p) if tick - p.tick <= 1 => [p.yaw, p.pitch],
+            Some(p) if tick - p.tick <= 1 && !frozen => [p.yaw, p.pitch],
             _ => rotation,
         };
         let (offset, next) = sway(prev, rotation, jitter);
-        let next = if s.as_ref().is_some_and(|p| p.tick == tick) { prev } else { next };
         *s = Some(Sway { yaw: next[0], pitch: next[1], tick });
         offset
     });
+    // `HUDRenderer.renderHUD`: nothing below 5% opacity.
+    if crate::settings::client_f64(host, crate::settings::HUD_OPACITY, 0.4) < 0.05 {
+        return;
+    }
     let [w, h] = draw.size();
-    draw.push_translation();
-    draw.translate(offset);
+    let subtitles = subtitles_width(host);
     // The compass (`hudCompassEnabled`).
     let regular = themed(host, REGULAR);
-    let centre = compass_centre([w, h], text_top, reverse);
-    let compass = entity.position(host).filter(|_| crate::settings::client_bool(host, crate::settings::HUD_COMPASS, true));
-    if let Some(pos) = compass {
-        ellipse(draw, centre, 42.0, 1.0, regular, false);
-        ellipse(draw, centre, 38.0, 1.0, regular, true);
-        for (key, shift) in [("north", 0.0f32), ("east", 90.0), ("south", 180.0), ("west", -90.0)] {
-            let p = letter_at(rotation[0], shift.to_radians(), 50.0);
-            let letter = tr(&format!("direction.mekanism.{key}.short"), &[]);
-            draw.text_scaled(&letter, [centre[0] + p[0] - 2.5, centre[1] + p[1] - 4.0], regular, false, 1.0);
-        }
+    let centre = compass_centre([w, h], text_top, reverse, subtitles);
+    let shown = entity.position(host).filter(|_| crate::settings::client_bool(host, crate::settings::HUD_COMPASS, true));
+    if shown.is_some() {
+        let letters = ["north", "east", "south", "west"].map(|key| tr(&format!("direction.mekanism.{key}.short"), &[]));
+        // Its poses hold the sway themselves.
+        let _ = draw.gui_paint(&compass([centre[0] + offset[0], centre[1] + offset[1]], rotation[0], letters, regular));
+    }
+    draw.push_translation();
+    draw.translate(offset);
+    if let Some(pos) = shown {
         let [x, y, z] = pos.map(|v| (v.floor() as i64).to_string());
         let coords = tr("generic.mekanism.block_pos", &[&x, &y, &z]);
         let width = draw.text_width(&coords) * 0.7;
@@ -298,7 +313,7 @@ pub fn draw(host: &dyn ClientHost, draw: &mut dyn DrawContext, text_top: f32, re
         for e in elements(host, &stack) {
             y -= 18.0;
             let tw = draw.text_width(&e.text);
-            let [icon, text] = readout_at(w, tw, reverse);
+            let [icon, text] = readout_at(w, tw, reverse, subtitles);
             let color = themed(host, e.color);
             draw.sprite(&format!("mekanism:hud/{}", e.icon), [0.0, 0.0, 16.0, 16.0], [icon, y, 16.0, 16.0], Some(color));
             draw.text_scaled(&e.text, [text, y + 5.0], color, false, 1.0);
@@ -343,12 +358,32 @@ mod tests {
 
     #[test]
     fn the_hud_sways_toward_the_turn() {
-        assert_eq!(compass_centre([400.0, 240.0], 240.0, false), [75.0, 190.0]);
-        assert_eq!(compass_centre([400.0, 240.0], 200.0, true), [325.0, 170.0]);
-        assert_eq!(readout_at(400.0, 20.0, false), [368.0, 346.0]);
-        assert_eq!(readout_at(400.0, 20.0, true), [10.0, 28.0]);
-        let (offset, next) = sway([0.0, 0.0], [36.0, -4.0], JITTER);
-        assert_eq!(offset, [-6.0, 2.0]);
-        assert_eq!(next, [6.0, -4.0 / 6.0]);
+        assert_eq!(compass_centre([400.0, 240.0], 240.0, false, 60.0), [75.0, 190.0]);
+        assert_eq!(compass_centre([400.0, 240.0], 200.0, true, 0.0), [325.0, 170.0]);
+        assert_eq!(compass_centre([400.0, 240.0], 200.0, true, 60.0), [265.0, 170.0]);
+        assert_eq!(readout_at(400.0, 20.0, false, 0.0), [368.0, 346.0]);
+        assert_eq!(readout_at(400.0, 20.0, false, 60.0), [308.0, 286.0]);
+        assert_eq!(readout_at(400.0, 20.0, true, 60.0), [10.0, 28.0]);
+        // The offset is what is left after the frame's step.
+        let (offset, next) = sway([0.0, 0.0], [32.0, -8.0], 2.0);
+        assert_eq!(next, [16.0, -4.0]);
+        assert_eq!(offset, [-4.0, 2.0]);
+    }
+
+    #[test]
+    fn the_compass_ring_turns_with_its_letters() {
+        let letters = || ["N", "E", "S", "W"].map(str::to_owned);
+        let drawn = compass([75.0, 190.0], 90.0, letters(), REGULAR);
+        assert_eq!(drawn.len(), 15);
+        // The ring's texture has north at its top: turned by the pose, that point is where the
+        // letter N stands.
+        let Some(GuiDraw::Push(ops)) = drawn.get(12) else { panic!("no ring pose") };
+        let at = ops.iter().rev().fold([0.0f32, -50.0], |[x, y], op| match *op {
+            PoseOp::Translate(dx, dy) => [x + dx, y + dy],
+            PoseOp::Scale(sx, sy) => [x * sx, y * sy],
+            PoseOp::Rotate(a) => [x * a.cos() - y * a.sin(), x * a.sin() + y * a.cos()],
+        });
+        let n = letter_at(90.0, 0.0, 50.0);
+        assert!((at[0] - 75.0 - n[0]).abs() < 1e-3 && (at[1] - 190.0 - n[1]).abs() < 1e-3, "{at:?}");
     }
 }

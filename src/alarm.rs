@@ -64,11 +64,8 @@ impl mod_api::BlockEntityPart for Alarm {
         if level.game_time(&*host).unwrap_or(0) % CHECK_TICKS != 0 {
             return;
         }
-        let was = level.block_property(&*host, pos, "active").as_deref() == Some("true");
         let active = level.has_neighbor_signal(&*host, pos);
-        if active != was {
-            host.set_block_property(pos, "active", if active { "true" } else { "false" });
-        }
+        crate::active::show_after(host, level, pos, active, crate::active::SHORT);
     }
 
     fn block_entity_client_ticks(&self, _: &dyn ClientHost, event: &mut mod_api::BlockEntityClientTicksEvent<'_>) {

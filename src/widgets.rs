@@ -6,7 +6,30 @@
 //! screen that shows it keeps its state and passes on presses, drags and typed characters.
 
 use crate::modules::{self, Cfg, Container};
+use crate::text_input::Field;
 use mod_api::{ClientHost, DrawContext, GuiVertex};
+use std::cell::Cell;
+
+thread_local! {
+    /// When the open screen was first drawn (`getTimeOpened`), and when it last was.
+    static CLOCK: Cell<Option<(u64, u64)>> = const { Cell::new(None) };
+}
+
+/// A screen's frame: moves the clock scrolling texts go by.
+pub fn tick(host: &dyn ClientHost) {
+    let now = host.millis();
+    CLOCK.with(|c| c.set(Some((c.get().map_or(now, |(opened, _)| opened), now))));
+}
+
+/// The next screen's texts start from their beginning.
+pub fn screen_closed() {
+    CLOCK.with(|c| c.set(None));
+}
+
+/// How long the open screen has been shown, in milliseconds.
+pub fn visible_ms() -> u64 {
+    CLOCK.with(Cell::get).map_or(0, |(opened, now)| now.saturating_sub(opened))
+}
 
 /// `SpecialColors.TEXT_SCREEN`.
 pub const SCREEN_TEXT: u32 = 0xFF_3C_FE_9A;
@@ -19,7 +42,7 @@ pub fn tr(host: &dyn ClientHost, key: &str) -> String {
     host.translate(key).unwrap_or_else(|| key.to_owned())
 }
 
-fn outline(draw: &mut dyn DrawContext, r: [f32; 4], argb: u32) {
+pub(crate) fn outline(draw: &mut dyn DrawContext, r: [f32; 4], argb: u32) {
     let [x, y, w, h] = r;
     draw.fill([x, y, w, 1.0], argb);
     draw.fill([x, y + h - 1.0, w, 1.0], argb);
@@ -27,12 +50,52 @@ fn outline(draw: &mut dyn DrawContext, r: [f32; 4], argb: u32) {
     draw.fill([x + w - 1.0, y + 1.0, 1.0, h - 2.0], argb);
 }
 
-/// `text` at `scale`, squeezed to `width` when longer.
-/// Adapted: Mekanism scrolls a text that doesn't fit; here it is drawn smaller.
-fn fit_text(draw: &mut dyn DrawContext, text: &str, at: [f32; 2], width: f32, scale: f32, argb: u32) {
+/// `TextAlignment`: where a text that fits stands in its room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+/// `IFancyFontRenderer.getOverflowedBy`: how far a text `over` pixels too long has scrolled `ms`
+/// after its screen opened: from its start to its end and back, slower near both.
+pub fn scroll_offset(over: f32, ms: u64) -> f32 {
+    use std::f64::consts::{FRAC_PI_2, TAU};
+    let over = f64::from(over);
+    let period = (over * 0.5).max(3.0);
+    let wave = -(TAU * (ms as f64 / 1000.0) / period).cos();
+    (((FRAC_PI_2 * wave).sin() / 2.0 + 0.5) * over) as f32
+}
+
+/// `drawScaledScrollingString` at `area` (x, y, width; one 9 pixel line high): `text` at `scale`,
+/// centred on the line's height, scrolling through its room when it doesn't fit.
+pub fn scroll_text(draw: &mut dyn DrawContext, ms: u64, text: &str, area: [f32; 3], align: Align, scale: f32, argb: u32) {
+    scroll_line(draw, ms, text, area, align, (scale, false), argb);
+}
+
+fn scroll_line(draw: &mut dyn DrawContext, ms: u64, text: &str, area: [f32; 3], align: Align, (scale, shadow): (f32, bool), argb: u32) {
+    let [x, y, width] = area;
     let w = draw.text_width(text) * scale;
-    let s = if w > width && w > 0.0 { scale * width / w } else { scale };
-    draw.text_scaled(text, [at[0], at[1] + (scale - s) * 4.0], argb, false, s);
+    let top = y + 4.5 * (1.0 - scale);
+    if w > width {
+        if draw.push_clip([x, y, width, 9.0]).is_ok() {
+            draw.text_scaled(text, [x - scroll_offset(w - width, ms), top], argb, shadow, scale);
+            let _ = draw.pop_clip();
+        }
+        return;
+    }
+    let left = match align {
+        Align::Left => x,
+        Align::Center => x + (width - w) / 2.0,
+        Align::Right => x + width - w,
+    };
+    draw.text_scaled(text, [left, top], argb, shadow, scale);
+}
+
+/// `MekanismButton.extractText`: the label of the button at `r`, 2 pixels clear of its ends.
+pub fn button_label(draw: &mut dyn DrawContext, r: [f32; 4], label: &str, argb: u32) {
+    scroll_line(draw, visible_ms(), label, [r[0] + 2.0, r[1] + (r[3] - 8.0) / 2.0, r[2] - 4.0], Align::Center, (1.0, true), argb);
 }
 
 /// `GuiSlider`: 12 high; the grey track and the handle at `value` (0 to 1).
@@ -137,9 +200,12 @@ pub struct ColorWindow {
     handles_alpha: bool,
     /// Whether the armour preview is shown (83 wider).
     pub preview: bool,
-    text: String,
-    focused: bool,
+    text: Field,
     dragging: Option<Picker>,
+    /// `GuiEntityPreview.rotation`: how far the preview is turned from facing the viewer, in
+    /// degrees, counterclockwise seen from above; and whether the mouse is turning it.
+    turn: f32,
+    turning: bool,
     /// Where the window is, relative to the screen.
     pub at: [f32; 2],
 }
@@ -149,9 +215,10 @@ impl ColorWindow {
     /// `GuiColorPickerSlot` do.
     pub fn new(gui: [f32; 2], argb: u32, handles_alpha: bool, preview: bool) -> Self {
         let at = [((gui[0] - 160.0) / 2.0).floor(), ((gui[1] - 120.0) / 2.0).floor()];
-        let mut w = Self { hue: 0.0, saturation: 0.5, value: 0.5, alpha: 1.0, handles_alpha, preview, text: String::new(), focused: false, dragging: None, at };
+        let text = Field::standalone(if handles_alpha { 15 } else { 11 }, |c| c.is_ascii_digit() || c == ',');
+        let mut w = Self { hue: 0.0, saturation: 0.5, value: 0.5, alpha: 1.0, handles_alpha, preview, text, dragging: None, turn: 0.0, turning: false, at };
         w.set_from(argb);
-        w.text = w.numbers();
+        w.text.set(&w.numbers());
         w
     }
 
@@ -182,7 +249,7 @@ impl ColorWindow {
 
     /// `updateColorFromText`: the typed numbers, when they are all there and all bytes.
     fn read_text(&mut self) {
-        let Ok(v) = self.text.split(',').map(str::parse::<u8>).collect::<Result<Vec<_>, _>>() else { return };
+        let Ok(v) = self.text.text().split(',').map(str::parse::<u8>).collect::<Result<Vec<_>, _>>() else { return };
         if v.len() == if self.handles_alpha { 4 } else { 3 } {
             self.set_from(u32::from_be_bytes([v.get(3).copied().unwrap_or(0xFF), v[0], v[1], v[2]]));
         }
@@ -207,6 +274,11 @@ impl ColorWindow {
         [30.0 + shift, self.size()[1] - 20.0, 63.0 + self.extra() - shift, 12.0]
     }
 
+    /// How far into the field's text `at` (relative to the window) is.
+    fn text_x(&self, at: [f32; 2]) -> f32 {
+        at[0] - self.field()[0] - TEXT_INSET[0]
+    }
+
     fn confirm(&self) -> [f32; 4] {
         [98.0 + self.extra(), self.size()[1] - 21.0, 54.0, 14.0]
     }
@@ -214,6 +286,25 @@ impl ColorWindow {
     /// Where the armour preview goes, relative to the screen.
     pub fn preview_rect(&self) -> [f32; 4] {
         [self.at[0] + 155.0 + self.extra(), self.at[1] + 17.0, 80.0, self.size()[1] - 24.0]
+    }
+
+    /// How far the armour preview is turned, in degrees ([`mod_api::GuiEntityLook::Turned`]).
+    pub fn turn(&self) -> f32 {
+        self.turn
+    }
+
+    fn turn_by(&mut self, degrees: f32) {
+        self.turn = (self.turn + degrees).rem_euclid(360.0);
+    }
+
+    /// `GuiEntityPreview.mouseScrolled`: the wheel at `at` turns the preview by 20 degrees a
+    /// step; false when the mouse isn't over it.
+    pub fn scroll(&mut self, at: [f32; 2], delta: f64) -> bool {
+        let over = self.preview && inside(at, self.preview_rect());
+        if over {
+            self.turn_by(-20.0 * delta as f32);
+        }
+        over
     }
 
     fn pick(&mut self, p: Picker, at: [f32; 2]) {
@@ -227,17 +318,20 @@ impl ColorWindow {
             Picker::Hue => self.hue = x * 360.0,
             Picker::Alpha => self.alpha = x,
         }
-        self.text = self.numbers();
+        self.text.set(&self.numbers());
     }
 
     fn local(&self, at: [f32; 2]) -> [f32; 2] {
         [at[0] - self.at[0], at[1] - self.at[1]]
     }
 
-    /// A left press at `at` (relative to the screen).
-    pub fn press(&mut self, at: [f32; 2]) -> ColorPress {
+    /// A left press at `at` (relative to the screen), with `shift` extending the selection of the
+    /// numbers.
+    pub fn press(&mut self, at: [f32; 2], shift: bool) -> ColorPress {
+        self.turning = self.preview && inside(at, self.preview_rect());
         let at = self.local(at);
-        self.focused = inside(at, self.field());
+        let x = inside(at, self.field()).then(|| self.text_x(at));
+        self.text.click(x, shift);
         if inside(at, CLOSE) {
             return ColorPress::Close;
         }
@@ -252,44 +346,60 @@ impl ColorWindow {
         ColorPress::Stay
     }
 
-    pub fn drag(&mut self, at: [f32; 2]) {
+    /// The mouse dragged to `at`, `dx` pixels to the right.
+    pub fn drag(&mut self, at: [f32; 2], dx: f32) {
         if let Some(p) = self.dragging {
             self.pick(p, self.local(at));
+        } else if self.turning {
+            // A tenth of the pixels, 20 degrees each.
+            self.turn_by(2.0 * dx);
+        } else {
+            let x = self.text_x(self.local(at));
+            self.text.drag(x);
         }
     }
 
     pub fn release(&mut self) {
         self.dragging = None;
+        self.turning = false;
+        self.text.release();
     }
 
-    /// Backspace in the text field; whether the window took the key.
-    pub fn backspace(&mut self) -> bool {
-        if self.focused {
-            self.text.pop();
+    /// A key in the text field; whether the window took it.
+    pub fn key(&mut self, host: &dyn ClientHost, key: &str, modifiers: u32) -> bool {
+        if !self.text.has_focus() {
+            return false;
+        }
+        let before = self.text.text().to_owned();
+        // GLFW's control bit.
+        if key == "key.keyboard.v" && modifiers & 2 != 0 {
+            if let Some(text) = crate::text_input::clipboard(host) {
+                self.paste(&text);
+            }
+        } else {
+            self.text.edit_key(host, key, modifiers);
+        }
+        if self.text.text() != before {
             self.read_text();
         }
-        self.focused
+        true
     }
 
     /// A typed character: digits and commas, up to 11 (15 with alpha).
     pub fn char_typed(&mut self, c: char) {
-        let max = if self.handles_alpha { 15 } else { 11 };
-        if self.focused && (c.is_ascii_digit() || c == ',') && self.text.len() < max {
-            self.text.push(c);
+        if self.text.has_focus() {
+            self.text.type_char(c);
             self.read_text();
         }
     }
 
-    /// Pasted text goes at the end of the field, its spaces dropped (`setPasteTransformer`):
-    /// all of it that fits, or nothing when it holds any other character.
-    pub fn paste(&mut self, text: &str) {
-        let text = text.replace(' ', "");
-        if text.chars().all(|c| c.is_ascii_digit() || c == ',') {
-            text.chars().for_each(|c| self.char_typed(c));
-        }
+    /// Pasted text goes in at the cursor, its spaces dropped (`setPasteTransformer`): all of it
+    /// that fits, or nothing when it holds any other character.
+    fn paste(&mut self, text: &str) {
+        self.text.paste_whole(&text.replace(' ', ""));
     }
 
-    pub fn draw(&self, host: &dyn ClientHost, draw: &mut dyn DrawContext, origin: [f32; 2]) {
+    pub fn draw(&mut self, host: &dyn ClientHost, draw: &mut dyn DrawContext, origin: [f32; 2]) {
         let [ox, oy] = [origin[0] + self.at[0], origin[1] + self.at[1]];
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
         let [w, h] = self.size();
@@ -298,8 +408,7 @@ impl ColorWindow {
             draw.text("x", [ox + 7.0, oy + 6.0], crate::gui::TEXT, false);
         }
         let title = tr(host, "gui.mekanism.color_picker");
-        let tw = draw.text_width(&title);
-        draw.text(&title, [ox + (w - tw) / 2.0, oy + 6.0], crate::gui::TEXT, false);
+        scroll_text(draw, visible_ms(), &title, [ox + 4.0, oy + 6.0, w - 8.0], Align::Center, 1.0, crate::gui::TEXT);
         // `GuiColorView`.
         let view = at([7.0, 18.0, if self.handles_alpha { 45.0 } else { 39.0 }, 80.0]);
         if self.handles_alpha {
@@ -343,13 +452,14 @@ impl ColorWindow {
         let field = at(self.field());
         crate::gui::holder(draw, field);
         let label = tr(host, if self.handles_alpha { "gui.mekanism.rgba" } else { "gui.mekanism.rgb" });
-        let lw = draw.text_width(&label);
-        draw.text(&label, [field[0] - 2.0 - lw, oy + h - 18.0], crate::gui::TEXT, false);
-        let shown = if self.focused { format!("{}_", self.text) } else { self.text.clone() };
-        fit_text(draw, &shown, [field[0] + 2.0, field[1] + 2.0], field[2] - 4.0, 1.0, 0xFF_FF_FF_FF);
-        crate::mb_screen::button(draw, at(self.confirm()), &tr(host, "button.mekanism.confirm"), true, 0xFF_40_40_40);
+        scroll_text(draw, visible_ms(), &label, [ox + 4.0, oy + h - 18.0, field[0] - ox - 6.0], Align::Right, 1.0, crate::gui::TEXT);
+        self.text.draw(draw, host.millis(), field, TEXT_INSET, 0xFF_FF_FF_FF);
+        crate::miner_config::text_button(draw, at(self.confirm()), &tr(host, "button.mekanism.confirm"), true);
     }
 }
+
+/// Where the colour window's numbers start in their field.
+const TEXT_INSET: [f32; 2] = [2.0, 3.0];
 
 /// A window's close button.
 const CLOSE: [f32; 4] = [6.0, 6.0, 8.0, 8.0];
@@ -372,6 +482,8 @@ fn shade_mesh(hue: f32, r: [f32; 4]) -> Vec<[GuiVertex; 3]> {
 /// Which setting of a module an element of the module screen edits.
 pub const ENABLED: u8 = 0;
 pub const MODE_KEY: u8 = 1;
+/// `ModuleConfig.RENDER_HUD_KEY`.
+pub const RENDER_HUD: u8 = u8::MAX;
 /// The first of the module's own settings.
 pub const SETTING: u8 = 2;
 
@@ -443,7 +555,14 @@ pub fn module_elements(translate: &dyn Fn(&str) -> String, c: &Container, row: u
     if def.mode_key {
         push(MODE_KEY, "handle_mode_change", Kind::Toggle(m.mode_key));
     }
+    if def.renders_hud() {
+        push(RENDER_HUD, "render_hud", Kind::Toggle(m.hud));
+    }
     for (i, cfg) in settings(def, m.amount).into_iter().enumerate() {
+        // `isConfigDisabled`: left out, the others keep their numbers.
+        if cfg.name() == "extended_mode" && !crate::config::gear::MEKATOOL_EXTENDED_MINING.get() {
+            continue;
+        }
         let now = c.setting(&m.id, cfg.name()).unwrap_or(0);
         let kind = match cfg {
             Cfg::Bool { .. } => Kind::Toggle(now != 0),
@@ -495,6 +614,20 @@ pub fn enum_at(x: f32, width: f32, options: usize) -> usize {
     let last = options.saturating_sub(1);
     let bar = width - 6.0 - 24.0;
     ((x - BAR_START) / bar * last as f32).round().clamp(0.0, last as f32) as usize
+}
+
+/// Where `EnumToggle` writes option `i`, `text` wide, of a bar with options `step` apart: from
+/// where in the element, and how wide (cut at the element's ends).
+fn option_room(width: f32, step: f32, i: usize, text: f32) -> [f32; 2] {
+    let center = BAR_START + step * i as f32;
+    let half = (step / 2.0).floor();
+    if center < text / 2.0 {
+        return [0.0, BAR_START + half];
+    }
+    let left = center - half;
+    // The element is 2 into the screen, which ends a pixel before the scroll bar.
+    let end = width - 1.0 - 2.0;
+    [left, if left + text.ceil() > end { end - left } else { step }]
 }
 
 /// What a press in the module screen does.
@@ -567,13 +700,15 @@ pub fn module_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, r: [f32;
     let width = r[2] - 6.0;
     let x = r[0] + 2.0;
     let mut y = r[1] - shift + SPACER + 1.0;
+    let ms = visible_ms();
+    let line = |draw: &mut dyn DrawContext, text: &str, area: [f32; 3], argb: u32| scroll_text(draw, ms, text, area, Align::Left, 0.8, argb);
     if def.exclusive != 0 {
-        fit_text(draw, &tr(host, "module.mekanism.exclusive"), [x + 2.0, y], width - 10.0, 0.8, 0xFF_63_5B_D4);
+        line(draw, &tr(host, "module.mekanism.exclusive"), [x + 2.0, y, width - 10.0], 0xFF_63_5B_D4);
         y += 13.0;
     }
     if def.max > 1 {
         let text = tr(host, "module.mekanism.installed").replace("%1$s", &m.amount.to_string());
-        fit_text(draw, &text, [x + 2.0, y], width - 10.0, 0.8, SCREEN_TEXT);
+        line(draw, &text, [x + 2.0, y, width - 10.0], SCREEN_TEXT);
     }
     for e in &elements {
         let y = r[1] + e.y - shift;
@@ -582,7 +717,7 @@ pub fn module_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, r: [f32;
         }
         match &e.kind {
             Kind::Toggle(on) => {
-                fit_text(draw, &e.label, [x + 2.0, y], width - 10.0, 0.8, SCREEN_TEXT);
+                line(draw, &e.label, [x + 2.0, y, width - 10.0], SCREEN_TEXT);
                 for (dx, chosen, sprite, key) in [(4.0, *on, "selected", "gui.mekanism.true"), (50.0, !*on, "no_selected", "gui.mekanism.false")] {
                     let radio = [x + dx, y + 11.0, 8.0, 8.0];
                     let sprite = if chosen {
@@ -595,7 +730,7 @@ pub fn module_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, r: [f32;
                     if !draw.sprite(&format!("mekanism:button/radio/{sprite}"), [0.0, 0.0, 8.0, 8.0], radio, None) {
                         outline(draw, radio, SCREEN_TEXT);
                     }
-                    fit_text(draw, &tr(host, key), [radio[0] + 11.0, y + 12.0], 32.0, 0.8, SCREEN_TEXT);
+                    line(draw, &tr(host, key), [radio[0] + 11.0, y + 11.0, 32.0], SCREEN_TEXT);
                 }
             }
             Kind::Enum { options, icons, now } => {
@@ -607,16 +742,15 @@ pub fn module_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, r: [f32;
                     draw.fill([x + BAR_START, y + 17.0, bar, 2.0], SCREEN_TEXT);
                 }
                 let label = if icons.is_some() { format!("{}: {}", e.label, options.get(*now).map_or("", String::as_str)) } else { e.label.clone() };
-                fit_text(draw, &label, [x + 2.0, y], width - 10.0, 0.8, SCREEN_TEXT);
+                line(draw, &label, [x + 2.0, y, width - 10.0], SCREEN_TEXT);
                 for (i, option) in options.iter().enumerate() {
                     let cx = x + BAR_START + step * i as f32;
                     draw.fill([cx, y + 17.0, 1.0, 3.0], SCREEN_TEXT);
                     if let Some(icon) = icons.and_then(|all| all.get(i)) {
                         let _ = crate::gui::whole(draw, icon, [cx - 8.0, y + 19.0, 16.0, 16.0], None);
                     } else {
-                        let tw = (draw.text_width(option) * 0.7).min(step - 2.0);
-                        let tx = (cx - tw / 2.0).clamp(x, r[0] + width - 1.0 - tw);
-                        fit_text(draw, option, [tx, y + 21.0], step - 2.0, 0.7, SCREEN_TEXT);
+                        let [left, room] = option_room(width, step, i, draw.text_width(option) * 0.7);
+                        scroll_text(draw, ms, option, [x + left + 1.0, y + 20.0, room - 2.0], Align::Center, 0.7, SCREEN_TEXT);
                     }
                 }
             }
@@ -626,8 +760,8 @@ pub fn module_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, r: [f32;
                 let fill = [swatch[0] + 1.0, swatch[1] + 1.0, 16.0, 16.0];
                 grid(draw, fill);
                 draw.fill(fill, *argb);
-                fit_text(draw, &e.label, [x + 3.0, y], width - 32.0, 0.8, SCREEN_TEXT);
-                fit_text(draw, &format!("#{argb:08X}"), [x + 3.0, y + 11.0], width - 32.0, 1.0, SCREEN_TEXT);
+                line(draw, &e.label, [x + 3.0, y, width - 32.0], SCREEN_TEXT);
+                scroll_text(draw, ms, &format!("#{argb:08X}"), [x + 3.0, y + 11.0, width - 32.0], Align::Left, 1.0, SCREEN_TEXT);
             }
         }
     }
@@ -738,7 +872,7 @@ pub fn module_list(host: &dyn ClientHost, draw: &mut dyn DrawContext, r: [f32; 4
             (false, false) => 0xFF_5E_1D_1D,
         };
         let name = tr(host, &format!("module.{}.{}", m.def.namespace(), m.def.path()));
-        fit_text(draw, &name, [r[0] + 13.0, y + 3.0], r[2] - 22.0, 0.7, color);
+        scroll_text(draw, visible_ms(), &name, [r[0] + 13.0, y + 2.0, r[2] - 22.0], Align::Left, 0.7, color);
     }
 }
 
@@ -774,6 +908,24 @@ mod tests {
     }
 
     #[test]
+    fn long_texts_scroll_to_their_end_and_back() {
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        // Three seconds there and back, from the start; longer for a text far too long.
+        for (over, ms, at) in [(4.0, 0, 0.0), (4.0, 750, 2.0), (4.0, 1500, 4.0), (4.0, 3000, 0.0), (20.0, 5000, 20.0), (20.0, 10_000, 0.0)] {
+            assert!(near(scroll_offset(over, ms), at), "{over} {ms}");
+        }
+        assert!(scroll_offset(4.0, 200) < 0.1);
+    }
+
+    #[test]
+    fn option_names_stay_in_the_module_screen() {
+        // Four options 26 apart in a screen 102 wide.
+        assert_eq!(option_room(102.0, 26.0, 0, 30.0), [0.0, 23.0]);
+        assert_eq!(option_room(102.0, 26.0, 1, 30.0), [23.0, 26.0]);
+        assert_eq!(option_room(102.0, 26.0, 3, 30.0), [75.0, 24.0]);
+    }
+
+    #[test]
     fn slider_ends_reach_zero_and_one() {
         assert_eq!(slider_value(0.0, 120.0), 0.0);
         assert_eq!(slider_value(2.0 + 57.0, 120.0), 0.5);
@@ -783,40 +935,54 @@ mod tests {
     #[test]
     fn colour_window_picks_types_and_confirms() {
         let mut w = ColorWindow::new([266.0, 186.0], 0x80_FF_00_00, true, false);
-        assert_eq!((w.argb(), w.text.as_str()), (0x80_FF_00_00, "255,0,0,128"));
+        assert_eq!((w.argb(), w.text.text()), (0x80_FF_00_00, "255,0,0,128"));
         assert_eq!((w.at, w.size()), ([53.0, 33.0], [184.0, 152.0]));
         let at = |w: &ColorWindow, x: f32, y: f32| [w.at[0] + x, w.at[1] + y];
         // A third along the hue bar is green; dragging past the end stops at red again.
-        assert_eq!(w.press(at(&w, 7.0 + 170.0 / 3.0, 106.0)), ColorPress::Stay);
+        assert_eq!(w.press(at(&w, 7.0 + 170.0 / 3.0, 106.0), false), ColorPress::Stay);
         assert_eq!(w.argb(), 0x80_00_FF_00);
-        w.drag(at(&w, 500.0, 0.0));
+        w.drag(at(&w, 500.0, 0.0), 0.0);
         assert_eq!(w.argb(), 0x80_FF_00_00);
         w.release();
-        w.drag(at(&w, 7.0, 106.0));
+        w.drag(at(&w, 7.0, 106.0), 0.0);
         assert_eq!(w.argb(), 0x80_FF_00_00);
         // Full alpha at the end of its bar.
-        w.press(at(&w, 7.0, 118.0));
-        w.drag(at(&w, 400.0, 118.0));
+        w.press(at(&w, 7.0, 118.0), false);
+        w.drag(at(&w, 400.0, 118.0), 0.0);
         w.release();
         assert_eq!(w.argb(), 0xFF_FF_00_00);
         // Typing needs the field; a colour counts once all four numbers are there.
         w.char_typed('1');
-        assert_eq!(w.text, "255,0,0,255");
-        w.press(at(&w, 40.0, 134.0));
-        for _ in 0..11 {
-            assert!(w.backspace());
-        }
+        assert_eq!(w.text.text(), "255,0,0,255");
+        w.press(at(&w, 40.0, 134.0), false);
+        w.text.set("");
         "1,2,3x,300".chars().for_each(|c| w.char_typed(c));
-        assert_eq!((w.text.as_str(), w.argb()), ("1,2,3,300", 0x1E_01_02_03));
-        while !w.text.is_empty() {
-            w.backspace();
-        }
+        assert_eq!((w.text.text(), w.argb()), ("1,2,3,300", 0x1E_01_02_03));
+        w.text.set("");
         w.paste("rgb(1)");
-        assert_eq!(w.text, "");
+        assert_eq!(w.text.text(), "");
         w.paste("10, 20, 30, 40");
-        assert_eq!((w.text.as_str(), w.argb()), ("10,20,30,40", 0x28_0A_14_1E));
-        assert_eq!(w.press(at(&w, 130.0, 135.0)), ColorPress::Confirm);
-        assert_eq!(w.press(at(&w, 8.0, 8.0)), ColorPress::Close);
+        w.read_text();
+        assert_eq!((w.text.text(), w.argb()), ("10,20,30,40", 0x28_0A_14_1E));
+        assert_eq!(w.press(at(&w, 130.0, 135.0), false), ColorPress::Confirm);
+        assert_eq!(w.press(at(&w, 8.0, 8.0), false), ColorPress::Close);
+    }
+
+    #[test]
+    fn the_preview_turns_with_a_drag_and_the_wheel() {
+        let mut w = ColorWindow::new([266.0, 186.0], 0xFF_FF_00_00, true, true);
+        let r = w.preview_rect();
+        let at = [r[0] + 5.0, r[1] + 5.0];
+        w.drag(at, 10.0);
+        assert_eq!(w.turn(), 0.0);
+        w.press(at, false);
+        w.drag(at, 10.0);
+        assert_eq!(w.turn(), 20.0);
+        w.release();
+        assert!(w.scroll(at, 1.0) && !w.scroll([0.0, 0.0], 1.0));
+        assert_eq!(w.turn(), 0.0);
+        w.scroll(at, 1.0);
+        assert_eq!(w.turn(), 340.0);
     }
 
     #[test]

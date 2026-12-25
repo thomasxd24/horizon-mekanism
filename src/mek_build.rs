@@ -285,7 +285,7 @@ fn update_all() -> BlockUpdateFlags {
     BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS
 }
 
-fn colored(t: Text, rgb: &str) -> Text {
+pub(crate) fn colored(t: Text, rgb: &str) -> Text {
     let mut style = TextStyle::default();
     style.color = Some(rgb.to_owned());
     t.with_style(style)

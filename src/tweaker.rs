@@ -9,20 +9,21 @@
 //! for a MekaSuit helmet the Options button, whose
 //! window (`GuiMekaSuitHelmetOptions`) sets the HUD's three colours, its opacity and jitter and
 //! the compass, kept as the client settings the HUD reads (`settings.rs`). Up and down, left
-//! and right step the selected item as in Mekanism.
+//! and right move that window's sliders, else step the selected item, as in Mekanism.
 //!
 //! The controls are the shared widgets of [`crate::widgets`]: switches as radio buttons, options
 //! on a bar with a draggable arrow, colours (the colour modulation unit's and the HUD's) in the
 //! colour picker window. A changed setting goes to the server as [`Set`]
 //! (`PacketUpdateModuleSettings`). Picking the colour modulation unit's colour shows the armour
-//! beside the picker, the selected piece in the colour being picked.
+//! beside the picker, the selected piece (worn or not) in the colour being picked; dragging and
+//! the wheel turn it.
 //!
 //! Adapted: that preview is the player as they stand (Mekanism: an armour stand). The menu is a
 //! mod menu with no block: its one slot and the player's inventory sit off the screen, which
 //! draws the items itself.
 
 use crate::modules::{self, Container};
-use crate::widgets::{self, ColorPress, ColorWindow, ENABLED, MODE_KEY, ModulePress, SETTING, inside, settings, tr};
+use crate::widgets::{self, Align, ColorPress, ColorWindow, ENABLED, MODE_KEY, ModulePress, RENDER_HUD, SETTING, inside, settings, tr};
 use mod_api::{ClientHost, EquipmentSlot, Flow, ItemStack, MenuReplace, PayloadCodec, PayloadId, Registrar, ServerHost, Text, ToServer};
 use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
@@ -156,6 +157,7 @@ pub fn apply(c: &mut Container, row: usize, control: u8, value: i32) -> bool {
     match control {
         ENABLED if def.can_disable => c.set_enabled(&m.id, value != 0),
         MODE_KEY if def.mode_key => c.set_mode_key(&m.id, value != 0),
+        RENDER_HUD => c.set_hud(&m.id, value != 0),
         s if s >= SETTING => settings(def, m.amount).get(usize::from(s - SETTING)).is_some_and(|cfg| c.set_value(&m.id, cfg.name(), value)),
         _ => false,
     }
@@ -213,16 +215,21 @@ fn select_row(row: Option<usize>) {
 /// `GuiColorWindow.close`: the previewed armour goes back to its own colour.
 fn close_color() {
     COLOR.with_borrow_mut(|c| *c = None);
-    crate::mekasuit_model::preview_colour(None);
+    crate::mekasuit_model::preview(None);
 }
 
-/// `updatePreviewColor`: the worn piece being edited in the colour picked so far.
-fn update_preview() {
-    let piece = COLOR.with_borrow(|c| match c {
-        Some((Target::Module { slot, .. }, w)) if w.preview && (36..=HEAD).contains(slot) => Some(((HEAD - slot) as usize, w.argb())),
+/// `updatePreviewColor`: the piece being edited, worn or in the hotbar, in the colour picked so
+/// far.
+fn update_preview(host: &dyn ClientHost) {
+    let picked = COLOR.with_borrow(|c| match c {
+        Some((Target::Module { slot, .. }, w)) if w.preview => Some((*slot, w.argb())),
         _ => None,
     });
-    crate::mekasuit_model::preview_colour(piece);
+    let piece = picked.and_then(|(slot, argb)| {
+        let all = local_inventory(host, host.local_player()?);
+        crate::mekasuit_model::Preview::of(host, stack_in(&all, slot)?, argb)
+    });
+    crate::mekasuit_model::preview(piece);
 }
 
 /// The selected inventory slot: the one chosen, else the first tweakable one (`select` at init).
@@ -253,6 +260,12 @@ fn hud_colors(host: &dyn ClientHost) -> [u32; 3] {
     [client_color(host, HUD_COLOR, 0x40_F5_F0), client_color(host, HUD_WARNING_COLOR, 0xFF_DD_4F), client_color(host, HUD_DANGER_COLOR, 0xFF_38_3C)]
 }
 
+/// The HUD's opacity (0 to 1) and jitter (1 to 100) as set.
+fn hud_sliders(host: &dyn ClientHost) -> (f64, f64) {
+    use crate::settings::{HUD_JITTER, HUD_OPACITY, client_f64};
+    (client_f64(host, HUD_OPACITY, 0.4).clamp(0.0, 1.0), client_f64(host, HUD_JITTER, 6.0).clamp(1.0, 100.0))
+}
+
 fn draw_options(host: &dyn ClientHost, draw: &mut dyn mod_api::DrawContext, origin: [f32; 2]) {
     let [ox, oy] = origin;
     let win = [ox + WINDOW[0], oy + WINDOW[1], WINDOW[2], WINDOW[3]];
@@ -262,32 +275,29 @@ fn draw_options(host: &dyn ClientHost, draw: &mut dyn mod_api::DrawContext, orig
     if !draw.sprite("mekanism:button/close", [0.0, 0.0, 12.0, 12.0], close, None) {
         draw.text("x", [close[0] + 1.0, close[1]], crate::gui::TEXT, false);
     }
-    let title = tr(host, "gui.mekanism.helmet_options");
-    let w = draw.text_width(&title);
-    draw.text(&title, [win[0] + (win[2] - w) / 2.0, win[1] + 6.0], crate::gui::TEXT, false);
-    draw.text(&tr(host, "gui.mekanism.hud_overlay"), [win[0] + 7.0, win[1] + 20.0], crate::gui::TEXT, false);
+    let ms = widgets::visible_ms();
+    let text = |draw: &mut dyn mod_api::DrawContext, text: &str, x: f32, y: f32, width: f32, (align, scale): (Align, f32)| {
+        widgets::scroll_text(draw, ms, text, [win[0] + x, win[1] + y, width], align, scale, crate::gui::TEXT);
+    };
+    text(draw, &tr(host, "gui.mekanism.helmet_options"), 4.0, 6.0, win[2] - 8.0, (Align::Center, 1.0));
+    text(draw, &tr(host, "gui.mekanism.hud_overlay"), 7.0, 20.0, win[2] - 14.0, (Align::Left, 1.0));
     for ((x, color), label) in SWATCHES.iter().zip(hud_colors(host)).zip(["gui.mekanism.default", "gui.mekanism.warning", "gui.mekanism.danger"]) {
         let r = at([*x, SWATCH_Y, 18.0, 18.0]);
         widgets::color_slot(draw, [r[0], r[1]], 0xFF_00_00_00 | color);
-        let text = tr(host, label);
-        let tw = draw.text_width(&text) * 0.8;
-        draw.text_scaled(&text, [r[0] + 9.0 - tw / 2.0, win[1] + 52.0], crate::gui::TEXT, false, 0.8);
+        text(draw, &tr(host, label), x - 6.0, 52.0, 32.0, (Align::Center, 0.8));
     }
-    let opacity = crate::settings::client_f64(host, crate::settings::HUD_OPACITY, 0.4).clamp(0.0, 1.0);
-    let jitter = crate::settings::client_f64(host, crate::settings::HUD_JITTER, 6.0).clamp(1.0, 100.0);
+    let (opacity, jitter) = hud_sliders(host);
     for (r, value, label) in [
         (OPACITY, opacity, tr(host, "gui.mekanism.opacity").replace("%1$s", &((opacity * 100.0).round() as i64).to_string())),
         (JITTER, (jitter - 1.0) / 99.0, tr(host, "gui.mekanism.jitter").replace("%1$s", &(jitter as i64).to_string())),
     ] {
         let s = at(r);
         widgets::slider(draw, [s[0], s[1]], s[2], value);
-        let label = label.replace("%%", "%");
-        let tw = draw.text_width(&label) * 0.8;
-        draw.text_scaled(&label, [win[0] + (win[2] - tw) / 2.0, s[1] + 13.0], crate::gui::TEXT, false, 0.8);
+        text(draw, &label.replace("%%", "%"), 4.0, r[1] + 13.0, win[2] - 8.0, (Align::Center, 0.8));
     }
     let compass = crate::settings::client_bool(host, crate::settings::HUD_COMPASS, true);
     let on = tr(host, if compass { "boolean.mekanism.on" } else { "boolean.mekanism.off" });
-    crate::mb_screen::button(draw, at(COMPASS), &format!("{}: {on}", tr(host, "gui.mekanism.compass")), true, 0xFF_40_40_40);
+    crate::miner_config::text_button(draw, at(COMPASS), &format!("{}: {on}", tr(host, "gui.mekanism.compass")), true);
 }
 
 /// A press inside the open options window (relative to the screen): it changes the settings.
@@ -318,13 +328,33 @@ fn options_click(host: &dyn ClientHost, at: [f32; 2]) {
 
 /// Moves the opacity or jitter slider to `at` (relative to the screen).
 fn slide(host: &dyn ClientHost, r: [f32; 4], at: [f32; 2]) {
+    set_slider(host, r == OPACITY, widgets::slider_value(at[0] - WINDOW[0] - r[0], r[2]));
+}
+
+/// Keeps the opacity, or the jitter, whose slider is at `v` (0 to 1).
+fn set_slider(host: &dyn ClientHost, opacity: bool, v: f64) {
     use crate::settings as s;
-    let v = widgets::slider_value(at[0] - WINDOW[0] - r[0], r[2]);
-    if r == OPACITY {
-        host.set_setting(crate::MOD_ID, s::HUD_OPACITY, &format!("{:.2}", (v * 20.0).round() / 20.0));
-    } else {
-        host.set_setting(crate::MOD_ID, s::HUD_JITTER, &format!("{}", (99.0 * v + 1.0).round()));
+    let (key, value) = if opacity { (s::HUD_OPACITY, v) } else { (s::HUD_JITTER, 99.0 * v + 1.0) };
+    host.set_setting(crate::MOD_ID, key, &value.to_string());
+}
+
+/// `GuiSlider.keyPressed` for the window's sliders, the last one first (`checkChildren`): which
+/// moves (true: the opacity) and to where; `None` when both are at that end.
+fn slider_step(opacity: f64, jitter: f64, forward: bool) -> Option<(bool, f64)> {
+    let step = if forward { 0.01 } else { -0.01 };
+    let free = |v: f64| if forward { v < 1.0 } else { v > 0.0 };
+    let (which, v) = [(false, (jitter - 1.0) / 99.0), (true, opacity)].into_iter().find(|(_, v)| free(*v))?;
+    Some((which, (v + step).clamp(0.0, 1.0)))
+}
+
+/// An arrow key in the options window; whether a slider took it.
+fn slider_key(host: &dyn ClientHost, forward: bool) -> bool {
+    let (opacity, jitter) = hud_sliders(host);
+    let step = slider_step(opacity, jitter, forward);
+    if let Some((which, v)) = step {
+        set_slider(host, which, v);
     }
+    step.is_some()
 }
 
 /// Whether `screen` is the tweaker; the mouse relative to it.
@@ -338,7 +368,8 @@ pub fn clicked(host: &dyn ClientHost, event: &mut mod_api::ScreenMouseButtonPres
     let Some(at) = mouse_in(event.screen) else { return Flow::Continue };
     let Some((target, press, argb)) = COLOR.with_borrow_mut(|c| {
         c.as_mut().map(|(t, w)| {
-            let press = if event.button == 0 { w.press(at) } else { ColorPress::Stay };
+            // GLFW's shift bit.
+            let press = if event.button == 0 { w.press(at, event.modifiers & 1 != 0) } else { ColorPress::Stay };
             (*t, press, w.argb())
         })
     }) else {
@@ -354,15 +385,16 @@ pub fn clicked(host: &dyn ClientHost, event: &mut mod_api::ScreenMouseButtonPres
             }
         }
     }
-    if press == ColorPress::Stay { update_preview() } else { close_color() }
+    if press == ColorPress::Stay { update_preview(host) } else { close_color() }
     Flow::Cancel
 }
 
-/// Dragging: the colour window's pickers, an option bar's arrow, the scroll bar, the sliders.
+/// Dragging: the colour window's pickers, numbers and preview, an option bar's arrow, the scroll
+/// bar, the sliders.
 pub fn dragged(host: &dyn ClientHost, event: &mut mod_api::ScreenMouseDraggedPreEvent<'_>) -> Flow {
     let Some(at) = mouse_in(event.screen) else { return Flow::Continue };
-    if COLOR.with_borrow_mut(|c| c.as_mut().map(|(_, w)| w.drag(at))).is_some() {
-        update_preview();
+    if COLOR.with_borrow_mut(|c| c.as_mut().map(|(_, w)| w.drag(at, event.delta[0]))).is_some() {
+        update_preview(host);
         return Flow::Cancel;
     }
     match HOLD.with(Cell::get) {
@@ -389,10 +421,13 @@ pub fn released(screen: &mod_api::ScreenView<'_>) {
     }
 }
 
-/// The wheel over the module list and the module screen.
+/// The wheel over the module list and the module screen, or the colour window's preview.
 pub fn scrolled(host: &dyn ClientHost, event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> Flow {
     let Some(at) = mouse_in(event.screen) else { return Flow::Continue };
-    if WINDOW_OPEN.with(Cell::get) || COLOR.with_borrow(Option::is_some) {
+    if let Some(turned) = COLOR.with_borrow_mut(|c| c.as_mut().map(|(_, w)| w.scroll(at, event.scroll[1]))) {
+        return if turned { Flow::Cancel } else { Flow::Continue };
+    }
+    if WINDOW_OPEN.with(Cell::get) {
         return Flow::Continue;
     }
     if inside(at, LIST) {
@@ -410,11 +445,11 @@ pub fn scrolled(host: &dyn ClientHost, event: &mut mod_api::ScreenMouseScrolledP
 }
 
 /// Typing in the colour window.
-pub fn char_typed(event: &mut mod_api::ScreenCharTypedPreEvent<'_>) -> Flow {
+pub fn char_typed(host: &dyn ClientHost, event: &mut mod_api::ScreenCharTypedPreEvent<'_>) -> Flow {
     if event.screen.menu != Some(ID) || COLOR.with_borrow_mut(|c| c.as_mut().map(|(_, w)| w.char_typed(event.c))).is_none() {
         return Flow::Continue;
     }
-    update_preview();
+    update_preview(host);
     Flow::Cancel
 }
 
@@ -450,7 +485,7 @@ fn module_click(host: &dyn ClientHost, at: [f32; 2]) {
         ModulePress::Color(control, argb) => {
             let window = ColorWindow::new([W, H], argb, true, true);
             COLOR.with_borrow_mut(|w| *w = Some((Target::Module { slot, row, control }, window)));
-            update_preview();
+            update_preview(host);
         }
         ModulePress::Scroll(offset) => HOLD.with(|h| h.set(Some(Hold::Scroll(offset)))),
     }
@@ -544,8 +579,7 @@ impl mod_api::MenuPart for Screen {
         crate::gui::window(draw, [ox, oy, W, H]);
         // `renderTitleTextWithOffset(24)`: centred right of the armour column.
         let title = tr(host, "module.mekanism.module_tweaker");
-        let w = draw.text_width(&title);
-        draw.text(&title, [ox + 24.0 + (W - 24.0 - w) / 2.0, oy + 6.0], crate::gui::TEXT, false);
+        crate::gui::title(draw, [ox, oy], &title, [24.0, W], 6.0);
         let Some(player) = host.local_player() else { return };
         let all = local_inventory(host, player);
         let sel = selected(&all);
@@ -565,7 +599,7 @@ impl mod_api::MenuPart for Screen {
         crate::gui::holder(draw, at([30.0, 136.0, 120.0, 18.0]));
         let stack = sel.and_then(|s| stack_in(&all, s));
         let helmet = stack.is_some_and(|s| is_helmet(host, s));
-        crate::mb_screen::button(draw, at(OPTIONS), &tr(host, "button.mekanism.options"), helmet, 0xFF_40_40_40);
+        crate::miner_config::text_button(draw, at(OPTIONS), &tr(host, "button.mekanism.options"), helmet);
         let c = stack.map(Container::of).unwrap_or_default();
         let row = ROW_SELECTED.with(Cell::get).filter(|r| *r < c.modules.len());
         widgets::module_list(host, draw, at(LIST), &widgets::ListItem::all(&c), row, LIST_SCROLL.with(Cell::get), MOUSE.with(Cell::get));
@@ -573,13 +607,16 @@ impl mod_api::MenuPart for Screen {
         if WINDOW_OPEN.with(Cell::get) {
             draw_options(host, draw, event.origin);
         }
-        COLOR.with_borrow(|open| {
+        COLOR.with_borrow_mut(|open| {
             let Some((_, window)) = open else { return };
             window.draw(host, draw, event.origin);
             if window.preview {
-                // The player in their armour (`ArmorPreview`).
+                // `GuiEntityPreview`: the player in their armour (`ArmorPreview`), facing the
+                // viewer until turned.
                 let p = at(window.preview_rect());
-                let view = mod_api::GuiEntityView::new([p[0], p[1], p[0] + p[2], p[1] + p[3]], 45.0, 0.0625, mod_api::GuiEntityLook::Turned { yaw: 210.0, pitch: 0.0 });
+                crate::mb_screen::inner_screen(draw, p, &[], 1.0);
+                let look = mod_api::GuiEntityLook::Turned { yaw: window.turn(), pitch: 0.0 };
+                let view = mod_api::GuiEntityView::new([p[0], p[1], p[0] + p[2], p[1] + p[3]], 45.0, 0.0625, look);
                 let _ = draw.entity(&mod_api::GuiEntity::existing(player.entity()), view);
             }
         });
@@ -604,48 +641,42 @@ pub fn frame(screen: &mod_api::ScreenView<'_>) {
     }
 }
 
-/// Escape closes the top window; Backspace edits its numbers; arrow keys step the selected item
-/// (`GuiModuleTweaker.keyPressed`).
+/// Escape closes the top window; the colour window's numbers take the editing keys while they
+/// have the focus; the arrow keys move the options' sliders, else step the selected item
+/// (`GuiMekanism.keyPressed`, `GuiModuleTweaker.keyPressed`).
 pub fn key_pressed(host: &dyn ClientHost, event: &mut mod_api::ScreenKeyPressedPreEvent<'_>) -> Flow {
     if event.screen.menu != Some(ID) {
         return Flow::Continue;
     }
     let escape = event.key == "key.keyboard.escape";
+    let arrow = match event.key {
+        "key.keyboard.right" | "key.keyboard.down" => Some(true),
+        "key.keyboard.left" | "key.keyboard.up" => Some(false),
+        _ => None,
+    };
     if COLOR.with_borrow(Option::is_some) {
         if escape {
             close_color();
-        } else if event.key == "key.keyboard.backspace" {
-            COLOR.with_borrow_mut(|c| c.as_mut().is_some_and(|(_, w)| w.backspace()));
-            update_preview();
-        } else if event.key == "key.keyboard.v" && event.modifiers & 2 != 0 {
-            // GLFW's control bit. Only the native host reads the clipboard.
-            #[cfg(not(target_arch = "wasm32"))]
-            let text = crate::text_input::clipboard(host);
-            #[cfg(target_arch = "wasm32")]
-            let text = None::<String>;
-            if let Some(text) = text {
-                COLOR.with_borrow_mut(|c| {
-                    if let Some((_, w)) = c.as_mut() {
-                        w.paste(&text);
-                    }
-                });
-                update_preview();
-            }
+            return Flow::Cancel;
         }
-        return Flow::Cancel;
+        let took = COLOR.with_borrow_mut(|c| c.as_mut().is_some_and(|(_, w)| w.key(host, event.key, event.modifiers)));
+        if took {
+            update_preview(host);
+        }
+        if took || arrow.is_none() {
+            return Flow::Cancel;
+        }
     }
     if WINDOW_OPEN.with(Cell::get) {
         if escape {
             WINDOW_OPEN.with(|w| w.set(false));
             return Flow::Cancel;
         }
-        return Flow::Continue;
+        if arrow.is_some_and(|forward| slider_key(host, forward)) {
+            return Flow::Cancel;
+        }
     }
-    let forward = match event.key {
-        "key.keyboard.right" | "key.keyboard.down" => true,
-        "key.keyboard.left" | "key.keyboard.up" => false,
-        _ => return Flow::Continue,
-    };
+    let Some(forward) = arrow else { return Flow::Continue };
     let Some(player) = host.local_player() else { return Flow::Continue };
     step_selection(&local_inventory(host, player), forward);
     Flow::Cancel
@@ -679,6 +710,17 @@ pub fn register(r: &mut dyn Registrar) {
 mod tests {
     use super::*;
     use modules::Kind;
+
+    #[test]
+    fn arrows_move_the_jitter_then_the_opacity() {
+        let near = |step: Option<(bool, f64)>, which: bool, to: f64| step.is_some_and(|(w, v)| w == which && (v - to).abs() < 1e-9);
+        assert!(near(slider_step(0.4, 50.5, true), false, 0.51));
+        assert!(near(slider_step(0.4, 1.0, true), false, 0.01));
+        assert!(near(slider_step(0.4, 1.0, false), true, 0.39));
+        assert!(near(slider_step(0.995, 100.0, true), true, 1.0));
+        assert_eq!(slider_step(1.0, 100.0, true), None);
+        assert_eq!(slider_step(0.0, 1.0, false), None);
+    }
 
     #[test]
     fn a_dragged_control_sends_its_last_value() {

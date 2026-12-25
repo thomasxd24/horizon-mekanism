@@ -565,10 +565,19 @@ fn client_player_tick(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> 
     let scuba = scuba_mask_on(host, player);
     crate::gear_sound::set(host, player, crate::gear_sound::Kind::ScubaMask, scuba);
     crate::gear_sound::flamethrower(host, player);
-    if flying {
-        jetpack_particles(host, player);
-    }
     let e = player.entity();
+    let pose = e.pose(&*host);
+    let lean = {
+        let mut leans = LEANS.lock().unwrap();
+        // Only those leaning are worth keeping.
+        leans.retain(|id, l| *id == e.id() || *l != Lean::default());
+        let lean = leans.entry(e.id()).or_default();
+        lean.tick(pose);
+        *lean
+    };
+    if flying {
+        jetpack_particles(host, player, lean);
+    }
     if e.tick_count(&*host).unwrap_or(0) % 4 == 0 {
         if scuba && e.is_in_water(&*host) == Some(true) {
             scuba_particles(host, player);
@@ -649,6 +658,36 @@ fn rotate(v: [f64; 3], x_angle: f64, y_angle: f64) -> [f64; 3] {
     [v[0] * c + v[2] * s, v[1], v[2] * c - v[0] * s]
 }
 
+/// How far a player has leant into swimming or gliding.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Lean {
+    /// `LivingEntity.swimAmount`: 0 to 1.
+    swim: f32,
+    /// `LivingEntity.fallFlyTicks`.
+    fall_flying: u32,
+}
+
+impl Lean {
+    /// `updateSwimAmount` and the count of ticks spent gliding.
+    fn tick(&mut self, pose: Option<&str>) {
+        self.swim = if pose == Some("swimming") { (self.swim + 0.09).min(1.0) } else { (self.swim - 0.09).max(0.0) };
+        self.fall_flying = if pose == Some("fall_flying") { self.fall_flying.saturating_add(1) } else { 0 };
+    }
+
+    /// `doJetpackRender`'s `xAngle` in degrees, of a player not crouching.
+    fn angle(self, pitch: f64, in_water: bool) -> f64 {
+        if self.fall_flying > 0 {
+            // `AvatarRenderState.fallFlyingScale`.
+            (f64::from(self.fall_flying).powi(2) / 100.0).min(1.0) * (-90.0 - pitch)
+        } else {
+            f64::from(self.swim) * if in_water { -90.0 - pitch } else { -90.0 }
+        }
+    }
+}
+
+/// Every player's lean on this client, by entity id.
+static LEANS: Mutex<BTreeMap<u32, Lean>> = Mutex::new(BTreeMap::new());
+
 /// Where `RenderTickHandler.doJetpackRender` puts the exhaust, from the player's feet: the left
 /// and right nozzles and the centre, with the angle it tilts by (standing or crouching).
 pub fn jetpack_nozzles(eye_height: f64, crouching: bool, body_yaw: f32, centre_x: f64) -> [[f64; 3]; 4] {
@@ -666,18 +705,16 @@ pub fn jetpack_nozzles(eye_height: f64, crouching: bool, body_yaw: f32, centre_x
     ]
 }
 
-/// [`jetpack_nozzles`] of a player lying in the air or water: gliding on an elytra (`Some` in
-/// `gliding`, true unless it is the local player in first person) or swimming (`None`, its
-/// `pitch` followed only `in_water`).
-///
-/// Adapted: once fully lying; Java eases in with `getSwimAmount` and the first ten fall-flying ticks.
-pub fn jetpack_nozzles_lying(eye_height: f64, pitch: f64, gliding: Option<bool>, in_water: bool, body_yaw: f32, centre_x: f64) -> [[f64; 3]; 4] {
+/// [`jetpack_nozzles`] of a player leaning by `angle` degrees ([`Lean::angle`]): gliding on an
+/// elytra (`Some` in `gliding`, true unless it is the local player in first person), or `None`,
+/// in or on the way out of a swim (`swimming` while still in its pose).
+fn jetpack_nozzles_lying(eye_height: f64, angle: f64, gliding: Option<bool>, swimming: bool, body_yaw: f32, centre_x: f64) -> [[f64; 3]; 4] {
     let y_angle = -f64::from(body_yaw).to_radians();
-    let x_angle = if gliding.is_some() || in_water { -90.0 - pitch } else { -90.0 }.to_radians();
+    let x_angle = angle.to_radians();
     let (eye, lift, centre_z) = match gliding {
         Some(true) => (1.62, 0.5, -0.3),
         Some(false) => (eye_height, 0.0, -0.2),
-        None => (eye_height, 0.5, -0.2),
+        None => (eye_height, if swimming { 0.5 } else { 0.0 }, -0.2),
     };
     let base = rotate([0.0, eye, 0.0], x_angle, y_angle);
     [
@@ -688,8 +725,8 @@ pub fn jetpack_nozzles_lying(eye_height: f64, pitch: f64, gliding: Option<bool>,
     ]
 }
 
-/// The local player's jetpack exhaust: a flame and a smoke from each nozzle every tick.
-fn jetpack_particles(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> Option<()> {
+/// A player's jetpack exhaust: a flame and a smoke from each nozzle every tick.
+fn jetpack_particles(host: &mut dyn mod_api::ClientHost, player: PlayerRef, lean: Lean) -> Option<()> {
     let [flame, smoke, _] = *PARTICLES.get()?;
     let e = player.entity();
     let feet = e.position(&*host)?;
@@ -701,14 +738,15 @@ fn jetpack_particles(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> O
     let centre_x = (fx_random() - 0.5) * 0.4;
     let pitch = -e.view_vector(&*host).map_or(0.0, |v| v[1].clamp(-1.0, 1.0).asin().to_degrees());
     let in_water = e.is_in_water(&*host) == Some(true);
+    let angle = lean.angle(pitch, in_water);
     // A client knows only its own player's pose: other players' exhaust is placed as standing.
     let [base, left, right, centre] = match e.pose(&*host) {
+        _ if crouching => jetpack_nozzles(eye, true, yaw, centre_x),
         Some("fall_flying") => {
             let first_person = host.local_player() == Some(player) && host.camera_type() == mod_api::CameraType::FirstPerson;
-            jetpack_nozzles_lying(eye, pitch, Some(!first_person), in_water, yaw, centre_x)
+            jetpack_nozzles_lying(eye, angle, Some(!first_person), false, yaw, centre_x)
         }
-        Some("swimming") => jetpack_nozzles_lying(eye, pitch, None, in_water, yaw, centre_x),
-        _ => jetpack_nozzles(eye, crouching, yaw, centre_x),
+        pose => jetpack_nozzles_lying(eye, angle, None, pose == Some("swimming"), yaw, centre_x),
     };
     let at = |v: [f64; 3]| std::array::from_fn::<f64, 3, _>(|i| feet[i] + base[i] + v[i] + motion[i]);
     for (v, jitter) in [(left, random), (right, random), (centre, 0.0)] {
@@ -854,6 +892,7 @@ fn server_player_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()
         // `useJetpackFuel`: a whole mB per started unit of thrust multiplier.
         let burn = (mult.ceil() as u64).max(1).min(fuel);
         let _ = living.set_equipment(host, EquipmentSlot::Chest, Some(with_chemical(&chest, HYDROGEN, fuel - burn)));
+        crate::vibrations::jetpack(host, player);
         if forgets_fall {
             entity.reset_fall_distance(host);
         }
@@ -1033,12 +1072,42 @@ mod tests {
     #[test]
     fn jetpack_exhaust_trails_a_lying_player() {
         // Swimming level, facing south (+z): the eyes are ahead, the nozzles behind them.
-        let [base, left, ..] = jetpack_nozzles_lying(0.4, 0.0, None, true, 0.0, 0.0);
+        let [base, left, ..] = jetpack_nozzles_lying(0.4, -90.0, None, true, 0.0, 0.0);
         assert!((base[1] - 0.5).abs() < 1e-9 && (base[2].abs() - 0.4).abs() < 1e-9, "{base:?}");
         assert!(left[2] * base[2] < 0.0, "{left:?}");
         // Gliding straight down in third person: upside down from the standing eyes.
-        let [base, ..] = jetpack_nozzles_lying(0.4, 90.0, Some(true), false, 0.0, 0.0);
+        let [base, ..] = jetpack_nozzles_lying(0.4, -180.0, Some(true), false, 0.0, 0.0);
         assert!((base[1] - (0.5 - 1.62)).abs() < 1e-9, "{base:?}");
+        // Upright, it is the standing exhaust.
+        assert_eq!(jetpack_nozzles_lying(1.62, 0.0, None, false, 30.0, 0.1), jetpack_nozzles(1.62, false, 30.0, 0.1));
+    }
+
+    #[test]
+    fn the_jetpack_leans_in_and_out() {
+        let mut lean = Lean::default();
+        assert_eq!(lean.angle(30.0, true), 0.0);
+        for _ in 0..5 {
+            lean.tick(Some("swimming"));
+        }
+        assert!((lean.angle(30.0, true) + 0.45 * 120.0).abs() < 1e-4, "{lean:?}");
+        assert!((lean.angle(30.0, false) + 0.45 * 90.0).abs() < 1e-4, "on land it doesn't follow the pitch");
+        for _ in 0..20 {
+            lean.tick(Some("swimming"));
+        }
+        assert_eq!(lean.swim, 1.0);
+        lean.tick(None);
+        assert!((lean.swim - 0.91).abs() < 1e-6);
+        let mut lean = Lean::default();
+        for _ in 0..5 {
+            lean.tick(Some("fall_flying"));
+        }
+        assert!((lean.angle(0.0, false) + 22.5).abs() < 1e-9);
+        for _ in 0..20 {
+            lean.tick(Some("fall_flying"));
+        }
+        assert!((lean.angle(0.0, false) + 90.0).abs() < 1e-9);
+        lean.tick(Some("standing"));
+        assert_eq!(lean, Lean::default());
     }
 
     #[test]

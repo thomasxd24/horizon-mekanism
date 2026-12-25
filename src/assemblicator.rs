@@ -858,7 +858,8 @@ impl mod_api::ItemPart for FormulaItem {
 
     fn tooltip(&self, host: &dyn ClientHost, event: &mut mod_api::TooltipEvent<'_>) {
         let Some((f, _)) = event.stack.get(&FormulaComponent).and_then(|t| read_formula(&t)) else { return };
-        event.lines.push((Text::translate("crafting_formula.mekanism.ingredients", vec![]), 0xFF_55_FF_55));
+        // `EnumColor.GRAY`, both.
+        event.lines.push((Text::translate("crafting_formula.mekanism.ingredients", vec![]), 0xFF_CF_CF_CF));
         let mut counts: Vec<(String, u32)> = Vec::new();
         for id in f.iter().filter(|s| !s.is_empty()) {
             match counts.iter_mut().find(|(i, _)| i == id) {
@@ -869,7 +870,7 @@ impl mod_api::ItemPart for FormulaItem {
         for (id, n) in counts {
             let key = id.replacen(':', ".", 1);
             let name = host.translate(&format!("item.{key}")).or_else(|| host.translate(&format!("block.{key}"))).unwrap_or(id);
-            event.lines.push((Text::literal(format!("- {name} ({n})")), 0xFF_AA_AA_AA));
+            event.lines.push((Text::literal(format!("- {name} ({n})")), 0xFF_CF_CF_CF));
         }
     }
 }

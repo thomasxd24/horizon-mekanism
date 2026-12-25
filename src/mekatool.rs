@@ -20,11 +20,14 @@
 //!
 //! The mode key (N, sneak for back) steps the first installed module that handles it.
 //!
-//! Adapted: shearing a mob costs no energy (vanilla's shears path does the shearing); farming
-//! uses the game's own tool transformations, so blocks a hoe, shovel or axe turn the same way.
+//! Adapted: farming uses the game's own tool transformations, so blocks a hoe, shovel or axe turn
+//! the same way; a hive sheared from a dispenser keeps its bees in; the blast's outlines follow
+//! neither the high contrast option nor a shape's surroundings.
 
 use crate::modules::{self, Container, Kind, EFFICIENCY};
-use mod_api::{BlockFace, Hand, HostSide, InteractionResult, ItemStack, PlayerBreakSpeedEvent, PlayerRef, ServerHost, Tag};
+use mod_api::{
+    BlockFace, BlockState, BlockTransformPreview, EntityRef, GameEventContext, Hand, HostSide, InteractionResult, ItemStack, LeashHolder, LevelRef, PlayerBreakSpeedEvent, PlayerRef, RandomSource, ServerHost, Tag,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -131,13 +134,19 @@ pub fn blast_plane(pos: [i32; 3], face: BlockFace, r: i32) -> Vec<[i32; 3]> {
     out
 }
 
+/// The blocks a search found, with how many steps from the start each is.
+type Found = Vec<([i32; 3], u32)>;
+/// The steps it took, from each block to the next: Mekanism draws a bolt for each.
+type Links = Vec<([i32; 3], [i32; 3])>;
+
 /// `ModuleVeinMiningUnit.findPositions`: breadth first from `initial` through the 26 neighbours
 /// of the same block, expanding from ores always and from others while within `extended`
 /// distance, up to `initial + 128 per kind` blocks. `same(a, b)` says whether `b` holds the block
-/// at `a`; `ore(p)` whether the block at `p` is an ore.
-pub fn vein(initial: &[[i32; 3]], kinds: usize, extended: u32, mut same: impl FnMut([i32; 3], [i32; 3]) -> bool, mut ore: impl FnMut([i32; 3]) -> bool) -> Vec<([i32; 3], u32)> {
+/// at `a` (within the world border); `ore(p)` whether the block at `p` is an ore.
+pub fn vein(initial: &[[i32; 3]], kinds: usize, extended: u32, mut same: impl FnMut([i32; 3], [i32; 3]) -> bool, mut ore: impl FnMut([i32; 3]) -> bool) -> (Found, Links) {
     let max = initial.len() + vein_count() * kinds;
-    let mut found: Vec<([i32; 3], u32)> = Vec::new();
+    let mut found = Found::new();
+    let mut links = Links::new();
     let mut seen: BTreeSet<[i32; 3]> = initial.iter().copied().collect();
     let mut layer: Vec<[i32; 3]> = initial.to_vec();
     let mut dist = 0u32;
@@ -146,16 +155,18 @@ pub fn vein(initial: &[[i32; 3]], kinds: usize, extended: u32, mut same: impl Fn
         for p in layer {
             found.push((p, dist));
             if found.len() >= max {
-                return found;
+                return (found, links);
             }
             if ore(p) || extended > dist {
-                for dx in -1..=1 {
+                // `BlockPos.betweenClosed`: x first, then y, then z.
+                for dz in -1..=1 {
                     for dy in -1..=1 {
-                        for dz in -1..=1 {
+                        for dx in -1..=1 {
                             let q = [p[0] + dx, p[1] + dy, p[2] + dz];
                             if !seen.contains(&q) && same(p, q) {
                                 seen.insert(q);
                                 next.push(q);
+                                links.push((p, q));
                             }
                         }
                     }
@@ -165,29 +176,14 @@ pub fn vein(initial: &[[i32; 3]], kinds: usize, extended: u32, mut same: impl Fn
         layer = next;
         dist += 1;
     }
-    found
+    (found, links)
 }
 
-/// The bolts Mekanism draws over a vein (`PacketLightningRender`, `TOOL_AOE`): from each block
-/// found past the first layer back to a touching block one step nearer the start.
-pub fn bolts(found: &[([i32; 3], u32)]) -> Vec<([i32; 3], [i32; 3])> {
-    let touching = |a: [i32; 3], b: [i32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() <= 1);
-    found
-        .iter()
-        .filter(|(_, d)| *d > 0)
-        .filter_map(|&(p, d)| found.iter().find(|&&(q, e)| e + 1 == d && touching(p, q)).map(|&(q, _)| (q, p)))
-        .collect()
-}
-
-/// At most this many bolts are drawn for one use.
-const MAX_BOLTS: usize = 128;
-
-/// Shows bolts between block centres (or the given points) to the clients near by
-/// (`LightningPreset.TOOL_AOE`).
-pub fn draw_bolts(host: &mut dyn ServerHost, links: &[([f64; 3], [f64; 3])]) {
-    let Some(level) = host.acting_player().and_then(|p| p.entity().level(&*host)) else { return };
-    for (a, b) in links.iter().take(MAX_BOLTS) {
-        crate::lightning::send(host, level, crate::lightning::Preset::ToolAoe, *a, *b);
+/// Shows a bolt between the centres of each two blocks linked to the clients near by
+/// (`LightningPreset.TOOL_AOE`), at most as many as a client takes in at once.
+fn vein_bolts(host: &mut dyn ServerHost, level: LevelRef, links: &[([i32; 3], [i32; 3])]) {
+    for (a, b) in links.iter().take(crate::lightning::MOST) {
+        crate::lightning::send(host, level, crate::lightning::Preset::ToolAoe, centre(*a), centre(*b));
     }
 }
 
@@ -195,14 +191,26 @@ fn centre(p: [i32; 3]) -> [f64; 3] {
     p.map(|v| f64::from(v) + 0.5)
 }
 
-/// The face of block `pos` a ray from `eye` along `dir` enters by (`getTargetSide`).
-pub fn entry_face(eye: [f64; 3], dir: [f64; 3], pos: [i32; 3]) -> Option<BlockFace> {
+/// Whether the block is inside the level's border (`WorldBorder.isWithinBounds`), `[x0, z0, x1,
+/// z1]`; a client has none to ask.
+fn within(border: Option<[f64; 4]>, p: [i32; 3]) -> bool {
+    let (x, z) = (f64::from(p[0]), f64::from(p[2]));
+    border.is_none_or(|[x0, z0, x1, z1]| x >= x0 && x < x1 && z >= z0 && z < z1)
+}
+
+/// `VoxelShape.bounds`: the box around all of a shape's; none for an empty shape.
+fn outline_bounds(boxes: &[[f64; 6]]) -> Option<[f64; 6]> {
+    boxes.iter().copied().reduce(|a, b| std::array::from_fn(|i| if i < 3 { a[i].min(b[i]) } else { a[i].max(b[i]) }))
+}
+
+/// The face of the box `lo` to `hi` a ray from `eye` along `dir` enters by (`getTargetSide`);
+/// none from inside it.
+pub fn entry_face(eye: [f64; 3], dir: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> Option<BlockFace> {
     let mut t_enter = f64::NEG_INFINITY;
     let mut face = None;
     let mut t_exit = f64::INFINITY;
     for a in 0..3 {
-        let lo = f64::from(pos[a]);
-        let hi = lo + 1.0;
+        let (lo, hi) = (lo[a], hi[a]);
         if dir[a].abs() < 1e-12 {
             if eye[a] < lo || eye[a] > hi {
                 return None;
@@ -224,7 +232,7 @@ pub fn entry_face(eye: [f64; 3], dir: [f64; 3], pos: [i32; 3]) -> Option<BlockFa
         }
         t_exit = t_exit.min(far);
     }
-    if t_enter > t_exit || t_exit < 0.0 { None } else { face }
+    if t_enter > t_exit || t_enter <= 0.0 { None } else { face }
 }
 
 fn view(rotation: [f32; 2]) -> [f64; 3] {
@@ -261,9 +269,15 @@ pub fn break_speed(host: HostSide<'_>, event: &mut PlayerBreakSpeedEvent) {
     event.new_speed = event.original_speed * destroy_speed(&Container::of(&stack), energy(&stack), hardness);
 }
 
+/// Whether a cost asked only some of the time is due (`Level.getRandom().nextDouble() < odds`).
+pub fn lucky(host: &mut dyn ServerHost, player: PlayerRef, odds: f64) -> bool {
+    let Some(level) = player.level(&*host) else { return true };
+    level.with_random(host, |r| r.next_double()).unwrap_or(0.0) < odds
+}
+
 /// `mineBlock`: a block broken with the tool costs its energy, then the blasting and vein mining
 /// units break the rest.
-pub fn destroyed(host: &mut dyn ServerHost, pos: [i32; 3], hardness: f32, roll: f64) {
+pub fn destroyed(host: &mut dyn ServerHost, pos: [i32; 3], hardness: f32) {
     if BREAKING.load(Ordering::Relaxed) {
         return;
     }
@@ -287,13 +301,14 @@ pub fn destroyed(host: &mut dyn ServerHost, pos: [i32; 3], hardness: f32, roll: 
         }
         held -= silk;
         let required = destroy_energy(usage(mode), hardness);
-        if mode != 1 || roll < config::MEKATOOL_SLOW_ENERGY_CHANCE.get() {
+        if mode != 1 || lucky(host, player, config::MEKATOOL_SLOW_ENERGY_CHANCE.get()) {
             held -= required.min(held);
         }
     }
     let base = usage(mode);
-    if !creative && held >= destroy_energy(base, hardness) + silk {
-        held = area(host, player, pos, &c, base, silk, held, roll);
+    // Silk touch's joules are asked for, and paid for each extra block, without its unit too.
+    if !creative && held >= destroy_energy(base, hardness) + silk_usage() {
+        held = area(host, player, pos, &c, base, held);
     }
     if !creative
         && let Some(now) = living.hand_item(&*host, Hand::Main).filter(is_tool) {
@@ -301,34 +316,97 @@ pub fn destroyed(host: &mut dyn ServerHost, pos: [i32; 3], hardness: f32, roll: 
         }
 }
 
-/// `IBlastingItem.canBlastBlock`: not air, not a liquid, not a bounding block, breakable.
-pub fn blastable(host: &dyn mod_api::Host, level: mod_api::LevelRef, p: [i32; 3]) -> bool {
+fn is_bounding(host: &dyn mod_api::Host, state: BlockState) -> bool {
+    state.block().id(host) == "mekanism:bounding_block"
+}
+
+/// `IBlastingItem.canBlastBlock`: not air, not a liquid, not a bounding block, breakable and with
+/// some hardness.
+fn blastable(host: &dyn mod_api::Host, state: BlockState) -> bool {
     let states = mod_api::HostBlockStates::block_states(host);
-    let Some(state) = level.block_state(host, p) else { return false };
     let air = states.is_air(state).unwrap_or(true);
     let hard = states.destroy_speed(state).unwrap_or(-1.0);
     let liquid = hard >= 100.0 && states.replaceable(state).unwrap_or(false);
-    let bounding = state.block().id(host) == "mekanism:bounding_block";
-    !air && !liquid && !bounding && hard > 0.0
+    !air && !liquid && !is_bounding(host, state) && hard > 0.0
 }
 
-/// `ItemMekaTool.getBlastedBlocks`: the blocks a blast from `pos` takes with the held tool's
-/// enabled blasting unit (none while sneaking or at radius 0), the aimed block first.
-pub fn blasted_blocks(host: &dyn mod_api::Host, entity: mod_api::EntityRef, stack: &ItemStack, pos: [i32; 3]) -> Vec<[i32; 3]> {
-    if !is_tool(stack) || entity.is_shift_key_down(host).unwrap_or(false) {
-        return Vec::new();
+/// `ItemMekaTool.getBlastedBlocks`: the blocks a blast from the `state` mined at `pos` takes with
+/// the enabled blasting unit, that block first; none while sneaking or at radius 0.
+fn blast(host: &dyn mod_api::Host, entity: EntityRef, c: &Container, pos: [i32; 3], state: BlockState) -> Option<Vec<[i32; 3]>> {
+    if entity.is_shift_key_down(host).unwrap_or(false) {
+        return None;
     }
-    let c = Container::of(stack);
-    let Some(m) = c.enabled("mekanism:blasting_unit") else { return Vec::new() };
-    let r = modules::BLAST_RADIUS[m.choice("blast_radius")];
-    let (Some(level), Some(eye), Some(rot)) = (entity.level(host), entity.eye_position(host), entity.rotation(host)) else { return Vec::new() };
-    if r <= 0 || !blastable(host, level, pos) {
-        return Vec::new();
+    let r = modules::BLAST_RADIUS[c.enabled("mekanism:blasting_unit")?.choice("blast_radius")];
+    if r <= 0 || !blastable(host, state) {
+        return None;
     }
-    let Some(face) = entry_face(eye, view(rot), pos) else { return Vec::new() };
+    let [x0, y0, z0, x1, y1, z1] = outline_bounds(&host.state_outline(state)?)?;
+    let at = |v: [f64; 3]| std::array::from_fn(|a| f64::from(pos[a]) + v[a]);
+    let face = entry_face(entity.eye_position(host)?, view(entity.rotation(host)?), at([x0, y0, z0]), at([x1, y1, z1]))?;
+    let level = entity.level(host)?;
+    let border = level.world_border(host);
+    // The mined block may be gone already.
     let mut out = vec![pos];
-    out.extend(blast_plane(pos, face, r).into_iter().filter(|p| *p != pos && blastable(host, level, *p)));
+    out.extend(blast_plane(pos, face, r).into_iter().filter(|p| *p != pos && within(border, *p) && level.block_state(host, *p).is_some_and(|s| blastable(host, s))));
+    Some(out)
+}
+
+type Edges = Vec<([f64; 3], [f64; 3])>;
+
+/// `VoxelShape.forAllEdges`: the edges of the union of a shape's boxes, each as long as it runs.
+pub fn shape_edges(boxes: &[[f64; 6]]) -> Edges {
+    // Where the boxes cut each axis: the cell `i` lies between the cuts `i - 1` and `i`.
+    let cuts: [Vec<f64>; 3] = std::array::from_fn(|a| {
+        let mut v: Vec<f64> = boxes.iter().flat_map(|b| [b[a], b[a + 3]]).collect();
+        v.sort_by(f64::total_cmp);
+        v.dedup_by(|x, y| (*x - *y).abs() < 1e-7);
+        v
+    });
+    let full = |cell: [usize; 3]| {
+        if (0..3).any(|a| cell[a] == 0 || cell[a] >= cuts[a].len()) {
+            return false;
+        }
+        let mid: [f64; 3] = std::array::from_fn(|a| (cuts[a][cell[a] - 1] + cuts[a][cell[a]]) / 2.0);
+        boxes.iter().any(|b| (0..3).all(|a| b[a] < mid[a] && mid[a] < b[a + 3]))
+    };
+    let mut out = Edges::new();
+    for a in 0..3 {
+        let (b, c) = ((a + 1) % 3, (a + 2) % 3);
+        for i in 0..cuts[b].len() {
+            for j in 0..cuts[c].len() {
+                let point = |k: usize| {
+                    let mut p = [0.0; 3];
+                    (p[a], p[b], p[c]) = (cuts[a][k], cuts[b][i], cuts[c][j]);
+                    p
+                };
+                let mut from = None;
+                // One past the last cell, which is empty and ends what still runs.
+                for k in 1..=cuts[a].len() {
+                    let around = [(0, 0), (0, 1), (1, 1), (1, 0)].map(|(di, dj)| {
+                        let mut cell = [0; 3];
+                        (cell[a], cell[b], cell[c]) = (k, i + di, j + dj);
+                        full(cell)
+                    });
+                    let count = around.iter().filter(|f| **f).count();
+                    let edge = count == 1 || count == 3 || (count == 2 && around[0] == around[2]);
+                    match (edge, from) {
+                        (true, None) => from = Some(k - 1),
+                        (false, Some(start)) => {
+                            out.push((point(start), point(k - 1)));
+                            from = None;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
     out
+}
+
+/// Vanilla's outline width (`Window.getAppropriateLineWidth`).
+fn outline_width(window: u32) -> f32 {
+    (window as f32 / 1920.0 * 2.5).max(2.5)
 }
 
 /// The block the local player's crosshair outlines, and when (`block_highlight`).
@@ -340,7 +418,7 @@ pub fn highlighted(pos: [i32; 3]) {
 }
 
 /// `RenderTickHandler.onBlockHover`: the outline of every other block a blast from the aimed
-/// block takes, drawn as vanilla's block outline (black, 40%).
+/// block takes, drawn as vanilla's block outline (its shape's edges, black, 40%).
 pub fn outline_area(host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderLevelStageEvent<'_>) {
     if event.stage != mod_api::RenderLevelStage::AfterTranslucentBlocks {
         return;
@@ -352,14 +430,23 @@ pub fn outline_area(host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderL
     let Some(player) = host.local_player() else { return };
     let Some(living) = host.living(player.entity()) else { return };
     let Some(stack) = living.hand_item(host, Hand::Main) else { return };
-    let blocks = blasted_blocks(host, player.entity(), &stack, pos);
+    if !is_tool(&stack) {
+        return;
+    }
+    let Some(level) = player.entity().level(host) else { return };
+    let Some(state) = level.block_state(host, pos) else { return };
+    let Some(blocks) = blast(host, player.entity(), &Container::of(&stack), pos, state) else { return };
+    let width = outline_width(host.window_size().map_or(0, |[w, _]| w));
+    let mut shapes: Vec<(BlockState, Edges)> = Vec::new();
     let mut lines = Vec::new();
     for p in blocks.iter().filter(|p| **p != pos) {
-        let [x, y, z] = p.map(f64::from);
-        let c = |i: usize| [x + (i & 1) as f64, y + ((i >> 1) & 1) as f64, z + ((i >> 2) & 1) as f64];
-        for (a, b) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
-            lines.push(mod_api::WorldLine::new(c(a), c(b), 0x66_00_00_00, 2.0, mod_api::WorldDepth::Tested));
-        }
+        let Some(state) = level.block_state(host, *p) else { continue };
+        let i = shapes.iter().position(|(s, _)| *s == state).unwrap_or_else(|| {
+            shapes.push((state, shape_edges(&host.state_outline(state).unwrap_or_default())));
+            shapes.len() - 1
+        });
+        let at = |v: [f64; 3]| std::array::from_fn(|a| f64::from(p[a]) + v[a]);
+        lines.extend(shapes[i].1.iter().map(|(a, b)| mod_api::WorldLine::new(at(*a), at(*b), 0x66_00_00_00, width, mod_api::WorldDepth::Tested)));
     }
     if !lines.is_empty() {
         let _ = event.draw.lines(&lines);
@@ -367,42 +454,27 @@ pub fn outline_area(host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderL
 }
 
 /// The extra blocks of a blast or vein: breaks what the energy pays for, returns what is left.
-#[allow(clippy::too_many_arguments)]
-fn area(host: &mut dyn ServerHost, player: PlayerRef, pos: [i32; 3], c: &Container, base: i64, silk: i64, held: i64, roll: f64) -> i64 {
+fn area(host: &mut dyn ServerHost, player: PlayerRef, pos: [i32; 3], c: &Container, base: i64, held: i64) -> i64 {
     let Some(level) = player.entity().level(&*host) else { return held };
-    let mut blocks: Vec<[i32; 3]> = Vec::new();
-    let sneaking = player.entity().is_shift_key_down(&*host).unwrap_or(false);
-    if let Some(m) = c.enabled("mekanism:blasting_unit").filter(|_| !sneaking) {
-        let r = modules::BLAST_RADIUS[m.choice("blast_radius")];
-        let eye = player.entity().eye_position(&*host);
-        let rot = player.entity().rotation(&*host);
-        if r > 0
-            && let (Some(eye), Some(rot)) = (eye, rot)
-            && let Some(face) = entry_face(eye, view(rot), pos)
-        {
-            // The mined block is air now; it was blastable to be mined.
-            blocks.push(pos);
-            blocks.extend(blast_plane(pos, face, r).into_iter().filter(|p| *p != pos && blastable(&*host, level, *p)));
-        }
-    }
+    // The mined block is gone: this goes by the state noted when it was about to break.
+    let Some(state) = LAST_MINED.lock().unwrap().take().filter(|(_, at)| *at == pos).map(|(s, _)| s) else { return held };
+    let blocks = blast(&*host, player.entity(), c, pos, state).unwrap_or_default();
     let vein_unit = c.enabled("mekanism:vein_mining_unit");
     if blocks.is_empty() && vein_unit.is_none() {
         return held;
     }
-    // The mined block is gone: vein mining follows the block noted when the break started.
-    let mined = LAST_MINED.lock().unwrap().take().filter(|(_, at)| *at == pos).map(|(k, _)| k);
     // `canVeinBlock`: a bounding block starts no vein.
-    if blocks.is_empty() && mined.is_some_and(|k| host.block_key("mekanism:bounding_block") == Some(k)) {
+    if blocks.is_empty() && is_bounding(&*host, state) {
         return held;
     }
-    let found: Vec<([i32; 3], u32)> = match vein_unit {
+    let (found, links) = match vein_unit {
         Some(m) => {
             let extended = if config::MEKATOOL_EXTENDED_MINING.get() && m.flag("extended_mode") { modules::MINING_RANGE[m.choice("mining_range")] as u32 } else { 0 };
             let start = if blocks.is_empty() { vec![pos] } else { blocks.clone() };
             let mut kind_at: BTreeMap<[i32; 3], Option<mod_api::BlockKey>> = BTreeMap::new();
             let mut kind = |p: [i32; 3]| -> Option<mod_api::BlockKey> {
                 if p == pos {
-                    return mined;
+                    return Some(state.block());
                 }
                 *kind_at.entry(p).or_insert_with(|| level.block_state(&*host, p).map(|s| s.block()))
             };
@@ -413,12 +485,16 @@ fn area(host: &mut dyn ServerHost, player: PlayerRef, pos: [i32; 3], c: &Contain
                 }
             }
             let ores: Vec<mod_api::BlockKey> = kinds.iter().copied().filter(|k| host.block_in_tag(*k, ORE_TAG).unwrap_or(false)).collect();
+            let border = level.world_border(&*host);
             let kind = std::cell::RefCell::new(kind);
             vein(
                 &start,
                 kinds.len().max(1),
                 extended,
                 |a, b| {
+                    if !within(border, b) {
+                        return false;
+                    }
                     let mut k = kind.borrow_mut();
                     let ka = k(a);
                     ka.is_some() && k(b) == ka
@@ -426,34 +502,31 @@ fn area(host: &mut dyn ServerHost, player: PlayerRef, pos: [i32; 3], c: &Contain
                 |p| kind.borrow_mut()(p).is_some_and(|k| ores.contains(&k)),
             )
         }
-        None => blocks.iter().map(|p| (*p, 0)).collect(),
+        None => (blocks.iter().map(|p| (*p, 0)).collect(), Links::new()),
     };
-    if vein_unit.is_some() {
-        let links: Vec<_> = bolts(&found).into_iter().map(|(a, b)| (centre(a), centre(b))).collect();
-        draw_bolts(host, &links);
-    }
-    let slow = excavation(c) == 1;
-    break_found(host, player, level, pos, found, base, silk, held, |i| !slow || mod_roll(roll, i) < config::MEKATOOL_SLOW_ENERGY_CHANCE.get())
+    vein_bolts(host, level, &links);
+    let odds = if excavation(c) == 1 { config::MEKATOOL_SLOW_ENERGY_CHANCE.get() } else { 1.0 };
+    break_found(host, player, level, pos, found, base, silk_usage(), held, odds)
 }
 
 /// `ItemAtomicDisassembler.mineBlock`'s vein mining: with an ore mined, the same ores joined to it
 /// break too, for `held` joules; returns what is left.
 pub fn disassembler_vein(host: &mut dyn ServerHost, player: PlayerRef, pos: [i32; 3], base: i64, held: i64) -> i64 {
-    let mined = LAST_MINED.lock().unwrap().take().filter(|(_, at)| *at == pos).map(|(k, _)| k);
+    let mined = LAST_MINED.lock().unwrap().take().filter(|(_, at)| *at == pos).map(|(s, _)| s.block());
     let Some(mined) = mined.filter(|k| host.block_in_tag(*k, ORE_TAG).unwrap_or(false)) else { return held };
     let Some(level) = player.entity().level(&*host) else { return held };
-    let found = vein(&[pos], 1, 0, |_, q| level.block_state(&*host, q).is_some_and(|s| s.block() == mined), |_| true);
-    let links: Vec<_> = bolts(&found).into_iter().map(|(a, b)| (centre(a), centre(b))).collect();
-    draw_bolts(host, &links);
-    break_found(host, player, level, pos, found, base, 0, held, |_| true)
+    let border = level.world_border(&*host);
+    let (found, links) = vein(&[pos], 1, 0, |_, q| within(border, q) && level.block_state(&*host, q).is_some_and(|s| s.block() == mined), |_| true);
+    vein_bolts(host, level, &links);
+    break_found(host, player, level, pos, found, base, 0, held, 1.0)
 }
 
 /// `MekanismUtils.veinMineArea`: breaks the blocks found but the mined one, each for `silk` plus,
-/// when `pays`, its energy; returns what is left.
+/// `odds` of the time, its energy; returns what is left.
 #[allow(clippy::too_many_arguments)]
-fn break_found(host: &mut dyn ServerHost, player: PlayerRef, level: mod_api::LevelRef, pos: [i32; 3], found: Vec<([i32; 3], u32)>, base: i64, silk: i64, mut held: i64, pays: impl Fn(usize) -> bool) -> i64 {
+fn break_found(host: &mut dyn ServerHost, player: PlayerRef, level: LevelRef, pos: [i32; 3], found: Found, base: i64, silk: i64, mut held: i64, odds: f64) -> i64 {
     BREAKING.store(true, Ordering::Relaxed);
-    for (i, (p, dist)) in found.into_iter().enumerate() {
+    for (p, dist) in found {
         if p == pos {
             continue;
         }
@@ -471,7 +544,7 @@ fn break_found(host: &mut dyn ServerHost, player: PlayerRef, level: mod_api::Lev
         }
         let ore = host.block_in_tag(state.block(), ORE_TAG).unwrap_or(false);
         let cost = if dist == 0 { destroy_energy(base, hardness) } else { vein_energy(base, hardness, dist, ore) };
-        let total = silk + if pays(i) { cost } else { 0 };
+        let total = silk + if odds >= 1.0 || lucky(host, player, odds) { cost } else { 0 };
         if held < total {
             continue;
         }
@@ -483,13 +556,9 @@ fn break_found(host: &mut dyn ServerHost, player: PlayerRef, level: mod_api::Lev
     held
 }
 
-fn mod_roll(roll: f64, i: usize) -> f64 {
-    ((roll * 1_000.0 + i as f64 * 0.618_033_988_75) % 1.0).abs()
-}
-
-/// The block the player last started breaking with the tool (`break_block`), so vein mining
-/// knows what the mined block was once it is gone.
-static LAST_MINED: std::sync::Mutex<Option<(mod_api::BlockKey, [i32; 3])>> = std::sync::Mutex::new(None);
+/// The block the player last started breaking with the tool (`break_block`), so blasting and vein
+/// mining know what the mined block was once it is gone.
+static LAST_MINED: std::sync::Mutex<Option<(BlockState, [i32; 3])>> = std::sync::Mutex::new(None);
 static FARM_KEYS: std::sync::OnceLock<Vec<mod_api::ItemKey>> = std::sync::OnceLock::new();
 
 /// `break_block`: notes what a Meka-Tool, or a disassembler set to vein mining, is about to break.
@@ -504,7 +573,7 @@ pub fn breaking(host: &mut dyn ServerHost, pos: [i32; 3]) {
         return;
     }
     let Some(level) = player.entity().level(&*host) else { return };
-    *LAST_MINED.lock().unwrap() = level.block_state(&*host, pos).map(|s| (s.block(), pos));
+    *LAST_MINED.lock().unwrap() = level.block_state(&*host, pos).map(|s| (s, pos));
 }
 
 struct Raw(&'static str);
@@ -566,14 +635,9 @@ fn farm(host: &mut dyn ServerHost, event: &mod_api::UseOnEvent<'_>, c: &Containe
         if held < cost {
             continue;
         }
-        let flags = mod_api::BlockUpdateFlags::NEIGHBORS | mod_api::BlockUpdateFlags::CLIENTS;
-        let at = |p: [i32; 3]| [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
-        if level.set_block(host, event.pos, first.state, flags) != Ok(true) {
-            return None;
-        }
         held -= cost;
-        let _ = level.play_sound(host, &first.sound, at(event.pos), mod_api::SoundSource::Blocks, 1.0, 1.0);
-        let mut links = Vec::new();
+        let farming = Farming { player, level, stack: event.stack, face: event.face, axe: i == 0 };
+        farming.apply(host, event.pos, &first);
         for p in farm_area(event.pos, event.face, (diameter - 1) / 2, i == 0) {
             if p == event.pos {
                 continue;
@@ -587,19 +651,135 @@ fn farm(host: &mut dyn ServerHost, event: &mod_api::UseOnEvent<'_>, c: &Containe
             if next.state != first.state {
                 continue;
             }
-            if level.set_block(host, p, next.state, flags) == Ok(true) {
-                held -= cost;
-                let _ = level.play_sound(host, &next.sound, at(p), mod_api::SoundSource::Blocks, 1.0, 1.0);
-                links.push((at(event.pos), at(p)));
-            }
+            held -= cost;
+            farming.apply(host, p, &next);
+            farming.bolt(host, event.pos, p);
         }
-        draw_bolts(host, &links);
         if !creative {
             write_hand(host, player, event.hand, crate::energy_items::with_stored(event.stack, held));
         }
         return Some(InteractionResult::Success);
     }
     None
+}
+
+const BLOCK_CHANGE: &str = "minecraft:block_change";
+const SHEAR: &str = "minecraft:shear";
+
+/// Who farms, where, with what, and the face they clicked.
+struct Farming<'a> {
+    player: PlayerRef,
+    level: LevelRef,
+    stack: &'a ItemStack,
+    face: [i32; 3],
+    axe: bool,
+}
+
+impl Farming<'_> {
+    /// `ModuleFarmingUnit.applyTransform`.
+    fn apply(&self, host: &mut dyn ServerHost, pos: [i32; 3], cut: &BlockTransformPreview) {
+        let level = self.level;
+        let old = level.block_state(&*host, pos).and_then(|s| host.block_state_string(s)).unwrap_or_default();
+        let _ = self.player.trigger_item_used_on_block(host, pos, self.stack);
+        if let Some(table) = &cut.loot {
+            let drops = level.roll_loot(host, table, centre(pos), Some(self.stack), Some(self.player.entity())).ok().flatten().unwrap_or_default();
+            for stack in drops {
+                pop_from_face(host, level, pos, self.face, stack);
+            }
+        }
+        let _ = level.set_block(host, pos, cut.state, mod_api::BlockUpdateFlags::NEIGHBORS | mod_api::BlockUpdateFlags::CLIENTS);
+        if !cut.sound.is_empty() {
+            let _ = level.play_sound(host, &cut.sound, centre(pos), mod_api::SoundSource::Blocks, 1.0, 1.0);
+        }
+        self.changed(host, pos, cut, Some(cut.state));
+        // The other half of a double copper chest turns with it.
+        if let Some(other) = other_half(&old, pos) {
+            let state = level.block_state(&*host, other);
+            self.changed(host, other, cut, state);
+            self.bolt(host, pos, other);
+        }
+    }
+
+    /// The particles and the game event of a block changed.
+    fn changed(&self, host: &mut dyn ServerHost, pos: [i32; 3], cut: &BlockTransformPreview, state: Option<BlockState>) {
+        if let Some(id) = transform_event(&cut.particle) {
+            self.level.level_event(host, id, pos, 0);
+        }
+        self.level.game_event(host, BLOCK_CHANGE, centre(pos), GameEventContext { source_entity: Some(self.player.entity()), affected_state: state });
+    }
+
+    fn bolt(&self, host: &mut dyn ServerHost, from: [i32; 3], to: [i32; 3]) {
+        let at = |p| lightning_pos(p, self.face, self.axe);
+        crate::lightning::send(host, self.level, crate::lightning::Preset::ToolAoe, at(from), at(to));
+    }
+}
+
+/// `IToolAOEData.getLightningPos`: the middle of the clicked face for the axe, else just under the
+/// block's top.
+fn lightning_pos(pos: [i32; 3], face: [i32; 3], axe: bool) -> [f64; 3] {
+    let c = centre(pos);
+    if axe { std::array::from_fn(|a| c[a] + 0.5 * f64::from(face[a])) } else { [c[0], f64::from(pos[1]) + 0.94, c[2]] }
+}
+
+/// The level event of a transformation's particles (`TransformParticle`).
+fn transform_event(particle: &str) -> Option<i32> {
+    match particle.strip_prefix("minecraft:").unwrap_or(particle) {
+        "wax_on" => Some(3003),
+        "wax_off" => Some(3004),
+        "scrape" => Some(3005),
+        id => id.parse().ok(),
+    }
+}
+
+/// A property of a state written as `block[key=value,...]`.
+fn property<'a>(state: &'a str, key: &str) -> Option<&'a str> {
+    let (_, all) = state.split_once('[')?;
+    all.trim_end_matches(']').split(',').find_map(|p| p.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v))
+}
+
+/// `ChestBlock.getConnectedBlockPos` of a copper chest: where the other half of a double one is.
+fn other_half(state: &str, pos: [i32; 3]) -> Option<[i32; 3]> {
+    if !state.split('[').next()?.ends_with("copper_chest") {
+        return None;
+    }
+    // The way clockwise of the facing.
+    let (x, z) = match property(state, "facing")? {
+        "north" => (1, 0),
+        "east" => (0, 1),
+        "south" => (-1, 0),
+        "west" => (0, -1),
+        _ => return None,
+    };
+    match property(state, "type")? {
+        "left" => Some([pos[0] + x, pos[1], pos[2] + z]),
+        "right" => Some([pos[0] - x, pos[1], pos[2] - z]),
+        _ => None,
+    }
+}
+
+/// Where `Block.popResourceFromFace` puts a drop off the clicked face, and its motion; `draw`
+/// gives a random 0 to 1.
+fn face_drop(pos: [i32; 3], face: [i32; 3], mut draw: impl FnMut() -> f64) -> ([f64; 3], [f64; 3]) {
+    let at = std::array::from_fn(|a| {
+        let off = if face[a] == 0 { draw() * 0.5 - 0.25 } else { f64::from(face[a]) * 0.625 };
+        f64::from(pos[a]) + 0.5 + off - if a == 1 { 0.125 } else { 0.0 }
+    });
+    let motion = std::array::from_fn(|a| match (face[a], a) {
+        (0, 1) => draw() * 0.1,
+        (0, _) => draw() * 0.2 - 0.1,
+        (f, 1) => f64::from(f) * 0.1 + 0.1,
+        (f, _) => f64::from(f) * 0.1,
+    });
+    (at, motion)
+}
+
+/// `Block.popResourceFromFace`, unless the `block_drops` game rule is off.
+fn pop_from_face(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], face: [i32; 3], stack: ItemStack) {
+    let Some((at, motion)) = level.with_random(host, |r| face_drop(pos, face, || r.next_double())) else { return };
+    if matches!(host.game_rule("minecraft:block_drops"), Ok(mod_api::GameRuleValue::Bool(false))) {
+        return;
+    }
+    let _ = level.spawn_item_with_motion(host, at[0], at[1], at[2], stack, motion, 10);
 }
 
 fn write_hand(host: &mut dyn ServerHost, player: PlayerRef, hand: Hand, stack: ItemStack) {
@@ -717,22 +897,37 @@ impl mod_api::ItemPart for MekaTool {
         farm(host, event, &c).or_else(|| trim(host, event, &c))
     }
 
-    /// `ModuleDispenseBehavior` with the shearing unit (`onDispense`): shears the first mob in
-    /// front for 1 J; with nothing to shear the tool stays in the dispenser.
+    /// `ModuleDispenseBehavior` with the shearing unit (`onDispense`): shears a full hive in front
+    /// or cuts something's leads for free, or shears the first mob for 1 J; with nothing to shear
+    /// the tool stays in the dispenser.
     fn dispense_item(&self, host: &mut dyn ServerHost, event: &mut mod_api::DispenseItemEvent<'_>) -> Option<mod_api::Dispensed> {
         let c = Container::of(event.stack);
         c.enabled("mekanism:shearing_unit")?;
         let level = host.level(event.dimension)?;
         let d = event.facing.normal();
         let front = [event.pos[0] + d[0], event.pos[1] + d[1], event.pos[2] + d[2]];
+        if shear_hive(host, level, front, event.stack) {
+            return Some((Some(event.stack.clone()), 1000));
+        }
         let min = front.map(f64::from);
         let max = min.map(|v| v + 1.0);
         let held = energy(event.stack);
-        if let Some(cost) = shear_cost(false, held, shear_entity_usage()) {
-            for e in level.entities_in(&*host, min, max).unwrap_or_default() {
-                if host.mob(e).is_some_and(|m| m.shear(host)) {
-                    return Some((Some(crate::energy_items::with_stored(event.stack, held - cost)), 1000));
-                }
+        let cost = shear_cost(false, held, shear_entity_usage());
+        // `Leashable.leashableLeashedTo` looks this far for what something holds.
+        let near = level.entities_in(&*host, min.map(|v| v - 16.0), max.map(|v| v + 16.0)).unwrap_or_default();
+        if cut_leads(host, level, LeashHolder::Knot(front), centre(front), &near) {
+            return Some((Some(event.stack.clone()), 1000));
+        }
+        for e in level.entities_in(&*host, min, max).unwrap_or_default() {
+            let at = e.position(&*host).unwrap_or(centre(front));
+            if cut_leads(host, level, LeashHolder::Entity(e), at, &near) {
+                return Some((Some(event.stack.clone()), 1000));
+            }
+            if let Some(cost) = cost
+                && host.mob(e).is_some_and(|m| m.shear(host))
+            {
+                e.game_event(host, SHEAR);
+                return Some((Some(crate::energy_items::with_stored(event.stack, held - cost)), 1000));
             }
         }
         Some((Some(event.stack.clone()), 1001))
@@ -784,6 +979,44 @@ pub fn shear_cost(creative: bool, held: i64, usage: i64) -> Option<i64> {
     }
 }
 
+/// `ShearsDispenseItemBehavior.tryShearBeehive`: a full hive or nest gives its honeycomb. Adapted:
+/// the bees inside stay there, as nothing of Horizon's lets them out.
+fn shear_hive(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], tool: &ItemStack) -> bool {
+    let Some(state) = level.block_state(&*host, pos) else { return false };
+    if host.block_in_tag(state.block(), "minecraft:beehives") != Some(true) {
+        return false;
+    }
+    let Some(text) = host.block_state_string(state) else { return false };
+    if property(&text, "honey_level") != Some("5") {
+        return false;
+    }
+    let Some(empty) = host.block_state_id(&text.replace("honey_level=5", "honey_level=0")) else { return false };
+    let _ = level.play_sound(host, "minecraft:block.beehive.shear", centre(pos), mod_api::SoundSource::Blocks, 1.0, 1.0);
+    for stack in level.roll_loot(host, "minecraft:harvest/beehive", centre(pos), Some(tool), None).ok().flatten().unwrap_or_default() {
+        let _ = level.pop_resource(host, pos, stack);
+    }
+    let _ = level.set_block(host, pos, empty, mod_api::BlockUpdateFlags::NEIGHBORS | mod_api::BlockUpdateFlags::CLIENTS);
+    level.game_event(host, SHEAR, centre(pos), GameEventContext::default());
+    true
+}
+
+/// `Entity.shearOffAllLeashConnections`: drops the leads `holder`, at `at`, is on or holds, those
+/// of the entities in `near`. True when there was one.
+fn cut_leads(host: &mut dyn ServerHost, level: LevelRef, holder: LeashHolder, at: [f64; 3], near: &[EntityRef]) -> bool {
+    let mut cut = false;
+    for e in near {
+        let Some(held_by) = e.leash_holder(&*host).filter(|h| *h != LeashHolder::Unleashed) else { continue };
+        if held_by == holder || holder == LeashHolder::Entity(*e) {
+            cut |= e.detach_leash(host, true);
+        }
+    }
+    if cut {
+        level.game_event(host, SHEAR, at, GameEventContext::default());
+        let _ = level.play_sound(host, "minecraft:item.shears.snip", at, mod_api::SoundSource::Neutral, 1.0, 1.0);
+    }
+    cut
+}
+
 /// `ModuleShearingUnit.onItemUse`: trims what shears trim (vines and the like) for 1 J.
 fn trim(host: &mut dyn ServerHost, event: &mod_api::UseOnEvent<'_>, c: &Container) -> Option<InteractionResult> {
     c.enabled("mekanism:shearing_unit")?;
@@ -795,9 +1028,11 @@ fn trim(host: &mut dyn ServerHost, event: &mod_api::UseOnEvent<'_>, c: &Containe
     let creative = player.is_creative(&*host).unwrap_or(false);
     let cost = shear_cost(creative, held, shear_trim_usage())?;
     let flags = mod_api::BlockUpdateFlags::NEIGHBORS | mod_api::BlockUpdateFlags::CLIENTS;
+    let _ = player.trigger_item_used_on_block(host, event.pos, event.stack);
     if level.set_block(host, event.pos, cut.state, flags) != Ok(true) {
         return None;
     }
+    level.game_event(host, BLOCK_CHANGE, centre(event.pos), GameEventContext { source_entity: Some(player.entity()), affected_state: Some(cut.state) });
     if !cut.sound.is_empty() {
         let _ = level.play_sound(host, &cut.sound, centre(event.pos), mod_api::SoundSource::Blocks, 1.0, 1.0);
     }
@@ -859,11 +1094,27 @@ mod tests {
     }
 
     #[test]
-    fn bolts_join_each_block_to_one_a_step_nearer() {
-        let found = vec![([0, 0, 0], 0), ([1, 0, 0], 1), ([0, 1, 0], 1), ([2, 1, 0], 2), ([5, 5, 5], 2)];
-        let b = bolts(&found);
-        assert_eq!(b, vec![([0, 0, 0], [1, 0, 0]), ([0, 0, 0], [0, 1, 0]), ([1, 0, 0], [2, 1, 0])]);
-        assert!(bolts(&found[..1]).is_empty());
+    fn shapes_outline_their_union() {
+        let cube = shape_edges(&[[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]);
+        assert_eq!(cube.len(), 12);
+        assert!(cube.contains(&([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])));
+        // Two halves side by side are one cube, their seam no edge.
+        let halves = shape_edges(&[[0.0, 0.0, 0.0, 1.0, 0.5, 1.0], [0.0, 0.5, 0.0, 1.0, 1.0, 1.0]]);
+        assert_eq!(halves, cube);
+        // Stairs: an L's 6 corners, twice, and an edge along from each.
+        let stairs = [[0.0, 0.0, 0.0, 1.0, 0.5, 1.0], [0.0, 0.5, 0.5, 1.0, 1.0, 1.0]];
+        assert_eq!(shape_edges(&stairs).len(), 18);
+        assert!(shape_edges(&[]).is_empty());
+        assert_eq!(outline_bounds(&stairs), Some([0.0, 0.0, 0.0, 1.0, 1.0, 1.0]));
+        assert_eq!(outline_bounds(&[]), None);
+        assert_eq!((outline_width(0), outline_width(1920), outline_width(3840)), (2.5, 2.5, 5.0));
+    }
+
+    #[test]
+    fn the_border_keeps_blocks_in() {
+        let border = Some([-8.0, -8.0, 8.0, 8.0]);
+        assert!(within(border, [-8, 0, 7]) && within(None, [100, 0, 0]));
+        assert!(!within(border, [8, 0, 0]) && !within(border, [0, 0, -9]));
     }
 
     #[test]
@@ -884,10 +1135,16 @@ mod tests {
 
     #[test]
     fn rays_enter_by_the_near_face() {
-        assert_eq!(entry_face([0.5, 3.0, 0.5], [0.0, -1.0, 0.0], [0, 0, 0]), Some(BlockFace::Up));
-        assert_eq!(entry_face([-2.0, 0.5, 0.5], [1.0, 0.0, 0.0], [0, 0, 0]), Some(BlockFace::West));
-        assert_eq!(entry_face([0.5, 0.5, 3.0], [0.0, 0.0, -1.0], [0, 0, 0]), Some(BlockFace::South));
-        assert_eq!(entry_face([5.0, 5.0, 5.0], [1.0, 0.0, 0.0], [0, 0, 0]), None);
+        let (lo, hi) = ([0.0; 3], [1.0; 3]);
+        assert_eq!(entry_face([0.5, 3.0, 0.5], [0.0, -1.0, 0.0], lo, hi), Some(BlockFace::Up));
+        assert_eq!(entry_face([-2.0, 0.5, 0.5], [1.0, 0.0, 0.0], lo, hi), Some(BlockFace::West));
+        assert_eq!(entry_face([0.5, 0.5, 3.0], [0.0, 0.0, -1.0], lo, hi), Some(BlockFace::South));
+        assert_eq!(entry_face([5.0, 5.0, 5.0], [1.0, 0.0, 0.0], lo, hi), None);
+        assert_eq!(entry_face([0.5; 3], [1.0, 0.0, 0.0], lo, hi), None, "from inside");
+        // Down at a slab from the side: a full block would be entered by its west face.
+        let (eye, dir) = ([-1.0, 1.5, 0.5], [1.0, -0.6, 0.0]);
+        assert_eq!(entry_face(eye, dir, lo, hi), Some(BlockFace::West));
+        assert_eq!(entry_face(eye, dir, lo, [1.0, 0.5, 1.0]), Some(BlockFace::Up));
     }
 
     #[test]
@@ -895,16 +1152,18 @@ mod tests {
         // A line of ore along x from 0 to 9, stone elsewhere.
         let ore_at = |p: [i32; 3]| p[1] == 0 && p[2] == 0 && (0..10).contains(&p[0]);
         let same = |a: [i32; 3], b: [i32; 3]| ore_at(a) == ore_at(b) && (ore_at(b) || (b[1] == 0 && b[2] == 0));
-        let found = vein(&[[0, 0, 0]], 1, 0, same, ore_at);
+        let (found, links) = vein(&[[0, 0, 0]], 1, 0, same, ore_at);
         assert_eq!(found.len(), 10);
         assert_eq!(found.last().unwrap(), &([9, 0, 0], 9));
+        assert_eq!(links.len(), 9);
+        assert_eq!(links[1], ([1, 0, 0], [2, 0, 0]));
         // Not ore and not extended: only the block itself.
-        let found = vein(&[[-5, 0, 0]], 1, 0, |_, _| true, |_| false);
-        assert_eq!(found, vec![([-5, 0, 0], 0)]);
+        let (found, links) = vein(&[[-5, 0, 0]], 1, 0, |_, _| true, |_| false);
+        assert_eq!((found, links), (vec![([-5, 0, 0], 0)], vec![]));
         // Extended 1: the 26 neighbours too.
-        assert_eq!(vein(&[[0, 0, 0]], 1, 1, |_, _| true, |_| false).len(), 27);
+        assert_eq!(vein(&[[0, 0, 0]], 1, 1, |_, _| true, |_| false).0.len(), 27);
         // Capped at initial + 128 per kind.
-        assert_eq!(vein(&[[0, 0, 0]], 1, 0, |_, _| true, |_| true).len(), 129);
+        assert_eq!(vein(&[[0, 0, 0]], 1, 0, |_, _| true, |_| true).0.len(), 129);
         assert_eq!(vein_energy(5, 1.5, 2, false), 10);
         assert_eq!(vein_energy(5, 1.5, 4, true), 20);
     }
@@ -924,6 +1183,29 @@ mod tests {
         assert_eq!(farm_area([0, 0, 0], [0, 1, 0], 1, false).len(), 9);
         let axe = farm_area([0, 0, 0], [1, 0, 0], 1, true);
         assert!(axe.iter().all(|p| p[0] == 0) && axe.len() == 9);
+    }
+
+    #[test]
+    fn double_copper_chests_have_another_half() {
+        let chest = |facing: &str, kind: &str| other_half(&format!("minecraft:waxed_copper_chest[facing={facing},type={kind},waterlogged=false]"), [0, 5, 0]);
+        assert_eq!(chest("north", "left"), Some([1, 5, 0]));
+        assert_eq!(chest("north", "right"), Some([-1, 5, 0]));
+        assert_eq!(chest("east", "left"), Some([0, 5, 1]));
+        assert_eq!(chest("west", "right"), Some([0, 5, 1]));
+        assert_eq!(chest("south", "single"), None);
+        assert_eq!(other_half("minecraft:chest[facing=north,type=left]", [0, 5, 0]), None);
+        assert_eq!(property("minecraft:beehive[facing=north,honey_level=5]", "honey_level"), Some("5"));
+        assert_eq!(property("minecraft:stone", "honey_level"), None);
+    }
+
+    #[test]
+    fn farming_effects_follow_the_tool_and_face() {
+        assert_eq!(lightning_pos([1, 2, 3], [0, 0, -1], true), [1.5, 2.5, 3.0]);
+        assert_eq!(lightning_pos([1, 0, 3], [0, 1, 0], false), [1.5, 0.94, 3.5]);
+        assert_eq!((transform_event("wax_off"), transform_event("minecraft:scrape"), transform_event("none")), (Some(3004), Some(3005), None));
+        let (at, motion) = face_drop([0, 0, 0], [1, 0, 0], || 0.5);
+        assert_eq!(at, [1.125, 0.375, 0.5]);
+        assert_eq!(motion, [0.1, 0.05, 0.0]);
     }
 
     #[test]

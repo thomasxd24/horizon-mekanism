@@ -648,11 +648,12 @@ impl mod_api::BlockEntityPart for Holder {
                         max = burn;
                     }
                 }
-                if burn > 0 {
-                    burn -= 1;
-                    c.handle(crate::config::general::HEAT_PER_FUEL_TICK.get());
-                }
                 active = Some(burn > 0);
+                if burn > 0 {
+                    let ticks = burn.min(crate::config::general::FUELWOOD_TICK_MULTIPLIER.get());
+                    burn -= ticks;
+                    c.handle(crate::config::general::HEAT_PER_FUEL_TICK.get() * ticks as f64);
+                }
                 fields.nbt.insert("burn_time".into(), Tag::Int(burn as i32));
                 fields.nbt.insert("max_burn_time".into(), Tag::Int(max as i32));
             }
@@ -675,10 +676,7 @@ impl mod_api::BlockEntityPart for Holder {
             fields.data[5..7].copy_from_slice(&rate_data(loss));
         }
         if let Some(active) = active {
-            let text = if active { "true" } else { "false" };
-            if level.block_property(&*host, pos, "active").is_some_and(|v| v != text) {
-                host.set_block_property(pos, "active", text);
-            }
+            crate::active::show(host, level, pos, active);
         }
         if matches!(self.0, Kind::Conductor(_)) {
             // `ThermodynamicConductor.onContentsChanged`: clients hear of a temperature that

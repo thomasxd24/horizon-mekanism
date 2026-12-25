@@ -171,6 +171,11 @@ impl Def {
         self.fits & kind.bit() != 0
     }
 
+    /// `rendersHUD`: it has a line on a HUD, which its own switch hides.
+    pub fn renders_hud(&self) -> bool {
+        RENDERS_HUD.contains(&self.id)
+    }
+
     pub fn path(&self) -> &'static str {
         self.id.split_once(':').map_or(self.id, |(_, p)| p)
     }
@@ -297,6 +302,20 @@ pub fn index_of(id: &str) -> Option<usize> {
     MODULES.iter().position(|d| d.id == id)
 }
 
+/// The modules `MekanismModules` marks `rendersHUD`.
+const RENDERS_HUD: [&str; 10] = [
+    "mekanism:excavation_escalation_unit",
+    "mekanism:attack_amplification_unit",
+    "mekanism:blasting_unit",
+    "mekanism:vein_mining_unit",
+    "mekanism:vision_enhancement_unit",
+    "mekanism:nutritional_injection_unit",
+    "mekanism:dosimeter_unit",
+    "mekanism:geiger_unit",
+    "mekanism:jetpack_unit",
+    "mekanism:gravitational_modulating_unit",
+];
+
 /// A setting's value as saved.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
@@ -312,13 +331,15 @@ pub struct Installed {
     pub amount: u8,
     pub enabled: bool,
     pub mode_key: bool,
+    /// `render_hud`: whether the helmet's or the tool's HUD speaks of it ([`RENDERS_HUD`]).
+    pub hud: bool,
     pub config: BTreeMap<String, Value>,
 }
 
 impl Installed {
     fn new(d: &Def, amount: u8) -> Self {
         let config = d.configs.iter().filter(|c| c.present(amount)).map(|c| (c.name().to_owned(), c.default_value())).collect();
-        Installed { id: d.id.to_owned(), amount, enabled: d.enabled_default || !d.can_disable, mode_key: d.mode_key && d.mode_key_default, config }
+        Installed { id: d.id.to_owned(), amount, enabled: d.enabled_default || !d.can_disable, mode_key: d.mode_key && d.mode_key_default, hud: d.renders_hud(), config }
     }
 
     pub fn def(&self) -> Option<&'static Def> {
@@ -374,18 +395,32 @@ impl Installed {
         let mut c = Compound::new();
         c.insert("type".into(), Tag::String(self.id.as_str().into()));
         c.insert("amount".into(), Tag::Int(i32::from(self.amount)));
-        c.insert("enabled".into(), Tag::Byte(self.enabled as i8));
-        c.insert("handle_mode_change".into(), Tag::Byte(self.mode_key as i8));
-        let mut cfg = Compound::new();
-        for (k, v) in &self.config {
+        // `ModuleConfigListCodec`: records in the module's own order, the switches first.
+        let mut cfg = Vec::new();
+        let mut push = |name: &str, value: Tag| {
+            let mut record = Compound::new();
+            record.insert("name".into(), Tag::String(format!("mekanism:{name}").as_str().into()));
+            record.insert("value".into(), value);
+            cfg.push(Tag::Compound(record));
+        };
+        let def = self.def();
+        push("enabled", Tag::Byte(self.enabled as i8));
+        if def.is_some_and(|d| d.mode_key) {
+            push("handle_mode_change", Tag::Byte(self.mode_key as i8));
+        }
+        if def.is_some_and(Def::renders_hud) {
+            push("render_hud", Tag::Byte(self.hud as i8));
+        }
+        for c in def.map_or(&[][..], |d| d.configs) {
+            let Some(v) = self.config.get(c.name()) else { continue };
             let t = match v {
                 Value::Text(s) => Tag::String(s.as_str().into()),
                 Value::Flag(b) => Tag::Byte(*b as i8),
                 Value::Int(i) => Tag::Int(*i),
             };
-            cfg.insert(k.as_str().into(), t);
+            push(c.name(), t);
         }
-        c.insert("config".into(), Tag::Compound(cfg));
+        c.insert("config".into(), Tag::List(cfg));
         Tag::Compound(c)
     }
 
@@ -403,22 +438,41 @@ impl Installed {
         };
         let amount = int("amount").unwrap_or(1).clamp(1, i32::from(d.max)) as u8;
         let mut config = BTreeMap::new();
-        if let Some(Tag::Compound(cfg)) = c.get(&"config".into()) {
-            for (k, v) in cfg.iter() {
-                let v = match v {
-                    Tag::String(s) => Value::Text(s.to_string_lossy().to_string()),
-                    Tag::Byte(b) => Value::Flag(*b != 0),
-                    Tag::Int(i) => Value::Int(*i),
-                    _ => continue,
-                };
-                config.insert(k.to_string_lossy().to_string(), v);
+        let mut put = |k: &str, v: &Tag| {
+            let v = match v {
+                Tag::String(s) => Value::Text(s.to_string_lossy().to_string()),
+                Tag::Byte(b) => Value::Flag(*b != 0),
+                Tag::Int(i) => Value::Int(*i),
+                _ => return,
+            };
+            config.insert(k.to_owned(), v);
+        };
+        match c.get(&"config".into()) {
+            // Mekanism's own: `{name, value}` records.
+            Some(Tag::List(records)) => {
+                for t in records {
+                    let Tag::Compound(record) = t else { continue };
+                    if let (Some(Tag::String(name)), Some(v)) = (record.get(&"name".into()), record.get(&"value".into())) {
+                        let name = name.to_string_lossy();
+                        put(name.strip_prefix("mekanism:").unwrap_or(&name), v);
+                    }
+                }
             }
+            // Stacks saved by the port before it took Mekanism's layout.
+            Some(Tag::Compound(cfg)) => cfg.iter().for_each(|(k, v)| put(&k.to_string_lossy(), v)),
+            _ => {}
         }
+        let mut switch = |k: &str| match config.remove(k) {
+            Some(Value::Flag(b)) => Some(b),
+            _ => int(k).map(|v| v != 0),
+        };
+        let [enabled, mode_key, hud] = ["enabled", "handle_mode_change", "render_hud"].map(&mut switch);
         let mut m = Installed {
             id,
             amount,
-            enabled: !d.can_disable || int("enabled").is_none_or(|v| v != 0),
-            mode_key: d.mode_key && int("handle_mode_change").map_or(d.mode_key_default, |v| v != 0),
+            enabled: !d.can_disable || enabled.unwrap_or(true),
+            mode_key: d.mode_key && mode_key.unwrap_or(d.mode_key_default),
+            hud: d.renders_hud() && hud.unwrap_or(true),
             config,
         };
         m.refresh();
@@ -463,6 +517,11 @@ impl Container {
     pub fn to_tag(&self) -> Tag {
         let mut c = Compound::new();
         c.insert("modules".into(), Tag::List(self.modules.iter().map(Installed::to_tag).collect()));
+        let mut levels = Compound::new();
+        for (id, level) in enchantments(self) {
+            levels.insert(id.into(), Tag::Int(level as i32));
+        }
+        c.insert("enchantments".into(), Tag::Compound(levels));
         Tag::Compound(c)
     }
 
@@ -575,6 +634,16 @@ impl Container {
             return false;
         }
         m.mode_key = on;
+        true
+    }
+
+    /// `render_hud`: whether a HUD speaks of the module.
+    pub fn set_hud(&mut self, id: &str, on: bool) -> bool {
+        let Some(m) = self.get_mut(id) else { return false };
+        if !m.def().is_some_and(Def::renders_hud) {
+            return false;
+        }
+        m.hud = on;
         true
     }
 
@@ -1054,6 +1123,49 @@ mod tests {
         assert_eq!(back.get("mekanism:jetpack_unit").unwrap().choice("jetpack_mode"), 1);
         assert!(!back.get("mekanism:elytra_unit").unwrap().mode_key, "the elytra's mode key starts off");
         assert_eq!(Container::from_tag(&Tag::Int(3)), Container::default());
+    }
+
+    #[test]
+    fn stacks_of_mekanism_and_of_the_older_port_are_read() {
+        let text = |s: &str| Tag::String(s.into());
+        let compound = |pairs: Vec<(&str, Tag)>| pairs.into_iter().map(|(k, v)| (k.into(), v)).collect::<Compound>();
+        let record = |name: &str, v: Tag| Tag::Compound(compound(vec![("name", text(name)), ("value", v)]));
+        // `ModuleContainer.CODEC`'s layout.
+        let java = Tag::Compound(compound(vec![
+            ("modules", Tag::List(vec![Tag::Compound(compound(vec![
+                ("type", text("mekanism:jetpack_unit")),
+                ("amount", Tag::Int(2)),
+                ("config", Tag::List(vec![
+                    record("mekanism:enabled", Tag::Byte(0)),
+                    record("mekanism:handle_mode_change", Tag::Byte(0)),
+                    record("mekanism:render_hud", Tag::Byte(0)),
+                    record("mekanism:jetpack_mode", text("vector")),
+                    record("mekanism:jetpack_mult", text("fast")),
+                    record("mekanism:jetpack_mult.hover", text("normal")),
+                ])),
+            ]))])),
+            ("enchantments", Tag::Compound(Compound::new())),
+        ]));
+        let c = Container::from_tag(&java);
+        let m = c.get("mekanism:jetpack_unit").unwrap();
+        assert_eq!((m.amount, m.enabled, m.mode_key, m.hud), (2, false, false, false));
+        assert_eq!((m.choice("jetpack_mode"), m.choice("jetpack_mult")), (2, 2));
+        assert_eq!(c.to_tag(), java, "and written back the same");
+        let old = Tag::Compound(compound(vec![("modules", Tag::List(vec![Tag::Compound(compound(vec![
+            ("type", text("mekanism:jetpack_unit")),
+            ("amount", Tag::Int(2)),
+            ("enabled", Tag::Byte(0)),
+            ("handle_mode_change", Tag::Byte(0)),
+            ("config", Tag::Compound(compound(vec![("jetpack_mode", text("vector")), ("jetpack_mult", text("fast"))]))),
+        ]))]))]));
+        let o = Container::from_tag(&old);
+        let m = o.get("mekanism:jetpack_unit").unwrap();
+        assert_eq!((m.enabled, m.mode_key, m.hud, m.choice("jetpack_mode"), m.choice("jetpack_mult")), (false, false, true, 2, 2));
+        // Boots with frost walkers name the enchantment they give.
+        let mut boots = Container::default();
+        boots.install(Kind::Feet, "mekanism:frost_walker_unit", 2);
+        let Tag::Compound(t) = boots.to_tag() else { panic!() };
+        assert_eq!(t.get(&"enchantments".into()), Some(&Tag::Compound(compound(vec![("minecraft:frost_walker", Tag::Int(2))]))));
     }
 
     #[test]

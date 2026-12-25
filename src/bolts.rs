@@ -152,6 +152,39 @@ struct Living {
     segments: Vec<Segment>,
 }
 
+impl Living {
+    fn new(bolt: &Bolt, now: f64, rng: &mut Rng) -> Self {
+        Self { born: now, lifespan: bolt.lifespan, segments: bolt.generate(rng) }
+    }
+
+    fn quads(&self, at: [f64; 3], now: f64, color: u32, out: &mut Vec<PipelineQuad>) {
+        let life = ((now - self.born) / f64::from(self.lifespan)) as f32;
+        for quad in self.segments[shown(self.segments.len(), life)].iter().flatten() {
+            out.push(PipelineQuad::spanning(quad.map(|c| std::array::from_fn(|i| at[i] + f64::from(c[i]))), color));
+        }
+    }
+}
+
+/// One bolt with its own place in the world.
+pub struct Strike {
+    at: [f64; 3],
+    bolt: Living,
+}
+
+impl Strike {
+    pub fn new(at: [f64; 3], bolt: &Bolt, now: f64, rng: &mut Rng) -> Self {
+        Self { at, bolt: Living::new(bolt, now, rng) }
+    }
+
+    pub fn alive(&self, now: f64) -> bool {
+        (0.0..f64::from(self.bolt.lifespan)).contains(&(now - self.bolt.born))
+    }
+
+    pub fn quads(&self, now: f64, color: u32, out: &mut Vec<PipelineQuad>) {
+        self.bolt.quads(self.at, now, color, out);
+    }
+}
+
 #[derive(Default)]
 struct Owner {
     bolts: Vec<Living>,
@@ -169,7 +202,7 @@ impl Bolts {
         let o = self.0.entry(owner).or_default();
         if o.last.is_none_or(|(at, delay)| now - at >= f64::from(delay) || now < at) {
             o.last = Some((now, bolt.delay));
-            o.bolts.push(Living { born: now, lifespan: bolt.lifespan, segments: bolt.generate(rng) });
+            o.bolts.push(Living::new(bolt, now, rng));
         }
     }
 
@@ -178,10 +211,7 @@ impl Bolts {
         self.0.retain(|_, o| {
             o.bolts.retain(|b| now >= b.born && now - b.born < f64::from(b.lifespan));
             for b in &o.bolts {
-                let life = ((now - b.born) / f64::from(b.lifespan)) as f32;
-                for quad in b.segments[shown(b.segments.len(), life)].iter().flatten() {
-                    out.push(PipelineQuad::spanning(quad.map(|c| std::array::from_fn(|i| at[i] + f64::from(c[i]))), color));
-                }
+                b.quads(at, now, color, out);
             }
             // `MAX_OWNER_TRACK_TIME`, five seconds.
             !o.bolts.is_empty() || o.last.is_some_and(|(t, _)| now >= t && now - t < 100.0)

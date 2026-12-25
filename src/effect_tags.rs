@@ -1,20 +1,12 @@
 //! `#mekanism:speed_up_blacklist` (`MekanismAPITags.MobEffects.SPEED_UP_BLACKLIST`): the effects
 //! the scuba gear and the purification unit don't speed up (`MekanismUtils.shouldSpeedUpEffect`).
-//!
-//! Empty as shipped, for data packs to fill. The API can't test an effect against a tag, so a
-//! reload listener reads the tag files of `tags/mob_effect` itself and follows tags in tags.
-//!
-//! Adapted: a listener is given one file per tag, the topmost pack's, so where several packs
-//! add to the tag only the last one's entries count (vanilla adds them up).
+//! Empty as shipped, for data packs to fill.
 
-use mod_api::serde_json::{self, Value};
-use mod_api::{FileToIdConverter, Identifier, ReloadApply, ReloadResourceError, ServerReloadContext, ServerReloadListener};
+use mod_api::serde_json::Value;
+use mod_api::Host;
 use std::collections::BTreeSet;
-use std::sync::RwLock;
 
 const TAG: &str = "mekanism:speed_up_blacklist";
-
-static BLACKLIST: RwLock<BTreeSet<String>> = RwLock::new(BTreeSet::new());
 
 /// An id with its namespace.
 fn full(id: &str) -> String {
@@ -22,7 +14,7 @@ fn full(id: &str) -> String {
 }
 
 /// The ids in `tag`, through the tags it names; `read` gives a tag's file.
-fn members(tag: &str, read: &dyn Fn(&str) -> Option<Value>) -> BTreeSet<String> {
+pub(crate) fn members(tag: &str, read: &dyn Fn(&str) -> Option<Value>) -> BTreeSet<String> {
     let (mut out, mut seen, mut todo) = (BTreeSet::new(), BTreeSet::new(), vec![full(tag)]);
     while let Some(tag) = todo.pop() {
         if !seen.insert(tag.clone()) {
@@ -43,29 +35,16 @@ fn members(tag: &str, read: &dyn Fn(&str) -> Option<Value>) -> BTreeSet<String> 
     out
 }
 
-struct Listener;
-
-impl ServerReloadListener for Listener {
-    fn prepare(&self, context: &ServerReloadContext) -> Result<Box<dyn ReloadApply>, ReloadResourceError> {
-        let read = |id: &str| serde_json::from_slice(context.read(&Identifier::parse(id).ok()?)?).ok();
-        let found = members(TAG, &read);
-        Ok(<dyn ReloadApply>::new(move || *BLACKLIST.write().unwrap() = found))
-    }
-}
-
-pub fn add_listener(event: &mut mod_api::AddServerReloadListenersEvent<'_>) {
-    let (Ok(id), Ok(files)) = (Identifier::parse(TAG), FileToIdConverter::json("tags/mob_effect")) else { return };
-    let _ = event.listeners.add_listener(id, files, std::sync::Arc::new(Listener));
-}
-
 /// `shouldSpeedUpEffect`.
-pub fn should_speed_up(effect: &str) -> bool {
-    !BLACKLIST.read().unwrap().contains(&full(effect))
+pub fn should_speed_up(host: &dyn Host, effect: &str) -> bool {
+    let entry = host.registry_entry("minecraft:mob_effect", effect);
+    !entry.is_some_and(|e| host.registry_entry_in_tag(&e, TAG) == Some(true))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mod_api::serde_json;
 
     #[test]
     fn a_tags_members_come_through_its_tags() {
@@ -80,6 +59,5 @@ mod tests {
         let want = ["minecraft:speed", "minecraft:wither", "my:glow", "other:gone"].map(String::from);
         assert_eq!(members(TAG, &read), BTreeSet::from(want));
         assert!(members(TAG, &|_| None).is_empty());
-        assert!(should_speed_up("minecraft:poison"));
     }
 }

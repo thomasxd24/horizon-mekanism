@@ -10,14 +10,17 @@
 //!   lights (campfire, candle), or catches fire on the side hit, or TNT goes off;
 //! - a fluid puts it out.
 //!
+//! In every mode the block hit first reacts as to any projectile (`BlockState.onProjectileHit`):
+//! targets, bells, chorus flowers, decorated pots, big dripleaves and amethyst. The flame itself
+//! isn't on fire, so TNT, campfires and candles leave that to Inferno.
+//!
 //! Its mode, its shooter and its motion are its attachment, saved with it.
 //!
-//! Adapted: the client gets every move from the server instead of flying the flame itself; a
-//! block doesn't react to it as to a projectile (`BlockState.onProjectileHit`: targets, bells,
-//! chorus flowers). Horizon places a general entity only through a colliding move (its
-//! `teleport_to` answers true and does nothing for one), where Mekanism's flies through whatever
-//! its middle clears: so the entity's own box is all but a point, and Mekanism's 0.5 by 0.5
-//! blocks (`SIZE`) count only where its tick measures them.
+//! Adapted: Horizon doesn't move a mod's general entity, so the entity itself stays where it was
+//! shot; the server ([`tick`]) and the client ([`draw`]) each work out from its motion where the
+//! flame is. A target's and a dripleaf's ticks are kept here ([`tick_resets`]), as the API can't
+//! schedule one from an entity's tick. A target hit counts for vanilla's own `target_hit`
+//! advancement ([`bullseye`]); the API fires no vanilla trigger for others.
 
 // The tick's helpers serve the native build's entity part only.
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -25,7 +28,7 @@
 use crate::weapons::{Mode, look};
 use mod_api::{
     AttachmentCodec, AttachmentError, AttachmentQueries, AttachmentType, BlockFace, ClipBlock, ClipFluid, Compound, EntityRef, EntitySpawn, Hand, Holder, Host, Identifier, ItemStack, LevelRef, MainHand, ModelRef, PlayerRef, RecipeInput,
-    RandomSource, Registrar, ServerHost, SpawnBody, Tag,
+    BlockKey, BlockState, BlockUpdateFlags, GameEventContext, RandomSource, Registrar, ServerHost, SoundSource, SpawnBody, StatType, Tag,
 };
 use std::sync::{Mutex, OnceLock};
 
@@ -37,12 +40,8 @@ const DAMAGE: f32 = 10.0;
 /// `shootFromRotation`'s power (blocks a tick) and inaccuracy.
 const POWER: f64 = 0.5;
 const INACCURACY: f64 = 0.0172275;
-/// `EntityFlame`'s width and height, for its tick.
+/// `EntityFlame`'s width and height.
 const SIZE: f64 = 0.5;
-/// The width and height the entity is declared with: it must not catch on blocks beside its path.
-const BODY: f64 = 0.01;
-/// `gear.flamethrower.destroyItems`.
-const DESTROYS_ITEMS: bool = true;
 /// How old a dropped stack must be to smelt or burn in Heat mode.
 const ITEM_AGE: i32 = 100;
 const EXTINGUISH: &str = "minecraft:block.fire.extinguish";
@@ -323,14 +322,14 @@ fn hit_entity(host: &mut dyn ServerHost, level: LevelRef, flame: &Flame, e: Enti
         if smelt_item(host, level, target) {
             let _ = SMELTED_AT.set(host.attachments(), Holder::Entity(target.id()), ticks);
             if let Some(at) = target.position(&*host) {
-                smoke(host, level, block_of(at));
+                smoke(host, level, block_of(at), 1);
             }
             let _ = e.play_sound(host, EXTINGUISH, 1.0, 1.0);
             return;
         }
     }
     // `burn`: 10 flamethrower damage, then 5 s on fire.
-    if (!is_item || DESTROYS_ITEMS) && target.hurt(host, "mekanism:flamethrower", DAMAGE, Some(e), owner) == Some(true) {
+    if (!is_item || crate::config::gear::FLAMETHROWER_DESTROY_ITEMS.get()) && target.hurt(host, "mekanism:flamethrower", DAMAGE, Some(e), owner) == Some(true) {
         target.set_remaining_fire_ticks(host, 100);
     }
 }
@@ -338,8 +337,13 @@ fn hit_entity(host: &mut dyn ServerHost, level: LevelRef, flame: &Flame, e: Enti
 /// `EntityFlame.onHitBlock`; `at` is where the flame is, `e` none before it is in the world.
 fn hit_block(host: &mut dyn ServerHost, level: LevelRef, flame: &Flame, at: [f64; 3], e: Option<EntityRef>, hit: &mod_api::ClipHit) {
     let pos = hit.block;
+    let shooter = flame.owner.and_then(|u| host.player(u));
+    projectile_hit(host, level, shooter, e, hit);
+    // `Projectile.onHit`.
+    let context = GameEventContext { source_entity: e, affected_state: level.block_state(&*host, pos) };
+    let _ = level.game_event(host, "minecraft:projectile_land", pos.map(|v| f64::from(v) + 0.5), context);
     if level.fluid_state(&*host, pos).is_some_and(|f| !f.is_empty()) {
-        smoke(host, level, block_of(at));
+        smoke(host, level, block_of(at), 1);
         match e {
             Some(e) => {
                 let _ = e.play_sound(host, EXTINGUISH, 1.0, 1.0);
@@ -357,14 +361,207 @@ fn hit_block(host: &mut dyn ServerHost, level: LevelRef, flame: &Flame, at: [f64
     match flame.mode {
         Mode::Combat => {}
         Mode::Heat => {
-            if let Some(player) = flame.owner.and_then(|u| host.player(u)) {
-                smelt_block(host, level, pos, player);
+            if let Some(player) = shooter {
+                smelt_block(host, level, pos, hit.face, player);
             }
         }
-        Mode::Inferno => {
-            let shooter = flame.owner.and_then(|u| host.player(u));
-            set_alight(host, level, pos, hit.face, shooter);
+        Mode::Inferno => set_alight(host, level, pos, hit.face, shooter),
+    }
+}
+
+/// A block tick a hit is owed (`Level.scheduleTick`).
+struct Reset {
+    dimension: String,
+    pos: [i32; 3],
+    block: BlockKey,
+    due: i64,
+}
+
+static RESETS: Mutex<Vec<Reset>> = Mutex::new(Vec::new());
+
+/// Ticks the block at `pos` in `delay` ticks, unless it already waits for one.
+fn schedule(host: &dyn Host, level: LevelRef, pos: [i32; 3], block: BlockKey, delay: i64) {
+    let dimension = host.dimension().to_owned();
+    let due = level.game_time(host).unwrap_or(0) + delay;
+    let mut resets = RESETS.lock().unwrap_or_else(|e| e.into_inner());
+    if !resets.iter().any(|r| r.pos == pos && r.block == block && r.dimension == dimension) {
+        resets.push(Reset { dimension, pos, block, due });
+    }
+}
+
+/// `level_tick_post`: the ticks due in `level`. One in an unloaded chunk waits for it.
+pub fn tick_resets(host: &mut dyn ServerHost, level: LevelRef) {
+    let now = level.game_time(&*host).unwrap_or(0);
+    run_resets(host, level, |due| due <= now);
+}
+
+/// `server_stopping`: what is still owed happens now, as it isn't saved.
+pub fn settle_resets(host: &mut dyn ServerHost) {
+    if let Some(level) = host.level(host.dimension()) {
+        run_resets(host, level, |_| true);
+    }
+    RESETS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+fn run_resets(host: &mut dyn ServerHost, level: LevelRef, is_due: impl Fn(i64) -> bool) {
+    if RESETS.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+        return;
+    }
+    let dimension = host.dimension().to_owned();
+    if host.level(&dimension) != Some(level) {
+        return;
+    }
+    let mut ready = vec![];
+    RESETS.lock().unwrap_or_else(|e| e.into_inner()).retain(|r| {
+        if r.dimension != dimension || !is_due(r.due) {
+            return true;
         }
+        let Some(state) = level.block_state(&*host, r.pos) else { return true };
+        if state.block() == r.block {
+            ready.push(r.pos);
+        }
+        false
+    });
+    // The lock is free again: a tick may set off anything.
+    for pos in ready {
+        let _ = level.block_tick(host, pos);
+    }
+}
+
+/// Property `key` of a state's text (`minecraft:bell[attachment=floor,facing=north]`).
+fn property<'a>(state: &'a str, key: &str) -> Option<&'a str> {
+    let (_, all) = state.strip_suffix(']')?.split_once('[')?;
+    all.split(',').filter_map(|p| p.split_once('=')).find(|(k, _)| *k == key).map(|(_, v)| v)
+}
+
+/// The state's text with property `key` at `value`; none without that property.
+fn with_property(state: &str, key: &str, value: &str) -> Option<String> {
+    property(state, key)?;
+    let (block, all) = state.strip_suffix(']')?.split_once('[')?;
+    let all: Vec<String> = all.split(',').map(|p| if p.split_once('=').is_some_and(|(k, _)| k == key) { format!("{key}={value}") } else { p.to_owned() }).collect();
+    Some(format!("{block}[{}]", all.join(",")))
+}
+
+/// `minecraft:adventure/bullseye`: the middle of a target from at least 30 blocks away on the level.
+fn bullseye(power: i32, shooter: Option<[f64; 3]>, at: [f64; 3]) -> bool {
+    power == 15 && shooter.is_some_and(|s| (s[0] - at[0]).hypot(s[2] - at[2]) >= 30.0)
+}
+
+/// `TargetBlock.getRedstoneStrength`: by how near the middle of `face` the hit is.
+fn target_power(face: BlockFace, at: [f64; 3]) -> i32 {
+    let [x, y, z] = at.map(|v| (v - v.floor() - 0.5).abs());
+    let off = match face {
+        BlockFace::Down | BlockFace::Up => x.max(z),
+        BlockFace::North | BlockFace::South => x.max(y),
+        _ => y.max(z),
+    };
+    ((15.0 * ((0.5 - off) / 0.5).clamp(0.0, 1.0)).ceil() as i32).max(1)
+}
+
+/// `BellBlock.isProperHit`; `y` is how high in its block the bell is hit.
+fn rings(state: &str, face: BlockFace, y: f64) -> bool {
+    let hit_z = match face {
+        BlockFace::North | BlockFace::South => true,
+        BlockFace::West | BlockFace::East => false,
+        _ => return false,
+    };
+    if y > f64::from(0.8124_f32) {
+        return false;
+    }
+    let along_z = matches!(property(state, "facing"), Some("north" | "south"));
+    match property(state, "attachment") {
+        Some("floor") => along_z == hit_z,
+        Some("single_wall" | "double_wall") => along_z != hit_z,
+        Some("ceiling") => true,
+        _ => false,
+    }
+}
+
+/// `Direction.get3DDataValue`.
+fn face_index(face: BlockFace) -> i32 {
+    match face {
+        BlockFace::Down => 0,
+        BlockFace::Up => 1,
+        BlockFace::North => 2,
+        BlockFace::South => 3,
+        BlockFace::West => 4,
+        _ => 5,
+    }
+}
+
+/// `Projectile.mayInteract` and `mayBreak` (a flame is one of `#impact_projectiles`).
+fn may_shatter(host: &dyn Host, level: LevelRef, shooter: Option<PlayerRef>, pos: [i32; 3]) -> bool {
+    matches!(level.game_rule(host, "minecraft:projectiles_can_break_blocks"), Ok(Some(mod_api::GameRuleValue::Bool(true)))) && shooter.is_none_or(|p| p.may_interact(host, pos) != Some(false))
+}
+
+/// `Projectile.onHitBlock`: what the block hit does about any projectile
+/// (`BlockState.onProjectileHit`).
+fn projectile_hit(host: &mut dyn ServerHost, level: LevelRef, shooter: Option<PlayerRef>, e: Option<EntityRef>, hit: &mod_api::ClipHit) {
+    let pos = hit.block;
+    let Some(state) = level.block_state(&*host, pos) else { return };
+    let id = state.block().id(&*host).to_string();
+    let middle = pos.map(|v| f64::from(v) + 0.5);
+    let both = BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS;
+    match id.as_str() {
+        "minecraft:target" => {
+            let Some(text) = host.block_state_string(state) else { return };
+            // Lit already: it waits for its tick (`hasScheduledTick`).
+            if property(&text, "power") == Some("0")
+                && let Some(lit) = with_property(&text, "power", &target_power(hit.face, hit.location).to_string()).and_then(|t| host.block_state_id(&t))
+            {
+                let _ = level.set_block(host, pos, lit, both);
+                schedule(&*host, level, pos, state.block(), 8);
+            }
+            if let Some(p) = shooter {
+                let _ = p.award_stat(host, StatType::Custom, "minecraft:target_hit", 1);
+                if bullseye(target_power(hit.face, hit.location), p.entity().position(&*host), hit.location)
+                    && let Ok(id) = Identifier::parse("minecraft:adventure/bullseye")
+                {
+                    let _ = p.award_advancement(host, &id, Some("bullseye"));
+                }
+            }
+        }
+        "minecraft:bell" => {
+            let Some(text) = host.block_state_string(state) else { return };
+            if !rings(&text, hit.face, hit.location[1] - f64::from(pos[1])) {
+                return;
+            }
+            let _ = level.block_event(host, pos, state.block(), 1, face_index(hit.face));
+            let _ = level.play_sound(host, "minecraft:block.bell.use", middle, SoundSource::Blocks, 2.0, 1.0);
+            let _ = level.game_event(host, "minecraft:block_change", middle, GameEventContext { source_entity: shooter.map(|p| p.entity()), affected_state: None });
+            if let Some(p) = shooter {
+                let _ = p.award_stat(host, StatType::Custom, "minecraft:bell_ring", 1);
+            }
+        }
+        "minecraft:chorus_flower" | "minecraft:decorated_pot" => {
+            if !may_shatter(&*host, level, shooter, pos) {
+                return;
+            }
+            // A cracked pot drops its sherds.
+            let cracked = host.block_state_string(state).and_then(|t| with_property(&t, "cracked", "true")).and_then(|t| host.block_state_id(&t));
+            if let Some(cracked) = cracked {
+                let _ = level.set_block(host, pos, cracked, BlockUpdateFlags::INVISIBLE | BlockUpdateFlags::SKIP_BLOCK_ENTITY_SIDE_EFFECTS);
+            }
+            let _ = level.destroy_block_with_entity(host, pos, true, e, None, false);
+        }
+        "minecraft:big_dripleaf" => {
+            let Some(text) = host.block_state_string(state) else { return };
+            let Some(full) = with_property(&text, "tilt", "full").and_then(|t| host.block_state_id(&t)) else { return };
+            if full != state {
+                let _ = level.set_block(host, pos, full, BlockUpdateFlags::CLIENTS);
+                let _ = level.game_event(host, "minecraft:block_change", middle, GameEventContext { source_entity: e, affected_state: None });
+            }
+            let pitch = level.with_random(host, |r| 0.8 + 0.4 * r.next_double()).unwrap_or(1.0) as f32;
+            let _ = level.play_sound(host, "minecraft:block.big_dripleaf.tilt_down", middle, SoundSource::Blocks, 1.0, pitch);
+            schedule(&*host, level, pos, state.block(), 100);
+        }
+        "minecraft:amethyst_block" | "minecraft:budding_amethyst" | "minecraft:amethyst_cluster" | "minecraft:large_amethyst_bud" | "minecraft:medium_amethyst_bud" | "minecraft:small_amethyst_bud" => {
+            for sound in ["minecraft:block.amethyst_block.hit", "minecraft:block.amethyst_block.chime"] {
+                let pitch = level.with_random(host, |r| 0.5 + 1.2 * r.next_double()).unwrap_or(1.0) as f32;
+                let _ = level.play_sound(host, sound, middle, SoundSource::Blocks, 1.0, pitch);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -389,12 +586,15 @@ fn set_block(host: &mut dyn ServerHost, pos: [i32; 3], what: &str) {
 }
 
 /// Inferno's part of `onHitBlock`: lights the block, sets fire on the side hit, or sets TNT off.
-/// Adapted: `EventHooks.onBlockPlace`, which lets protection refuse what the shooter places, is
-/// the shooter's own leave to build there. Setting TNT off fires no event in Java either.
+/// Setting TNT off fires no event in Java either.
 fn set_alight(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], face: BlockFace, shooter: Option<PlayerRef>) {
     let id = block_id(&*host, level, pos);
     // `FIRESTARTER_LIGHT`: campfires, candles and candle cakes.
-    if (id.ends_with("campfire") || id.ends_with("candle") || id.ends_with("candle_cake")) && may_place(&*host, shooter, pos) && light(host, level, pos) {
+    if (id.ends_with("campfire") || id.ends_with("candle") || id.ends_with("candle_cake"))
+        && let Some(lit) = lit_state(&*host, level, pos)
+        && may_place(host, shooter, pos, face, lit)
+        && level.set_block(host, pos, lit, BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS) == Ok(true)
+    {
         return;
     }
     let n = face_normal(face);
@@ -403,14 +603,15 @@ fn set_alight(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], face: B
     if block_id(&*host, level, side).ends_with("air") {
         let below = block_id(&*host, level, add_i(side, [0, -1, 0]));
         let fire = if matches!(below.as_str(), "minecraft:soul_sand" | "minecraft:soul_soil") { "minecraft:soul_fire" } else { "minecraft:fire" };
-        if holds_fire(&*host, level, side, fire) {
-            if may_place(&*host, shooter, side) {
+        let Some(state) = host.block_state_id(fire) else { return };
+        if level.can_survive(&*host, side, state) == Ok(true) {
+            if may_place(host, shooter, side, face, state) {
                 set_block(host, side, fire);
             }
             return;
         }
         let framed = [BlockFace::Down, BlockFace::Up, BlockFace::North, BlockFace::South, BlockFace::West, BlockFace::East].iter().any(|f| block_id(&*host, level, add_i(side, face_normal(*f))) == "minecraft:obsidian");
-        if framed && may_place(&*host, shooter, side) {
+        if framed && may_place(host, shooter, side, face, state) {
             set_block(host, side, fire);
             // Nothing lit: the frame wasn't one.
             if block_id(&*host, level, side) != fire {
@@ -434,26 +635,19 @@ fn add_i(a: [i32; 3], b: [i32; 3]) -> [i32; 3] {
     std::array::from_fn(|i| a[i] + b[i])
 }
 
-/// Whether the shooter may change the block at `pos`: not in adventure, nor where they may not
-/// touch the world. A flame without a player behind it may.
-fn may_place(host: &dyn Host, shooter: Option<PlayerRef>, pos: [i32; 3]) -> bool {
-    shooter.is_none_or(|p| p.may_build(host) != Some(false) && p.may_interact(host, pos) != Some(false))
+/// `EventHooks.onBlockPlace`: whether nothing refuses the shooter `state` at `pos`. A flame
+/// without a player behind it has nobody to ask for.
+fn may_place(host: &mut dyn ServerHost, shooter: Option<PlayerRef>, pos: [i32; 3], face: BlockFace, state: BlockState) -> bool {
+    shooter.is_none_or(|p| p.place_canceled(host, pos, face, state) != Some(true))
 }
 
-fn holds_fire(host: &dyn Host, level: LevelRef, pos: [i32; 3], fire: &str) -> bool {
-    let Some(state) = host.block_state_id(fire) else { return false };
-    level.can_survive(host, pos, state) == Ok(true)
-}
-
-/// Sets `lit` on an unlit, dry block. True when it did.
-fn light(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> bool {
-    let Some(state) = level.block_state(&*host, pos) else { return false };
-    let Some(text) = host.block_state_string(state) else { return false };
-    if !text.contains("lit=false") || text.contains("waterlogged=true") {
-        return false;
+/// The unlit, dry block at `pos` lit.
+fn lit_state(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<BlockState> {
+    let text = host.block_state_string(level.block_state(host, pos)?)?;
+    if property(&text, "lit") != Some("false") || property(&text, "waterlogged") == Some("true") {
+        return None;
     }
-    let Some(lit) = host.block_state_id(&text.replace("lit=false", "lit=true")) else { return false };
-    level.set_block(host, pos, lit, mod_api::BlockUpdateFlags::NEIGHBORS | mod_api::BlockUpdateFlags::CLIENTS) == Ok(true)
+    host.block_state_id(&with_property(&text, "lit", "true")?)
 }
 
 fn smelted(host: &dyn Host, level: LevelRef, stack: &ItemStack) -> Option<ItemStack> {
@@ -471,19 +665,25 @@ fn smelt_item(host: &mut dyn ServerHost, level: LevelRef, item: EntityRef) -> bo
 }
 
 /// `EntityFlame.smeltBlock`: a block whose item smelts into a block becomes it; into an item,
-/// it breaks into that item.
-fn smelt_block(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], player: PlayerRef) {
+/// or into a block the shooter may not place, it breaks into that item.
+fn smelt_block(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], face: BlockFace, player: PlayerRef) {
     let Some(state) = level.block_state(&*host, pos) else { return };
     let id = state.block().id(&*host).to_string();
+    // Broken by the hit itself.
+    if id.ends_with(":air") {
+        return;
+    }
     let Some(item) = Identifier::parse(&id).ok().and_then(|i| host.item_key(&i)) else { return };
     let Some(stack) = ItemStack::new(item, 1) else { return };
     // `fireBlockBreak`.
-    if !may_place(&*host, Some(player), pos) {
+    if player.break_canceled(host, pos) == Some(true) {
         return;
     }
     let Some(out) = smelted(&*host, level, &stack) else { return };
     let out_id = out.item().id(&*host).to_string();
-    if host.block_key(&out_id).is_some() {
+    if let Some(made) = host.block_state_id(&out_id)
+        && may_place(host, Some(player), pos, face, made)
+    {
         set_block(host, pos, &out_id);
     } else {
         let _ = level.remove_block(host, pos, false);
@@ -492,16 +692,17 @@ fn smelt_block(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], player
         }
     }
     let _ = level.block_break_effect(host, pos, state);
-    smoke(host, level, pos);
+    smoke(host, level, pos, 3);
 }
 
-/// `spawnParticlesAt`: ten puffs of smoke about the block's corner.
-fn smoke(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) {
+/// `spawnParticlesAt`: ten puffs of smoke about the block's corner, of `count` particles each (3
+/// from its `ServerLevel` form, for a smelted block; 1 from the other).
+fn smoke(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], count: i32) {
     let Some(key) = SMOKE.get() else { return };
     let puffs = level.with_random(host, |r| std::array::from_fn::<[f64; 3], 10, _>(|_| std::array::from_fn(|_| r.next_double() - 0.5)));
     for puff in puffs.unwrap_or_default() {
         let at = add(pos.map(f64::from), puff);
-        let _ = level.send_particles(host, &mod_api::ParticleOptions::simple(*key), None, at, [0.0; 3], 0.0, 1);
+        let _ = level.send_particles(host, &mod_api::ParticleOptions::simple(*key), None, at, [0.0; 3], 0.0, count);
     }
 }
 
@@ -578,8 +779,8 @@ pub fn draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::SubmitCustomGeo
 
 pub fn register(r: &mut dyn Registrar) {
     let _ = SMOKE.set(r.particle_key("minecraft:smoke"));
-    // Mekanism sends its place once a second and lets the client fly it; here each tick.
-    let _ = r.declare_general_entity(ENTITY, mod_api::GeneralEntityCategory::Misc, BODY, BODY, mod_api::GeneralSavePolicy::Save, true, 4, 1, 1, &[]);
+    // The entity stays where it was shot, so its box is in nothing's way.
+    let _ = r.declare_general_entity(ENTITY, mod_api::GeneralEntityCategory::Misc, SIZE, SIZE, mod_api::GeneralSavePolicy::Save, true, 4, 1, 1, &[]);
     #[cfg(not(target_arch = "wasm32"))]
     r.entity_part(ENTITY, Part);
 }
@@ -589,12 +790,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_bullseye_is_thirty_blocks_off_on_the_level() {
+        assert!(bullseye(15, Some([0.0, 90.0, 0.0]), [30.0, 64.0, 0.0]));
+        assert!(!bullseye(15, Some([0.0, 90.0, 0.0]), [29.0, 64.0, 0.0]));
+        assert!(!bullseye(14, Some([0.0; 3]), [40.0, 0.0, 0.0]) && !bullseye(15, None, [0.0; 3]));
+    }
+
+    #[test]
     fn state_round_trips() {
         for owner in [None, Some(0x0123_4567_89AB_CDEF_FEDC_BA98_7654_3210)] {
             let f = Flame { mode: Mode::Inferno, owner, left_owner: true, motion: [0.1, -0.25, 0.4], born: 77 };
             assert_eq!(Flame::read(&f.write()), Some(f));
         }
         assert_eq!(Flame::read(&Compound::new()), None);
+    }
+
+    #[test]
+    fn state_text_is_read_and_changed() {
+        let bell = "minecraft:bell[attachment=floor,facing=north,powered=false]";
+        assert_eq!(property(bell, "facing"), Some("north"));
+        assert_eq!(property(bell, "power"), None, "not a part of a name");
+        assert_eq!(property("minecraft:stone", "facing"), None);
+        assert_eq!(with_property(bell, "facing", "east").as_deref(), Some("minecraft:bell[attachment=floor,facing=east,powered=false]"));
+        assert_eq!(with_property("minecraft:target[power=0]", "power", "12").as_deref(), Some("minecraft:target[power=12]"));
+        assert_eq!(with_property(bell, "lit", "true"), None);
+    }
+
+    #[test]
+    fn a_target_powers_by_the_distance_from_its_middle() {
+        assert_eq!(target_power(BlockFace::North, [10.5, 64.5, 3.0]), 15);
+        assert_eq!(target_power(BlockFace::North, [10.75, 64.5, 3.0]), 8);
+        assert_eq!(target_power(BlockFace::Up, [-0.5, 65.0, -3.0]), 1, "the edge");
+        assert_eq!(target_power(BlockFace::East, [11.0, 64.5, -3.5]), 15);
+    }
+
+    #[test]
+    fn a_bell_rings_on_its_open_sides() {
+        let bell = |attachment: &str| format!("minecraft:bell[attachment={attachment},facing=north,powered=false]");
+        assert!(rings(&bell("floor"), BlockFace::South, 0.5));
+        assert!(!rings(&bell("floor"), BlockFace::East, 0.5));
+        assert!(rings(&bell("single_wall"), BlockFace::East, 0.5));
+        assert!(!rings(&bell("double_wall"), BlockFace::North, 0.5));
+        assert!(rings(&bell("ceiling"), BlockFace::West, 0.5));
+        assert!(!rings(&bell("ceiling"), BlockFace::West, 0.9), "its bar");
+        assert!(!rings(&bell("ceiling"), BlockFace::Up, 0.5));
     }
 
     #[test]

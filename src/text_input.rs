@@ -7,10 +7,14 @@
 use mod_api::{ClientHost, Flow, PayloadCodec, PayloadId, Registrar, ServerHost, ToServer};
 use std::sync::{Mutex, OnceLock};
 
-#[derive(Default)]
-struct Field {
+/// One field's text, cursor and selection: the shared one of the blocks' screens, or a window's
+/// own ([`Field::standalone`]: the colour window's numbers).
+#[derive(Clone, Debug, Default)]
+pub struct Field {
     menu: Option<&'static str>,
     focused: bool,
+    /// When a standalone field was first drawn with the focus (`EditBox.focusedTime`).
+    focused_at: Option<u64>,
     typed: String,
     /// Where typing goes, in characters, and where the selection started (the same: none).
     cursor: usize,
@@ -19,6 +23,8 @@ struct Field {
     scroll: usize,
     /// A click (or, extending the selection, a drag or shift-click) the next draw places.
     press: Option<([f32; 2], bool)>,
+    /// The same for a standalone field: how far into its text, in pixels.
+    clicks: Vec<(f32, bool)>,
     /// The last click was in the field: a drag selects.
     dragging: bool,
     max: usize,
@@ -70,6 +76,134 @@ pub fn submit(menu: &'static str) {
 }
 
 impl Field {
+    /// A field of a window that passes on its clicks and keys itself.
+    pub fn standalone(max: usize, allowed: fn(char) -> bool) -> Self {
+        Self { max, allowed: Some(allowed), ..Self::default() }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.typed
+    }
+
+    pub fn has_focus(&self) -> bool {
+        self.focused
+    }
+
+    /// `EditBox.setValue`: another text, the cursor after it.
+    pub fn set(&mut self, text: &str) {
+        text.clone_into(&mut self.typed);
+        let end = self.len();
+        self.move_to(end, false);
+    }
+
+    /// A press `x` pixels into the text, which takes the focus (extending the selection with
+    /// `extend`), or `None` for one elsewhere, which takes it away. The next draw, which knows
+    /// the characters' widths, places the cursor.
+    pub fn click(&mut self, x: Option<f32>, extend: bool) {
+        let had = std::mem::replace(&mut self.focused, x.is_some());
+        if !(had && self.focused) {
+            self.focused_at = None;
+        }
+        self.dragging = self.focused;
+        self.clicks.extend(x.map(|x| (x, extend && had)));
+    }
+
+    /// The mouse dragged from a click in the field: it selects up to there.
+    pub fn drag(&mut self, x: f32) {
+        if self.dragging {
+            self.clicks.push((x, true));
+        }
+    }
+
+    pub fn release(&mut self) {
+        self.dragging = false;
+    }
+
+    pub fn type_char(&mut self, c: char) {
+        if self.focused && self.allowed.is_some_and(|ok| ok(c)) {
+            self.insert(c.encode_utf8(&mut [0; 4]));
+        }
+    }
+
+    /// `GuiTextField.keyPressed`'s paste: nothing of a text with a character the field refuses.
+    pub fn paste_whole(&mut self, text: &str) {
+        if self.allowed.is_some_and(|ok| text.chars().all(ok)) {
+            self.insert(text);
+        }
+    }
+
+    /// `EditBox.keyPressed`: the arrows, Home and End move the cursor (with Shift they select,
+    /// with Control by words), Backspace and Delete, Control with A, C, X and V.
+    pub fn edit_key(&mut self, host: &dyn ClientHost, key: &str, modifiers: u32) {
+        // GLFW's shift and control bits.
+        let (shift, control) = (modifiers & 1 != 0, modifiers & 2 != 0);
+        match key {
+            "key.keyboard.backspace" => self.delete(true, control),
+            "key.keyboard.delete" => self.delete(false, control),
+            "key.keyboard.left" | "key.keyboard.right" => {
+                let at = self.toward(key == "key.keyboard.left", control);
+                self.move_to(at, shift);
+            }
+            "key.keyboard.home" => self.move_to(0, shift),
+            "key.keyboard.end" => {
+                let end = self.len();
+                self.move_to(end, shift);
+            }
+            "key.keyboard.a" if control => (self.anchor, self.cursor) = (0, self.len()),
+            "key.keyboard.c" | "key.keyboard.x" if control => {
+                let text = self.selected();
+                if !text.is_empty() && set_clipboard(host, &text) && key == "key.keyboard.x" {
+                    self.insert("");
+                }
+            }
+            "key.keyboard.v" if control => {
+                if let Some(text) = clipboard(host) {
+                    self.paste_whole(&text);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether the cursor shows at `now` (`EditBox`: 300 ms on, 300 ms off, from the focus).
+    fn blinks_on(&mut self, now: u64) -> bool {
+        self.focused && (now.saturating_sub(*self.focused_at.get_or_insert(now)) / 300).is_multiple_of(2)
+    }
+
+    /// `EditBox.extractWidgetRenderState` for a standalone field at `r`, its text `inset` from
+    /// the corner: as much as fits, scrolled to the cursor, the selection marked, and the
+    /// blinking cursor (`_` after the end, a line within or when the field is full).
+    pub fn draw(&mut self, draw: &mut dyn mod_api::DrawContext, now: u64, r: [f32; 4], inset: [f32; 2], color: u32) {
+        let mut widths: Vec<f32> = self.typed.chars().map(|c| draw.text_width(c.encode_utf8(&mut [0; 4]))).collect();
+        let len = widths.len();
+        // The place after the last character, where the cursor stands.
+        widths.push(draw.text_width("_"));
+        let (left, top, room) = (r[0] + inset[0], r[1] + inset[1], r[2] - 2.0 * inset[0]);
+        for (x, extend) in std::mem::take(&mut self.clicks) {
+            let (from, _) = view(&widths, self.cursor, self.scroll, room);
+            self.move_to(clicked(&widths, from, x).min(len), extend);
+        }
+        let (from, to) = view(&widths, self.cursor, self.scroll, room);
+        let to = to.min(len);
+        self.scroll = from;
+        let x_of = |i: usize| left + widths[from..i.clamp(from, to)].iter().sum::<f32>();
+        let (a, b) = self.selection();
+        let (a, b) = (x_of(a), x_of(b));
+        if a < b {
+            draw.fill([a, top - 1.0, b - a, 11.0], 0xFF_30_50_C0);
+        }
+        let part: String = self.typed.chars().skip(from).take(to - from).collect();
+        draw.text(&part, [left, top], color, true);
+        let x = x_of(self.cursor);
+        if self.blinks_on(now) {
+            if self.cursor < len || len >= self.max {
+                draw.fill([x, top - 1.0, 1.0, 11.0], color);
+            } else {
+                draw.text("_", [x, top], color, true);
+            }
+        }
+    }
+
     /// Leaves the text to be sent and empties the field.
     fn enter(&mut self) {
         let text = std::mem::take(&mut self.typed);
@@ -280,9 +414,7 @@ pub fn typed(menu: &'static str) -> String {
 pub fn set_text(menu: &'static str, text: &str) {
     with(|f| {
         if f.menu == Some(menu) {
-            f.typed = text.to_owned();
-            let end = f.len();
-            f.move_to(end, false);
+            f.set(text);
         }
     });
 }
@@ -311,65 +443,25 @@ fn focused_on(menu: Option<&str>) -> bool {
     with(|f| f.focused && f.menu.is_some() && f.menu == menu)
 }
 
-/// Keys while a field has focus (`EditBox.keyPressed`): the arrows, Home and End move the cursor
-/// (with Shift they select, with Control by words), Backspace and Delete, Control with A, C, X
-/// and V; Enter sends, Escape lets go; the rest stay out of the screen (no inventory key closing
-/// it).
+/// Keys while a field has focus: [`Field::edit_key`]'s; Enter sends, Escape lets go; the rest
+/// stay out of the screen (no inventory key closing it).
 pub fn key_pressed(host: &dyn ClientHost, event: &mut mod_api::ScreenKeyPressedPreEvent<'_>) -> Flow {
     if !focused_on(event.screen.menu) {
         return Flow::Continue;
     }
-    // GLFW's shift and control bits.
-    let (shift, control) = (event.modifiers & 1 != 0, event.modifiers & 2 != 0);
     with(|f| match event.key {
         "key.keyboard.escape" => {
             f.focused = false;
             Flow::Continue
         }
-        "key.keyboard.backspace" => {
-            f.delete(true, control);
-            Flow::Cancel
-        }
-        "key.keyboard.delete" => {
-            f.delete(false, control);
-            Flow::Cancel
-        }
-        "key.keyboard.left" | "key.keyboard.right" => {
-            let at = f.toward(event.key == "key.keyboard.left", control);
-            f.move_to(at, shift);
-            Flow::Cancel
-        }
-        "key.keyboard.home" => {
-            f.move_to(0, shift);
-            Flow::Cancel
-        }
-        "key.keyboard.end" => {
-            let end = f.len();
-            f.move_to(end, shift);
-            Flow::Cancel
-        }
-        "key.keyboard.a" if control => {
-            (f.anchor, f.cursor) = (0, f.len());
-            Flow::Cancel
-        }
-        "key.keyboard.c" | "key.keyboard.x" if control => {
-            let text = f.selected();
-            if !text.is_empty() && set_clipboard(host, &text) && event.key == "key.keyboard.x" {
-                f.insert("");
-            }
-            Flow::Cancel
-        }
-        "key.keyboard.v" if control => {
-            if let Some(text) = clipboard(host) {
-                f.insert(&text);
-            }
-            Flow::Cancel
-        }
         "key.keyboard.enter" | "key.keyboard.keypad.enter" => {
             f.enter();
             Flow::Cancel
         }
-        _ => Flow::Cancel,
+        key => {
+            f.edit_key(host, key, event.modifiers);
+            Flow::Cancel
+        }
     })
 }
 
@@ -377,11 +469,7 @@ pub fn char_typed(event: &mut mod_api::ScreenCharTypedPreEvent<'_>) -> Flow {
     if !focused_on(event.screen.menu) {
         return Flow::Continue;
     }
-    with(|f| {
-        if f.allowed.is_some_and(|ok| ok(event.c)) {
-            f.insert(&event.c.to_string());
-        }
-    });
+    with(|f| f.type_char(event.c));
     Flow::Cancel
 }
 
@@ -492,6 +580,29 @@ mod tests {
         assert_eq!((f.typed.as_str(), f.shown().as_str()), ("aé ", "aé _"));
         f.enter();
         assert_eq!((f.cursor, f.anchor, f.shown().as_str()), (0, 0, "_"));
+    }
+
+    #[test]
+    fn a_standalone_field_takes_the_focus_blinks_and_pastes_whole() {
+        let mut f = Field::standalone(5, |c| c.is_ascii_digit());
+        f.type_char('1');
+        assert_eq!(f.text(), "");
+        f.click(Some(0.0), true);
+        assert!(f.has_focus());
+        // The first press can't extend a selection; a drag from it does.
+        f.drag(9.0);
+        assert_eq!(f.clicks, [(0.0, false), (9.0, true)]);
+        f.release();
+        f.drag(3.0);
+        assert_eq!(f.clicks.len(), 2);
+        assert_eq!([1000, 1299, 1300, 1600].map(|now| f.blinks_on(now)), [true, true, false, true]);
+        "1x2".chars().for_each(|c| f.type_char(c));
+        f.paste_whole("3 4");
+        assert_eq!(f.text(), "12");
+        f.paste_whole("3456");
+        assert_eq!((f.text(), f.cursor), ("12345", 5));
+        f.click(None, false);
+        assert!(!f.has_focus() && !f.blinks_on(2000));
     }
 
     #[test]

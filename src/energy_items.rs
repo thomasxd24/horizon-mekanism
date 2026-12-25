@@ -6,10 +6,12 @@
 //! Java world reads as empty (PORT.md, `assumed`).
 
 use crate::config::{self, gear};
-use mod_api::{Host, ItemKey, ItemStack, Registrar, Tag};
+use mod_api::{Host, ITEM_ENERGY_LONG, ItemKey, ItemPlace, ItemResource, ItemStack, LongEnergyHandler, Registrar, ServerHost, Tag, Transaction};
 use std::sync::OnceLock;
 
 static KEYS: OnceLock<Vec<(ItemKey, Holds)>> = OnceLock::new();
+/// The energy tablet, the one gear item energy can be drawn from.
+static TABLET: OnceLock<ItemKey> = OnceLock::new();
 
 /// Resolves the energy items' keys once, at registration.
 pub fn register(r: &mut dyn Registrar) {
@@ -26,6 +28,11 @@ pub fn register(r: &mut dyn Registrar) {
         }
     }
     let _ = KEYS.set(keys);
+    let _ = TABLET.set(tablet);
+    for id in ENERGY_ITEMS.iter().map(|(id, _)| *id).chain(crate::modules::Kind::ALL.map(crate::modules::Kind::item_id)) {
+        provide(r, id);
+    }
+    crate::energy_blocks::register(r);
 }
 
 pub const COMPONENT: &str = "mekanism:energy";
@@ -204,21 +211,99 @@ fn gear_color_key() -> String {
     config::client::ENERGY_COLOR.0.key()
 }
 
-/// Puts up to `max` joules into a stack: what went, and the stack after.
-pub fn charge(host: &dyn Host, stack: &ItemStack, max: i64) -> (i64, ItemStack) {
-    let Some(cap) = capacity(host, stack) else { return (0, stack.clone()) };
-    let now = stored(stack).unwrap_or(0);
-    let went = plan_charge(now, cap, max.min(charge_rate(stack, cap)));
-    let mut out = stack.clone();
-    if went > 0 {
-        let _ = out.set(&Energy, now + went);
-    }
-    (went, out)
+/// How an item takes and gives energy from outside (`Capabilities.ENERGY.item()`): slots, pads and
+/// other mods. Gear spends its own itself, but nothing draws it (`BasicEnergyContainer.manualOnly`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Outside {
+    pub capacity: i64,
+    /// The most joules a tick, each way.
+    pub rate: i64,
+    pub takes: bool,
+    pub gives: bool,
 }
 
-/// What a charge of up to `max` puts into an item holding `now` of `capacity`.
-pub fn plan_charge(now: i64, capacity: i64, max: i64) -> i64 {
-    (capacity - now).clamp(0, max.max(0))
+pub fn outside(stack: &ItemStack) -> Option<Outside> {
+    if let Some(capacity) = capacity_of(stack) {
+        let gives = TABLET.get() == Some(&stack.item()) || matches!(holds(stack), Some(Holds::Cube(_)));
+        return Some(Outside { capacity, rate: charge_rate(stack, capacity), takes: true, gives });
+    }
+    crate::energy_blocks::outside(stack)
+}
+
+/// Whether the item can be charged and isn't full (`EnergyInventorySlot.canDrain`).
+pub fn takes(stack: &ItemStack) -> bool {
+    outside(stack).is_some_and(|o| o.takes && stored(stack).unwrap_or(0) < o.capacity)
+}
+
+/// What each of `count` stacked items moves of `max`, with `room` in each.
+fn each(max: i64, count: u32, room: i64, rate: i64) -> i64 {
+    (max.max(0) / i64::from(count.max(1))).min(room.max(0)).min(rate)
+}
+
+/// Puts up to `max` joules into a stack, evenly in each of its items, at their rate: what went,
+/// and the stack after.
+pub fn charge(_: &dyn Host, stack: &ItemStack, max: i64) -> (i64, ItemStack) {
+    let mut out = stack.clone();
+    let Some(o) = outside(stack).filter(|o| o.takes) else { return (0, out) };
+    let now = stored(stack).unwrap_or(0);
+    let each = each(max, stack.count(), o.capacity - now, o.rate);
+    if each > 0 {
+        let _ = out.set(&Energy, now + each);
+    }
+    (each * i64::from(stack.count()), out)
+}
+
+/// Takes up to `max` joules out of a stack, evenly from each of its items, at their rate: what
+/// came, and the stack after.
+pub fn drain(stack: &ItemStack, max: i64) -> (i64, ItemStack) {
+    let mut out = stack.clone();
+    let Some(o) = outside(stack).filter(|o| o.gives) else { return (0, out) };
+    let now = stored(stack).unwrap_or(0);
+    let each = each(max, stack.count(), now, o.rate);
+    // A creative cube gives without emptying.
+    if each > 0 && now != i64::MAX {
+        let _ = out.set(&Energy, now - each);
+    }
+    (each.saturating_mul(i64::from(stack.count())), out)
+}
+
+/// The item's energy at a place, for other mods.
+struct OwnItem(ItemPlace);
+
+impl OwnItem {
+    fn one(&self, host: &mut dyn ServerHost) -> Option<ItemStack> {
+        use crate::machine::Stack;
+        self.0.stack(host).map(|s| s.with_count(1))
+    }
+
+    fn put(&self, host: &mut dyn ServerHost, tx: &Transaction, stack: &ItemStack, moved: (i64, ItemStack)) -> u64 {
+        let (went, after) = moved;
+        let done = went > 0 && (after == *stack || self.0.exchange(host, tx, &ItemResource::of(&after), 1) == 1);
+        if done { went as u64 } else { 0 }
+    }
+}
+
+impl LongEnergyHandler for OwnItem {
+    fn amount(&self, host: &mut dyn ServerHost) -> u64 {
+        self.one(host).and_then(|s| stored(&s)).unwrap_or(0).max(0) as u64
+    }
+    fn capacity(&self, host: &mut dyn ServerHost) -> u64 {
+        self.one(host).and_then(|s| outside(&s)).map_or(0, |o| o.capacity.max(0) as u64)
+    }
+    fn insert(&self, host: &mut dyn ServerHost, tx: &Transaction, amount: u64) -> u64 {
+        let Some(stack) = self.one(host) else { return 0 };
+        let moved = charge(&*host, &stack, amount.min(i64::MAX as u64) as i64);
+        self.put(host, tx, &stack, moved)
+    }
+    fn extract(&self, host: &mut dyn ServerHost, tx: &Transaction, amount: u64) -> u64 {
+        let Some(stack) = self.one(host) else { return 0 };
+        self.put(host, tx, &stack, drain(&stack, amount.min(i64::MAX as u64) as i64))
+    }
+}
+
+/// Answers the item energy capability for `id`.
+pub fn provide(r: &mut dyn Registrar, id: &str) {
+    r.item_capability(&ITEM_ENERGY_LONG, id, |_, place: &ItemPlace| Some(Box::new(OwnItem(place.clone())) as Box<dyn LongEnergyHandler>));
 }
 
 #[cfg(test)]
@@ -233,11 +318,14 @@ mod tests {
     }
 
     #[test]
-    fn charging_stops_at_capacity() {
-        assert_eq!(plan_charge(0, 1_000, 300), 300);
-        assert_eq!(plan_charge(900, 1_000, 300), 100);
-        assert_eq!(plan_charge(1_000, 1_000, 300), 0);
-        assert_eq!(plan_charge(0, 1_000, -5), 0);
+    fn stacked_items_move_the_same_each() {
+        assert_eq!(each(300, 1, 1_000, 1_000), 300);
+        assert_eq!(each(300, 1, 100, 1_000), 100);
+        assert_eq!(each(300, 1, 1_000, 10), 10);
+        // Seven joules for three items: two each.
+        assert_eq!(each(7, 3, 1_000, 10), 2);
+        assert_eq!(each(2, 3, 1_000, 10), 0);
+        assert_eq!(each(-5, 1, 1_000, 10), 0);
     }
 
     #[test]

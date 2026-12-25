@@ -1,16 +1,16 @@
-//! The jetpack, scuba tank and free runners worn on a player (`MekCustomArmorRenderProperties`,
+//! The jetpack, scuba tank and free runners as worn (`MekCustomArmorRenderProperties`,
 //! `ChestArmor`, `FreeRunnerArmor`): their own item models drawn on the body as a layer on the
-//! player renderers, as `mekasuit_model.rs` draws the MekaSuit.
+//! renderers of players and the humanoid mobs that wear armour, as `mekasuit_model.rs` draws the
+//! MekaSuit (which also hides the cape under a chest piece).
 //!
 //! The jetpack (plain or armoured) and the scuba tank are their item model (`ItemDisplayContext.NONE`)
 //! on the body: moved by the body's pose, then 0.3 down and 0.145 back, scaled 1.02 and flipped
 //! (the scuba tank 0.41 down, 0.28 back, unscaled), from the item's centre. The free runners are
 //! `item/left_free_runner` and `item/right_free_runner` (or their armoured models) on each leg:
 //! moved by the leg's pose, then (-0.65 or -0.375, 1, 0.525), scaled 1.02 and flipped. Enchanted
-//! gear shows the glint.
+//! gear shows the glint. On a baby the gear is scaled by its age scale and sits higher.
 //!
-//! Adapted: only players show them (Mekanism: any humanoid); a baby isn't scaled down; the
-//! player's cape still shows under a jetpack or tank.
+//! Adapted: armour stands don't show them (Horizon refuses layers on them).
 
 use mod_api::{EquipmentSlot, HumanoidPart, ModelRef, PartPose, Tag};
 use std::collections::HashMap;
@@ -39,6 +39,21 @@ fn model_ids() -> Vec<&'static str> {
         out.extend([l, r]);
     }
     out
+}
+
+/// Whether `id` is a chest piece too thick for a cape to lie over.
+pub(crate) fn is_chest_gear(id: &str) -> bool {
+    CHEST_ITEMS.iter().any(|c| c.0 == id)
+}
+
+/// Where the chest piece goes from the body (`ChestArmor.render`), a baby's after its scaling.
+fn chest_offset(jetpack: bool, baby: bool) -> [f32; 3] {
+    match (jetpack, baby) {
+        (true, false) => [0.0, 0.3, 0.145],
+        (true, true) => [0.0, -0.05, 0.145],
+        (false, false) => [0.0, 0.41, 0.28],
+        (false, true) => [0.0, 0.0, 0.28],
+    }
 }
 
 static MODELS: Mutex<Option<HashMap<&'static str, ModelRef>>> = Mutex::new(None);
@@ -128,17 +143,20 @@ impl mod_api::EntityRenderLayer for Layer {
         if !draw.model_frame() {
             return Ok(());
         }
+        let baby = entity.living.as_ref().filter(|s| s.is_baby).map(|s| s.age_scale);
         if let Some((_, id, jetpack)) = CHEST_ITEMS.get(usize::from(chest).wrapping_sub(1))
             && let Some(m) = model(id)
             && let Some(body) = parts.get(HumanoidPart::Body).filter(|b| b.visible)
         {
             draw.push();
             apply_pose(draw, &body.pose);
+            if let Some(scale) = baby {
+                draw.scale([scale; 3]);
+            }
+            draw.translate(chest_offset(*jetpack, baby.is_some()));
             if *jetpack {
-                draw.translate([0.0, 0.3, 0.145]);
                 draw.scale([1.02, -1.02, -1.02]);
             } else {
-                draw.translate([0.0, 0.41, 0.28]);
                 draw.scale([1.0, -1.0, -1.0]);
             }
             // `ItemStackRenderState`: an item model is drawn about its centre.
@@ -152,6 +170,10 @@ impl mod_api::EntityRenderLayer for Layer {
                 let (Some(m), Some(leg)) = (model(id), parts.get(part).filter(|l| l.visible)) else { continue };
                 draw.push();
                 apply_pose(draw, &leg.pose);
+                if let Some(scale) = baby {
+                    draw.scale([scale; 3]);
+                    draw.translate([0.0, -0.2, 0.0]);
+                }
                 draw.translate([xo, 1.0, 0.525]);
                 draw.scale([1.02, -1.02, -1.02]);
                 draw.set_glint(foil & 2 != 0);
@@ -168,10 +190,18 @@ pub fn register_layers(event: &mut mod_api::RegisterEntityLayersEvent<'_>) {
     for model in [mod_api::PlayerModel::Wide, mod_api::PlayerModel::Slim] {
         let _ = event.layers.add(mod_api::LayerTarget::Player(model), Arc::new(Layer));
     }
+    for kind in crate::mekasuit_model::MOBS {
+        if crate::mekasuit_model::wears_armour(&*event.layers, kind) {
+            let _ = event.layers.add(mod_api::LayerTarget::Entity(kind.to_owned()), Arc::new(Layer));
+        }
+    }
 }
 
 pub fn register_modifiers(event: &mut mod_api::RegisterEntityRenderStateModifiersEvent<'_>) {
     event.modifiers.register("minecraft:player".to_owned(), Arc::new(Worn));
+    for kind in crate::mekasuit_model::MOBS {
+        event.modifiers.register(kind.to_owned(), Arc::new(Worn));
+    }
 }
 
 #[cfg(test)]
@@ -186,5 +216,13 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), ids.len());
+    }
+
+    #[test]
+    fn chest_gear_sits_on_the_back() {
+        assert!(is_chest_gear("mekanism:jetpack_armored") && is_chest_gear("mekanism:scuba_tank"));
+        assert!(!is_chest_gear("mekanism:free_runners"));
+        assert_eq!(chest_offset(true, false), [0.0, 0.3, 0.145]);
+        assert_eq!(chest_offset(false, true), [0.0, 0.0, 0.28]);
     }
 }
