@@ -421,6 +421,9 @@ static ARMOR: Mutex<BTreeMap<i32, [f32; 2]>> = Mutex::new(BTreeMap::new());
 static STOPPED: Mutex<BTreeMap<i32, (f32, u8)>> = Mutex::new(BTreeMap::new());
 /// The wearers holding up a shield this tick, by entity id.
 static BLOCKING: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
+/// The piercing arrow that last hit one of them, by its entity id: no shield stops it
+/// (`LivingEntity.applyItemBlocking`).
+static PIERCING: Mutex<Option<u32>> = Mutex::new(None);
 /// The mobs wearing a piece, by entity id: only while there are any does the game tell of
 /// entity ticks.
 static MOBS: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
@@ -433,6 +436,21 @@ pub fn shield_faces(victim: &mod_api::Victim, source: Option<[f64; 3]>) -> bool 
     let Some(from) = source else { return false };
     let to = [from[0] - victim.position[0], from[2] - victim.position[2]];
     victim.view[0] * to[0] + victim.view[2] * to[1] >= 0.0
+}
+
+/// `hears_projectile_impacts`: only while a wearer holds up a shield.
+pub fn hears_impacts() -> bool {
+    !BLOCKING.lock().unwrap().is_empty()
+}
+
+/// `projectile_impact`: notes an arrow that goes through shields before its hit is told.
+pub fn impact(host: &mut dyn ServerHost, event: &mod_api::ProjectileImpactEvent<'_>) {
+    let Some(hit) = event.entity.and_then(|e| i32::try_from(e).ok()) else { return };
+    if !BLOCKING.lock().unwrap().contains(&hit) {
+        return;
+    }
+    let pierces = host.entity(event.projectile).and_then(|e| host.projectile(e)).and_then(|p| p.pierce_level(&*host).ok()).is_some_and(|l| l > 0);
+    *PIERCING.lock().unwrap() = pierces.then_some(event.projectile);
 }
 
 /// `CombatRules.getDamageAfterAbsorb`: what armour `[value, toughness]` leaves of `damage`, with
@@ -458,8 +476,9 @@ pub fn incoming_damage(level: &dyn mod_api::LevelRandomHost, event: &mut mod_api
     let helmet = WORN.lock().unwrap().get(&event.entity).is_some_and(|w| w[0].0.is_some());
     let damage = event.container.new_damage() * if tags.damages_helmet && helmet { 0.75 } else { 1.0 };
     // `LivingEntity.hurtServer` lets a raised shield take the hit before any armour: what it
-    // leaves comes to `damage_pre`.
-    if BLOCKING.lock().unwrap().contains(&event.entity) && !tags.bypasses_shield && shield_faces(event.victim, event.source.position) {
+    // leaves comes to `damage_pre`. A piercing arrow goes through it.
+    let pierces = event.source.direct > 0 && PIERCING.lock().unwrap().is_some_and(|p| i64::from(p) == i64::from(event.source.direct));
+    if !pierces && BLOCKING.lock().unwrap().contains(&event.entity) && !tags.bypasses_shield && shield_faces(event.victim, event.source.position) {
         return mod_api::Flow::Continue;
     }
     let last = STOPPED.lock().unwrap().get(&event.entity).filter(|(_, left)| *left > 0).map_or(0.0, |(d, _)| *d);
@@ -723,21 +742,81 @@ pub fn separated(hydrogen: u64, oxygen: i64) -> i64 {
     (hydrogen.div_ceil(2) as i64).max(oxygen)
 }
 
-/// `speedUpEffectSafely`, nine times: the effect runs out nine ticks sooner.
-/// `shouldSpeedUpEffect`: not one of `#mekanism:speed_up_blacklist`.
-/// Adapted: the API can't shorten an effect, so it is taken away and given again; the hearts
-/// that would go or come with that (absorption, health boost) are put back.
+/// An effect as it is saved, with the weaker one under it that shows once it ends
+/// (`MobEffectInstance.hiddenEffect`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Layered {
+    duration: i32,
+    amplifier: i32,
+    ambient: bool,
+    visible: bool,
+    icon: bool,
+}
+
+/// `effect` in an entity's saved data, the strongest first, then what is hidden under it.
+fn layers(nbt: &Compound, effect: &str) -> Vec<Layered> {
+    use mod_api::Tag;
+    let Some(Tag::List(all)) = nbt.get(&"active_effects".into()) else { return Vec::new() };
+    let is = |t: &&Tag| matches!(t, Tag::Compound(c) if matches!(c.get(&"id".into()), Some(Tag::String(s)) if s.to_string_lossy() == effect));
+    let mut at = all.iter().find(is);
+    let mut out = Vec::new();
+    while let Some(Tag::Compound(c)) = at {
+        let byte = |key: &str| match c.get(&key.into()) {
+            Some(Tag::Byte(v)) => Some(*v),
+            _ => None,
+        };
+        let duration = match c.get(&"duration".into()) {
+            Some(Tag::Int(v)) => *v,
+            _ => 0,
+        };
+        let visible = byte("show_particles") != Some(0);
+        out.push(Layered {
+            duration,
+            amplifier: i32::from(byte("amplifier").unwrap_or(0) as u8),
+            ambient: byte("ambient") == Some(1),
+            visible,
+            icon: byte("show_icon").map_or(visible, |v| v != 0),
+        });
+        at = c.get(&"hidden_effect".into());
+    }
+    out
+}
+
+/// `MobEffectInstance.tickDownDuration` and `downgradeToHiddenEffect`, `ticks` times: each layer
+/// runs out sooner, and those that ended are gone. An infinite one (-1) stays.
+fn ticked_down(layers: Vec<Layered>, ticks: i32) -> Vec<Layered> {
+    let sooner = |l: Layered| match l.duration {
+        ..0 => Some(l),
+        left if left > ticks => Some(Layered { duration: left - ticks, ..l }),
+        _ => None,
+    };
+    layers.into_iter().filter_map(sooner).collect()
+}
+
+/// `speedUpEffectSafely`, nine times: the effect and those hidden under it run out nine ticks
+/// sooner. `shouldSpeedUpEffect`: not one of `#mekanism:speed_up_blacklist`.
+/// Adapted: the API can't shorten an effect, so it is taken away and given again, the weakest
+/// layer first (`MobEffectInstance.update` hides it under the next); the hearts that would go or
+/// come with that (absorption, health boost) are put back.
 pub fn speed_up(host: &mut dyn ServerHost, living: mod_api::LivingRef, e: &mod_api::ActiveEffect) {
-    if !crate::effect_tags::should_speed_up(&*host, &e.id.id(&*host)) {
+    const TICKS: i32 = 9;
+    let id = e.id.id(&*host).to_string();
+    if !crate::effect_tags::should_speed_up(&*host, &id) {
         return;
     }
-    let left = e.duration - 9;
+    let mut all = living.entity().nbt(host).map(|nbt| layers(&nbt, &id)).unwrap_or_default();
+    if all.is_empty() {
+        all.push(Layered { duration: e.duration, amplifier: e.amplifier, ambient: e.ambient, visible: e.visible, icon: e.show_icon });
+    }
     let hearts = (living.health(&*host), living.absorption(&*host));
     let _ = living.remove_effect(host, e.id);
-    if left <= 0 {
+    let left = ticked_down(all, TICKS);
+    if left.is_empty() {
         return;
     }
-    let _ = living.add_effect(host, &mod_api::ActiveEffect::new(e.id, left, e.amplifier, e.ambient, e.visible, e.show_icon));
+    for l in left.iter().rev() {
+        let _ = living.add_effect(host, &mod_api::ActiveEffect::new(e.id, l.duration, l.amplifier, l.ambient, l.visible, l.icon));
+    }
     if let Some(health) = hearts.0.filter(|h| *h > 0.0 && living.health(&*host) != Some(*h)) {
         let _ = living.set_health(host, health);
     }
@@ -1561,6 +1640,30 @@ mod tests {
 
     fn suit(energy: i64) -> [Piece; 4] {
         [Kind::Helmet, Kind::Chest, Kind::Legs, Kind::Feet].map(|k| Piece { kind: Some(k), energy, modules: vec![] })
+    }
+
+    #[test]
+    fn a_hidden_effect_is_sped_up_with_the_one_over_it() {
+        use mod_api::Tag;
+        let layer = |duration: i32, amplifier: i8| {
+            let mut c = Compound::new();
+            c.insert("duration".into(), Tag::Int(duration));
+            c.insert("amplifier".into(), Tag::Byte(amplifier));
+            c
+        };
+        let mut poison = layer(20, 1);
+        poison.insert("id".into(), Tag::String("minecraft:poison".into()));
+        poison.insert("hidden_effect".into(), Tag::Compound(layer(600, 0)));
+        let mut nbt = Compound::new();
+        nbt.insert("active_effects".into(), Tag::List([Tag::Compound(poison)].into_iter().collect()));
+        let found = layers(&nbt, "minecraft:poison");
+        assert_eq!(found.iter().map(|l| (l.duration, l.amplifier, l.visible, l.icon)).collect::<Vec<_>>(), [(20, 1, true, true), (600, 0, true, true)]);
+        assert!(layers(&nbt, "minecraft:wither").is_empty());
+        let durations = |ticks| ticked_down(found.clone(), ticks).iter().map(|l| l.duration).collect::<Vec<_>>();
+        assert_eq!(durations(9), [11, 591]);
+        assert_eq!(durations(20), [580], "the weaker one is left");
+        let infinite = Layered { duration: -1, ..found[0] };
+        assert_eq!(ticked_down(vec![infinite], 9), [infinite]);
     }
 
     #[test]

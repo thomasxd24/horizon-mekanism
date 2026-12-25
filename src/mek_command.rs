@@ -380,11 +380,14 @@ struct Flush {
     ticks: u8,
 }
 
+/// Ticks the game takes at most to unload what no ticket holds.
+const SWEEP: u8 = 10;
 static FLUSHES: Mutex<Vec<Flush>> = Mutex::new(Vec::new());
 
 /// `chunk flush` on the server's `level_tick_post`: Mekanism ticks the chunk source once more
 /// (`ServerChunkCache.tick`, its `queueUnloadAll` is commented out) and tells how many chunks that
-/// unloaded. Here the source's next tick is the one counted.
+/// unloaded. Here nothing asks for that tick, but the game drops what no ticket holds by itself,
+/// every few updates: the answer waits for that.
 pub fn tick(host: &mut dyn ServerHost, level: mod_api::LevelRef) {
     let done: Vec<Flush> = {
         let mut all = FLUSHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -394,8 +397,7 @@ pub fn tick(host: &mut dyn ServerHost, level: mod_api::LevelRef) {
         for flush in all.iter_mut().filter(|f| f.dimension == host.dimension()) {
             flush.ticks += 1;
         }
-        // The tick the command ran in ends first.
-        let (done, left) = std::mem::take(&mut *all).into_iter().partition(|f| f.ticks > 1);
+        let (done, left) = std::mem::take(&mut *all).into_iter().partition(|f| f.ticks > SWEEP);
         *all = left;
         done
     };

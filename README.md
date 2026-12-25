@@ -139,7 +139,6 @@ lightning on one entity, entity type tags). The baby mobs use the eighth since 0
 | --- | --- | --- |
 | Baby and custom living entities | No baby mobs yet (fixed upstream, not adopted); no Robit (no template) | [#25810](https://github.com/horizon-rust/horizon/issues/25810), partly fixed |
 | Block tints from block entities | Placed QIO blocks aren't tinted | [draft](docs/issues/block-tint-block-entity.md), not filed |
-| Unloading unneeded chunks | No `/mek chunk flush` | [draft](docs/issues/unload-unneeded-chunks.md), not filed |
 
 ## Install
 

@@ -609,6 +609,15 @@ impl Hooks for Mekanism {
         Flow::Continue
     }
 
+    fn hears_projectile_impacts(&self, _: &dyn mod_api::Host, event: &mut mod_api::HearsProjectileImpactsEvent) {
+        event.hears |= mekasuit::hears_impacts();
+    }
+
+    fn projectile_impact(&self, host: &mut dyn ServerHost, event: &mut mod_api::ProjectileImpactEvent<'_>) -> Flow {
+        mekasuit::impact(host, event);
+        Flow::Continue
+    }
+
     fn projectile_launch(&self, host: &mut dyn ServerHost, event: &mut mod_api::ProjectileLaunchEvent<'_>) {
         baby_mobs::launched(host, event);
     }

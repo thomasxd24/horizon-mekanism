@@ -12,7 +12,7 @@ use crate::networks::{self, Medium};
 use crate::tanks::{self, FluidTank};
 use crate::transfer;
 use mod_api::{
-    BlockEntityEvent, BlockEntityTickEvent, BlockKey, Compound, Direction, Host, LevelRef, LevelSide, ModFluidTanks, Registrar,
+    BlockEntityEvent, BlockEntityTickEvent, BlockKey, Compound, Direction, Host, LevelRef, LevelSide, Registrar,
     ServerHost,
 };
 use crate::config::{CREATIVE, TIERS, tiers};
@@ -638,11 +638,16 @@ fn chemical_tank_tick(host: &mut dyn ServerHost, level: LevelRef, event: &mut Bl
 
 /// The room left in the Mekanism fluid tank at `at`, if one is there (`getNeededAsInt`).
 fn room_in_fluid_tank(host: &mut dyn ServerHost, level: LevelRef, at: [i32; 3]) -> Option<u32> {
-    let block = level.block(&*host, at)?;
-    let capacity = fluid_tank(FLUID_TANK_BLOCKS.get()?.iter().position(|b| *b == block)?).0;
+    let capacity = fluid_tank(fluid_tank_tier(&*host, level, at)?).0;
     let data = host.block_entity(level, at).and_then(|e| e.data(&*host))?;
     let tank = tanks::read_fluids(&data, &[capacity]).remove(0);
     Some(tank.capacity.saturating_sub(tank.amount))
+}
+
+/// The tier of the fluid tank at `at`, if one is there.
+pub(crate) fn fluid_tank_tier(host: &dyn Host, level: LevelRef, at: [i32; 3]) -> Option<usize> {
+    let block = level.block(host, at)?;
+    FLUID_TANK_BLOCKS.get()?.iter().position(|b| *b == block)
 }
 
 /// The fluid tanks, by tier.
@@ -794,14 +799,6 @@ pub fn register(r: &mut dyn Registrar) {
                 if matches!(kind, Kind::FluidTank(_)) {
                     crate::tank_valve::provide(r, &be, tier);
                 }
-                // The game's tank is declared once, so as large as it takes (it stops at
-                // 1,000,000 mB); the two views above hold it to the tier's capacity.
-                let mut fluids = ModFluidTanks::default();
-                fluids.tanks = vec![i32::MAX];
-                fluids.faces = std::array::from_fn(|_| vec![0]);
-                fluids.inputs = vec![0];
-                fluids.outputs = vec![0];
-                r.block_fluids(&block, fluids);
             }
         }
         r.block_entity_part(&be, Holder(kind)).expect("mekanism logistics type");

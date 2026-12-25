@@ -447,7 +447,8 @@ fn accepts(host: &dyn Host, at: BlockSide) -> bool {
 }
 
 /// Answers a cable's `ENERGY` or a pipe's `FLUIDS` on each face by its mode: a push or none side
-/// takes nothing in; otherwise the game's own buffer answers, up to what `tier` holds now.
+/// takes nothing in; otherwise the game's own buffer answers for a cable and the saved tank for a
+/// pipe, up to what `tier` holds now.
 pub fn provide_sided(r: &mut dyn Registrar, medium: Medium, kind: &mod_api::BlockEntityTypeKey, tier: usize) {
     match medium {
         Medium::Energy => r.block_entity_capability_offer_before_game(&ENERGY, kind, move |_, _, _, offer| {
@@ -456,12 +457,9 @@ pub fn provide_sided(r: &mut dyn Registrar, medium: Medium, kind: &mod_api::Bloc
             }
             offer.offer(move |_, at| Box::new(SidedEnergy(at, tier)) as Box<dyn EnergyHandler>);
         }),
-        Medium::Fluid => r.block_entity_capability_offer_before_game(&FLUIDS, kind, move |_, _, _, offer| {
-            if INNER.with(Cell::get) {
-                return;
-            }
-            offer.offer(move |_, at| Box::new(SidedFluids(at, tier)) as Box<dyn ResourceHandler<FluidResource>>);
-        }),
+        Medium::Fluid => {
+            r.block_entity_capability_offer(&FLUIDS, kind, crate::transfer::always(move |at| Box::new(SidedFluids(at, tier)) as Box<dyn ResourceHandler<FluidResource>>));
+        }
         // Tubes' chemical handler is the mod's own (`transfer::provide_tube`).
         Medium::Chemical => {}
     }
@@ -477,11 +475,6 @@ pub(crate) fn inner<T: ?Sized + 'static>(host: &mut dyn ServerHost, at: BlockSid
 
 /// A cable's face, and its tier.
 struct SidedEnergy(BlockSide, usize);
-
-/// Whether [`inner`] is asking, so an offer before the game's must stay silent.
-pub(crate) fn asking_inner() -> bool {
-    INNER.with(Cell::get)
-}
 
 impl EnergyHandler for SidedEnergy {
     fn amount(&self, host: &mut dyn ServerHost) -> u32 {
@@ -506,29 +499,41 @@ impl EnergyHandler for SidedEnergy {
 /// A pipe's face, and its tier.
 struct SidedFluids(BlockSide, usize);
 
+impl SidedFluids {
+    fn open(&self, host: &dyn Host) -> Option<crate::tanks::FluidTank> {
+        crate::tank_valve::open(host, self.0, crate::logistics::pipe(self.1).0.min(i32::MAX as u32))
+    }
+}
+
 impl ResourceHandler<FluidResource> for SidedFluids {
-    fn size(&self, host: &mut dyn ServerHost) -> usize {
-        inner(host, self.0, &FLUIDS).map_or(0, |f| f.size(host))
+    fn size(&self, _: &mut dyn ServerHost) -> usize {
+        1
     }
-    fn resource(&self, host: &mut dyn ServerHost, index: usize) -> Option<FluidResource> {
-        inner(host, self.0, &FLUIDS).and_then(|f| f.resource(host, index))
+    fn resource(&self, host: &mut dyn ServerHost, _: usize) -> Option<FluidResource> {
+        crate::tank_valve::resource_of(&*host, &self.open(&*host)?)
     }
-    fn amount(&self, host: &mut dyn ServerHost, index: usize) -> u32 {
-        inner(host, self.0, &FLUIDS).map_or(0, |f| f.amount(host, index))
+    fn amount(&self, host: &mut dyn ServerHost, _: usize) -> u32 {
+        self.open(&*host).map_or(0, |t| t.amount)
     }
-    fn capacity(&self, host: &mut dyn ServerHost, index: usize, resource: &FluidResource) -> u32 {
-        inner(host, self.0, &FLUIDS).map_or(0, |f| f.capacity(host, index, resource).min(crate::logistics::pipe(self.1).0))
+    fn capacity(&self, host: &mut dyn ServerHost, _: usize, _: &FluidResource) -> u32 {
+        self.open(&*host).map_or(0, |t| t.capacity)
     }
-    fn insert(&self, host: &mut dyn ServerHost, tx: &Transaction, index: usize, resource: &FluidResource, amount: u32) -> u32 {
-        if !accepts(&*host, self.0) {
+    fn insert(&self, host: &mut dyn ServerHost, _: &Transaction, index: usize, resource: &FluidResource, amount: u32) -> u32 {
+        if index != 0 || !accepts(&*host, self.0) {
             return 0;
         }
-        let Some(f) = inner(host, self.0, &FLUIDS) else { return 0 };
-        let room = crate::logistics::pipe(self.1).0.saturating_sub(f.amount(host, index));
-        if room == 0 { 0 } else { f.insert(host, tx, index, resource, amount.min(room)) }
+        let (Some(id), Some(mut tank)) = (crate::tank_valve::id_of(&*host, resource), self.open(&*host)) else { return 0 };
+        let went = tank.insert(&id, amount, false);
+        // The pipe's next tick tells clients what its line holds.
+        if went > 0 && crate::tank_valve::save(host, self.0, &tank, false) { went } else { 0 }
     }
-    fn extract(&self, host: &mut dyn ServerHost, tx: &Transaction, index: usize, resource: &FluidResource, amount: u32) -> u32 {
-        inner(host, self.0, &FLUIDS).map_or(0, |f| f.extract(host, tx, index, resource, amount))
+    fn extract(&self, host: &mut dyn ServerHost, _: &Transaction, index: usize, resource: &FluidResource, amount: u32) -> u32 {
+        let (Some(id), Some(mut tank)) = (crate::tank_valve::id_of(&*host, resource), self.open(&*host)) else { return 0 };
+        if index != 0 || tank.fluid.as_deref() != Some(id.as_str()) {
+            return 0;
+        }
+        let came = tank.extract(amount);
+        if came > 0 && crate::tank_valve::save(host, self.0, &tank, false) { came } else { 0 }
     }
 }
 
