@@ -451,6 +451,9 @@ STRUCTURES["solar_generator_rain"] = STRUCTURES["solar_generator"]
 # The creative cube against an electric pump's back, and against its front.
 STRUCTURES["pump_back_energy"] = [CUBE, ((1, 0, 0), "mekanism:electric_pump", {"facing": "east"}, be("mekanism:electric_pump"))]
 STRUCTURES["pump_front_energy"] = [CUBE, ((1, 0, 0), "mekanism:electric_pump", {"facing": "west"}, be("mekanism:electric_pump"))]
+# Two entangloporters on one frequency, their top faces taking and giving items (`sides.rs`).
+QE_TOP = ByteArray([0, 0, 0, 0, 7, 0])  # `Relative::Top`: `DataType::InputOutput`
+STRUCTURES["entangloporters"] = [((x, 0, 0), "mekanism:quantum_entangloporter", {"facing": "north"}, be("mekanism:quantum_entangloporter", frequency="public:e2e", side_config={"item": QE_TOP})) for x in (0, 2)]
 # The same against a laser's back, front and side. Bedrock ends the running laser's beam.
 STRUCTURES["laser_back_energy"] = [CUBE, ((1, 0, 0), "mekanism:laser", {"facing": "east"}, be("mekanism:laser")), ((2, 0, 0), "minecraft:bedrock", {}, None)]
 STRUCTURES["laser_front_energy"] = [CUBE, ((1, 0, 0), "mekanism:laser", {"facing": "west"}, be("mekanism:laser"))]

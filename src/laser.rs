@@ -112,19 +112,134 @@ pub fn beam_width(energy: i64) -> f64 {
     (energy as f64 / laser_usage() as f64 / 10.0).min(0.6)
 }
 
-/// Whether a shield held up by something at `at` looking along `yaw` faces a beam from `from`
-/// (`blocks_attacks`' default 90 degree horizontal angle).
-pub fn shield_faces(yaw: f32, at: [f64; 3], from: [f64; 3]) -> bool {
+/// The angle between where something at `at` looks (`yaw`, its head's) and `from`
+/// (`TileEntityBasicLaser.getAngle`).
+fn angle_to(yaw: f32, at: [f64; 3], from: [f64; 3]) -> f64 {
     let r = f64::from(yaw).to_radians();
-    let view = [-r.sin(), r.cos()];
     let to = [from[0] - at[0], from[2] - at[2]];
-    view[0] * to[0] + view[1] * to[1] >= 0.0
+    let far = to[0].hypot(to[1]);
+    if far < 1e-4 {
+        return std::f64::consts::FRAC_PI_2;
+    }
+    ((-r.sin() * to[0] + r.cos() * to[1]) / far).clamp(-1.0, 1.0).acos()
 }
 
-/// A shield's wear for blocking `damage` (vanilla `item_damage`: nothing under 3, then one plus
-/// the whole damage).
-pub fn shield_wear(damage: f32) -> i32 {
-    if damage < 3.0 { 0 } else { 1 + damage.floor().min(i32::MAX as f32) as i32 }
+fn number(t: &Tag) -> Option<f64> {
+    Some(match t {
+        Tag::Byte(v) => f64::from(*v),
+        Tag::Short(v) => f64::from(*v),
+        Tag::Int(v) => f64::from(*v),
+        Tag::Long(v) => *v as f64,
+        Tag::Float(v) => f64::from(f32::from_bits(*v)),
+        Tag::Double(v) => f64::from_bits(*v),
+        _ => return None,
+    })
+}
+
+/// An item's `minecraft:blocks_attacks`, as far as a laser asks it.
+#[derive(Debug, PartialEq)]
+struct Blocks {
+    /// Each reduction's widest angle in degrees, the damage types it is for, base and factor.
+    reductions: Vec<(f64, Option<Tag>, f32, f32)>,
+    /// `item_damage`: threshold, base and factor.
+    wear: [f32; 3],
+    bypassed_by: Option<Tag>,
+}
+
+impl Blocks {
+    fn read(tag: &Tag) -> Option<Self> {
+        let Tag::Compound(c) = tag else { return None };
+        let num = |c: &Compound, key: &str, or: f64| c.get(&key.into()).and_then(number).unwrap_or(or);
+        let reductions = match c.get(&"damage_reductions".into()) {
+            Some(Tag::List(list)) => list
+                .iter()
+                .filter_map(|t| match t {
+                    Tag::Compound(c) => Some((num(c, "horizontal_blocking_angle", 90.0), c.get(&"type".into()).cloned(), num(c, "base", 0.0) as f32, num(c, "factor", 0.0) as f32)),
+                    _ => None,
+                })
+                .collect(),
+            _ => vec![(90.0, None, 0.0, 1.0)],
+        };
+        let wear = match c.get(&"item_damage".into()) {
+            Some(Tag::Compound(c)) => [num(c, "threshold", 0.0), num(c, "base", 0.0), num(c, "factor", 0.0)].map(|v| v as f32),
+            _ => [1.0, 0.0, 1.0],
+        };
+        Some(Self { reductions, wear, bypassed_by: c.get(&"bypassed_by".into()).cloned() })
+    }
+
+    /// `resolveBlockedDamage`: how much of `damage` from `angle` it takes.
+    fn blocked(&self, damage: f32, angle: f64, of_type: impl Fn(&Tag) -> bool) -> f32 {
+        let all: f32 = self
+            .reductions
+            .iter()
+            .filter(|(widest, kind, ..)| angle <= widest.to_radians() && kind.as_ref().is_none_or(&of_type))
+            .map(|(_, _, base, factor)| (base + factor * damage).clamp(0.0, damage))
+            .sum();
+        all.clamp(0.0, damage)
+    }
+
+    /// `ItemDamageFunction.apply`: its wear for blocking `damage`.
+    fn wear(&self, damage: f32) -> i32 {
+        let [threshold, base, factor] = self.wear;
+        if damage < threshold { 0 } else { (base + factor * damage).floor() as i32 }
+    }
+}
+
+const DAMAGE: &str = "mekanism:laser";
+
+/// Whether the laser's damage type is in `set`: an id, a `#tag` or a list of ids.
+fn damage_in(host: &dyn Host, set: &Tag) -> bool {
+    match set {
+        Tag::String(s) => match s.to_string_lossy().strip_prefix('#') {
+            Some(tag) => mod_api::Identifier::parse(tag).ok().and_then(|t| host.tags().key(&t)).is_some_and(|t| host.tags().damage_type_in_tag(DAMAGE, t) == Some(true)),
+            None => s.to_string_lossy() == DAMAGE,
+        },
+        Tag::List(list) => list.iter().any(|t| damage_in(host, t)),
+        _ => false,
+    }
+}
+
+/// `damageShield`: how much of `damage` from `from` the raised shield of `living` takes, which
+/// wears for it. None without one, and for one that says nothing of what goes past it.
+fn damage_shield(host: &mut dyn ServerHost, level: LevelRef, living: mod_api::LivingRef, from: [f64; 3], damage: f32) -> Option<f32> {
+    if living.is_blocking(&*host) != Some(true) {
+        return None;
+    }
+    let entity = living.entity();
+    let hand = living.used_item_hand(&*host)?;
+    let shield = living.hand_item(&*host, hand)?;
+    let blocks = Blocks::read(&crate::dictionary::component(&*host, &shield, "minecraft:blocks_attacks")?)?;
+    if blocks.bypassed_by.as_ref().is_none_or(|set| damage_in(&*host, set)) {
+        return None;
+    }
+    let yaw = entity.head_yaw(&*host).or_else(|| entity.rotation(&*host).map(|r| r[0]))?;
+    let blocked = blocks.blocked(damage, angle_to(yaw, entity.position(&*host)?, from), |set| damage_in(&*host, set));
+    // `hurtBlockingItem`: only a player's wears.
+    let player = entity.uuid(host).and_then(|u| host.player(u));
+    if let Some(player) = player {
+        let wear = blocks.wear(blocked);
+        if wear > 0 {
+            let id = shield.item().id(&*host).to_string();
+            let _ = player.award_stat(host, mod_api::StatType::Used, &id, 1);
+            if let Ok(after) = shield.hurt_and_break(host, level, wear, Some(player)) {
+                let _ = living.set_hand_item(host, hand, after);
+            }
+        }
+        let _ = player.award_stat(host, mod_api::StatType::Custom, "minecraft:damage_blocked_by_shield", (blocked * 10.0).round() as i32);
+    }
+    Some(blocked)
+}
+
+/// `Entity.igniteForTicks`.
+fn ignite(host: &mut dyn ServerHost, e: mod_api::EntityRef, living: Option<mod_api::LivingRef>, ticks: f64) {
+    let burns = living.and_then(|l| l.attribute_value(&*host, "minecraft:burning_time")).unwrap_or(1.0);
+    let ticks = (f64::from(ticks as i32) * burns).ceil() as i32;
+    if e.fire_ticks(&*host).is_none_or(|now| now < ticks) {
+        let _ = e.set_remaining_fire_ticks(host, ticks);
+    }
+    if e.ticks_frozen(&*host).is_some_and(|t| t > 0) {
+        let _ = e.set_ticks_frozen(host, 0);
+    }
 }
 
 /// `particles/laser.json`'s texture (tools/convert.py puts it on the block atlas).
@@ -390,6 +505,7 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
             Some(((0..3).map(|i| (p[i] - from[i]).powi(2)).sum::<f64>(), e, p))
         })
         .collect();
+    entities.retain(|(_, e, _)| e.uuid(host).and_then(|u| host.player(u)).is_none_or(|p| p.is_spectator(&*host) != Some(true)));
     entities.sort_by(|a, b| a.0.total_cmp(&b.0));
     let found = !entities.is_empty();
     // The box of what is left of a beam that got narrower on its way.
@@ -402,6 +518,12 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
         }
         // Where the beam is beside the entity.
         let here: [f64; 3] = std::array::from_fn(|i| if n[i] == 0 { from[i] } else { p[i] });
+        // One immune to lasers takes them all.
+        if e.invulnerable_to_damage(&*host, DAMAGE) == Some(true) {
+            remaining = 0;
+            to = here;
+            break;
+        }
         // A tractor beam takes dropped items it touches (`handleHitItem`).
         if let (Some(c), Some(item)) = (catch.as_mut(), host.item_entity(e))
             && let Some(stack) = item.stack(&*host)
@@ -413,35 +535,21 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
             }
             let _ = item.set_stack(host, stack.with_count(left));
         }
-        // Worn MekaSuit pieces with a laser dissipation unit soak up part of the beam and let part
-        // through (`ILaserDissipation`).
         let living = host.living(e);
-        // A raised shield facing the laser blocks the beam and wears for it (`damageShield`,
-        // vanilla's `blocks_attacks`: everything within 90 degrees of where it looks).
         if let Some(l) = living
-            && l.is_blocking(&*host) == Some(true)
-            && let (Some(at), Some(rot)) = (e.position(&*host), e.rotation(&*host))
-            && shield_faces(rot[0], at, from)
+            && let Some(blocked) = damage_shield(host, level, l, from, (remaining as f64 / energy_per_damage()) as f32)
         {
-            let blocked = remaining as f64 / energy_per_damage();
-            if let Some(hand) = l.used_item_hand(&*host)
-                && let Some(shield) = l.hand_item(&*host, hand)
-            {
-                let wear = shield_wear(blocked as f32);
-                if wear > 0 {
-                    let player = e.uuid(host).and_then(|u| host.player(u));
-                    if let Ok(after) = shield.hurt_and_break(host, level, wear, player) {
-                        let _ = l.set_hand_item(host, hand, after);
-                    }
-                }
-            }
             if let Some(uuid) = e.uuid(host).filter(|u| host.player(*u).is_some()) {
                 crate::advancements::fire(host, uuid, "mekanism:block_laser");
             }
-            remaining = 0;
-            to = here;
-            break;
+            remaining = (remaining - (energy_per_damage() * f64::from(blocked)) as i64).max(0);
+            if remaining == 0 {
+                to = here;
+                break;
+            }
         }
+        // Worn MekaSuit pieces with a laser dissipation unit soak up part of the beam and let part
+        // through (`ILaserDissipation`).
         let (dissipation, refraction) = living.map_or((0.0, 0.0), |l| crate::mekasuit::laser_shares(&*host, l));
         if dissipation > 0.0 {
             remaining = (remaining as f64 * (1.0 - dissipation.min(1.0))) as i64;
@@ -450,12 +558,12 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
                 break;
             }
         }
-        let value = remaining as f64 / energy_per_damage();
-        let mut damage = (remaining as f64 * (1.0 - refraction.min(1.0)) / energy_per_damage()) as f32;
+        let value = remaining as f64 * (1.0 - refraction.clamp(0.0, 1.0)) / energy_per_damage();
+        let mut damage = value as f32;
         let mut took = refraction > 0.0;
         if damage > 0.0 {
             if e.fire_immune(&*host) == Some(false) {
-                let _ = e.set_remaining_fire_ticks(host, value as i32);
+                ignite(host, e, living, value);
             }
             let health = living.and_then(|l| l.health(&*host));
             let player = e.uuid(host).filter(|u| host.player(*u).is_some());
@@ -523,6 +631,8 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
                 chip(host, level, at, state, face);
             } else if !crate::settings::server_bool(&*host, crate::settings::WORLD_DAMAGE, true) {
                 // `aestheticWorldDamage`, on by default: off, it digs for nothing.
+                progress = 0;
+            } else if crate::obsidian_tnt::light(host, level, at) {
                 progress = 0;
             } else {
                 let tool = mod_api::ItemStack::of(keys.disassembler);
@@ -1234,14 +1344,25 @@ mod tests {
     }
 
     #[test]
-    fn a_shield_facing_the_laser_blocks_it_and_wears() {
-        // Looking south (yaw 0) at a laser to the south: blocked; to the north: not.
-        assert!(shield_faces(0.0, [0.0, 64.0, 0.0], [0.0, 64.0, 5.0]));
-        assert!(!shield_faces(0.0, [0.0, 64.0, 0.0], [0.0, 64.0, -5.0]));
+    fn a_shield_takes_what_its_component_says() {
+        // Looking south (yaw 0) at a laser to the south, and to the north.
+        let ahead = angle_to(0.0, [0.0, 64.0, 0.0], [0.0, 64.0, 5.0]);
+        let behind = angle_to(0.0, [0.0, 64.0, 0.0], [0.0, 64.0, -5.0]);
+        assert!(ahead < 1e-6 && behind > 3.1);
         // Yaw 90 looks west (-x).
-        assert!(shield_faces(90.0, [0.0, 64.0, 0.0], [-5.0, 64.0, 0.0]));
-        assert_eq!(shield_wear(2.0), 0);
-        assert_eq!(shield_wear(8.4), 9);
+        assert!(angle_to(90.0, [0.0, 64.0, 0.0], [-5.0, 64.0, 0.0]) < 1e-6);
+        // Vanilla's shield: everything within 90 degrees, no wear under 3.
+        let float = |v: f32| Tag::Float(v.to_bits());
+        let of = |fields: &[(&str, Tag)]| Tag::Compound(fields.iter().map(|(k, v)| ((*k).into(), v.clone())).collect());
+        let shield = of(&[("item_damage", of(&[("threshold", float(3.0)), ("base", float(1.0)), ("factor", float(1.0))])), ("bypassed_by", Tag::String("#minecraft:bypasses_shield".into()))]);
+        let shield = Blocks::read(&shield).unwrap();
+        assert_eq!((shield.blocked(8.4, ahead, |_| true), shield.blocked(8.4, behind, |_| true)), (8.4, 0.0));
+        assert_eq!((shield.wear(2.0), shield.wear(8.4)), (0, 9));
+        // One that takes half, two at least, from lasers only, all around.
+        let half = of(&[("damage_reductions", Tag::List(vec![of(&[("horizontal_blocking_angle", float(180.0)), ("type", Tag::String(DAMAGE.into())), ("base", float(2.0)), ("factor", float(0.5))])]))]);
+        let half = Blocks::read(&half).unwrap();
+        assert_eq!((half.blocked(8.0, behind, |_| true), half.blocked(8.0, behind, |_| false), half.blocked(1.0, ahead, |_| true)), (6.0, 0.0, 1.0));
+        assert!(half.bypassed_by.is_none() && half.wear(0.5) == 0 && half.wear(2.7) == 2);
     }
 
     #[test]

@@ -52,7 +52,7 @@ marks every row that only needs playing with "needs play-test".
 ## Named teleporter and QIO frequencies (~8 min)
 
 1. Place two teleporters with frames (as before), each placed by you. Right-click one: a taller screen with a frequency list at the top, a name field, a Public/Private button and X. Type `home`, press Enter: "home (Public)" appears highlighted and on the green screen.
-2. Open the other teleporter: "home (Public)" is listed; click it. Charge both: walking into one frame sends you to the other, as with the frequency item.
+2. Open the other teleporter: "home (Public)" is listed; click it. Charge both: walking into one frame sends you to the other.
 3. Click Public so it reads Private, type `secret`, Enter: listed as "secret (Private)". A second player (or another account) does not see it.
 4. X leaves the frequency ("No frequency"); a frequency item in the slot then links as before.
 5. QIO: place a drive array with a drive and a dashboard. In each screen click the F tab on the right edge: a window with the same list. Name `base` on the drive array, pick it on the dashboard: the dashboard shows the drive's items. Importer, exporter and redstone adapter have the same tab.

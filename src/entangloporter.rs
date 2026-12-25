@@ -886,7 +886,9 @@ pub fn register(r: &mut dyn Registrar) {
     crate::security_tab::secured(&be);
     sides::register_qe(block);
     let _ = SIDES.set(Arc::new(BlockSides { qe: true, ..Default::default() }));
-    r.block_entity_capability_offer(&ITEMS, &be, transfer::always(|at| Box::new(Items(at)) as Box<dyn ResourceHandler<ItemResource>>));
+    // Ahead of the game's own: the container above (hidden and upgrade slots) would answer first,
+    // with nothing to put in or take, and no item would ever get in or out.
+    r.block_entity_capability_offer_before_game(&ITEMS, &be, transfer::always(|at| Box::new(Items(at)) as Box<dyn ResourceHandler<ItemResource>>));
     r.block_entity_capability_offer(&FLUIDS, &be, transfer::always(|at| Box::new(Fluids(at)) as Box<dyn ResourceHandler<FluidResource>>));
     r.block_entity_capability_offer(&CHEMICAL, &be, transfer::always(|at| Box::new(Chemicals(at)) as Box<dyn ChemicalHandler>));
     r.block_entity_capability_offer(&ENERGY, &be, transfer::always(|at| Box::new(Energy(at)) as Box<dyn EnergyHandler>));

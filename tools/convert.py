@@ -838,17 +838,25 @@ class Converter:
             return [(0, y, 0) for y in range(1, 5)]
         return [(0, 1, 0)] + [(x, 2, z) for x in (-1, 0, 1) for z in (-1, 0, 1)]
 
-    # The machines whose shape is read from Mekanism Generators' `BlockShapes`: their block model
-    # leaves out what a renderer draws (the wind generator's tower) or goes past the block.
+    # The machines' shapes in `BlockShapes`.
     BLOCK_SHAPES = {
+        "mekanism:digital_miner": "DIGITAL_MINER",
+        "mekanism:modification_station": "MODIFICATION_STATION",
+        "mekanism:solar_neutron_activator": "SOLAR_NEUTRON_ACTIVATOR",
+        "mekanism:seismic_vibrator": "SEISMIC_VIBRATOR",
+        "mekanism:security_desk": "SECURITY_DESK",
+        "mekanism:isotopic_centrifuge": "ISOTOPIC_CENTRIFUGE",
+        "mekanism:pigment_mixer": "PIGMENT_MIXER",
         "mekanismgenerators:wind_generator": "WIND_GENERATOR",
         "mekanismgenerators:advanced_solar_generator": "ADVANCED_SOLAR_GENERATOR",
     }
 
-    def java_shape(self, constant: str) -> list:
-        """The boxes of a `BlockShapes` constant as it faces north, in sixteenths, moved by its
-        `.move(x, y, z)` (in blocks)."""
-        path = self.src / "generators/java/mekanism/generators/common/content/blocktype/BlockShapes.java"
+    def java_shape(self, block: str) -> list:
+        """The boxes of the machine's `BlockShapes` constant as it faces north, in sixteenths, moved
+        by its `.move(x, y, z)` (in blocks)."""
+        constant = self.BLOCK_SHAPES[block]
+        module = "generators/java/mekanism/generators" if block.startswith("mekanismgenerators:") else "main/java/mekanism"
+        path = self.src / module / "common/content/blocktype/BlockShapes.java"
         text = path.read_text()
         m = re.search(rf"VoxelShape> {constant} = Shapes\.rotateHorizontal\((.*?)\);\n", text, re.S)
         if not m:
@@ -880,23 +888,15 @@ class Converter:
         rows = []
         for full, footprint in self.BOUNDING_MACHINES.items():
             seen = set()
-            java = self.java_shape(self.BLOCK_SHAPES[full]) if full in self.BLOCK_SHAPES else None
+            java = self.java_shape(full)
             own = {}
             for state, model, x, y in self.blockstate_info(*full.split(":"))[1]:
                 facing = state.get("facing")
-                elements = (self.model(model) or {}).get("elements") if model else None
-                if not facing or facing in seen or not (elements or java):
+                if not facing or facing in seen:
                     continue
                 seen.add(facing)
-                boxes = []
-                for b in java or []:
-                    boxes.append(self.rotate_box(b, x, y))
-                for e in [] if java else elements:
-                    f, t = e.get("from"), e.get("to")
-                    if f and t:
-                        boxes.append(self.rotate_box([min(float(a), float(b)) for a, b in zip(f, t)] + [max(float(a), float(b)) for a, b in zip(f, t)], x, y))
-                if java:
-                    own[facing] = self.shape_cell(boxes, (0, 0, 0))
+                boxes = [self.rotate_box(b, x, y) for b in java]
+                own[facing] = self.shape_cell(boxes, (0, 0, 0))
                 for o in self.bounding_offsets(footprint, facing):
                     cell = self.shape_cell(boxes, o)
                     if not cell:
@@ -906,8 +906,7 @@ class Converter:
                         names[key] = f"s{len(names)}"
                         shapes[names[key]] = cell
                     rows.append((full, facing, o, names[key]))
-            if own:
-                self.blocks[full]["shapes"] = {"properties": ["facing"], "values": dict(sorted(own.items())), "default": [[0, 0, 0, 1, 1, 1]]}
+            self.blocks[full]["shapes"] = {"properties": ["facing"], "values": dict(sorted(own.items())), "default": [[0, 0, 0, 1, 1, 1]]}
         decl = self.blocks["mekanism:bounding_block"]
         decl["state_properties"] = {"shape": {"type": "enum", "values": list(shapes)}}
         decl["default_state"] = {"shape": "full"}

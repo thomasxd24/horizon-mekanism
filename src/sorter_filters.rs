@@ -1045,7 +1045,7 @@ fn draw_rows(host: &dyn ClientHost, draw: &mut dyn DrawContext, [ox, oy]: [f32; 
 }
 
 /// `list/filter/base`: a nine slice of a 200 × 20 sprite where the button isn't 156 × 29.
-fn row_background(draw: &mut dyn DrawContext, r: [f32; 4]) {
+pub(crate) fn row_background(draw: &mut dyn DrawContext, r: [f32; 4]) {
     let drawn = if r[2] == 156.0 { draw.sprite("mekanism:list/filter/base", [0.0, 0.0, 156.0, 29.0], r, None) } else { crate::gui::sliced(draw, "mekanism:list/filter/base", [156.0, 29.0], 1.0, r) };
     if !drawn {
         draw.fill(r, 0xFF_8B_8B_8B);
@@ -1201,7 +1201,7 @@ pub fn tooltip(host: &dyn ClientHost, at: [f32; 2], d: Option<&Data>, lines: &mu
             for (i, f) in c.filters.iter().skip(top).take(c.owner.rows()).enumerate() {
                 let [_, radio, up, down] = c.owner.row_parts(i);
                 if inside(radio) {
-                    let state = tr(if f.enabled { "boolean.mekanism.on" } else { "boolean.mekanism.off" });
+                    let state = tr(if f.enabled { "module.mekanism.enabled_lower" } else { "module.mekanism.disabled_lower" });
                     lines.push(crate::mb_screen::tr(host, "filter.mekanism.state", &[&state]));
                 } else if inside(up) && top + i > 0 {
                     lines.extend([tr("gui.mekanism.move_up"), tr("gui.mekanism.move_up.shift")]);

@@ -157,7 +157,7 @@ fn wall_point(rng: &mut Rng) -> [f32; 3] {
 }
 
 /// The camera's right and up vectors from its yaw and pitch.
-fn billboard_axes(yaw: f32, pitch: f32) -> ([f32; 3], [f32; 3], [f32; 3]) {
+pub(crate) fn billboard_axes(yaw: f32, pitch: f32) -> ([f32; 3], [f32; 3], [f32; 3]) {
     let (sy, cy) = yaw.to_radians().sin_cos();
     let (sp, cp) = pitch.to_radians().sin_cos();
     let forward = [-sy * cp, -sp, cy * cp];

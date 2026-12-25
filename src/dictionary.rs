@@ -268,7 +268,7 @@ pub fn menu_closed(event: &mod_api::MenuClosedEvent) {
 }
 
 /// The stack's component `id`: its own, else its item's.
-fn component(host: &dyn Host, stack: &ItemStack, id: &str) -> Option<Tag> {
+pub(crate) fn component(host: &dyn Host, stack: &ItemStack, id: &str) -> Option<Tag> {
     if let Some(patch) = stack.components().map(|c| c.as_nbt()) {
         if patch.contains_key(&format!("!{id}").as_str().into()) {
             return None;

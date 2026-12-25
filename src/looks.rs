@@ -167,8 +167,7 @@ impl mod_api::BlockEntityPart for VibratorLook {
 
 /// `RenderNutritionalLiquifier`'s blade: while active, turning 25 degrees a tick about the
 /// block's vertical centre line. Over it the paste, and in it the food in the input slot, turning
-/// 10 degrees a tick while active. Adapted: no crumbs of the food fly (a renderer here adds no
-/// particles).
+/// 10 degrees a tick while active, its crumbs flying (`crumbs.rs`).
 pub struct LiquifierLook;
 
 /// `RenderNutritionalLiquifier.stages`.
@@ -193,6 +192,7 @@ impl mod_api::BlockEntityPart for LiquifierLook {
         };
         let seed = event.pos[0] ^ event.pos[1] ^ event.pos[2];
         let draw = &mut *event.draw;
+        let mut food = None;
         if let Some(Tag::Int(stage)) = look.and_then(|c| c.get(&"paste".into()))
             && let Some(paste) = host.fluid_key(crate::liquifier::PASTE)
         {
@@ -208,6 +208,7 @@ impl mod_api::BlockEntityPart for LiquifierLook {
             }
             draw.item(&stack, mod_api::ItemDisplayContext::Ground, None, seed);
             draw.pop();
+            food = Some(stack);
         }
         if on {
             draw.push();
@@ -216,7 +217,14 @@ impl mod_api::BlockEntityPart for LiquifierLook {
             draw.still();
             draw.pop();
         }
-        draw.keep();
+        match food.filter(|_| on) {
+            // The food turns and its crumbs fly: every frame is another one.
+            Some(food) => crate::crumbs::draw(host, event.pos, &food, draw),
+            None => {
+                crate::crumbs::clear(event.pos);
+                draw.keep();
+            }
+        }
     }
 }
 

@@ -138,6 +138,7 @@ mod personal;
 mod plenisher;
 mod stabilizer;
 mod liquifier;
+mod crumbs;
 mod security;
 mod sorter;
 mod sorter_filters;
@@ -300,6 +301,7 @@ impl Hooks for Mekanism {
         walkie::register(r);
         status_overlay::register(r);
         oredictionificator::register(r);
+        oredict_filter::register(r);
         plastic_road::register(r);
         tweaker::register(r);
         mb_page::register(r);
@@ -467,6 +469,7 @@ impl Hooks for Mekanism {
     fn block_changed(&self, _: &dyn mod_api::LevelHost, event: &mut mod_api::BlockChangedEvent) {
         transporters::block_changed(event);
         sparkle::block_changed(event);
+        bounding::block_changed(event);
     }
 
     fn chunk_load(&self, host: &mut dyn ServerHost, event: &mut mod_api::ChunkLoadEvent<'_>) {
@@ -507,7 +510,8 @@ impl Hooks for Mekanism {
             laser::tick(host);
             obsidian_tnt::tick(host);
             qio_dashboard::tick(host);
-        dropper::tick(host);
+            dropper::tick(host);
+            bounding::tick(host);
             portable_teleporter::tick(host);
             dictionary::tick(host);
             sparkle::server_tick();
@@ -667,7 +671,7 @@ impl Hooks for Mekanism {
         cardboard::break_block(host, event.pos);
         // A broken bounding block breaks its machine.
         if let Some(main) = host.level(host.dimension()).and_then(|l| bounding::broken_main(&*host, l, event.pos)) {
-            bounding::break_main(host, main);
+            bounding::break_main(host, main, true);
         }
         mb_slots::break_block(host, event.pos);
         mb_cache::break_block(host, event.pos);
@@ -699,8 +703,11 @@ impl Hooks for Mekanism {
         radiation::animate_tick(host, event);
     }
 
-    fn block_highlight(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::BlockHighlightEvent) -> Flow {
+    fn block_highlight(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockHighlightEvent) -> Flow {
         mekatool::highlighted(event.pos);
+        if bounding::highlighted(host, event.pos) {
+            return Flow::Cancel;
+        }
         Flow::Continue
     }
 
@@ -711,6 +718,7 @@ impl Hooks for Mekanism {
 
     fn render_level_stage(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderLevelStageEvent<'_>) {
         mekatool::outline_area(host, event);
+        bounding::outline(host, event);
     }
 
     fn submit_custom_geometry(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::SubmitCustomGeometryEvent<'_>) {
@@ -882,6 +890,7 @@ impl Hooks for Mekanism {
 
     fn screen_render_foreground(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenRenderForegroundEvent<'_>) {
         sorter_filters::render(host, event);
+        oredict_filter::render(host, event);
         freq_select::render(host, event);
         qio_viewer::render(host, event);
     }
@@ -939,6 +948,7 @@ impl Hooks for Mekanism {
             || station::scrolled(event) == Flow::Cancel
             || qio_viewer::scrolled(event) == Flow::Cancel
             || sorter_filters::scrolled(event) == Flow::Cancel
+            || oredict_filter::scrolled(event) == Flow::Cancel
             || dictionary::scrolled(event) == Flow::Cancel
             || freq_select::scrolled(event) == Flow::Cancel;
         if taken {
@@ -951,7 +961,7 @@ impl Hooks for Mekanism {
         if radial::key_pressed(host) == Flow::Cancel || matches!(tweaker::key_pressed(host, event), Flow::Cancel) {
             return Flow::Cancel;
         }
-        if qio_viewer::key_pressed(host, event) == Flow::Cancel || sorter_filters::key_pressed(event) == Flow::Cancel || freq_select::key_pressed(event) == Flow::Cancel {
+        if qio_viewer::key_pressed(host, event) == Flow::Cancel || sorter_filters::key_pressed(event) == Flow::Cancel || oredict_filter::key_pressed(event) == Flow::Cancel || freq_select::key_pressed(event) == Flow::Cancel {
             return Flow::Cancel;
         }
         text_input::key_pressed(host, event)
@@ -987,6 +997,7 @@ fn pressed(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButto
     station::pressed(event);
     if machine_screen::clicked(host, event) == Flow::Cancel
         || sorter_filters::clicked(host, event) == Flow::Cancel
+        || oredict_filter::clicked(host, event) == Flow::Cancel
         || freq_select::clicked(event) == Flow::Cancel
         || qio_viewer::clicked(host, event) == Flow::Cancel
         || tweaker::clicked(host, event) == Flow::Cancel

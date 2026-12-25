@@ -93,6 +93,37 @@ pub fn explosion(source: Option<u32>, center: [f64; 3]) -> bool {
     true
 }
 
+const TNT: &str = "minecraft:tnt";
+
+/// A laser on the TNT at `pos` (`TileEntityBasicLaser.withFakePlayer`): lit (`onCaughtFire`) and
+/// gone, though with the `tnt_explodes` rule off nothing is lit. False for any other block.
+pub fn light(host: &mut dyn ServerHost, level: mod_api::LevelRef, pos: [i32; 3]) -> bool {
+    let Some(state) = level.block_state(&*host, pos) else { return false };
+    let obsidian = match state.block().id(&*host).to_string().as_str() {
+        ID => true,
+        TNT => false,
+        _ => return false,
+    };
+    if !matches!(level.game_rule(&*host, "minecraft:tnt_explodes"), Ok(Some(mod_api::GameRuleValue::Bool(false)))) {
+        let dim = host.dimension().to_owned();
+        let at = [f64::from(pos[0]) + 0.5, f64::from(pos[1]), f64::from(pos[2]) + 0.5];
+        // `PrimedTnt`: a small hop in a random direction.
+        let turn = (roll() % 4096) as f64 / 4096.0 * std::f64::consts::TAU;
+        let mut data = if obsidian { entity_data() } else { Compound::new() };
+        data.insert("fuse".into(), Tag::Short(if obsidian { FUSE } else { 80 } as i16));
+        data.insert("Motion".into(), Tag::List([-turn.sin() * 0.02, 0.2, -turn.cos() * 0.02].map(|v| Tag::Double(v.to_bits())).to_vec()));
+        if let Some(id) = host.summon(&dim, TNT, at, data)
+            && obsidian
+        {
+            PRIMED.lock().unwrap().insert(id, dim);
+        }
+        let _ = level.play_sound(host, "minecraft:entity.tnt.primed", at, mod_api::SoundSource::Blocks, 1.0, 1.0);
+        let _ = level.game_event(host, "minecraft:prime_fuse", at, mod_api::GameEventContext::default());
+    }
+    let _ = level.remove_block(host, pos, false);
+    true
+}
+
 /// Server tick: finds the entities of TNT primed since the last tick, and sets off replaced blasts.
 pub fn tick(host: &mut dyn ServerHost) {
     let pending = std::mem::take(&mut *PENDING.lock().unwrap());

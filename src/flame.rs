@@ -634,14 +634,7 @@ fn set_alight(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], face: B
         }
     }
     // `onCaughtFire` does something for TNT only.
-    if id == "minecraft:tnt" || id == crate::obsidian_tnt::ID {
-        crate::obsidian_tnt::primed(host, pos);
-        let _ = level.remove_block(host, pos, false);
-        let dim = host.dimension().to_owned();
-        let at = [f64::from(pos[0]) + 0.5, f64::from(pos[1]), f64::from(pos[2]) + 0.5];
-        let _ = host.commands().run_command(&format!("execute in {dim} run summon minecraft:tnt {} {} {} {{fuse:80s}}", at[0], at[1], at[2]));
-        let _ = level.play_sound(host, "minecraft:entity.tnt.primed", at, mod_api::SoundSource::Blocks, 1.0, 1.0);
-    }
+    crate::obsidian_tnt::light(host, level, pos);
 }
 
 fn add_i(a: [i32; 3], b: [i32; 3]) -> [i32; 3] {

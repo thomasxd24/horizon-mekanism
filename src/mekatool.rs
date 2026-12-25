@@ -368,7 +368,7 @@ fn blast(host: &dyn mod_api::Host, entity: EntityRef, c: &Container, pos: [i32; 
     Some(out)
 }
 
-type Edges = Vec<([f64; 3], [f64; 3])>;
+pub type Edges = Vec<([f64; 3], [f64; 3])>;
 
 /// `VoxelShape.forAllEdges`: the edges of the union of a shape's boxes, each as long as it runs.
 pub fn shape_edges(boxes: &[[f64; 6]]) -> Edges {
@@ -379,13 +379,24 @@ pub fn shape_edges(boxes: &[[f64; 6]]) -> Edges {
         v.dedup_by(|x, y| (*x - *y).abs() < 1e-7);
         v
     });
-    let full = |cell: [usize; 3]| {
-        if (0..3).any(|a| cell[a] == 0 || cell[a] >= cuts[a].len()) {
-            return false;
+    // The cells the boxes fill, with an empty layer around them.
+    let size: [usize; 3] = std::array::from_fn(|a| cuts[a].len() + 1);
+    let index = |c: [usize; 3]| (c[0] * size[1] + c[1]) * size[2] + c[2];
+    let mut filled = vec![false; size.iter().product()];
+    for b in boxes {
+        let cells: [std::ops::Range<usize>; 3] = std::array::from_fn(|a| {
+            let cut = |v: f64| cuts[a].partition_point(|c| *c < v - 1e-7);
+            cut(b[a]) + 1..cut(b[a + 3]) + 1
+        });
+        for x in cells[0].clone() {
+            for y in cells[1].clone() {
+                for z in cells[2].clone() {
+                    filled[index([x, y, z])] = true;
+                }
+            }
         }
-        let mid: [f64; 3] = std::array::from_fn(|a| (cuts[a][cell[a] - 1] + cuts[a][cell[a]]) / 2.0);
-        boxes.iter().any(|b| (0..3).all(|a| b[a] < mid[a] && mid[a] < b[a + 3]))
-    };
+    }
+    let full = |cell: [usize; 3]| filled[index(cell)];
     let mut out = Edges::new();
     for a in 0..3 {
         let (b, c) = ((a + 1) % 3, (a + 2) % 3);
@@ -422,7 +433,7 @@ pub fn shape_edges(boxes: &[[f64; 6]]) -> Edges {
 }
 
 /// Vanilla's outline width (`Window.getAppropriateLineWidth`).
-fn outline_width(window: u32) -> f32 {
+pub fn outline_width(window: u32) -> f32 {
     (window as f32 / 1920.0 * 2.5).max(2.5)
 }
 
@@ -440,8 +451,8 @@ pub fn outline_area(host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderL
     if event.stage != mod_api::RenderLevelStage::AfterTranslucentBlocks {
         return;
     }
-    let Some((pos, at)) = *HIGHLIGHT.lock().unwrap() else { return };
-    if at.elapsed() > std::time::Duration::from_millis(100) {
+    let Some((pos, at)) = HIGHLIGHT.lock().unwrap().take() else { return };
+    if at.elapsed() > std::time::Duration::from_secs(1) {
         return;
     }
     let Some(player) = host.local_player() else { return };

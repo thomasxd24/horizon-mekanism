@@ -1,7 +1,8 @@
 //! The industrial alarm (`TileEntityIndustrialAlarm`): while powered by redstone it is active,
 //! lit at full brightness (`src/light.rs`), and sounds Mekanism's alarm.
 //!
-//! The server checks its power every three ticks (`delaySupplier`) and sets the `active` state.
+//! The server sets the `active` state with its power; once it went off the block goes dark no
+//! sooner than three ticks after the last time (`delaySupplier`).
 //! Each client loops the alarm at the block while it is active (Mekanism's looping machine
 //! sound, `withSound`), and stops it once the alarm is turned off, broken or unloaded.
 
@@ -10,9 +11,6 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 pub const SOUND: &str = "mekanism:tile.machine.industrial_alarm";
-/// `delaySupplier`: ticks between power checks.
-pub const CHECK_TICKS: i64 = 3;
-
 /// An alarm's loop on this client, and the client ticks since its block last ticked.
 struct Loop {
     sound: SoundRef,
@@ -61,9 +59,6 @@ impl mod_api::BlockEntityPart for Alarm {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         let Some(level) = host.level(host.dimension()) else { return };
         let pos = event.pos;
-        if level.game_time(&*host).unwrap_or(0) % CHECK_TICKS != 0 {
-            return;
-        }
         let active = level.has_neighbor_signal(&*host, pos);
         crate::active::show_after(host, level, pos, active, crate::active::SHORT);
     }

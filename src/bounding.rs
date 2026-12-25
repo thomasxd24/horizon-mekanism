@@ -12,11 +12,16 @@
 //! Adapted: Mekanism's bounding block keeps its machine's position in a block entity; here the
 //! machine is found by looking for one whose footprint covers the block, so a bounding block
 //! needs no data. Its `shape` state is the part of the machine's shape over it (`proxyShape`),
-//! cut from the machine's model by tools/convert.py; a spot the model leaves empty is a full cube.
-//! What the machine offers through them is in `bounding_ports.rs`. An explosion that breaks one
-//! breaks the machine (`onExplosionHit`), at the machine's own resistance.
+//! cut from the machine's `BlockShapes` by tools/convert.py, and aiming at any of its blocks
+//! outlines the whole machine ([`outline`]). What the machine offers through them is in
+//! `bounding_ports.rs`. An explosion that breaks one breaks the machine (`onExplosionHit`), at the
+//! machine's own resistance and with the explosion's drop rules.
 
 use mod_api::{BlockState, Flow, InteractionResult, LevelHost, LevelTicksHost, LevelWriteHost, OnPlaceEvent, Registrar, ServerHost, StateForPlacementEvent, UpdateShapeEvent, UseWithoutItemEvent};
+use crate::mekatool::Edges;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub const BOUNDING: &str = "mekanism:bounding_block";
 
@@ -218,7 +223,12 @@ impl mod_api::BlockPart for Bounding {
 
     fn on_block_exploded(&self, host: &mut dyn ServerHost, event: &mut mod_api::OnBlockExplodedEvent<'_>) {
         if let Some(main) = host.level(host.dimension()).and_then(|l| broken_main(&*host, l, [event.pos.x, event.pos.y, event.pos.z])) {
-            break_main(host, main);
+            // The drop's `survives_explosion`.
+            use mod_api::RandomSource;
+            let decay = event.explosion.interaction == mod_api::BlockInteraction::DestroyWithDecay;
+            let chance = if decay { 1.0 / event.explosion.radius.max(1e-3) } else { 1.0 };
+            let drops = chance >= 1.0 || host.level(host.dimension()).and_then(|l| l.with_random(host, |r| r.next_float())).is_none_or(|roll| roll <= chance);
+            break_main(host, main, drops);
         }
     }
 
@@ -247,13 +257,101 @@ fn machine_in(host: &dyn mod_api::Host, level: mod_api::LevelRef, pos: [i32; 3])
     Some((footprint, level.block_property(host, pos, "facing").unwrap_or_else(|| "north".to_owned())))
 }
 
-/// Breaks the machine at `main` with its drop, which keeps its contents as if broken itself.
-pub fn break_main(host: &mut dyn ServerHost, main: [i32; 3]) {
+/// Breaks the machine at `main`, its drop keeping its contents as if broken itself.
+pub fn break_main(host: &mut dyn ServerHost, main: [i32; 3], drops: bool) {
     crate::bins::break_block(host, main);
     crate::keep::break_block(host, main);
     if let Some(level) = host.level(host.dimension()) {
-        let _ = level.destroy_block(host, main, true, None, false);
+        let _ = level.destroy_block(host, main, drops, None, false);
     }
+}
+
+static KEY: OnceLock<mod_api::BlockKey> = OnceLock::new();
+/// The spots whose bounding block another block took the place of, this tick.
+static REPLACED: Mutex<Vec<(mod_api::LevelKey, [i32; 3])>> = Mutex::new(Vec::new());
+
+/// `block_changed`: notes a bounding block that turned into something else for [`tick`].
+pub fn block_changed(event: &mod_api::BlockChangedEvent) {
+    let Some(key) = KEY.get() else { return };
+    if event.old.block() == *key && event.new.block() != *key {
+        REPLACED.lock().unwrap_or_else(|e| e.into_inner()).push((event.dimension.key(), [event.pos.x, event.pos.y, event.pos.z]));
+    }
+}
+
+/// A bounding block replaced by something else takes its machine with it, without a drop
+/// (`TileEntityBoundingBlock.preRemoveSideEffects`).
+pub fn tick(host: &mut dyn ServerHost) {
+    let replaced = std::mem::take(&mut *REPLACED.lock().unwrap_or_else(|e| e.into_inner()));
+    for (dimension, pos) in replaced {
+        let Some(level) = host.level(&dimension.to_string()) else { continue };
+        // The machine is gone already when the bounding block went with it.
+        let Some(main) = main_of(pos, |at| machine_in(&*host, level, at)) else { continue };
+        if level.block_state(&*host, pos).is_some_and(|s| Some(&s.block()) != KEY.get())
+            && let Some(air) = host.block_state_id("minecraft:air")
+        {
+            let _ = level.set_block(host, main, air, mod_api::BlockUpdateFlags::NEIGHBORS | mod_api::BlockUpdateFlags::CLIENTS);
+        }
+    }
+}
+
+/// The machine of the block aimed at, its state, and when.
+static AIMED: Mutex<Option<([i32; 3], BlockState, Instant)>> = Mutex::new(None);
+/// The machines' outlines, from the machine's corner.
+static OUTLINES: Mutex<Option<HashMap<BlockState, Arc<Edges>>>> = Mutex::new(None);
+
+/// `block_highlight`: whether the block at `pos` is part of a machine with bounding blocks, which
+/// [`outline`] then outlines as a whole.
+pub fn highlighted(host: &dyn mod_api::ClientHost, pos: [i32; 3]) -> bool {
+    let aimed = || {
+        let level = host.local_player()?.entity().level(host)?;
+        let main = broken_main(host, level, pos).or_else(|| machine_in(host, level, pos).map(|_| pos))?;
+        Some((main, level.block_state(host, main)?, Instant::now()))
+    };
+    let aimed = aimed();
+    let found = aimed.is_some();
+    *AIMED.lock().unwrap_or_else(|e| e.into_inner()) = aimed;
+    found
+}
+
+/// The outline of the machine aimed at, as the game draws a block's (its shape's edges, black, 40%).
+pub fn outline(host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderLevelStageEvent<'_>) {
+    if event.stage != mod_api::RenderLevelStage::AfterTranslucentBlocks {
+        return;
+    }
+    // Taken: each frame that aims at a machine says so again, however long it takes to draw.
+    let Some((main, state, at)) = AIMED.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    if at.elapsed() > Duration::from_secs(1) {
+        return;
+    }
+    let edges = {
+        let mut known = OUTLINES.lock().unwrap_or_else(|e| e.into_inner());
+        let known = known.get_or_insert_default();
+        match known.get(&state) {
+            Some(e) => e.clone(),
+            None => {
+                let Some(edges) = machine_edges(host, main, state).map(Arc::new) else { return };
+                known.insert(state, edges.clone());
+                edges
+            }
+        }
+    };
+    let width = crate::mekatool::outline_width(host.window_size().map_or(0, |[w, _]| w));
+    let at = |v: [f64; 3]| std::array::from_fn(|a| f64::from(main[a]) + v[a]);
+    let lines: Vec<_> = edges.iter().map(|(a, b)| mod_api::WorldLine::new(at(*a), at(*b), 0x66_00_00_00, width, mod_api::WorldDepth::Tested)).collect();
+    let _ = event.draw.lines(&lines);
+}
+
+/// The edges of the machine at `main` and all its bounding blocks as one shape.
+fn machine_edges(host: &dyn mod_api::ClientHost, main: [i32; 3], state: BlockState) -> Option<Edges> {
+    let level = host.local_player()?.entity().level(host)?;
+    let (footprint, facing) = machine_in(host, level, main)?;
+    let mut boxes = host.state_outline(state)?;
+    for o in offsets(footprint, &facing) {
+        // Its blocks may not all have come yet.
+        let part = level.block_state(host, add(main, o)).filter(|s| s.block().id(host) == BOUNDING)?;
+        boxes.extend(host.state_outline(part)?.iter().map(|b| std::array::from_fn(|i| b[i] + f64::from(o[i % 3]))));
+    }
+    Some(crate::mekatool::shape_edges(&boxes))
 }
 
 pub fn register(r: &mut dyn Registrar) {
@@ -262,6 +360,7 @@ pub fn register(r: &mut dyn Registrar) {
         r.block_part(key, Machine);
     }
     let key = r.block_key(BOUNDING);
+    let _ = KEY.set(key);
     r.block_part(key, Bounding);
     // Its use opens the menu of the machine it belongs to.
     crate::use_prediction::opens_on_use(key);

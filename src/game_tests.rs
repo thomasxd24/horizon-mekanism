@@ -5,7 +5,7 @@
 //! function once: so a test here is a setup in a structure plus the checks below. Each result is
 //! also printed as `[mekanism-e2e] <id> PASS|FAIL <why>` for tools/e2e/vm_e2e.ps1.
 
-use mod_api::{GameTestContext, GameTestDefinition, GameTestFunction, GameTestResult, Host, ServerHost, Tag};
+use mod_api::{GameTestContext, GameTestDefinition, GameTestFunction, GameTestResult, Host, HostTransaction, ServerHost, Tag};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -83,6 +83,11 @@ pub enum Check {
     Flame { from: [i32; 3], ticks: i32, pos: [i32; 3], block: &'static str },
     /// Every baby mob spawned at `pos`, as its egg does, has half its parent's maximum health.
     BabyHealth { pos: [i32; 3] },
+    /// Stone put in place of the bounding block at `part` takes the machine at `pos` with it.
+    BoundingReplaced { pos: [i32; 3], part: [i32; 3] },
+    /// An item put in the entangloporter at `pos` is in the one at `to` at once, and out of both
+    /// when the transaction is undone.
+    Entangled { pos: [i32; 3], to: [i32; 3] },
     /// A baby skeleton that froze is a stray with its gear (`Skeleton`'s conversion).
     BabyFreezes { pos: [i32; 3] },
     /// A balloon let go at `pos` goes to where it should be, two blocks up, as over a flying player.
@@ -151,6 +156,21 @@ pub const TESTS: &[Test] = &[
             Check::EnergyAtLeast { pos: [3, 1, 1], min: 1 },
             Check::State { pos: [1, 1, 1], property: "powered", value: "true" },
         ],
+        known_failure: None,
+    },
+    // A corner of the miner's upper layer, which doesn't touch the miner itself.
+    Test {
+        id: "bounding/replaced",
+        structure: "miner_ports",
+        setup_ticks: 5,
+        checks: &[Check::BoundingReplaced { pos: [3, 1, 1], part: [2, 2, 0] }],
+        known_failure: None,
+    },
+    Test {
+        id: "machine/entangloporter_shares",
+        structure: "entangloporters",
+        setup_ticks: 5,
+        checks: &[Check::Entangled { pos: [0, 0, 0], to: [2, 0, 0] }],
         known_failure: None,
     },
     // 3.75 blocks to the wall at half a block a tick; fire then on the floor before it.
@@ -820,6 +840,12 @@ impl GameTestFunction for Run {
                 if let Check::Flame { from, ticks, pos, block } = c {
                     return flame(host, context, *from, *ticks, *pos, block).err();
                 }
+                if let Check::BoundingReplaced { pos, part } = c {
+                    return bounding_replaced(host, context, *pos, *part).err();
+                }
+                if let Check::Entangled { pos, to } = c {
+                    return entangled(host, context, *pos, *to).err();
+                }
                 if let Check::BabyHealth { pos } = c {
                     return baby_health(host, context, *pos).err();
                 }
@@ -922,6 +948,46 @@ fn flame(host: &mut dyn ServerHost, context: &GameTestContext, from: [i32; 3], t
         return Err(format!("the flame ended after {age} ticks with {found} at {pos:?}, expected {ticks} and {block}"));
     }
     Ok(())
+}
+
+/// [`Check::BoundingReplaced`].
+fn bounding_replaced(host: &mut dyn ServerHost, context: &GameTestContext, main: [i32; 3], part: [i32; 3]) -> Result<(), String> {
+    let id = |host: &dyn ServerHost, rel: [i32; 3]| context.level.block(host, context.absolute_pos(rel)).map(|b| b.id(host).to_string()).unwrap_or_default();
+    if id(host, part) != crate::bounding::BOUNDING {
+        return Err(format!("{} at {part:?}, not a bounding block", id(host, part)));
+    }
+    let stone = host.block_state_id("minecraft:stone").ok_or("no stone")?;
+    let flags = mod_api::BlockUpdateFlags::NEIGHBORS | mod_api::BlockUpdateFlags::CLIENTS;
+    context.level.set_block(host, context.absolute_pos(part), stone, flags).map_err(|e| format!("{e:?}"))?;
+    crate::bounding::tick(host);
+    let (at, put) = (id(host, main), id(host, part));
+    if at != "minecraft:air" || put != "minecraft:stone" {
+        return Err(format!("{at} at {main:?} and {put} at {part:?} after the bounding block was replaced"));
+    }
+    Ok(())
+}
+
+/// [`Check::Entangled`].
+fn entangled(host: &mut dyn ServerHost, context: &GameTestContext, from: [i32; 3], to: [i32; 3]) -> Result<(), String> {
+    let [a, b] = [from, to].map(|rel| context.absolute_pos(rel));
+    let top = Some(mod_api::Direction::Up);
+    let put = context.level.capability(host, &mod_api::ITEMS, a, top).ok_or("no items in the first")?;
+    let seen = context.level.capability(host, &mod_api::ITEMS, b, top).ok_or("no items in the second")?;
+    let dirt = mod_api::Identifier::parse("minecraft:dirt").ok().and_then(|id| host.item_key(&id)).ok_or("no dirt")?;
+    let dirt = mod_api::ItemResource::of(&mod_api::ItemStack::of(dirt));
+    let mut counts = Vec::new();
+    for keep in [false, true] {
+        let done: Result<(), ()> = host.transaction(|host, tx| {
+            counts.push(put.insert(host, tx, 0, &dirt, 3));
+            counts.push(seen.amount(host, 0));
+            if keep { Ok(()) } else { Err(()) }
+        });
+        if done.is_ok() != keep {
+            return Err("the transaction ended the other way".into());
+        }
+        counts.push(seen.amount(host, 0));
+    }
+    if counts == [3, 3, 0, 3, 3, 3] { Ok(()) } else { Err(format!("inserted, seen inside and after, undone then kept: {counts:?}")) }
 }
 
 /// The middle of the floor of the block at `rel`.
@@ -1080,6 +1146,8 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::Mined { pos, .. }
         | Check::Flame { pos, .. }
         | Check::BabyHealth { pos }
+        | Check::BoundingReplaced { pos, .. }
+        | Check::Entangled { pos, .. }
         | Check::HiveSheared { pos }
         | Check::BabyFreezes { pos }
         | Check::CraftTanks { pos, .. }
@@ -1135,6 +1203,8 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::KeeperCache { .. }
         | Check::Flame { .. }
         | Check::BabyHealth { .. }
+        | Check::BoundingReplaced { .. }
+        | Check::Entangled { .. }
         | Check::HiveSheared { .. }
         | Check::BabyFreezes { .. }
         | Check::CraftTanks { .. }
