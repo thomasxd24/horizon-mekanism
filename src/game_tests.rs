@@ -29,6 +29,9 @@ pub enum Check {
     /// The block's 64-bit energy (`ENERGY_LONG`, unsided) holds at least `min`, and its 32-bit
     /// `ENERGY` view the same clamped to `u32::MAX`.
     EnergyLong { pos: [i32; 3], min: u64 },
+    /// The machine takes up to `joules` from a cable above it, by the upgrades it has
+    /// (`MachineEnergyContainer.getCapacityAsLong`), and no more.
+    EnergyCapacity { pos: [i32; 3], joules: u32 },
     /// Some slot of the first 27 holds at least `min` of `item` (a chest).
     AnyItem { pos: [i32; 3], item: &'static str, min: u32 },
     /// No slot of the first 27 holds `item`, and nothing is in transit there (a transporter):
@@ -150,7 +153,7 @@ pub const TESTS: &[Test] = &[
         checks: &[Check::Flame { from: [0, 1, 0], ticks: 8, pos: [3, 1, 0], block: "minecraft:fire" }],
         known_failure: None,
     },
-    Test { id: "machine/enrichment_chamber", structure: "enrichment_chamber", setup_ticks: OPERATION, checks: &[out(1, "mekanism:dust_iron", 2)], known_failure: None },
+    Test { id: "machine/enrichment_chamber", structure: "enrichment_chamber", setup_ticks: OPERATION, checks: &[out(1, "mekanism:dust_iron", 2), Check::EnergyCapacity { pos: M, joules: 1_000 }], known_failure: None },
     Test { id: "machine/crusher", structure: "crusher", setup_ticks: OPERATION, checks: &[out(1, "mekanism:dust_osmium", 1)], known_failure: None },
     Test { id: "machine/energized_smelter", structure: "energized_smelter", setup_ticks: OPERATION, checks: &[out(1, "minecraft:stone", 1)], known_failure: None },
     Test { id: "machine/metallurgic_infuser", structure: "metallurgic_infuser", setup_ticks: OPERATION, checks: &[out(2, "mekanism:enriched_iron", 1)], known_failure: None },
@@ -718,6 +721,9 @@ impl GameTestFunction for Run {
                 if let Check::EnergyLong { pos, min } = c {
                     return energy_long(host, context, *pos, *min).err();
                 }
+                if let Check::EnergyCapacity { pos, joules } = c {
+                    return energy_capacity(host, context, *pos, *joules).err();
+                }
                 if let Check::KeeperCache { pos, count } = c {
                     return keeper_cache(host, context, *pos, *count).err();
                 }
@@ -840,6 +846,23 @@ fn baby_health(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 
     if wrong.is_empty() { Ok(()) } else { Err(wrong.join(", ")) }
 }
 
+/// [`Check::EnergyCapacity`]: a cable's fill is tried and taken back.
+fn energy_capacity(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], joules: u32) -> Result<(), String> {
+    use mod_api::HostTransaction;
+    let pos = context.absolute_pos(rel);
+    let cap = context.level.capability(host, &mod_api::ENERGY, pos, Some(mod_api::Direction::Up)).ok_or_else(|| format!("no energy at {rel:?}"))?;
+    let mut seen = (0, 0, 0);
+    let _: Result<(), ()> = host.transaction(|h, tx| {
+        seen = (cap.capacity(h), cap.amount(h), cap.insert(h, tx, u32::MAX));
+        Err(())
+    });
+    let (capacity, amount, went) = seen;
+    if capacity != joules || amount + went != joules {
+        return Err(format!("energy at {rel:?} is {amount} / {capacity} and takes {went}, expected {joules} in all"));
+    }
+    Ok(())
+}
+
 /// [`Check::EnergyLong`].
 fn energy_long(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], min: u64) -> Result<(), String> {
     let pos = context.absolute_pos(rel);
@@ -889,6 +912,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::EnergyAtLeast { pos, .. }
         | Check::EnergyBelow { pos, .. }
         | Check::EnergyLong { pos, .. }
+        | Check::EnergyCapacity { pos, .. }
         | Check::AnyItem { pos, .. }
         | Check::NoItem { pos, .. }
         | Check::Fluid { pos, .. }
@@ -955,6 +979,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::CraftTyped { .. }
         | Check::Destroyed { .. }
         | Check::EnergyLong { .. }
+        | Check::EnergyCapacity { .. }
         | Check::KeeperCache { .. }
         | Check::Flame { .. }
         | Check::BabyHealth { .. }

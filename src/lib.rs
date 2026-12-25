@@ -336,6 +336,7 @@ impl Hooks for Mekanism {
 
     fn player_tick_post(&self, host: HostSide<'_>, event: &mut mod_api::PlayerTickPostEvent) {
         if let HostSide::Server(server) = host {
+            chem_fluid_slots::note_menu(server, event.player);
             radiation::player_tick(server, event.player);
             gear::player_tick_post(HostSide::Server(server), event.player);
             mekasuit::player_tick_post(HostSide::Server(server), event.player);

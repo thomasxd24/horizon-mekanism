@@ -409,9 +409,9 @@ impl mod_api::BlockEntityPart for Machine {
         let host: &dyn Host = &*server;
         let ticks_required = def.ticks_required(&upgrades);
         let per_tick = def.energy_per_tick(&upgrades);
-        // The buffer Horizon fills holds the most any upgrades need; Mekanism's own capacity
-        // follows the upgrades installed, so cap what this machine keeps to that.
-        state.energy = state.energy.min(def.max_energy(&upgrades)).max(0);
+        let capacity = def.max_energy(&upgrades);
+        crate::sides::note_energy_capacity(&mut fields.nbt, capacity);
+        state.energy = state.energy.clamp(0, capacity);
         charge_from_slot(host, &mut fields.items, slots.energy, &mut state.energy, def.max_energy(&upgrades));
         // `CachedRecipe.setCanHolderFunction(this::canFunction)`: held by redstone, the machine
         // does nothing this tick and keeps its progress.

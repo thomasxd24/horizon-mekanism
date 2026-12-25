@@ -254,6 +254,7 @@ impl mod_api::BlockEntityPart for Plenisher {
         let per_tick = energy::energy_per_tick(base_usage(), &upgrades);
         let ticks = energy::ticks_required(BASE_TICKS, &upgrades);
         let cap = energy::max_energy(base_usage(), BASE_TICKS, 1, &upgrades);
+        crate::sides::note_energy_capacity(&mut fields.nbt, cap);
         state.energy = state.energy.clamp(0, cap);
         crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut state.energy, cap);
         // `fillTankFromSlot`: a container's fluid goes in when it is placeable and fits.

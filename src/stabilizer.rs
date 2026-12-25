@@ -352,6 +352,7 @@ impl mod_api::BlockEntityPart for Stabilizer {
         let upgrades = crate::upgrade_install::tick(&*host, "dimensional_stabilizer", &mut fields.items, UPGRADES, &mut fields.nbt).upgrades();
         crate::upgrade_install::send(host, pos, &mut fields.nbt);
         let cap = capacity(&chunks, upgrades.energy);
+        crate::sides::note_energy_capacity(&mut fields.nbt, cap);
         let mut stored = crate::power::energy_of(&fields.nbt).clamp(0, cap);
         crate::machines::charge_from_slot(&*host, &mut fields.items, ENERGY_SLOT, &mut stored, cap);
         let per_tick = usage() * chunks.count();
@@ -563,6 +564,7 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_energy(&block, ModEnergyBuffer { capacity: most, max_insert: most, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], ..Default::default() });
     let be = r.block_entity_type(&crate::mek_id(ID)).blocks(&[ID]).build();
     r.block_entity_part(&be, Stabilizer).expect("mekanism dimensional stabilizer type");
+    crate::sides::provide_capped_energy(r, &be);
     crate::use_prediction::open_menu(r, block);
     crate::security_tab::secured(&be);
     r.menu_part(ID, StabilizerSlots);

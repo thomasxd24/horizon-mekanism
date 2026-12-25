@@ -832,6 +832,7 @@ impl mod_api::BlockEntityPart for Miner {
         let per_tick = energy_per_tick(energy::energy_per_tick(base_usage(), &upgrades), &s, top - bottom + 1);
         let ticks = energy::ticks_required(base_ticks(), &upgrades);
         let cap = per_tick * energy::storage_multiplier(ticks, 1);
+        crate::sides::note_energy_capacity(&mut fields.nbt, cap);
         s.energy = s.energy.clamp(0, cap);
         crate::machines::charge_from_slot(&*host, &mut fields.items, slot::ENERGY, &mut s.energy, cap);
         let enabled = active(&*host, &crate::miner_config::read(&fields.nbt));
@@ -1141,6 +1142,7 @@ pub fn register(r: &mut dyn Registrar) {
     r.block_energy(&block, ModEnergyBuffer { capacity: most, max_insert: most, max_extract: 0, insert_faces, extract_faces: [false; 6], ..Default::default() });
     let be = r.block_entity_type(&crate::mek_id(ID)).blocks(&[ID]).build();
     r.block_entity_part(&be, Miner).expect("mekanism digital miner type");
+    crate::sides::provide_capped_energy(r, &be);
     crate::use_prediction::open_menu(r, block);
     crate::security_tab::secured(&be);
     crate::miner_config::register(r);

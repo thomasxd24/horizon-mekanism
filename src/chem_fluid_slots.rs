@@ -5,7 +5,10 @@
 //! machine saved before them keeps its items.
 
 use crate::chem_engine::{ChemDef, Rotary};
-use mod_api::{Host, ItemStack, ServerHost};
+use crate::machine::Stack;
+use crate::tanks::FluidTank;
+use mod_api::{Host, ItemStack, PlayerRef, ServerHost};
+use std::sync::Mutex;
 
 /// Where a machine's fluid item slots are in its menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,40 +152,93 @@ fn other_mods(id: &str) -> bool {
     !id.starts_with("minecraft:") && !id.starts_with("mekanism")
 }
 
-/// The fluids in a container through its fluid handler; none when it has no handler.
-fn held_fluids(host: &mut dyn ServerHost, stack: &ItemStack) -> Option<Vec<String>> {
+/// The fluids in a container, one entry a tank (none: empty), and whether each has room left.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Held(pub Vec<(Option<String>, bool)>);
+
+/// What a container holds through its fluid handler; none when it has no handler.
+fn held_fluids(host: &mut dyn ServerHost, stack: &ItemStack) -> Option<Held> {
     let (held, _) = crate::mb_screen::with_item(host, stack, |h, _, cap| {
-        let mut held = Vec::new();
-        for i in 0..cap.size(h) {
-            if cap.amount(h, i) > 0
-                && let Some(key) = cap.resource(h, i).and_then(|r| r.fluid().key())
-            {
-                held.push(key.id(&*h));
-            }
-        }
-        held
+        let tank = |h: &mut dyn ServerHost, i: usize| {
+            let amount = cap.amount(h, i);
+            let resource = cap.resource(h, i).filter(|_| amount > 0)?;
+            let room = amount < cap.capacity(h, i, &resource);
+            Some((resource.fluid().key()?.id(&*h), room))
+        };
+        (0..cap.size(h)).map(|i| tank(h, i).map_or((None, true), |(id, room)| (Some(id), room))).collect()
     })?;
-    Some(held)
+    Some(Held(held))
+}
+
+/// Whether a fluid slot may ask an item's handler: a container [`holds`] knows, or another
+/// mod's. (This mod's canteen and helmet answer the capability only for nutritional paste.)
+fn asks_handler(host: &dyn Host, stack: &ItemStack) -> bool {
+    is_container(host, stack) || is_other_container(host, stack)
+}
+
+/// What the containers in the open menus of machines with a fluid slot hold, read through their
+/// handlers each tick: a menu slot's rule gets no server to open one with. A dedicated server's
+/// client has none of these and goes by the item; the server's answer corrects it.
+static SEEN: Mutex<Vec<(ItemStack, Held)>> = Mutex::new(Vec::new());
+const SEEN_MOST: usize = 256;
+
+fn seen(stack: &ItemStack) -> Option<Held> {
+    let one = stack.with_count(1);
+    SEEN.lock().unwrap().iter().find(|(s, _)| *s == one).map(|(_, h)| h.clone())
+}
+
+/// Reads the containers `player` could click into the fluid slot of the machine whose menu is
+/// open.
+pub fn note_menu(host: &mut dyn ServerHost, player: PlayerRef) {
+    let Some(menu) = player.container_menu(&*host) else { return };
+    let Some(Some(kind)) = menu.kind(&*host) else { return };
+    if !crate::chem_machines::CHEM_MACHINES.iter().any(|d| d.id == kind && fluid_slots(d, 0).is_some()) {
+        return;
+    }
+    let mut stacks: Vec<ItemStack> = (0..menu.slot_count(&*host).unwrap_or(0)).filter_map(|i| menu.slot(&*host, i).flatten()).collect();
+    stacks.extend(menu.carried(&*host).flatten());
+    for stack in stacks {
+        if !asks_handler(&*host, &stack) || seen(&stack).is_some() {
+            continue;
+        }
+        let Some(held) = held_fluids(host, &stack) else { continue };
+        let mut seen = SEEN.lock().unwrap();
+        if seen.len() >= SEEN_MOST {
+            seen.remove(0);
+        }
+        seen.push((stack.with_count(1), held));
+    }
+}
+
+/// What a menu slot's rule knows of a container: its handler's answer where the server read it,
+/// else what the item itself tells; none for another mod's container never read.
+pub fn known(host: &dyn Host, stack: &ItemStack) -> Option<Held> {
+    seen(stack).or_else(|| match holds(host, stack) {
+        Some(id) => Some(Held(vec![(Some(id), host.bucket_fluid(stack.item()).is_none())])),
+        None => is_container(host, stack).then(|| Held(vec![(None, true)])),
+    })
 }
 
 /// Whether any container still holds a fluid, by its handler for another mod's.
 pub fn holds_any(host: &mut dyn ServerHost, stack: &ItemStack) -> bool {
-    holds(&*host, stack).is_some() || is_other_container(&*host, stack) && held_fluids(host, stack).is_some_and(|f| !f.is_empty())
+    holds(&*host, stack).is_some() || is_other_container(&*host, stack) && held_fluids(host, stack).is_some_and(|f| f.0.iter().any(|(id, _)| id.is_some()))
 }
 
-/// Whether another mod's container belongs in a fluid slot for automation: it holds a fluid
-/// the machine `uses`, or nothing where an `empty` one may be filled (`canFill`,
-/// `canRotaryInsert`).
-pub fn other_fits(host: &mut dyn ServerHost, stack: &ItemStack, empty: bool, uses: impl Fn(&dyn Host, &str) -> bool) -> bool {
-    if !is_other_container(&*host, stack) {
-        return false;
+/// What a container holds, for automation (which has a server).
+pub fn read(host: &mut dyn ServerHost, stack: &ItemStack) -> Option<Held> {
+    if asks_handler(&*host, stack) { held_fluids(host, stack).or_else(|| known(&*host, stack)) } else { None }
+}
+
+/// Whether a container belongs in the fluid slot of a machine whose tank is `tank` now
+/// (`ResourceHandlerSlot.canFill`, `canDrain`). It empties into the tank: one of its fluids is
+/// one the machine `uses` and the tank holds that or nothing. It is filled (`drains`): it has
+/// room for what the tank holds, or any room while the tank is empty.
+pub fn fits(held: &Held, tank: &FluidTank, drains: bool, uses: impl Fn(&str) -> bool) -> bool {
+    let in_tank = tank.fluid.as_deref().filter(|_| tank.amount > 0);
+    if drains {
+        return held.0.iter().any(|(id, room)| *room && (id.is_none() || in_tank.is_none() || id.as_deref() == in_tank));
     }
-    let Some(held) = held_fluids(host, stack) else { return false };
-    contents_fit(&held, empty, |f| uses(&*host, f))
-}
-
-fn contents_fit(held: &[String], empty: bool, uses: impl Fn(&str) -> bool) -> bool {
-    if held.is_empty() { empty } else { held.iter().any(|f| uses(f)) }
+    held.0.iter().filter_map(|(id, _)| id.as_deref()).any(|id| uses(id) && in_tank.is_none_or(|t| t == id))
 }
 
 #[cfg(test)]
@@ -220,12 +276,22 @@ mod tests {
     #[test]
     fn another_mods_container_goes_by_its_contents() {
         let water = |f: &str| f == "minecraft:water";
-        let held = |f: &str| vec![f.to_owned()];
-        assert!(contents_fit(&held("minecraft:water"), false, water));
-        assert!(!contents_fit(&held("minecraft:lava"), true, water));
+        let held = |f: &[&str], room| Held(f.iter().map(|f| (Some(f.to_string()), room)).collect());
+        let empty = Held(vec![(None, true)]);
+        let tank = |fluid: Option<&str>| FluidTank { fluid: fluid.map(Into::into), amount: 1_000, capacity: 24_000 };
+        let none = FluidTank::new(24_000);
+        assert!(fits(&held(&["minecraft:water"], false), &none, false, water));
+        assert!(!fits(&held(&["minecraft:lava"], false), &none, false, water));
         // Any of several tanks will do (`ResourceHandlerSlot.canFill`).
-        assert!(contents_fit(&["minecraft:lava".into(), "minecraft:water".into()], false, water));
-        // An empty one only where the slot fills items.
-        assert!(contents_fit(&[], true, water) && !contents_fit(&[], false, water));
+        assert!(fits(&held(&["minecraft:lava", "minecraft:water"], false), &none, false, water));
+        // Not into a tank of something else.
+        assert!(fits(&held(&["minecraft:water"], false), &tank(Some("minecraft:water")), false, water));
+        assert!(!fits(&held(&["minecraft:water"], false), &tank(Some("mekanism:steam")), false, water));
+        assert!(!fits(&empty, &none, false, water));
+        // Filled from the tank (`canDrain`): any with room, of the tank's fluid if it has one.
+        assert!(fits(&empty, &none, true, water) && fits(&empty, &tank(Some("mekanism:steam")), true, water));
+        assert!(!fits(&held(&["minecraft:water"], false), &none, true, water));
+        assert!(fits(&held(&["minecraft:water"], true), &tank(Some("minecraft:water")), true, water));
+        assert!(!fits(&held(&["minecraft:lava"], true), &tank(Some("minecraft:water")), true, water));
     }
 }

@@ -301,31 +301,48 @@ impl State {
     }
 }
 
-/// The most energy a chemical machine holds: four ticks of its upgraded use or one operation's
-/// worth, whichever is more (`energy::max_energy`).
-fn max_energy(def: &ChemDef, upgrades: &Upgrades) -> i64 {
-    let ticks = match def.timing {
-        Timing::Ticks(t) => t,
-        Timing::PerTick => 1,
-    };
-    crate::energy::block_energy_per_tick(def.id, def.usage(), upgrades) * crate::energy::storage_multiplier(crate::energy::ticks_required(ticks, upgrades), 1)
+/// The most energy a chemical machine holds for a recipe using `usage` joules a tick over
+/// `ticks` (before upgrades): four ticks of its upgraded use or one operation's worth, whichever
+/// is more (`MachineEnergyContainer.updateEnergy`).
+fn max_energy(def: &ChemDef, usage: u32, ticks: u32, upgrades: &Upgrades) -> i64 {
+    crate::energy::block_energy_per_tick(def.id, usage, upgrades).saturating_mul(crate::energy::storage_multiplier(crate::energy::ticks_required(ticks, upgrades), 1))
 }
 
+/// The machine's own ticks an operation.
+fn own_ticks(def: &ChemDef) -> u32 {
+    match def.timing {
+        Timing::Ticks(t) => t,
+        Timing::PerTick => 1,
+    }
+}
+
+/// The buffer the game holds: room for any recipe and upgrades. What a machine really takes is
+/// its own, kept as [`crate::sides::note_energy_capacity`].
 fn buffer_capacity(def: &ChemDef) -> i32 {
-    // Reactions cost their own energy on top; leave room for the dearest converted one.
+    if own_recipe_energy(def) {
+        return i32::MAX;
+    }
     let n = crate::energy::MAX_UPGRADES;
     let most = (0..=n)
         .flat_map(|speed| (0..=n).map(move |energy| Upgrades { speed, energy, ..Default::default() }))
-        .map(|u| max_energy(def, &u))
+        .map(|u| max_energy(def, def.usage(), own_ticks(def), &u))
         .max()
         .unwrap_or(0);
-    // Hydrogen separation holds four ticks of every operation eight speed upgrades allow.
-    let hydrogen = if is_separator(def) { hydrogen_energy(i64::from(def.base_usage), &Upgrades { speed: n, ..Default::default() }) } else { 0 };
-    crate::energy::clamp_i32((most * 2).max(1_000).max(hydrogen))
+    crate::energy::clamp_i32(most)
+}
+
+/// Whether the recipe changes the machine's energy (`onCachedRecipeChanged` updating its
+/// container): a separation's multiplier and hydrogen, a reaction's own joules and duration, a
+/// nucleosynthesis' duration.
+fn own_recipe_energy(def: &ChemDef) -> bool {
+    is_separator(def) || def.id == NUCLEO || def.recipe_types.contains(&"mekanism:reaction")
 }
 
 /// The separator's last recipe's joules an operation, 0 when it made no hydrogen.
 const HYDROGEN_USE: &str = "hydrogen_use";
+/// The cached recipe's joules a tick and ticks, before upgrades; absent without one.
+const RECIPE_USE: &str = "recipe_use";
+const RECIPE_TICKS: &str = "recipe_ticks";
 
 /// `ElectroSeparatorEnergyContainer.calculateBufferMultiplier` making hydrogen at `per_op`
 /// joules an operation: four ticks of the most operations.
@@ -690,29 +707,33 @@ fn fluid_slot_tick(host: &mut dyn ServerHost, def: &ChemDef, inv: &mut Inv<ItemS
 }
 
 /// What automation may put into the fluid slot of machine `N` of [`CHEM_MACHINES`].
-fn fluid_slot_rule<const N: usize>(host: &mut dyn ServerHost, _: mod_api::BlockSide, slot: usize, resource: &mod_api::ItemResource) -> bool {
+fn fluid_slot_rule<const N: usize>(host: &mut dyn ServerHost, at: mod_api::BlockSide, slot: usize, resource: &mod_api::ItemResource) -> bool {
     let def = &CHEM_MACHINES[N];
     if fluid_slots(def).is_none_or(|f| f.input != slot) {
         return true;
     }
     let Some(stack) = resource.to_stack(1) else { return false };
-    if crate::chem_fluid_slots::is_other_container(&*host, &stack) {
-        return crate::chem_fluid_slots::other_fits(host, &stack, is_rotary(def), |h, f| uses_fluid(h, def, f));
-    }
-    fluid_item_fits(&*host, def, &stack)
+    let Some(held) = crate::chem_fluid_slots::read(host, &stack) else { return false };
+    fluid_item_fits(&*host, def, &held, fluid_tank_now(&*host, def, Some((at.level, at.pos))))
 }
 
-/// Whether a container belongs in the fluid slot (`FluidInventorySlot.canFill` /
-/// `canRotaryInsert`): it holds a fluid the machine uses, or on the rotary condensentrator it
-/// is empty.
-///
-/// Adapted: Mekanism also asks whether the tank takes that fluid now, and the rotary
-/// condensentrator which way it runs. Another mod's container is taken whatever it holds: a
-/// menu slot's rule can't open its handler (one that doesn't fit stays in the slot, unused).
-fn fluid_item_fits(host: &dyn Host, def: &ChemDef, stack: &ItemStack) -> bool {
-    match crate::chem_fluid_slots::holds(host, stack) {
-        Some(fluid) => uses_fluid(host, def, &fluid),
-        None => is_rotary(def) && crate::chem_fluid_slots::is_container(host, stack) || crate::chem_fluid_slots::is_other_container(host, stack),
+/// The fluid tank and direction of the machine at `at`; none on a client, which isn't told
+/// what the block entity saves.
+fn fluid_tank_now(host: &dyn Host, def: &ChemDef, at: Option<(mod_api::LevelRef, [i32; 3])>) -> Option<(tanks::FluidTank, Rotary)> {
+    let (level, pos) = at?;
+    let data = host.block_entity(level, pos)?.data(host).filter(|d| d.contains_key(&"fluids".into()))?;
+    Some((tanks::read_fluids(&data, def.layout.fluids).into_iter().next()?, rotary_mode(&data)))
+}
+
+/// Whether a container belongs in the fluid slot (`FluidInventorySlot.fill` / `rotary`), by the
+/// tank and direction the machine has `now`. A client doesn't know them: there, a container
+/// that could ever fit does, until the server answers.
+fn fluid_item_fits(host: &dyn Host, def: &ChemDef, held: &crate::chem_fluid_slots::Held, now: Option<(tanks::FluidTank, Rotary)>) -> bool {
+    use crate::chem_fluid_slots::{drains, fits};
+    let uses = |f: &str| uses_fluid(host, def, f);
+    match now {
+        Some((tank, rotary)) => fits(held, &tank, drains(def, rotary), uses),
+        None => is_rotary(def) || fits(held, &tanks::FluidTank::new(1), false, uses),
     }
 }
 
@@ -956,27 +977,29 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
     fluid_slot_tick(server, def, &mut inv, rotary);
     let host: &dyn Host = &*server;
     let upgrades = if def.power == Power::Electric { installed.upgrades() } else { Upgrades::default() };
-    // `AttributeEnergy`: usage × max(ticks, 4); the reaction chamber also needs room for its
-    // recipes' own energy, which Mekanism adds to the usage.
     // `isMakingHydrogen`: a separator without its last recipe saved goes by its tanks
     // (`checkHydrogenOnLoad`).
-    // Adapted: it stays while no recipe runs, so a pause doesn't shrink the buffer.
     let hydrogen_use = if !is_separator(def) {
         0
     } else if fields.nbt.contains_key(&HYDROGEN_USE.into()) {
         read_int(&fields.nbt, HYDROGEN_USE).max(0)
     } else if l.chem_out.iter().any(|&i| inv.chems[i].amount > 0 && inv.chems[i].chemical.as_deref() == Some("mekanism:hydrogen")) {
-        i64::from(def.base_usage)
+        i64::from(def.usage())
     } else {
         0
     };
-    let cap = if def.recipe_types.contains(&"mekanism:reaction") {
-        max_energy(def, &upgrades).max(i64::from(buffer_capacity(def)))
-    } else if hydrogen_use > 0 {
-        hydrogen_energy(hydrogen_use, &upgrades).min(i64::from(buffer_capacity(def)))
+    // `AttributeEnergy`: usage × max(ticks, 4), by the recipe cached last tick.
+    let cap = if hydrogen_use > 0 {
+        hydrogen_energy(hydrogen_use, &upgrades)
     } else {
-        max_energy(def, &upgrades)
-    };
+        let of = |key: &str, own: u32| match read_int(&fields.nbt, key) {
+            v if v > 0 => v as u32,
+            _ => own,
+        };
+        max_energy(def, of(RECIPE_USE, def.usage()), of(RECIPE_TICKS, own_ticks(def)), &upgrades)
+    }
+    .min(i64::from(buffer_capacity(def)));
+    crate::sides::note_energy_capacity(&mut fields.nbt, cap);
     if let Some(slot) = l.energy {
         machines::charge_from_slot(host, &mut inv.items, slot, &mut state.energy, cap);
     }
@@ -1012,6 +1035,16 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
                 .iter()
                 .flat_map(|t| loaded.recipes.get(t).into_iter().flatten())
                 .find(|r| engine::possible(def, r, &inv, &world, rotary, 1) > 0);
+            if own_recipe_energy(def) {
+                let all = def.recipe_types.iter().flat_map(|t| loaded.recipes.get(t).into_iter().flatten());
+                let cached = found.or_else(|| engine::cached(def, all, &inv, &world, rotary));
+                let hydrogen = cached.filter(|r| engine::makes_hydrogen(r)).map_or(0, |r| engine::recipe_usage(def, r));
+                let uses = cached.map_or(0, |r| engine::recipe_usage(def, r));
+                let ticks = cached.and_then(|r| engine::base_ticks(def, r)).unwrap_or(0);
+                for (key, v) in [(HYDROGEN_USE, hydrogen), (RECIPE_USE, uses), (RECIPE_TICKS, ticks)] {
+                    fields.nbt.insert(key.into(), mod_api::Tag::Int(v.min(i32::MAX as u32) as i32));
+                }
+            }
             match found {
                 None => {
                     state.progress = 0;
@@ -1021,10 +1054,6 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
                 }
                 Some(recipe) => {
                     let per_tick = engine::energy_per_tick(def, recipe, &upgrades);
-                    if is_separator(def) {
-                        let per_op = if engine::makes_hydrogen(recipe) { per_tick } else { 0 };
-                        fields.nbt.insert(HYDROGEN_USE.into(), mod_api::Tag::Int(crate::energy::clamp_i32(per_op)));
-                    }
                     if state.energy < per_tick {
                         issues = engine::ISSUE_ENERGY;
                     }
@@ -1074,9 +1103,9 @@ fn tick(def: &'static ChemDef, sides: &crate::sides::BlockSides, server: &mut dy
                                 Power::Sun => sunny(def, server, pos),
                             };
                             let ops = engine::possible(def, recipe, &inv, &world, rotary, limit);
-                            // One price a tick, or one an operation when making hydrogen
-                            // (`CachedRecipe.consumeEnergyPerOperation`).
-                            let (ops, cost, short) = engine::energy_limited(ops, state.energy, per_tick, engine::makes_hydrogen(recipe));
+                            // `CachedRecipe.consumeEnergyPerOperation`.
+                            let each = !is_separator(def) || engine::makes_hydrogen(recipe);
+                            let (ops, cost, short) = engine::energy_limited(ops, state.energy, per_tick, each);
                             issues |= short;
                             if ops > 0 {
                                 state.energy -= cost;
@@ -1835,7 +1864,13 @@ impl mod_api::MenuPart for ChemSlots {
         }
         // Chemical item slots take only items that hold a chemical.
         if let Some(f) = fluid_slots(self.0).filter(|f| event.slot >= f.input) {
-            event.may_place &= event.slot == f.input && fluid_item_fits(host, self.0, event.stack);
+            event.may_place &= event.slot == f.input && {
+                let at = host.level(host.dimension()).zip(event.context.pos);
+                match crate::chem_fluid_slots::known(host, event.stack) {
+                    Some(held) => fluid_item_fits(host, self.0, &held, fluid_tank_now(host, self.0, at)),
+                    None => crate::chem_fluid_slots::is_other_container(host, event.stack),
+                }
+            };
         } else if event.slot >= self.0.layout.slots {
             event.may_place &= crate::item_chemicals::fits(host, event.stack);
         }
@@ -1925,6 +1960,10 @@ mod tests {
         let most = hydrogen_energy(i64::from(separator.base_usage), &Upgrades { speed: 8, ..Default::default() });
         assert_eq!(most, i64::from(separator.base_usage) * 1024);
         assert!(i64::from(buffer_capacity(separator)) >= most);
+        // A reaction's own joules go through the upgrades with the machine's, over its duration.
+        let chamber = CHEM_MACHINES.iter().find(|d| d.id.ends_with("pressurized_reaction_chamber")).unwrap();
+        assert_eq!(max_energy(chamber, chamber.usage() + 10, 60, &Upgrades::default()), i64::from(chamber.usage() + 10) * 60);
+        assert_eq!(max_energy(chamber, 10, 60, &Upgrades { speed: 8, ..Default::default() }), 1_000 * 6);
         // Only the pigment machines' arrows are coloured.
         let colors = |id: &str, n| arrow_colors(CHEM_MACHINES.iter().find(|d| d.id.ends_with(id)).unwrap(), n, |k| Some(k as u32), None);
         assert_eq!(colors("pigment_mixer", 1), Some((1, 2)));

@@ -309,15 +309,36 @@ pub fn issues<'a, I: 'a, S: Stack, O: Clone + Into<S> + 'a>(
     full | if other != 0 { ISSUE_MISMATCH } else { 0 }
 }
 
-/// `ElectrolysisRecipe.isHydrogenElectrolysis`: such a separation pays for each operation and
-/// upgrades leave its price alone (`ElectroSeparatorEnergyContainer`).
+/// The first of `recipes` whose inputs are all there (`CachedRecipe.isInputValid`), room for its
+/// outputs or not: the one a machine keeps cached.
+pub fn cached<'a, I: 'a, S: Stack, O: Clone + Into<S> + 'a>(
+    def: &ChemDef,
+    mut recipes: impl Iterator<Item = &'a ChemRecipe<I, O>>,
+    inv: &Inv<S>,
+    world: &dyn World<I, S>,
+    rotary: Rotary,
+) -> Option<&'a ChemRecipe<I, O>> {
+    let l = &def.layout;
+    let mut empty = Inv { items: inv.items.clone(), chems: inv.chems.clone(), fluids: inv.fluids.clone() };
+    l.chem_out.iter().for_each(|&i| empty.chems[i].amount = 0);
+    if let Some(i) = l.item_out {
+        empty.items[i] = None;
+    }
+    recipes.find(|r| possible(def, r, &empty, world, rotary, 1) > 0)
+}
+
+/// `ElectrolysisRecipe.isHydrogenElectrolysis`: upgrades leave such a separation's price an
+/// operation alone (`ElectroSeparatorEnergyContainer`).
 pub fn makes_hydrogen<I, O>(recipe: &ChemRecipe<I, O>) -> bool {
     matches!(recipe, ChemRecipe::FluidToChemicals { left, right, .. } if [left, right].iter().any(|c| c.id == "mekanism:hydrogen"))
 }
 
 /// What a per-tick machine's tick runs of the `ops` operations its tanks allow, at `per_tick`
-/// joules for each (`per_operation`, `CachedRecipe.setConsumeEnergyPerOperation`) or for the
-/// whole tick: the operations, their joules and the energy issue.
+/// joules for each: the operations, their joules and the energy issue. In Mekanism 26.4 every
+/// exponential machine pays for each (`consumeEnergyPerOperation`: `!hasVariableEnergyUsage`,
+/// and the separator's hydrogen recipes); only the separator's other recipes pay for the whole
+/// tick (`per_operation` false). With a buffer of four ticks that is four operations a tick at
+/// most from three speed upgrades on.
 pub fn energy_limited(ops: u64, energy: i64, per_tick: i64, per_operation: bool) -> (u64, i64, i32) {
     if ops == 0 || per_tick <= 0 {
         return (ops, 0, 0);
@@ -474,11 +495,17 @@ pub fn energy_per_tick<I, O>(def: &ChemDef, recipe: &ChemRecipe<I, O>, upgrades:
     if def.power == Power::Sun {
         return 0;
     }
-    let base = energy::block_energy_per_tick(def.id, def.usage(), upgrades);
+    let base = recipe_usage(def, recipe);
+    if makes_hydrogen(recipe) { i64::from(base) } else { energy::block_energy_per_tick(def.id, base, upgrades) }
+}
+
+/// The joules a tick of `recipe` costs before upgrades (`BASE_ENERGY_CALCULATOR`): the machine's,
+/// plus a reaction's own `energy_required`, times a separation's `energy_multiplier`.
+pub fn recipe_usage<I, O>(def: &ChemDef, recipe: &ChemRecipe<I, O>) -> u32 {
+    let base = def.usage();
     match recipe {
-        ChemRecipe::Reaction { energy_required, .. } => base + (*energy_required).min(i64::MAX as u64 / 2) as i64,
-        ChemRecipe::FluidToChemicals { energy_multiplier, .. } if makes_hydrogen(recipe) => (f64::from(def.base_usage) * energy_multiplier).ceil() as i64,
-        ChemRecipe::FluidToChemicals { energy_multiplier, .. } => (base as f64 * energy_multiplier).ceil() as i64,
+        ChemRecipe::Reaction { energy_required, .. } => base.saturating_add(u32::try_from(*energy_required).unwrap_or(u32::MAX)),
+        ChemRecipe::FluidToChemicals { energy_multiplier, .. } => (f64::from(base) * energy_multiplier).ceil() as u32,
         _ => base,
     }
 }
@@ -663,7 +690,7 @@ mod tests {
         assert_eq!(energy_limited(50, 40_000, 800, true), (50, 40_000, 0));
         assert_eq!(energy_limited(50, 2_000, 800, true), (2, 1_600, ISSUE_REDUCED));
         assert_eq!(energy_limited(50, 799, 800, true), (0, 0, ISSUE_ENERGY));
-        // The other machines pay their tick whatever it does.
+        // A separation without hydrogen pays its tick whatever it does.
         assert_eq!(energy_limited(50, 2_000, 800, false), (50, 800, 0));
         assert_eq!(energy_limited(50, 799, 800, false), (0, 0, ISSUE_ENERGY));
         // The sun is free.

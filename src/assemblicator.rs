@@ -533,6 +533,7 @@ impl mod_api::BlockEntityPart for Assemblicator {
         crate::upgrade_install::send(host, pos, &mut fields.nbt);
         let ticks_required = crate::energy::ticks_required(TICKS as u32, &upgrades) as i32;
         let capacity = crate::energy::max_energy(usage(), TICKS as u32, 1, &upgrades);
+        crate::sides::note_energy_capacity(&mut fields.nbt, capacity);
         let usage = crate::energy::energy_per_tick(usage(), &upgrades);
         let mut stored = crate::power::energy_of(&fields.nbt).clamp(0, capacity);
         crate::machines::charge_from_slot(&*host, &mut fields.items, ENERGY_SLOT, &mut stored, capacity);

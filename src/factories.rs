@@ -282,6 +282,7 @@ impl mod_api::BlockEntityPart for Factory {
         let ticks_required = m.ticks_required(&upgrades);
         let per_tick = m.energy_per_tick(&upgrades);
         let max = def.max_energy(&upgrades);
+        crate::sides::note_energy_capacity(&mut fields.nbt, max);
         state.energy = state.energy.clamp(0, max);
         machines::charge_from_slot(host, &mut fields.items, l.energy, &mut state.energy, max);
         // Each process's `CachedRecipe` asks `canFunction`: held by redstone, none runs.

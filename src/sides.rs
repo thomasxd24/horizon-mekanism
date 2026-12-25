@@ -1118,6 +1118,34 @@ pub fn provide_back_energy(r: &mut dyn Registrar, kind: &BlockEntityTypeKey) {
     });
 }
 
+/// Answers `ENERGY` for block entity type `kind` as the game's buffer does, up to the capacity
+/// its upgrades give it now ([`note_energy_capacity`]).
+pub fn provide_capped_energy(r: &mut dyn Registrar, kind: &BlockEntityTypeKey) {
+    r.block_entity_capability_offer_before_game(&ENERGY, kind, move |_, _, side, offer| {
+        if side.is_none() || INNER.with(Cell::get) {
+            return;
+        }
+        offer.offer(|_, at| Box::new(SidedEnergy { at, faces: Faces::Game }) as Box<dyn EnergyHandler>);
+    });
+}
+
+/// The joules a machine holds with the upgrades and recipe it has now
+/// (`MachineEnergyContainer.currentMaxEnergy`): the game's buffer is registered once a block, for
+/// the most any upgrades need, so the machine's tick saves this one for [`SidedEnergy`].
+const ENERGY_CAPACITY: &str = "energy_capacity";
+
+pub fn note_energy_capacity(nbt: &mut Compound, capacity: i64) {
+    nbt.insert(ENERGY_CAPACITY.into(), Tag::Int(crate::energy::clamp_i32(capacity)));
+}
+
+/// The capacity `nbt` notes, at most the game's own.
+fn energy_capacity(nbt: Option<&Compound>, game: u32) -> u32 {
+    match nbt.and_then(|c| c.get(&ENERGY_CAPACITY.into())) {
+        Some(Tag::Int(v)) => u32::try_from(*v).unwrap_or(0).min(game),
+        _ => game,
+    }
+}
+
 /// Which faces of a block take energy.
 #[derive(Clone, Copy, PartialEq)]
 enum Faces {
@@ -1127,6 +1155,8 @@ enum Faces {
     Cube,
     /// Its back.
     Back,
+    /// Those the game's buffer opens.
+    Game,
 }
 
 /// One face of a block's energy: closed or the game's buffer.
@@ -1138,7 +1168,9 @@ struct SidedEnergy {
 impl SidedEnergy {
     fn open(&self, host: &mut dyn ServerHost) -> Option<mod_api::Capability<dyn EnergyHandler>> {
         let side = self.at.side?;
-        let open = if self.faces == Faces::Back {
+        let open = if self.faces == Faces::Game {
+            true
+        } else if self.faces == Faces::Back {
             relative(facing(&*host, self.at.level, self.at.pos), side) == Relative::Back
         } else {
             let cube = self.faces == Faces::Cube;
@@ -1161,10 +1193,14 @@ impl EnergyHandler for SidedEnergy {
         self.open(host).map_or(0, |e| e.amount(host))
     }
     fn capacity(&self, host: &mut dyn ServerHost) -> u32 {
-        self.open(host).map_or(0, |e| e.capacity(host))
+        let Some(game) = self.open(host).map(|e| e.capacity(host)) else { return 0 };
+        let data = host.block_entity(self.at.level, self.at.pos).and_then(|e| e.data(&*host));
+        energy_capacity(data.as_ref(), game)
     }
     fn insert(&self, host: &mut dyn ServerHost, tx: &Transaction, amount: u32) -> u32 {
-        self.open(host).map_or(0, |e| e.insert(host, tx, amount))
+        let Some(e) = self.open(host) else { return 0 };
+        let room = self.capacity(host).saturating_sub(e.amount(host));
+        if room == 0 { 0 } else { e.insert(host, tx, amount.min(room)) }
     }
     fn extract(&self, host: &mut dyn ServerHost, tx: &Transaction, amount: u32) -> u32 {
         self.open(host).map_or(0, |e| e.extract(host, tx, amount))
@@ -1477,7 +1513,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_energy_cube_gives_out_of_its_front_until_configured() {
+    fn a_noted_capacity_caps_the_games() {
+        let mut nbt = Compound::new();
+        assert_eq!(energy_capacity(Some(&nbt), 50_000), 50_000);
+        note_energy_capacity(&mut nbt, 1_000);
+        assert_eq!((energy_capacity(Some(&nbt), 50_000), energy_capacity(Some(&nbt), 500), energy_capacity(None, 7)), (1_000, 500, 7));
+        note_energy_capacity(&mut nbt, i64::MAX);
+        assert_eq!(energy_capacity(Some(&nbt), u32::MAX), i32::MAX as u32);
+    }
+
+    #[test]    fn an_energy_cube_gives_out_of_its_front_until_configured() {
         let empty = Compound::new();
         assert_eq!(cube_out_sides(&empty, Direction::Up), vec![Direction::Up]);
         assert_eq!(cube_out_sides(&empty, Direction::East), vec![Direction::East]);
