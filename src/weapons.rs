@@ -4,7 +4,7 @@
 //! fire mode): without it, it doesn't draw. The mode key toggles fire mode, in which the bow
 //! counts as enchanted with Flame ([`get_enchantment_level`]), without a glint.
 //!
-//! The flamethrower holds 24,000 mB of hydrogen (filled by a click on a block giving it, as the
+//! The flamethrower holds 24,000 mB of hydrogen (filled in a tank's item slot, as the
 //! jetpack) and burns 1 mB a tick while used, shooting a flame each (`flame.rs`): Combat burns
 //! entities, Heat also smelts blocks and dropped items, Inferno also sets fire where it hits.
 
@@ -307,7 +307,6 @@ pub fn register(r: &mut dyn Registrar) {
     let _ = BOW_KEY.set(bow);
     let flamethrower = r.item_key(FLAMETHROWER);
     r.item_part(flamethrower, Flamethrower);
-    r.item_part(flamethrower, crate::gear::hydrogen_tank(flamethrower_capacity()));
     crate::chem_items::add(r, FLAMETHROWER, Some("mekanism:hydrogen"), flamethrower_capacity(), &crate::config::gear::FLAMETHROWER_FILL_RATE);
 }
 

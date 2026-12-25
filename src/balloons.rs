@@ -198,6 +198,9 @@ fn pop(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef) {
             }
         }
     }
+    if let Some(at) = e.position(&*host) {
+        level.game_event(host, "minecraft:entity_damage", at, mod_api::GameEventContext { source_entity: Some(e), affected_state: None });
+    }
     let _ = e.discard(host);
 }
 
@@ -322,6 +325,10 @@ pub fn attacked(host: &mut dyn ServerHost, event: &mod_api::AttackEntityEvent<'_
     }
     if let (Some(level), Some(e)) = (host.level(event.dimension), host.entity(event.entity as u32)) {
         pop(host, level, e);
+        // `PLAYER_KILLED_ENTITY.trigger`, whose one listener for a balloon is this advancement.
+        if let (Some(player), Ok(id)) = (host.acting_player(), Identifier::parse("mekanismadditions:pop_pop")) {
+            let _ = player.award_advancement(host, &id, Some("pop"));
+        }
     }
     true
 }

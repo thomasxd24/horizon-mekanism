@@ -1,0 +1,18 @@
+{
+  "kill_when_still": false,
+  "kill_when_not_in_view": false,
+  "render_type": "opaque",
+  "has_physics": true,
+  "liquid_affinity": "liquids",
+  "initializer": {
+    "lifetime": "floor(8 / (r.rand() * 0.8 + 0.2)) * 2",
+    "size": "0",
+    "hitbox_size": "0.02",
+    "friction": "0.85",
+    "custom": "0.2 * (r.rand() * 0.5 + 0.5) * (r.rand() * 0.6 + 0.2)"
+  },
+  "ticker": {
+    "dy": "o.yd() + 0.002",
+    "size": "o.custom()"
+  }
+}

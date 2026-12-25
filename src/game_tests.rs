@@ -32,6 +32,8 @@ pub enum Check {
     /// The machine takes up to `joules` from a cable above it, by the upgrades it has
     /// (`MachineEnergyContainer.getCapacityAsLong`), and no more.
     EnergyCapacity { pos: [i32; 3], joules: u32 },
+    /// A full hive put at `pos` gives its honey to the Meka-Tool, and its bee's time is up.
+    HiveSheared { pos: [i32; 3] },
     /// Some slot of the first 27 holds at least `min` of `item` (a chest).
     AnyItem { pos: [i32; 3], item: &'static str, min: u32 },
     /// No slot of the first 27 holds `item`, and nothing is in transit there (a transporter):
@@ -272,6 +274,7 @@ pub const TESTS: &[Test] = &[
         checks: &[Check::CraftTyped { pos: [0, 0, 0], result: "mekanism:module", component: "mekanism:module_type", value: "mekanism:energy_unit", fits: "" }],
         known_failure: None,
     },
+    Test { id: "mekatool/shears_a_hive", structure: "additions_entities", setup_ticks: 1, checks: &[Check::HiveSheared { pos: [1, 1, 1] }], known_failure: None },
     Test { id: "additions/baby_health", structure: "additions_entities", setup_ticks: 1, checks: &[Check::BabyHealth { pos: [1, 1, 1] }], known_failure: None },
     Test { id: "additions/baby_freezes", structure: "additions_entities", setup_ticks: 1, checks: &[Check::BabyFreezes { pos: [1, 1, 1] }], known_failure: None },
     Test { id: "additions/balloon_follows", structure: "additions_entities", setup_ticks: 1, checks: &[Check::BalloonFollows { pos: [1, 1, 1] }], known_failure: None },
@@ -783,6 +786,9 @@ impl GameTestFunction for Run {
                 if let Check::BabyHealth { pos } = c {
                     return baby_health(host, context, *pos).err();
                 }
+                if let Check::HiveSheared { pos } = c {
+                    return hive_sheared(host, context, *pos).err();
+                }
                 if let Check::CraftTanks { pos, result, chemical, fluid } = c {
                     return craft_tanks(host, context, *pos, result, *chemical, *fluid).err();
                 }
@@ -879,6 +885,38 @@ fn flame(host: &mut dyn ServerHost, context: &GameTestContext, from: [i32; 3], t
 fn centre(context: &GameTestContext, rel: [i32; 3]) -> [f64; 3] {
     let [x, y, z] = context.absolute_pos(rel).map(f64::from);
     [x + 0.5, y, z + 0.5]
+}
+
+/// [`Check::HiveSheared`].
+fn hive_sheared(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3]) -> Result<(), String> {
+    let pos = context.absolute_pos(rel);
+    let full = host.block_state_id("minecraft:beehive[facing=north,honey_level=5]").ok_or("no full beehive state")?;
+    let flags = mod_api::BlockUpdateFlags::NEIGHBORS | mod_api::BlockUpdateFlags::CLIENTS;
+    let _ = context.level.set_block(host, pos, full, flags);
+    let entity = host.block_entity(context.level, pos).ok_or("the hive has no block entity")?;
+    let text = |s: &str| Tag::String(s.into());
+    let bee: mod_api::Compound = [
+        ("entity_data".into(), Tag::Compound([("id".into(), text("minecraft:bee"))].into_iter().collect())),
+        ("ticks_in_hive".into(), Tag::Int(0)),
+        ("min_ticks_in_hive".into(), Tag::Int(600)),
+    ]
+    .into_iter()
+    .collect();
+    let mut data = entity.data(&*host).unwrap_or_default();
+    data.insert("bees".into(), Tag::List(vec![Tag::Compound(bee)]));
+    entity.replace_data(host, data).map_err(|e| format!("the hive takes no bee: {e:?}"))?;
+    let tool = mod_api::Identifier::parse("mekanism:meka_tool").ok().and_then(|id| host.item_key(&id)).map(mod_api::ItemStack::of).ok_or("no Meka-Tool")?;
+    let sheared = crate::mekatool::shear_hive(host, context.level, pos, &tool);
+    let state = context.level.block_state(&*host, pos).and_then(|s| host.block_state_string(s)).unwrap_or_default();
+    let after = host.block_entity(context.level, pos).and_then(|e| e.data(&*host)).unwrap_or_default();
+    let done = match after.get(&"bees".into()) {
+        Some(Tag::List(bees)) => bees.iter().all(|b| matches!(b, Tag::Compound(b) if matches!(b.get(&"ticks_in_hive".into()), Some(Tag::Int(t)) if *t > 600))),
+        _ => false,
+    };
+    // Bees stay in at night and in the rain.
+    let stay = context.level.environment_value(&*host, "minecraft:gameplay/bees_stay_in_hive", pos.map(f64::from)) == Some(mod_api::EnvironmentValue::Bool(true));
+    let _ = set_block(host, pos, "minecraft:air");
+    if sheared && state.contains("honey_level=0") && (done || stay) { Ok(()) } else { Err(format!("sheared {sheared}, {state}, bees {after:?}, stay {stay}")) }
 }
 
 /// [`Check::BabyHealth`].
@@ -990,6 +1028,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::Mined { pos, .. }
         | Check::Flame { pos, .. }
         | Check::BabyHealth { pos }
+        | Check::HiveSheared { pos }
         | Check::BabyFreezes { pos }
         | Check::CraftTanks { pos, .. }
         | Check::BinKeeps { pos, .. }
@@ -1042,6 +1081,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::KeeperCache { .. }
         | Check::Flame { .. }
         | Check::BabyHealth { .. }
+        | Check::HiveSheared { .. }
         | Check::BabyFreezes { .. }
         | Check::CraftTanks { .. }
         | Check::BinKeeps { .. }

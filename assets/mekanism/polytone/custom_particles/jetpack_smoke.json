@@ -1,0 +1,20 @@
+{
+  "kill_when_still": false,
+  "kill_when_not_in_view": false,
+  "render_type": "opaque",
+  "has_physics": true,
+  "light_level": 12,
+  "initializer": {
+    "lifetime": "max(1, floor(8 / (r.rand() * 0.8 + 0.2)))",
+    "size": "0",
+    "red": "r.rand() * 0.3",
+    "green": "o.red()",
+    "blue": "o.red()",
+    "friction": "0.96",
+    "custom": "0.75 * 0.2 * (r.rand() * 0.5 + 0.5)"
+  },
+  "ticker": {
+    "dy": "o.yd() + 0.004",
+    "size": "o.custom() * clamp((o.age() + 0.5) / o.life() * 32, 0, 1)"
+  }
+}

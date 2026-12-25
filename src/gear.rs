@@ -16,16 +16,12 @@
 //! - Chest Mode Switch (G) and Feet Mode Switch (B) step the worn jetpack, scuba tank or free
 //!   runners' mode, backwards with sneak (`changeMode`).
 //!
-//! Adapted: a jetpack or scuba tank fills by being used on a block that gives hydrogen or oxygen
-//! through the chemical capability (a chemical tank's front, an electrolytic separator's output),
-//! taking all that fits at once, where Mekanism fills it in a tank's item slot.
+//! Jetpacks and scuba tanks fill in a tank's item slot (`chem_items.rs`).
 
-use crate::chemical::ChemicalStack;
 use crate::energy_items;
-use crate::transfer::CHEMICAL;
 use mod_api::{
-    Compound, Direction, EquipmentSlot, HostSide, HostTransaction, InteractionResult, ItemKey, ItemStack, LivingFallEvent, LoopContext, LoopSide, PayloadCodec,
-    PayloadId, PlayerRef, Registrar, ServerHost, Tag, ToClient, ToServer, UseOnEvent,
+    Compound, EquipmentSlot, HostSide, ItemKey, ItemStack, LivingFallEvent, LoopContext, LoopSide, PayloadCodec,
+    PayloadId, PlayerRef, Registrar, ServerHost, Tag, ToClient, ToServer,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, OnceLock};
@@ -611,6 +607,7 @@ fn pilot_flame(host: &mut dyn mod_api::ClientHost, player: PlayerRef, hand: mod_
     }
     let right_arm = e.main_arm(&*host) != Some(mod_api::MainHand::Left);
     let right = (hand == mod_api::Hand::Main) == right_arm;
+    let vehicle = e.vehicle(&*host);
     let offset = if host.local_player() == Some(player) && host.camera_type() == mod_api::CameraType::FirstPerson {
         let view = e.view_vector(&*host)?;
         let angle = if right { -15f64 } else { 15.0 }.to_radians();
@@ -622,20 +619,28 @@ fn pilot_flame(host: &mut dyn mod_api::ClientHost, player: PlayerRef, hand: mod_
             x += if right { -0.05 } else { 0.05 };
             y -= 0.7;
             z -= 0.4;
+        } else if vehicle.is_some() {
+            y += 0.4;
+            z += 0.1;
         }
         rotate([x, y, z], 0.0, -f64::from(e.body_yaw(&*host).unwrap_or(0.0)).to_radians())
     };
     let feet = e.position(&*host)?;
-    let motion = e.velocity(&*host)?;
-    let grounded = e.on_ground(&*host) == Some(true);
-    let at = std::array::from_fn(|i| feet[i] + offset[i]);
-    let _ = host.add_particle(&mod_api::ParticleOptions::simple(flame), at, [motion[0], if grounded { 0.0 } else { motion[1] }, motion[2]]);
+    let motion = vehicle.unwrap_or(e).velocity(&*host)?;
+    let level = vehicle.is_some() || e.on_ground(&*host) == Some(true);
+    let (at, velocity) = flame_start(std::array::from_fn(|i| feet[i] + offset[i]), [motion[0], if level { 0.0 } else { motion[1] }, motion[2]]);
+    let _ = host.add_particle(&mod_api::ParticleOptions::simple(flame), at, velocity);
     Some(())
 }
 
-/// The particles' keys: flame, smoke, bubble. Mekanism's own types are the vanilla flame, smoke
-/// and bubble drawn brighter (`JetpackFlameParticle`, `JetpackSmokeParticle`) or living twice
-/// as long (`ScubaBubbleParticle`).
+/// The particles' keys: Mekanism's own flame, smoke and bubble, which are the vanilla ones drawn
+/// brighter (`JetpackFlameParticle`, `JetpackSmokeParticle`) or living twice as long
+/// (`ScubaBubbleParticle`), and none before their first tick.
+///
+/// What they do is in `assets/mekanism/polytone/custom_particles/`: Horizon runs particle types
+/// written that way, and only there can a mod's particle have a light of its own (block light 12
+/// of 15, 192 of 240; Mekanism: 190 to 210 by the brightness setting). Their constructors' random
+/// starts are [`flame_start`], [`smoke_start`] and [`bubble_start`].
 static PARTICLES: OnceLock<[mod_api::ParticleKey; 3]> = OnceLock::new();
 static FLAMETHROWER: OnceLock<ItemKey> = OnceLock::new();
 static FX_RANDOM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0x2545_F491_4F6C_DD1D);
@@ -648,6 +653,36 @@ pub(crate) fn fx_random() -> f64 {
     x ^= x << 17;
     FX_RANDOM.store(x, Ordering::Relaxed);
     (x >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// The velocity vanilla's `Particle` constructor draws around none, from four draws of 0 to 1.
+fn drift(r: [f64; 4]) -> [f64; 3] {
+    let v = [r[0], r[1], r[2]].map(|r| (r * 2.0 - 1.0) * 0.4);
+    let length = v.iter().map(|c| c * c).sum::<f64>().sqrt().max(1e-9);
+    let speed = (r[3] + 1.0) * 0.15;
+    [v[0] / length * speed * 0.4, v[1] / length * speed * 0.4 + 0.1, v[2] / length * speed * 0.4]
+}
+
+fn drifting() -> [f64; 3] {
+    drift([fx_random(), fx_random(), fx_random(), fx_random() + fx_random()])
+}
+
+/// `RisingParticle`'s constructor: the velocity a flame sets off with, and up to 0.05 blocks of
+/// scatter.
+fn flame_start(at: [f64; 3], velocity: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    let d = drifting();
+    (at.map(|c| c + (fx_random() - fx_random()) * 0.05), std::array::from_fn(|i| d[i] * 0.01 + velocity[i]))
+}
+
+/// `BaseAshSmokeParticle`'s constructor, as `SmokeParticle` calls it.
+fn smoke_start(velocity: [f64; 3]) -> [f64; 3] {
+    let d = drifting();
+    std::array::from_fn(|i| d[i] * 0.1 + velocity[i])
+}
+
+/// `BubbleParticle`'s constructor.
+fn bubble_start(velocity: [f64; 3]) -> [f64; 3] {
+    velocity.map(|c| c * 0.2 + (fx_random() * 2.0 - 1.0) * 0.02)
 }
 
 /// `Vec3.xRot` then `Vec3.yRot`.
@@ -739,7 +774,6 @@ fn jetpack_particles(host: &mut dyn mod_api::ClientHost, player: PlayerRef, lean
     let pitch = -e.view_vector(&*host).map_or(0.0, |v| v[1].clamp(-1.0, 1.0).asin().to_degrees());
     let in_water = e.is_in_water(&*host) == Some(true);
     let angle = lean.angle(pitch, in_water);
-    // A client knows only its own player's pose: other players' exhaust is placed as standing.
     let [base, left, right, centre] = match e.pose(&*host) {
         _ if crouching => jetpack_nozzles(eye, true, yaw, centre_x),
         Some("fall_flying") => {
@@ -751,9 +785,9 @@ fn jetpack_particles(host: &mut dyn mod_api::ClientHost, player: PlayerRef, lean
     let at = |v: [f64; 3]| std::array::from_fn::<f64, 3, _>(|i| feet[i] + base[i] + v[i] + motion[i]);
     for (v, jitter) in [(left, random), (right, random), (centre, 0.0)] {
         let velocity = std::array::from_fn(|i| v[i] * 0.2 + motion[i] + v[i] * jitter);
-        for key in [flame, smoke] {
-            let _ = host.add_particle(&mod_api::ParticleOptions::simple(key), at(v), velocity);
-        }
+        let (from, off) = flame_start(at(v), velocity);
+        let _ = host.add_particle(&mod_api::ParticleOptions::simple(flame), from, off);
+        let _ = host.add_particle(&mod_api::ParticleOptions::simple(smoke), at(v), smoke_start(velocity));
     }
     Some(())
 }
@@ -768,7 +802,7 @@ fn scuba_particles(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> Opt
     let v = [0.4 * view[0], 0.4 * view[1] - 0.2, 0.4 * view[2]];
     let at = std::array::from_fn(|i| eye[i] + v[i]);
     let velocity = [v[0] * 0.2 + motion[0], v[1] * 0.2 + motion[1] + 0.2, v[2] * 0.2 + motion[2]];
-    let _ = host.add_particle(&mod_api::ParticleOptions::simple(bubble), at, velocity);
+    let _ = host.add_particle(&mod_api::ParticleOptions::simple(bubble), at, bubble_start(velocity));
     Some(())
 }
 
@@ -964,48 +998,6 @@ pub fn living_fall(context: &dyn LoopContext, event: &mut LivingFallEvent<'_>) -
     mod_api::Flow::Continue
 }
 
-/// A jetpack or scuba tank used on a block that gives its chemical fills from it.
-pub(crate) struct Tank {
-    chemical: &'static str,
-    capacity: u64,
-}
-
-/// A hydrogen tank filled by a click on a block giving hydrogen (the flamethrower's).
-pub(crate) fn hydrogen_tank(capacity: u64) -> Tank {
-    Tank { chemical: HYDROGEN, capacity }
-}
-
-#[mod_api::horizon_part]
-impl mod_api::ItemPart for Tank {
-    fn use_on(&self, host: HostSide<'_>, event: &mut UseOnEvent<'_>) -> Option<InteractionResult> {
-        let HostSide::Server(host) = host else { return None };
-        // A MekaSuit bodyarmor holds hydrogen only with a jetpack unit.
-        if crate::modules::kind_of(event.stack).is_some() && crate::modules::Container::of(event.stack).get("mekanism:jetpack_unit").is_none() {
-            return None;
-        }
-        let player = host.player(event.player)?;
-        let level = player.level(&*host)?;
-        let have = held(event.stack, self.chemical);
-        let capacity = if crate::modules::kind_of(event.stack).is_some() { suit_hydrogen_capacity(event.stack) } else { self.capacity };
-        let room = capacity.saturating_sub(have);
-        if room == 0 {
-            return None;
-        }
-        let side = Direction::ALL.into_iter().find(|d| d.normal() == event.face)?;
-        let cap = level.capability(host, &CHEMICAL, event.pos, Some(side))?;
-        let chemical = self.chemical;
-        let got: Result<Option<ChemicalStack>, ()> = host.transaction(|h, tx| Ok(cap.extract(h, tx, Some(chemical), room)));
-        let came = got.ok().flatten().filter(|c| c.id == chemical && c.amount > 0)?;
-        let filled = with_chemical(event.stack, chemical, have + came.amount);
-        let slot = match event.hand {
-            mod_api::Hand::Main => player.selected_slot(&*host)? as u32,
-            _ => 40,
-        };
-        let _ = player.set_inventory_slot(host, slot, Some(filled));
-        Some(InteractionResult::Success)
-    }
-}
-
 pub fn register(r: &mut dyn Registrar) {
     let keys = Keys {
         free_runners: r.item_key("mekanism:free_runners"),
@@ -1017,18 +1009,13 @@ pub fn register(r: &mut dyn Registrar) {
     };
     let jetpack = crate::config::gear::JETPACK_CAPACITY.get() as u64;
     let scuba = crate::config::gear::SCUBA_TANK_CAPACITY.get() as u64;
-    r.item_part(keys.jetpack, Tank { chemical: HYDROGEN, capacity: jetpack });
-    r.item_part(keys.jetpack_armored, Tank { chemical: HYDROGEN, capacity: jetpack });
-    r.item_part(keys.scuba_tank, Tank { chemical: OXYGEN, capacity: scuba });
     crate::chem_items::add(r, "mekanism:jetpack", Some(HYDROGEN), jetpack, &crate::config::gear::JETPACK_FILL_RATE);
     crate::chem_items::add(r, "mekanism:jetpack_armored", Some(HYDROGEN), jetpack, &crate::config::gear::JETPACK_FILL_RATE);
     crate::chem_items::add(r, "mekanism:scuba_tank", Some(OXYGEN), scuba, &crate::config::gear::SCUBA_FILL_RATE);
-    let bodyarmor = r.item_key("mekanism:mekasuit_bodyarmor");
-    r.item_part(bodyarmor, Tank { chemical: HYDROGEN, capacity: 0 });
     crate::chem_items::add(r, "mekanism:mekasuit_bodyarmor", Some(HYDROGEN), 0, &crate::config::gear::MEKASUIT_JETPACK_TRANSFER_RATE);
     let _ = KEYS.set(keys);
     let _ = FLAMETHROWER.set(r.item_key(crate::weapons::FLAMETHROWER));
-    let _ = PARTICLES.set([r.particle_key("minecraft:flame"), r.particle_key("minecraft:smoke"), r.particle_key("minecraft:bubble")]);
+    let _ = PARTICLES.set([r.particle_key("mekanism:jetpack_flame"), r.particle_key("mekanism:jetpack_smoke"), r.particle_key("mekanism:scuba_bubble")]);
     for (key, code) in [(HEAD_KEY, "key.keyboard.v"), (CHEST_KEY, "key.keyboard.g"), (LEGS_KEY, "key.keyboard.j"), (FEET_KEY, "key.keyboard.b")] {
         r.register_key_mapping(
             mod_api::KeyRegistration::new(key, code)
@@ -1068,6 +1055,34 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exhaust_sets_off_as_vanillas_constructors_do() {
+        // The extremes of `Particle`'s draws: at most 0.3 * 0.4... of speed, 0.1 of it upwards.
+        let d = drift([1.0, 0.5, 0.5, 2.0]);
+        assert!((d[0] - 0.18).abs() < 1e-9 && (d[1] - 0.1).abs() < 1e-9 && d[2].abs() < 1e-9, "{d:?}");
+        for _ in 0..200 {
+            let (at, v) = flame_start([0.0; 3], [1.0, 0.0, 0.0]);
+            assert!(at.iter().all(|c| c.abs() <= 0.05) && (v[0] - 1.0).abs() <= 0.0018 + 1e-9);
+            assert!((smoke_start([0.0; 3])[1] - 0.01).abs() <= 0.018 + 1e-9);
+            assert!((bubble_start([1.0, 0.0, 0.0])[0] - 0.2).abs() <= 0.02 + 1e-9);
+        }
+    }
+
+    #[test]
+    fn mekanisms_particles_are_declared_with_their_sprites() {
+        for (name, declared, sprites) in [
+            ("jetpack_flame", include_str!("../assets/mekanism/polytone/custom_particles/jetpack_flame.json"), include_str!("../assets/mekanism/particles/jetpack_flame.json")),
+            ("jetpack_smoke", include_str!("../assets/mekanism/polytone/custom_particles/jetpack_smoke.json"), include_str!("../assets/mekanism/particles/jetpack_smoke.json")),
+            ("scuba_bubble", include_str!("../assets/mekanism/polytone/custom_particles/scuba_bubble.json"), include_str!("../assets/mekanism/particles/scuba_bubble.json")),
+        ] {
+            let def: mod_api::serde_json::Value = mod_api::serde_json::from_str(declared).unwrap();
+            assert_eq!(def["initializer"]["size"], "0", "{name} isn't drawn before its first tick");
+            assert_eq!(def.get("light_level").is_some(), name != "scuba_bubble", "{name}");
+            let set: mod_api::serde_json::Value = mod_api::serde_json::from_str(sprites).unwrap();
+            assert!(!set["textures"].as_array().unwrap().is_empty(), "{name}");
+        }
+    }
 
     #[test]
     fn jetpack_exhaust_trails_a_lying_player() {

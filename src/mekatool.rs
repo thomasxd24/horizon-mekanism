@@ -21,7 +21,8 @@
 //! The mode key (N, sneak for back) steps the first installed module that handles it.
 //!
 //! Adapted: farming uses the game's own tool transformations, so blocks a hoe, shovel or axe turn
-//! the same way; a hive sheared from a dispenser keeps its bees in; the blast's outlines follow
+//! the same way; a bee with
+//! nectar let out by a dispenser leaves it in the hive; the blast's outlines follow
 //! neither the high contrast option nor a shape's surroundings.
 
 use crate::modules::{self, Container, Kind, EFFICIENCY};
@@ -979,9 +980,9 @@ pub fn shear_cost(creative: bool, held: i64, usage: i64) -> Option<i64> {
     }
 }
 
-/// `ShearsDispenseItemBehavior.tryShearBeehive`: a full hive or nest gives its honeycomb. Adapted:
-/// the bees inside stay there, as nothing of Horizon's lets them out.
-fn shear_hive(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], tool: &ItemStack) -> bool {
+/// `ShearsDispenseItemBehavior.tryShearBeehive`: a full hive or nest gives its honeycomb
+/// and lets its bees out.
+pub(crate) fn shear_hive(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], tool: &ItemStack) -> bool {
     let Some(state) = level.block_state(&*host, pos) else { return false };
     if host.block_in_tag(state.block(), "minecraft:beehives") != Some(true) {
         return false;
@@ -996,8 +997,39 @@ fn shear_hive(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], tool: &
         let _ = level.pop_resource(host, pos, stack);
     }
     let _ = level.set_block(host, pos, empty, mod_api::BlockUpdateFlags::NEIGHBORS | mod_api::BlockUpdateFlags::CLIENTS);
+    free_bees(host, level, pos);
     level.game_event(host, SHEAR, centre(pos), GameEventContext::default());
     true
+}
+
+/// `BeehiveBlock.releaseBeesAndResetHoneyLevel` with `BEE_RELEASED`: every bee inside has done its
+/// time, so the hive's own tick lets it out where there is room. None at night or in the rain.
+fn free_bees(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) {
+    if level.environment_value(&*host, "minecraft:gameplay/bees_stay_in_hive", centre(pos)) == Some(mod_api::EnvironmentValue::Bool(true)) {
+        return;
+    }
+    let Some(entity) = host.block_entity(level, pos) else { return };
+    let Some(mut data) = entity.data(&*host) else { return };
+    if time_served(&mut data) {
+        let _ = entity.replace_data(host, data);
+    }
+}
+
+/// Ends the time of every bee in a hive's `data`. False when it holds none.
+fn time_served(data: &mut mod_api::Compound) -> bool {
+    let Some(Tag::List(bees)) = data.get_mut(&"bees".into()) else { return false };
+    let mut any = false;
+    for bee in bees.iter_mut() {
+        if let Tag::Compound(bee) = bee {
+            let least = match bee.get(&"min_ticks_in_hive".into()) {
+                Some(Tag::Int(n)) => *n,
+                _ => 0,
+            };
+            bee.insert("ticks_in_hive".into(), Tag::Int(least.saturating_add(1)));
+            any = true;
+        }
+    }
+    any
 }
 
 /// `Entity.shearOffAllLeashConnections`: drops the leads `holder`, at `at`, is on or holds, those
@@ -1072,6 +1104,17 @@ mod tests {
             c.install(Kind::Tool, id, *n);
         }
         c
+    }
+
+    #[test]
+    fn a_sheared_hives_bees_have_done_their_time() {
+        let bee = |least: i32| Tag::Compound([("ticks_in_hive".into(), Tag::Int(3)), ("min_ticks_in_hive".into(), Tag::Int(least))].into_iter().collect());
+        let mut data: mod_api::Compound = [("bees".into(), Tag::List(vec![bee(600), bee(2400)]))].into_iter().collect();
+        assert!(time_served(&mut data));
+        let Some(Tag::List(bees)) = data.get(&"bees".into()) else { panic!("no bees") };
+        let ticks: Vec<_> = bees.iter().map(|b| if let Tag::Compound(b) = b { b.get(&"ticks_in_hive".into()).cloned() } else { None }).collect();
+        assert_eq!(ticks, [Some(Tag::Int(601)), Some(Tag::Int(2401))]);
+        assert!(!time_served(&mut mod_api::Compound::new()));
     }
 
     #[test]
