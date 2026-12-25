@@ -235,7 +235,10 @@ pub(crate) fn open_machine_menu(host: &mut dyn ServerHost, pos: [i32; 3], player
     if !crate::security_tab::may_open(host, &data, uuid) {
         return Some(InteractionResult::Success);
     }
-    let _ = player.open_menu(host, entity);
+    // The QIO dashboard's menu is each viewer's own.
+    if crate::qio_dashboard::open_block(host, uuid, level, pos).is_none() {
+        let _ = player.open_menu(host, entity);
+    }
     crate::security_tab::send_info(host, uuid, pos, &data);
     Some(InteractionResult::Success)
 }

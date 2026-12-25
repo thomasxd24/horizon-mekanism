@@ -256,6 +256,19 @@ pub const TESTS: &[Test] = &[
     Test { id: "upgrade/install_waits", structure: "upgrade_install", setup_ticks: 10, checks: &[Check::Installed { pos: M, count: 0 }], known_failure: None },
     Test { id: "upgrade/install_done", structure: "upgrade_install", setup_ticks: 30, checks: &[Check::Installed { pos: M, count: 8 }], known_failure: None },
     // An adapter of an older world gives its target item back and keeps watching the type.
+    Test {
+        id: "qio/old_dashboard",
+        structure: "qio_dashboard_old",
+        setup_ticks: 5,
+        checks: &[
+            Check::Item { pos: [0, 0, 0], slot: 47, item: "minecraft:cobblestone", min: 3 },
+            Check::Item { pos: [0, 0, 0], slot: 61, item: "minecraft:dirt", min: 2 },
+            Check::Item { pos: [0, 0, 0], slot: 74, item: "minecraft:gravel", min: 4 },
+            Check::Empty { pos: [0, 0, 0], slot: 2 },
+            Check::Empty { pos: [0, 0, 0], slot: 56 },
+        ],
+        known_failure: None,
+    },
     Test { id: "qio/redstone_adapter_ghost", structure: "redstone_adapter_old", setup_ticks: 5, checks: &[Check::Empty { pos: [0, 0, 0], slot: 1 }], known_failure: None },
     Test { id: "upgrade/xp_containment", structure: "xp_containment", setup_ticks: OPERATION, checks: &[Check::Contains { pos: M, recipe: "minecraft:stone", count: 1 }], known_failure: None },
     // 8 energy upgrades: 1 J a tick instead of 5, so the 200 J the chamber starts with (and no

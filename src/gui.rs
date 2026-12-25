@@ -82,14 +82,19 @@ pub mod tab_color {
     pub const QIO_FREQUENCY: u32 = 0xFF_FF_FF_FF;
 }
 
-/// A side tab (`GuiInsetElement` on a `GuiSideHolder`): the 26-wide holder tinted `tint`, on the
-/// screen's left edge (`left`, x = -26) or right edge, with an 18 × 18 button showing `overlay`.
-/// `rect` is the holder's, in screen pixels.
-pub fn side_tab(draw: &mut dyn DrawContext, rect: [f32; 4], left: bool, tint: u32, overlay: &str) {
+/// `GuiSideHolder`: the frame of a tab on the screen's left or right edge.
+pub fn side_holder(draw: &mut dyn DrawContext, rect: [f32; 4], left: bool, tint: u32) {
     let holder = if left { "mekanism:holder_left" } else { "mekanism:holder_right" };
     if !sliced_tinted(draw, holder, [26.0, 9.0], 4.0, rect, Some(tint)) {
         draw.fill(rect, 0xFF_C6_C6_C6);
     }
+}
+
+/// A side tab (`GuiInsetElement` on a `GuiSideHolder`): the 26-wide holder tinted `tint`, on the
+/// screen's left edge (`left`, x = -26) or right edge, with an 18 × 18 button showing `overlay`.
+/// `rect` is the holder's, in screen pixels.
+pub fn side_tab(draw: &mut dyn DrawContext, rect: [f32; 4], left: bool, tint: u32, overlay: &str) {
+    side_holder(draw, rect, left, tint);
     let button = tab_button(rect, left);
     if !sliced(draw, "mekanism:button", [200.0, 20.0], 2.0, button) {
         draw.fill(button, 0xFF_8B_8B_8B);
@@ -192,6 +197,16 @@ pub fn warning_tooltip(host: &dyn mod_api::ClientHost, at: [f32; 2], width: f32,
     let mut out = vec![crate::mb_screen::tr(host, "gui.mekanism.issues", &[])];
     out.extend(warnings.iter().map(|w| crate::mb_screen::tr(host, &format!("gui.mekanism.issues.{w}"), &[])));
     out
+}
+
+/// The shadow around a floating window (`GuiWindow`), drawn before it.
+pub fn shadow(draw: &mut dyn DrawContext, [x, y, w, h]: [f32; 4]) {
+    sliced_tinted(draw, "mekanism:shadow", [9.0, 9.0], 3.0, [x - 3.0, y - 3.0, w + 6.0, h + 6.0], Some(0xBF_FF_FF_FF));
+}
+
+/// Over a window without the focus (`GuiWindow.renderBlur`).
+pub fn blur(draw: &mut dyn DrawContext, rect: [f32; 4]) {
+    sliced_tinted(draw, "mekanism:blur", [9.0, 9.0], 4.0, rect, Some(0x4C_FF_FF_FF));
 }
 
 /// A Mekanism window's panel (`GuiWindow`): the base nine-slice.

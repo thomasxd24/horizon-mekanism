@@ -161,6 +161,9 @@ STRUCTURES = {
     + [((1, 1, 0), "minecraft:redstone_block", {}, None)],
     # A QIO redstone adapter of an older world, its target a real item.
     "redstone_adapter_old": [((0, 0, 0), "mekanism:qio_redstone_adapter", {}, be("mekanism:qio_redstone_adapter", [item(1, "minecraft:dirt")]))],
+    # A QIO dashboard from before its crafting windows floated: window 2 was shown, 1 and 3 stored
+    # after it; the list's slots held copies.
+    "qio_dashboard_old": [((0, 0, 0), "mekanism:qio_dashboard", {}, be("mekanism:qio_dashboard", [item(2, "minecraft:stone", 64), item(51, "minecraft:dirt", 2), item(56, "minecraft:stick"), item(57, "minecraft:cobblestone", 3), item(74, "minecraft:gravel", 4)], view=[], craft_window=Int(1)))],
     # An experience containment upgrade: the smelter counts the recipe it finishes.
     "xp_containment": powered("energized_smelter", [item(0, "minecraft:cobblestone"), item(3, "mekanism:upgrade", 1, {"mekanism:upgrade_type": "mekanism:xp_containment"})]),
     # Eight speed upgrades: 20 ticks an operation instead of 200.

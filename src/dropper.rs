@@ -465,12 +465,24 @@ impl ResourceHandler<FluidResource> for DropperTank {
     }
 }
 
+/// A click's player, block, action and tank.
+type Click = (u128, [i32; 3], Action, u8);
+
+/// Gauge clicks since the last tick: a payload handler can't reach the player's cursor.
+static CLICKS: std::sync::Mutex<Vec<Click>> = std::sync::Mutex::new(Vec::new());
+
+pub fn tick(host: &mut dyn ServerHost) {
+    let clicks = CLICKS.lock().map(|mut c| std::mem::take(&mut *c)).unwrap_or_default();
+    for (player, pos, action, tank) in clicks {
+        let _ = gauge_click(host, player, pos, action, tank);
+    }
+}
+
 pub fn register(r: &mut dyn mod_api::Registrar) {
     let token = r.payload_handlers().registrar("1").play_to_server_typed::<DropperUse>(mod_api::PayloadId("mekanism:dropper_use".into()), |value, cx| {
-        let player = cx.player().map_err(|e| format!("{e:?}"))?;
-        let host = cx.server_host().map_err(|e| format!("{e:?}"))?;
+        let uuid = cx.player().map_err(|e| format!("{e:?}"))?.uuid();
         if let (&[x, y, z], Some(action)) = (&value.pos[..], Action::of(value.action)) {
-            let _ = gauge_click(host, player.uuid(), [x, y, z], action, value.tank);
+            CLICKS.lock().map_err(|e| e.to_string())?.push((uuid, [x, y, z], action, value.tank));
         }
         Ok(())
     });

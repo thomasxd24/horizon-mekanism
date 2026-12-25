@@ -116,6 +116,16 @@ fn status_of(host: &dyn Host, player: PlayerRef, link: Option<&str>, energy: i64
 /// `ItemSecurityUtils.claimOrOpenGui`: the first use makes the item the player's; then its
 /// screen opens for whoever may access it, unless it is stacked.
 pub fn claim_or_open(host: &mut dyn ServerHost, player: PlayerRef, hand: Hand) -> Option<mod_api::InteractionResult> {
+    claim_or(host, player, hand, |host, security| {
+        open(host, player, hand)?;
+        crate::security_tab::send_item_info(host, player.uuid(), security);
+        Some(())
+    })
+}
+
+/// `ItemSecurityUtils.claimOrOpenGui`: the first use makes the item in `hand` the player's; then
+/// it opens for those its security lets in.
+pub fn claim_or(host: &mut dyn ServerHost, player: PlayerRef, hand: Hand, open: impl FnOnce(&mut dyn ServerHost, &crate::personal::Security) -> Option<()>) -> Option<mod_api::InteractionResult> {
     use mod_api::InteractionResult;
     let mut stack = host.living(player.entity())?.hand_item(&*host, hand)?;
     let security = crate::security::item_security(&stack);
@@ -133,8 +143,7 @@ pub fn claim_or_open(host: &mut dyn ServerHost, player: PlayerRef, hand: Hand) -
     if stack.count() > 1 {
         return Some(InteractionResult::Pass);
     }
-    open(host, player, hand)?;
-    crate::security_tab::send_item_info(host, player.uuid(), &security);
+    open(host, &security)?;
     Some(InteractionResult::SuccessServer)
 }
 

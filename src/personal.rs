@@ -448,7 +448,7 @@ pub fn clicked(host: &mut dyn ServerHost, event: &mut mod_api::MenuClickedEvent)
             }
             slots[i] = now;
         }
-    } else if let Some(inv) = crate::portable_qio::inventory_slot(slot) {
+    } else if let Some(inv) = crate::portable_qio::inventory_slot(slot, SLOTS) {
         // The slot of the item that is open stays put (Mekanism locks it).
         let own = match hand {
             mod_api::Hand::Main => player.selected_slot(&*host).map(|s| s as u32),

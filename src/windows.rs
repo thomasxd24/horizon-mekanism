@@ -120,6 +120,13 @@ pub fn released() {
     with(|s| s.drag = None);
 }
 
+/// Puts window `key` at `at`, from its screen's corner.
+pub fn put(key: &'static str, at: [f32; 2]) {
+    with(|s| {
+        s.places.insert(key, at);
+    });
+}
+
 /// Window `key` closed: it opens at its first place again, unless its place is saved.
 pub fn forget(key: &'static str) {
     with(|s| {

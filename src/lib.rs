@@ -105,8 +105,9 @@ mod shield_look;
 mod radiation;
 mod disassembler;
 mod qio;
-mod qio_scroll;
+mod qio_dashboard;
 mod qio_select;
+mod qio_viewer;
 mod alloys;
 mod gui;
 mod windows;
@@ -289,6 +290,7 @@ impl Hooks for Mekanism {
         readers::register(r);
         dictionary::register(r);
         portable_qio::register(r);
+        qio_dashboard::register(r);
         portable_teleporter::register(r);
         freq_select::register(r);
         qio_select::register(r);
@@ -311,12 +313,10 @@ impl Hooks for Mekanism {
                 (entangloporter::ID, freq_select::typed),
                 (oredictionificator::ID, oredictionificator::edit_filter),
                 (miner_config::ID, miner_config::text),
-                (portable_qio::ID, portable_qio::set_search),
                 (portable_teleporter::ID, freq_select::typed),
                 (teleporter::ID, freq_select::typed),
                 (qio_select::TILE_MENU, freq_select::typed),
                 (qio_select::ITEM_MENU, freq_select::typed),
-                (qio::DASHBOARD, qio::typed),
                 (qio::REDSTONE_ADAPTER, qio::typed),
             ],
         );
@@ -502,7 +502,8 @@ impl Hooks for Mekanism {
             stabilizer::tick(host);
             laser::tick(host);
             obsidian_tnt::tick(host);
-            portable_qio::tick(host);
+            qio_dashboard::tick(host);
+        dropper::tick(host);
             portable_teleporter::tick(host);
             dictionary::tick(host);
             sparkle::server_tick();
@@ -514,13 +515,13 @@ impl Hooks for Mekanism {
     }
 
     fn menu_clicked(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuClickedEvent) {
-        portable_qio::clicked(host, event);
+        qio_dashboard::clicked(host, event);
         personal::clicked(host, event);
         miner_config::clicked(host, event);
     }
 
-    fn menu_closed(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuClosedEvent) {
-        portable_qio::closed(host, event);
+    fn menu_closed(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuClosedEvent) {
+        qio_dashboard::closed(event);
         portable_teleporter::closed(event);
         dictionary::menu_closed(event);
         freq_select::closed_menu(event);
@@ -724,7 +725,7 @@ impl Hooks for Mekanism {
     fn client_tick_post(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::ClientTickPostEvent) {
         configurator::client_tick(host, event);
         status_overlay::client_tick();
-        qio::client_tick(&*host);
+        qio_viewer::client_tick(host);
         settings::client_tick(host);
         units::client_tick(&*host);
         tweaker::client_tick(host);
@@ -866,58 +867,58 @@ impl Hooks for Mekanism {
         radial::render(host, event);
         security_tab::render(host, event);
         machine_screen::render(host, event);
+        qio_viewer::render_tooltip(host, event);
         gui::frame_done([event.screen.rect[0], event.screen.rect[1]]);
+    }
+
+    fn render_tooltip_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderTooltipPreEvent<'_>) -> Flow {
+        if event.stack.is_some() && qio_viewer::covers_tooltip(host) { Flow::Cancel } else { Flow::Continue }
     }
 
     fn screen_render_foreground(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenRenderForegroundEvent<'_>) {
         sorter_filters::render(host, event);
         freq_select::render(host, event);
+        qio_viewer::render(host, event);
+    }
+
+    fn screen_exclusion_areas(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenExclusionAreasEvent<'_>) {
+        qio_viewer::exclusion(event);
     }
 
     fn screen_mouse_button_pressed_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
-        text_input::mouse_pressed(event.screen.mouse, event.button, event.modifiers);
-        station::pressed(event);
-        if machine_screen::clicked(host, event) == Flow::Cancel
-            || sorter_filters::clicked(host, event) == Flow::Cancel
-            || freq_select::clicked(event) == Flow::Cancel
-            || tweaker::clicked(host, event) == Flow::Cancel
-            || radial::clicked(host) == Flow::Cancel
-            || units::clicked(host, event) == Flow::Cancel
-            || security_tab::clicked(host, event) == Flow::Cancel
-            || dropper::clicked(host, event) == Flow::Cancel
-            || dictionary::clicked(host, event) == Flow::Cancel
-        {
-            return Flow::Cancel;
-        }
-        seismic::clicked(host, event)
+        let flow = pressed(host, event);
+        PRESS_TAKEN.store(flow == Flow::Cancel, std::sync::atomic::Ordering::Relaxed);
+        flow
     }
 
     fn screen_mouse_dragged_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseDraggedPreEvent<'_>) -> Flow {
         text_input::mouse_dragged(event.screen.mouse);
-        if windows::dragged(event.screen.mouse) == Flow::Cancel || freq_select::dragged(event) == Flow::Cancel || qio_scroll::dragged(event) == Flow::Cancel || station::dragged(event) == Flow::Cancel || dictionary::dragged(event) == Flow::Cancel {
+        if windows::dragged(event.screen.mouse) == Flow::Cancel || freq_select::dragged(event) == Flow::Cancel || qio_viewer::dragged(host, event) == Flow::Cancel || station::dragged(event) == Flow::Cancel || dictionary::dragged(event) == Flow::Cancel {
             return Flow::Cancel;
         }
         tweaker::dragged(host, event)
     }
 
-    fn screen_mouse_button_released_pre(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButtonReleasedPreEvent<'_>) -> Flow {
+    fn screen_mouse_button_released_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButtonReleasedPreEvent<'_>) -> Flow {
         tweaker::released(event.screen);
         station::released();
         windows::released();
         freq_select::released();
-        qio_scroll::released();
+        qio_viewer::released(host, event);
         dictionary::released();
-        Flow::Continue
+        // The release of a click taken here isn't the game's either: with a stack on the cursor it
+        // would drop it outside the panel (`GuiMekanism.hasClickedOutside`).
+        if PRESS_TAKEN.swap(false, std::sync::atomic::Ordering::Relaxed) { Flow::Cancel } else { Flow::Continue }
     }
 
-    fn screen_closing(&self, _: &dyn mod_api::ClientHost, _: &mut mod_api::ScreenClosingEvent<'_>) {
+    fn screen_closing(&self, host: &dyn mod_api::ClientHost, _: &mut mod_api::ScreenClosingEvent<'_>) {
         widgets::screen_closed();
         gui::closed();
         tweaker::closed();
         station::closed();
         security_tab::closed();
         machine_screen::closed();
-        qio_scroll::closed();
+        qio_viewer::closed(host);
         sorter_filters::closed();
         oredict_filter::closed();
         dictionary::closed();
@@ -931,7 +932,7 @@ impl Hooks for Mekanism {
             || miner_config::scrolled(event) == Flow::Cancel
             || tweaker::scrolled(host, event) == Flow::Cancel
             || station::scrolled(event) == Flow::Cancel
-            || qio_scroll::scrolled(event) == Flow::Cancel
+            || qio_viewer::scrolled(event) == Flow::Cancel
             || sorter_filters::scrolled(event) == Flow::Cancel
             || dictionary::scrolled(event) == Flow::Cancel
             || freq_select::scrolled(event) == Flow::Cancel;
@@ -945,7 +946,7 @@ impl Hooks for Mekanism {
         if radial::key_pressed(host) == Flow::Cancel || matches!(tweaker::key_pressed(host, event), Flow::Cancel) {
             return Flow::Cancel;
         }
-        if sorter_filters::key_pressed(event) == Flow::Cancel || freq_select::key_pressed(event) == Flow::Cancel {
+        if qio_viewer::key_pressed(host, event) == Flow::Cancel || sorter_filters::key_pressed(event) == Flow::Cancel || freq_select::key_pressed(event) == Flow::Cancel {
             return Flow::Cancel;
         }
         text_input::key_pressed(host, event)
@@ -964,11 +965,35 @@ impl Hooks for Mekanism {
             HostSide::Client(h) => component_recipes::bind(&**h),
         }
         if let HostSide::Server(host) = host {
+            assemblicator::recipes_changed();
             machines::load_recipes(host);
             chem_machines::load_recipes(host);
             evaporation::load_recipes(host);
         }
     }
+}
+
+/// Whether the mouse button now down was taken by a tab, a window or a list of ours.
+static PRESS_TAKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A mouse press on a screen, before the game sees it.
+fn pressed(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
+    text_input::mouse_pressed(event.screen.mouse, event.button, event.modifiers);
+    station::pressed(event);
+    if machine_screen::clicked(host, event) == Flow::Cancel
+        || sorter_filters::clicked(host, event) == Flow::Cancel
+        || freq_select::clicked(event) == Flow::Cancel
+        || qio_viewer::clicked(host, event) == Flow::Cancel
+        || tweaker::clicked(host, event) == Flow::Cancel
+        || radial::clicked(host) == Flow::Cancel
+        || units::clicked(host, event) == Flow::Cancel
+        || security_tab::clicked(host, event) == Flow::Cancel
+        || dropper::clicked(host, event) == Flow::Cancel
+        || dictionary::clicked(host, event) == Flow::Cancel
+    {
+        return Flow::Cancel;
+    }
+    seismic::clicked(host, event)
 }
 
 #[cfg(test)]

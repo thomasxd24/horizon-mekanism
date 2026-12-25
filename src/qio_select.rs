@@ -70,9 +70,11 @@ pub fn update_block(nbt: &mut Compound) {
         Some(k) => {
             nbt.insert(BLOCK_COLOR.into(), Tag::Byte(color_of(&k) as i8));
         }
-        None => {
-            nbt.remove(&BLOCK_COLOR.into());
+        // A client keeps what an update tag leaves out, so having none is sent too.
+        None if nbt.contains_key(&BLOCK_COLOR.into()) => {
+            nbt.insert(BLOCK_COLOR.into(), Tag::Byte(-1));
         }
+        None => {}
     }
 }
 
@@ -231,7 +233,7 @@ pub struct BlockTint;
 /// The colour a block entity's client data holds.
 fn tint(nbt: Option<&Compound>) -> u32 {
     match nbt.and_then(|c| c.get(&BLOCK_COLOR.into())) {
-        Some(Tag::Byte(b)) => 0xFF00_0000 | COLORS[(b.max(&0).unsigned_abs() as usize).min(COLORS.len() - 1)].1,
+        Some(Tag::Byte(b)) if *b >= 0 => 0xFF00_0000 | COLORS[(b.unsigned_abs() as usize).min(COLORS.len() - 1)].1,
         _ => 0xFFFF_FFFF,
     }
 }

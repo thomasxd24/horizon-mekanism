@@ -36,13 +36,12 @@
 //! dashboard is `portable_qio.rs`.
 
 use mod_api::{
-    BlockEntityEvent, BlockEntityTickEvent, Compound, Flow, Host, ItemResource, ItemStack, LevelRef, LevelSide, ModContainer, Registrar, Screen,
+    BlockEntityEvent, BlockEntityTickEvent, Compound, Host, ItemResource, ItemStack, LevelRef, LevelSide, ModContainer, Registrar, Screen,
     HostTransaction, ScreenDrawEvent, ScreenEvent, ServerHost, Tag,
 };
 use crate::machine::Stack;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 pub const DRIVE_ARRAY: &str = "mekanism:qio_drive_array";
 pub const DASHBOARD: &str = "mekanism:qio_dashboard";
@@ -168,41 +167,6 @@ pub fn sort_rows<T>(rows: &mut [(String, String, u64, T)], sort: usize, descendi
             _ => flip(name()),
         }
     });
-}
-
-/// What the dashboard sorts an item by: its custom name, else its id's path
-/// (`minecraft:iron_ingot` reads `iron ingot`).
-pub fn sort_name(host: &dyn ServerHost, item: &Compound) -> String {
-    let stack = ItemStack::from_nbt(host, item);
-    let plain = !item.contains_key(&"components".into());
-    let id = match item.get(&"id".into()) {
-        Some(Tag::String(id)) => id.to_string_lossy(),
-        _ => String::new(),
-    };
-    if plain && let Some(name) = NAMES.with(|n| n.borrow().1.get(&id).cloned()) {
-        return name;
-    }
-    if let Some(name) = stack.as_ref().and_then(|s| host.text_string(&host.hover_name_text(s).ok()?).ok()).filter(|n| !n.is_empty()) {
-        if plain {
-            NAMES.with(|n| {
-                let mut n = n.borrow_mut();
-                if n.0.elapsed().as_secs() > 60 {
-                    *n = (std::time::Instant::now(), BTreeMap::new());
-                }
-                n.1.insert(id, name.clone());
-            });
-        }
-        return name;
-    }
-    id.split(':').next_back().unwrap_or_default().replace('_', " ")
-}
-
-/// Names of items without components, and since when: dropped each minute as new ones come, so
-/// another language takes hold.
-type Names = (std::time::Instant, BTreeMap<String, String>);
-
-thread_local! {
-    static NAMES: std::cell::RefCell<Names> = std::cell::RefCell::new((std::time::Instant::now(), BTreeMap::new()));
 }
 
 struct Raw(&'static str);
@@ -331,7 +295,7 @@ pub fn remove(host: &mut dyn ServerHost, freq: &str, item: &Compound, count: u64
 }
 
 /// The frequency a QIO block is on.
-fn freq_in(nbt: &Compound) -> Option<String> {
+pub fn freq_in(nbt: &Compound) -> Option<String> {
     crate::frequencies::of(nbt).filter(|k| !crate::frequencies::deleted(KIND, k)).map(|k| crate::frequencies::link(&k))
 }
 
@@ -351,56 +315,13 @@ pub fn block_frequency(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Optio
 pub fn typed(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text: &str) {
     if let Some(digits) = text.strip_prefix(COUNT_PREFIX) {
         let _ = set_adapter_count(host, player, pos, digits);
-        return;
-    }
-    if let Some(query) = text.strip_prefix(SEARCH_PREFIX) {
-        let _ = set_search(host, player, pos, query);
-        return;
-    }
-    if let Some((sort, descending)) = parse_sort(text) {
-        let _ = set_sort(host, player, pos, sort, descending);
     }
 }
 
-/// What the dashboard's search field sends.
-const SEARCH_PREFIX: &str = "search:";
-/// What a dashboard's screen sends with its player's sort type and direction.
-const SORT_PREFIX: &str = "sort:";
-
-fn sort_text(sort: usize, descending: bool) -> String {
-    format!("{SORT_PREFIX}{sort}:{}", u8::from(descending))
-}
-
-pub fn parse_sort(text: &str) -> Option<(usize, bool)> {
-    let (sort, descending) = text.strip_prefix(SORT_PREFIX)?.split_once(':')?;
-    Some((sort.parse().ok().filter(|s| *s < SORTS.len())?, descending == "1"))
-}
-
-/// The list is built on the server, for everyone at the block: it follows the player who opened
-/// it or changed the sorting last.
-fn set_sort(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], sort: usize, descending: bool) -> Option<()> {
-    let level = crate::text_input::near(host, player, pos, DASHBOARD)?;
-    let be = host.block_entity(level, pos)?;
-    let mut patch = Compound::new();
-    patch.insert("sort".into(), Tag::Int(sort as i32));
-    patch.insert("descending".into(), Tag::Byte(i8::from(descending)));
-    be.merge_data(host, patch).ok().map(|_| ())
-}
-
-fn set_search(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], query: &str) -> Option<()> {
-    let level = crate::text_input::near(host, player, pos, DASHBOARD)?;
-    let be = host.block_entity(level, pos)?;
-    let mut patch = Compound::new();
-    patch.insert("search".into(), Tag::String(query.trim().to_lowercase().as_str().into()));
-    // A new search starts on the first page.
-    patch.insert("row".into(), Tag::Int(0));
-    be.merge_data(host, patch).ok().map(|_| ())
-}
-
-/// Whether an item matches a dashboard search (`SearchQueryParser`, simplified): each word must
-/// be in the item's id (underscores as spaces), `@word` in its namespace, `#word` in one of its
-/// tags.
-pub fn search_matches(query: &Search, name: &str, id: &str, tags: &[String]) -> bool {
+/// Whether an item called `name` matches a dashboard search (`SearchQueryParser.matches`): plain
+/// words in its name, `@word` in its mod's id, `#word` in one of its tags, `$word` in a line of
+/// its tooltip (`lines`, in lower case).
+pub fn search_matches(query: &Search, name: &str, id: &str, tags: &[String], lines: &[String]) -> bool {
     let ns = id.split_once(':').map_or("minecraft", |(ns, _)| ns);
     let name = name.to_lowercase();
     query.is_empty()
@@ -409,6 +330,7 @@ pub fn search_matches(query: &Search, name: &str, id: &str, tags: &[String]) -> 
                 keys.iter().any(|k| match kind {
                     '@' => ns.contains(k.as_str()),
                     '#' => tags.iter().any(|t| t.contains(k.as_str())),
+                    '$' => lines.iter().any(|l| l.contains(k.as_str())),
                     _ => name.contains(k.as_str()),
                 })
             })
@@ -506,7 +428,6 @@ fn read_list(q: &[char], i: &mut usize) -> Option<Vec<String>> {
     }
 }
 
-use crate::filters::item_tags;
 
 /// Every tick: the block's colour, and its frequency for its screen at `at` while someone has
 /// that open.
@@ -531,10 +452,16 @@ fn resize(fields: &mut mod_api::item::containers::ModBlockEntityFields, slots: u
     fields.data.resize(data, 0);
 }
 
-fn finish(before: &mod_api::item::containers::ModBlockEntityFields, fields: mod_api::item::containers::ModBlockEntityFields, event: &mut BlockEntityTickEvent<'_>) {
+/// What clients draw of a QIO block: its frequency's colour and its drives.
+const SHOWN: [&str; 2] = [crate::qio_select::BLOCK_COLOR, "drives"];
+
+fn finish(host: &mut dyn ServerHost, before: &mod_api::item::containers::ModBlockEntityFields, fields: mod_api::item::containers::ModBlockEntityFields, event: &mut BlockEntityTickEvent<'_>) {
     if &fields == before {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;
     } else {
+        if SHOWN.iter().any(|k| fields.nbt.get(&(*k).into()) != before.nbt.get(&(*k).into())) {
+            host.block_entity_sync(event.pos);
+        }
         *event.entity = fields;
     }
 }
@@ -668,7 +595,7 @@ impl mod_api::BlockEntityPart for DriveArray {
         }
         window(&*host, &mut fields, event.pos, ARRAY_OWN);
         set_active(host, level, event.pos, freq.is_some() && has_drive);
-        finish(&before, fields, event);
+        finish(host, &before, fields, event);
     }
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
@@ -742,6 +669,8 @@ static DRIVE_KEYS: std::sync::OnceLock<Vec<mod_api::ItemKey>> = std::sync::OnceL
 
 // ------------------------------------------------------------------ dashboard
 
+/// `TileEntityQIODashboard`: it holds the three crafting windows' items and whether a shift-click
+/// fills a window before the frequency; the rest is each viewer's (`qio_dashboard.rs`).
 struct Dashboard;
 
 #[mod_api::horizon_part]
@@ -749,137 +678,44 @@ impl mod_api::BlockPart for Dashboard {
     fn set_placed_by(&self, host: &mut dyn ServerHost, event: &mut mod_api::SetPlacedByEvent<'_>) {
         crate::frequencies::own(host, event);
     }
+
+    fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut mod_api::UseWithoutItemEvent<'_>) -> Option<mod_api::InteractionResult> {
+        crate::machines::open_machine_menu(host, event.click.pos, event.click.player)
+    }
 }
 
+/// The block's slots. Until its crafting windows floated it had more of them, whose places in a
+/// saved block stay: the frequency's item, the deposit slot, the listed items (copies of the
+/// frequency's), the grid shown, its result, and the other two grids.
 const DASH_FREQ: usize = 0;
 const DEPOSIT: usize = 1;
-const FIRST_VIEW: usize = 2;
-/// The crafting grid shown and its result slot (`QIOCraftingWindow`).
-const CRAFT_GRID: std::ops::Range<usize> = FIRST_VIEW + VIEW..FIRST_VIEW + VIEW + 9;
-const CRAFT_RESULT: usize = FIRST_VIEW + VIEW + 9;
-/// The other two crafting windows' grids, off the screen (`MAX_CRAFTING_WINDOWS` 3).
-const STORED_GRIDS: std::ops::Range<usize> = CRAFT_RESULT + 1..CRAFT_RESULT + 1 + 18;
-pub const CRAFTING_WINDOWS: usize = 3;
-pub(crate) const DASH_SLOTS: usize = STORED_GRIDS.end;
-/// First row shown, rows, items (2), capacity (2), types, type capacity, then the search text.
-const DASH_SEARCH: usize = 8;
-const DASH_OWN: usize = DASH_SEARCH + crate::filters::TEXT_SLOTS;
-/// After the frequency window's data: the sort type, its direction and the crafting window shown.
-const DASH_SORT: usize = DASH_OWN + crate::frequencies::WINDOW_DATA;
-const DASH_DESCENDING: usize = DASH_SORT + 1;
-const DASH_WINDOW: usize = DASH_SORT + 2;
-pub(crate) const DASH_DATA: usize = DASH_SORT + 3;
-/// `16 + slotsX * 18 + 18`: the list and its scroll bar.
-pub const WIDTH: f32 = 16.0 + COLUMNS as f32 * 18.0 + 18.0;
-pub const DASH_H: f32 = 280.0;
-const DASH_INV_Y: f32 = 198.0;
+const CRAFT_GRID: usize = 2 + VIEW;
+const CRAFT_RESULT: usize = CRAFT_GRID + 9;
+const STORED_GRIDS: usize = CRAFT_RESULT + 1;
+const DASH_SLOTS: usize = STORED_GRIDS + 18;
 
-pub const COLUMNS: usize = 9;
-/// The item rows a dashboard shows at most (its menu has a slot for each) and at least
-/// (`QIOItemViewerContainer.SLOTS_Y_MIN`).
-pub const MAX_ROWS: usize = VIEW / COLUMNS;
-pub const MIN_ROWS: usize = 2;
-/// The GUI's height in GUI pixels, kept by [`client_tick`]; 0 where there is no window.
-static GUI_HEIGHT: AtomicU32 = AtomicU32::new(0);
-/// The rows the open block dashboard was laid out with (a screen is laid out once, on opening).
-static BLOCK_ROWS: AtomicUsize = AtomicUsize::new(MAX_ROWS);
-
-/// Keeps the GUI's height for the next dashboard: `BlockEntityPart::screen` has no client host.
-pub fn client_tick(host: &dyn mod_api::ClientHost) {
-    if let (Some([_, h]), Some(scale)) = (host.window_size(), host.gui_scale()) {
-        GUI_HEIGHT.store(h.div_ceil(scale.max(1)), Ordering::Relaxed);
-    }
-    crate::qio_scroll::client_tick(host);
+/// The block's slot of input `i` of crafting window `w`.
+pub fn window_slot(w: usize, i: usize) -> usize {
+    if w == 0 { CRAFT_GRID + i } else { STORED_GRIDS + 9 * (w - 1) + i }
 }
 
-/// The most rows the window has room for (`QIOItemViewerContainer.getSlotsYMax`).
-pub fn rows_max() -> usize {
-    rows_for(GUI_HEIGHT.load(Ordering::Relaxed))
-}
-
-/// The rows a dashboard opened now shows: the player's setting, as far as the window allows.
-pub fn rows_now() -> usize {
-    crate::qio_scroll::tall().min(rows_max())
-}
-
-/// The rows that fit a GUI `height` high (0: unknown, all of them). Adapted:
-/// `QIOItemViewerContainer.getSlotsYMax` leaves room for Mekanism's lower part, where the
-/// crafting grid floats in a window; here the grid is part of the screen.
-pub fn rows_for(height: u32) -> usize {
-    if height == 0 {
-        return MAX_ROWS;
-    }
-    let over = (DASH_H - height as f32).max(0.0);
-    MAX_ROWS.saturating_sub((over / 18.0).ceil() as usize).max(MIN_ROWS)
-}
-
-/// How far up what lies under the item list moves with `rows` rows shown.
-pub fn lift(rows: usize) -> f32 {
-    (MAX_ROWS - rows.min(MAX_ROWS)) as f32 * 18.0
-}
-
-/// The item list's slots: `rows` rows, the others far off the screen.
-pub fn view_slots(rows: usize) -> Vec<Option<[f32; 2]>> {
-    let mut s = grid(8.0, 22.0, COLUMNS, VIEW);
-    s[(rows * COLUMNS).min(VIEW)..].fill(Some([-10_000.0, -10_000.0]));
-    s
-}
-
-/// The first row shown of a list of `types` types, `row` asked for: past its end (the list
-/// shrank), its last rows.
-pub fn clamp_row(row: usize, types: usize) -> usize {
-    let total = types.div_ceil(COLUMNS).max(1);
-    if row < total { row } else { total.saturating_sub(MAX_ROWS) }
-}
-
-/// A block dashboard's saved first row; older worlds saved a page of five rows.
-fn saved_row(nbt: &Compound) -> usize {
-    match nbt.get(&"row".into()) {
-        Some(Tag::Int(r)) => (*r).max(0) as usize,
-        _ => nbt_int(nbt, "page").max(0) as usize * MAX_ROWS,
-    }
-}
-const SEARCH_FIELD: [f32; 4] = [30.0, 4.0, 66.0, 12.0];
-/// Buttons: the sort type (`GuiDropdown`, stepped here), its direction (`GuiDigitalIconToggle`),
-/// and a tab per crafting window (`GuiCraftingWindowTab`).
-pub const SORT_BUTTON: i32 = 2;
-pub const DIRECTION_BUTTON: i32 = 3;
-pub const WINDOW_BUTTON: i32 = 4;
-/// `GuiTargetDirectionTab`: what a shift-click fills first (`toggleTargetDirection`).
-pub const TARGET_BUTTON: i32 = 740;
-const TARGET_TAB: [f32; 4] = [-26.0, 60.0, 26.0, 26.0];
-/// Server buttons: 730 + i sorts by type i (picked in the dropdown [`SORT_BUTTON`] opens).
-const SORT_PICK: i32 = 730;
-/// The sort type `id` picks.
-pub fn picked_sort(id: i32) -> Option<usize> {
-    usize::try_from(id - SORT_PICK).ok().filter(|i| *i < SORTS.len())
-}
-/// Right of the crafting result: the window tabs in a row, "Sort:" under them, then the buttons.
-pub const SORT_RECT: [f32; 4] = [122.0, 166.0, 34.0, 12.0];
-pub const DIRECTION_RECT: [f32; 4] = [157.0, 166.0, 12.0, 12.0];
-pub fn window_tab(i: usize) -> [f32; 4] {
-    [123.0 + 16.0 * i as f32, 136.0, 14.0, 14.0]
-}
-
-/// The three crafting windows' grids from the slots: the one shown in [`CRAFT_GRID`], the others
-/// in order in [`STORED_GRIDS`].
-pub fn crafting_windows<T: Clone>(items: &[Option<T>], shown: usize) -> Vec<Vec<Option<T>>> {
-    let mut stored = items[STORED_GRIDS].chunks(9);
-    (0..CRAFTING_WINDOWS).map(|w| if w == shown { items[CRAFT_GRID].to_vec() } else { stored.next().map(<[_]>::to_vec).unwrap_or_else(|| vec![None; 9]) }).collect()
-}
-
-/// Lays the windows back into the slots with `shown` in [`CRAFT_GRID`].
-pub fn place_crafting_windows<T: Clone>(items: &mut [Option<T>], windows: &[Vec<Option<T>>], shown: usize) {
-    let mut at = STORED_GRIDS.start;
-    for (w, grid) in windows.iter().enumerate() {
-        if w == shown {
-            items[CRAFT_GRID].clone_from_slice(grid);
-        } else {
-            items[at..at + 9].clone_from_slice(grid);
-            at += 9;
+/// An older block's slots: the window shown (`shown`) was in the first grid's place and the
+/// others in order after it. Each goes to its own place; the copies go.
+fn settle_windows<T: Clone>(items: &mut [Option<T>], shown: usize) {
+    let mut stored = items[STORED_GRIDS..DASH_SLOTS].chunks(9).map(<[_]>::to_vec).collect::<Vec<_>>().into_iter();
+    let first = items[CRAFT_GRID..CRAFT_RESULT].to_vec();
+    let grids: Vec<Vec<Option<T>>> = (0..3).map(|w| if w == shown { first.clone() } else { stored.next().unwrap_or_else(|| vec![None; 9]) }).collect();
+    items[DEPOSIT + 1..CRAFT_GRID].fill(None);
+    items[CRAFT_RESULT] = None;
+    for (w, grid) in grids.into_iter().enumerate() {
+        for (i, stack) in grid.into_iter().enumerate() {
+            items[window_slot(w, i)] = stack;
         }
     }
 }
+
+/// Saved with a block from before its crafting windows floated.
+const OLD_KEYS: [&str; 10] = ["view", "craft_window", "craft_shown", "craft_count", "search", "sort", "descending", "row", "page", "frequency_item"];
 
 fn nbt_int(nbt: &Compound, key: &str) -> i32 {
     match nbt.get(&key.into()) {
@@ -889,135 +725,17 @@ fn nbt_int(nbt: &Compound, key: &str) -> i32 {
     }
 }
 
-thread_local! {
-    static SEARCHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+/// `insertIntoFrequency`, turned round: a shift-click fills the crafting window first.
+pub const INTO_WINDOW: &str = "insert_into_window";
+
+pub fn into_window(nbt: &Compound) -> bool {
+    nbt_int(nbt, INTO_WINDOW) != 0
 }
 
-/// What the grid makes now: the output and what stays behind (`QIOCraftingWindow.updateOutputSlot`).
-pub(crate) fn craft_output(host: &dyn Host, level: LevelRef, grid: &[Option<ItemStack>]) -> Option<(ItemStack, Vec<Option<ItemStack>>)> {
-    let slots: Vec<Option<ItemStack>> = grid.iter().map(|s| s.as_ref().map(|s| s.with_count(1))).collect();
-    if slots.iter().all(Option::is_none) {
-        return None;
-    }
-    let id = mod_api::Identifier::parse("minecraft:crafting").ok()?;
-    let found = level.recipe_for(host, &id, &mod_api::RecipeInput::Crafting { width: 3, height: 3, slots }).ok()??;
-    Some((found.output, found.remainders))
-}
-
-/// After a craft: each grid slot gives one, a remainder takes its place when it emptied, and an
-/// emptied slot is refilled from the frequency (`QIOCraftingWindow`'s replenishing). Returns
-/// remainders that didn't fit, for the frequency.
-pub fn after_craft(grid: &mut [Option<ItemStack>], remainders: &[Option<ItemStack>], mut refill: impl FnMut(&ItemStack) -> bool) -> Vec<ItemStack> {
-    let mut spill = Vec::new();
-    for (i, slot) in grid.iter_mut().enumerate() {
-        let Some(held) = slot.clone() else { continue };
-        crate::machine::take(slot, 1);
-        let rem = remainders.get(i).cloned().flatten().filter(|r| r.count() > 0);
-        if slot.is_none() {
-            if let Some(r) = rem {
-                *slot = Some(r);
-                continue;
-            }
-            if refill(&held) {
-                *slot = Some(held.with_count(1));
-            }
-        } else if let Some(r) = rem {
-            spill.push(r);
-        }
-    }
-    spill
-}
-
-fn read_view(nbt: &Compound) -> Vec<Option<(Compound, u32)>> {
-    let mut out = vec![None; VIEW];
-    if let Some(Tag::List(list)) = nbt.get(&"view".into()) {
-        for t in list {
-            let Tag::Compound(c) = t else { continue };
-            let (Some(Tag::Int(slot)), Some(Tag::Compound(item)), Some(Tag::Int(n))) = (c.get(&"slot".into()), c.get(&"item".into()), c.get(&"count".into())) else { continue };
-            if let Some(v) = out.get_mut(*slot as usize) {
-                *v = Some((item.clone(), *n as u32));
-            }
-        }
-    }
-    out
-}
-
-fn view_tag(view: &[Option<(Compound, u32)>]) -> Tag {
-    Tag::List(
-        view.iter()
-            .enumerate()
-            .filter_map(|(i, v)| {
-                let (item, n) = v.as_ref()?;
-                let mut c = Compound::new();
-                c.insert("slot".into(), Tag::Int(i as i32));
-                c.insert("item".into(), Tag::Compound(item.clone()));
-                c.insert("count".into(), Tag::Int(*n as i32));
-                Some(Tag::Compound(c))
-            })
-            .collect(),
-    )
-}
-
-/// How many of each shown item the player took since the last tick: what was shown less what is
-/// still there.
-pub fn taken(shown: &[Option<(Compound, u32)>], now: &[Option<(Compound, u32)>]) -> Vec<(Compound, u64)> {
-    let mut out = Vec::new();
-    for (was, is) in shown.iter().zip(now) {
-        let Some((item, n)) = was else { continue };
-        let left = match is {
-            Some((i, m)) if i == item => *m,
-            _ => 0,
-        };
-        if left < *n {
-            out.push((item.clone(), u64::from(n - left)));
-        }
-    }
-    out
-}
-
-/// How often a shift-click crafts at most (`QIOCraftingWindow.calculateMaxCraftAmount`): as
-/// often as the grid holds ingredients, or, with a single one somewhere, up to a stack of the
-/// result, refilled from the frequency (`linked`).
-pub fn shift_crafts(grid: &[u32], out: u32, max: u32, linked: bool) -> u32 {
-    let least = grid.iter().copied().filter(|n| *n > 0).min().unwrap_or(1);
-    match least {
-        2.. => least,
-        _ if linked => (max / out.max(1)).max(1),
-        _ => 1,
-    }
-}
-
-/// How many of `stack` still fit the player's main inventory and hotbar.
-pub fn room_for(host: &dyn Host, player: mod_api::PlayerRef, stack: &ItemStack, max: u32) -> u32 {
-    let held: Vec<ItemStack> = player.inventory_slots(host).unwrap_or_default().into_iter().filter(|(i, _)| *i < 36).map(|(_, s)| s).collect();
-    let empty = 36 - held.len().min(36) as u32;
-    empty * max + held.iter().filter(|s| s.stacks_with(stack)).map(|s| max.saturating_sub(s.count())).sum::<u32>()
-}
-
-/// The dashboard's menu: a double click collects nothing from the crafting windows not shown.
-struct DashboardSlots;
-
-#[mod_api::horizon_part]
-impl mod_api::MenuPart for DashboardSlots {
-    fn menu_slot_pickup(&self, _: &dyn Host, event: &mut mod_api::MenuSlotPickupEvent<'_>) {
-        if event.container == mod_api::MenuContainer::Main && STORED_GRIDS.contains(&event.slot) {
-            event.may_pickup = false;
-        }
-    }
-}
-
-/// Who shift-clicked the crafting result of the dashboard at (dimension, position), for its
-/// next tick.
-static SHIFTED: Mutex<BTreeMap<(String, [i32; 3]), u128>> = Mutex::new(BTreeMap::new());
-
-/// The dashboards at these positions got a shift-click that fills the crafting window first,
-/// until their next tick; for each, the grid slots already full.
-static WINDOW_FIRST: Mutex<BTreeMap<[i32; 3], [bool; 9]>> = Mutex::new(BTreeMap::new());
-
-/// Whether the crafting grid has room for a stack (`insertItem`: onto the same item, else in an
-/// empty slot).
-fn grid_takes<T>(grid: &[Option<T>], full: &[bool], same: impl Fn(&T) -> bool) -> bool {
-    grid.iter().zip(full).any(|(s, full)| s.as_ref().is_none_or(|s| same(s) && !full))
+pub fn into_window_tag(on: bool) -> Compound {
+    let mut patch = Compound::new();
+    patch.insert(INTO_WINDOW.into(), Tag::Byte(i8::from(on)));
+    patch
 }
 
 #[mod_api::horizon_part]
@@ -1026,550 +744,48 @@ impl mod_api::BlockEntityPart for Dashboard {
         Some(Compound::new())
     }
 
-    /// `VirtualCraftingOutputSlot.shiftClickSlot`: the game moves the result shown, and the next
-    /// tick crafts the rest of the batch. Adapted: a mod's `ItemStack` can't be empty, so this
-    /// hook has no way to say it took the whole stack.
-    fn menu_quick_move(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuQuickMoveEvent<'_>) -> Flow {
-        if event.slot == CRAFT_RESULT
-            && let Some(player) = host.players().acting_player()
-        {
-            SHIFTED.lock().unwrap().insert((host.dimension().to_owned(), event.pos), player.uuid());
-        }
-        // `QIOItemViewerContainer.quickMoveStack`: into the crafting window before the
-        // frequency; `can_place_item` then closes the deposit slot to what the grid takes.
-        if event.slot >= event.container_slots && nbt_int(&event.entity.nbt, INTO_WINDOW) != 0 {
-            let full = std::array::from_fn(|i| {
-                let held = event.entity.items.get(CRAFT_GRID.start + i).and_then(Option::as_ref);
-                held.is_some_and(|s| s.count() >= host.max_stack_size(s.item()).unwrap_or(64))
-            });
-            WINDOW_FIRST.lock().unwrap().insert(event.pos, full);
-        }
-        Flow::Continue
-    }
-
     fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
         event.ticks = true;
     }
 
-    fn can_place_item(&self, event: &mut mod_api::CanPlaceItemEvent<'_>) -> Option<bool> {
-        let slot = event.slot as usize;
-        // The crafting window's own output still goes to the frequency.
-        let same = |s: &ItemStack| s.stacks_with(event.stack);
-        if slot == DEPOSIT
-            && let Some(full) = WINDOW_FIRST.lock().unwrap().get(&[event.pos.x, event.pos.y, event.pos.z])
-            && let Some(grid) = event.entity.items.get(CRAFT_GRID)
-            && !event.entity.items.get(CRAFT_RESULT).is_some_and(|r| r.as_ref().is_some_and(same))
-            && grid_takes(grid, full, same)
-        {
-            return Some(false);
-        }
-        // A shift-click goes into the deposit slot, so into the frequency
-        // (`QIOItemViewerContainer.quickMoveStack`).
-        Some(slot == DEPOSIT || CRAFT_GRID.contains(&slot))
-    }
-
-    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
-        let id = event.context.id;
-        if id == crate::qio_scroll::REOPEN {
-            crate::machines::open_machine_menu(host, event.context.pos, event.context.player);
-            return;
-        }
-        if id == TARGET_BUTTON || (WINDOW_BUTTON..WINDOW_BUTTON + CRAFTING_WINDOWS as i32).contains(&id) {
-            let mut fields = (*event.entity).clone();
-            resize(&mut fields, DASH_SLOTS, DASH_DATA);
-            match id {
-                TARGET_BUTTON => {
-                    let now = nbt_int(&fields.nbt, INTO_WINDOW) != 0;
-                    fields.nbt.insert(INTO_WINDOW.into(), Tag::Byte(i8::from(!now)));
-                }
-                _ => {
-                    // Another crafting window: its grid comes into the shown slots.
-                    let from = (nbt_int(&fields.nbt, "craft_window").max(0) as usize).min(CRAFTING_WINDOWS - 1);
-                    let to = (id - WINDOW_BUTTON) as usize;
-                    let windows = crafting_windows(&fields.items, from);
-                    place_crafting_windows(&mut fields.items, &windows, to);
-                    fields.items[CRAFT_RESULT] = None;
-                    fields.nbt.remove(&"craft_shown".into());
-                    fields.nbt.insert("craft_window".into(), Tag::Int(to as i32));
-                    fields.data[DASH_WINDOW] = to as i32;
-                }
-            }
-            *event.entity = fields;
-            return;
-        }
-        let mut fields = (*event.entity).clone();
-        resize(&mut fields, DASH_SLOTS, DASH_DATA);
-        let Some(next) = crate::qio_scroll::asked(id, fields.data[1].max(1) as usize) else {
-            press(host, event);
-            return;
-        };
-        fields.data[0] = next as i32;
-        fields.nbt.insert("row".into(), Tag::Int(next as i32));
-        *event.entity = fields;
+    /// The crafting windows' slots are the screen's alone (`getInitialInventory`: read-only).
+    fn can_place_item(&self, _: &mut mod_api::CanPlaceItemEvent<'_>) -> Option<bool> {
+        Some(false)
     }
 
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
         let Some(level) = host.level(host.dimension()) else { return };
         let before = (*event.entity).clone();
         let mut fields = before.clone();
-        resize(&mut fields, DASH_SLOTS, DASH_DATA);
+        fields.items.resize(DASH_SLOTS, None);
         crate::frequencies::adopt_item(host, level, event.pos, KIND, &mut fields.nbt, &mut fields.items[DASH_FREQ]);
+        crate::frequencies::prune(KIND, &mut fields.nbt);
+        crate::qio_select::update_block(&mut fields.nbt);
+        if fields.nbt.contains_key(&"view".into()) {
+            let shown = nbt_int(&fields.nbt, "craft_window").clamp(0, 2) as usize;
+            settle_windows(&mut fields.items, shown);
+            for key in OLD_KEYS {
+                fields.nbt.remove(&key.into());
+            }
+        }
         let freq = freq_in(&fields.nbt);
-        window(&*host, &mut fields, event.pos, DASH_OWN);
-        let shown = read_view(&fields.nbt);
-        let shifted = SHIFTED.lock().unwrap().remove(&(host.dimension().to_owned(), event.pos));
-        WINDOW_FIRST.lock().unwrap().remove(&event.pos);
-        let into_window = nbt_int(&fields.nbt, INTO_WINDOW) != 0;
-        let Some(freq) = freq else {
-            for s in &mut fields.items[FIRST_VIEW..FIRST_VIEW + VIEW] {
-                *s = None;
-            }
-            fields.items[CRAFT_RESULT] = None;
-            fields.nbt.insert("view".into(), Tag::List(Vec::new()));
-            fields.data[..DASH_OWN].fill(0);
-            fields.data[DASH_DESCENDING] = pack_flags(nbt_int(&fields.nbt, "descending") != 0, into_window);
-            set_active(host, level, event.pos, false);
-            return finish(&before, fields, event);
-        };
-        // Items taken out of the view leave the frequency.
-        let now: Vec<Option<(Compound, u32)>> = fields.items[FIRST_VIEW..FIRST_VIEW + VIEW]
-            .iter()
-            .map(|s| s.as_ref().and_then(|s| Some((key_of(&*host, s)?, s.count()))))
-            .collect();
-        for (item, n) in taken(&shown, &now) {
-            remove(host, &freq, &item, n);
-        }
-        // The deposit slot empties into it.
-        if let Some(stack) = fields.items[DEPOSIT].clone()
-            && let Some(key) = key_of(&*host, &stack)
-        {
-            let went = add(host, &freq, &key, u64::from(stack.count())) as u32;
-            let left = stack.count() - went.min(stack.count());
-            fields.items[DEPOSIT] = if left == 0 { None } else { stack_of(&*host, &key, left) };
-        }
-        // The crafting grid: a taken result uses one of each ingredient.
-        let shown_result = match fields.nbt.get(&"craft_shown".into()) {
-            Some(Tag::Compound(c)) => Some(c.clone()),
-            _ => None,
-        };
-        let shown_count = match fields.nbt.get(&"craft_count".into()) {
-            Some(Tag::Int(n)) => *n as u32,
-            _ => 0,
-        };
-        let result_now = fields.items[CRAFT_RESULT].as_ref().and_then(|s| Some((key_of(&*host, s)?, s.count())));
-        if let Some(was) = shown_result
-            && !result_now.as_ref().is_some_and(|(k, n)| *k == was && *n >= shown_count)
-            && let Some((first, mut remainders)) = craft_output(&*host, level, &fields.items[CRAFT_GRID])
-        {
-            // Part of a result taken (a double click collecting): the rest isn't lost.
-            if let Some((k, n)) = result_now.as_ref().filter(|(k, _)| *k == was) {
-                add(host, &freq, k, u64::from(*n));
-            }
-            let mut grid = fields.items[CRAFT_GRID].to_vec();
-            let max = host.max_stack_size(first.item()).unwrap_or(64);
-            let counts: Vec<u32> = grid.iter().map(|s| s.as_ref().map_or(0, |s| s.count())).collect();
-            let player = shifted.and_then(|u| host.player(u));
-            // The craft just taken, then, for a shift-click, the others of its batch
-            // (`QIOCraftingWindow.performCraft`), while the result stays the same and fits.
-            let mut left = if player.is_some() { shift_crafts(&counts, first.count(), max, true) } else { 1 };
-            loop {
-                let spill = after_craft(&mut grid, &remainders, |held| key_of(&*host, held).is_some_and(|k| remove(host, &freq, &k, 1) == 1));
-                for r in spill {
-                    if let Some(k) = key_of(&*host, &r) {
-                        add(host, &freq, &k, u64::from(r.count()));
-                    }
-                }
-                left -= 1;
-                let Some(player) = player.filter(|_| left > 0) else { break };
-                let Some((out, rest)) = craft_output(&*host, level, &grid) else { break };
-                if !out.stacks_with(&first) || out.count() != first.count() || room_for(&*host, player, &out, max) < out.count() || player.give_stack(host, out).is_err() {
-                    break;
-                }
-                remainders = rest;
-            }
-            fields.items[CRAFT_GRID].clone_from_slice(&grid);
-        }
-        match craft_output(&*host, level, &fields.items[CRAFT_GRID]) {
-            Some((out, _)) => {
-                fields.nbt.insert("craft_shown".into(), key_of(&*host, &out).map_or(Tag::Compound(Compound::new()), Tag::Compound));
-                fields.nbt.insert("craft_count".into(), Tag::Int(out.count() as i32));
-                fields.items[CRAFT_RESULT] = Some(out);
-            }
-            None => {
-                fields.nbt.remove(&"craft_shown".into());
-                fields.items[CRAFT_RESULT] = None;
+        if let Some(stack) = fields.items[DEPOSIT].take() {
+            let went = freq.as_deref().zip(key_of(&*host, &stack)).map_or(0, |(f, k)| add(host, f, &k, u64::from(stack.count())));
+            let left = stack.count() - went.min(u64::from(stack.count())) as u32;
+            if left > 0 {
+                let _ = level.pop_resource(host, [event.pos[0], event.pos[1] + 1, event.pos[2]], stack.with_count(left));
             }
         }
-        let (all, cap, cap_types) = stored(&*host, &freq);
-        let total: u64 = all.iter().map(|(_, n)| n).sum();
-        let types = all.len();
-        let query = match fields.nbt.get(&"search".into()) {
-            Some(Tag::String(q)) => q.to_string_lossy(),
-            _ => String::new(),
-        };
-        let (sort, descending) = ((nbt_int(&fields.nbt, "sort").max(0) as usize).min(SORTS.len() - 1), nbt_int(&fields.nbt, "descending") != 0);
-        let search = parse_search(&query);
-        let mut rows: Vec<(String, String, u64, Compound)> = all
-            .into_iter()
-            .filter_map(|(item, n)| {
-                let st = ItemStack::from_nbt(&*host, &item)?;
-                let id = st.item().id(&*host);
-                let name = sort_name(&*host, &item);
-                (search.is_empty() || search_matches(&search, &name, &id, &item_tags(&*host, &st))).then_some((name, id, n, item))
-            })
-            .collect();
-        sort_rows(&mut rows, sort, descending);
-        let list: Vec<(Compound, u64)> = rows.into_iter().map(|(_, _, n, item)| (item, n)).collect();
-        let total_rows = list.len().div_ceil(COLUMNS).max(1);
-        let row = clamp_row(saved_row(&fields.nbt), list.len());
-        let first = row * COLUMNS;
-        let mut view = vec![None; VIEW];
-        for (i, (item, n)) in list.iter().skip(first).take(VIEW).enumerate() {
-            let max = ItemStack::from_nbt(&*host, item).and_then(|s| host.max_stack_size(s.item())).unwrap_or(64);
-            let shown_n = (*n).min(u64::from(max)) as u32;
-            fields.items[FIRST_VIEW + i] = stack_of(&*host, item, shown_n);
-            view[i] = Some((item.clone(), shown_n));
-        }
-        for s in &mut fields.items[FIRST_VIEW + list.len().saturating_sub(first).min(VIEW)..FIRST_VIEW + VIEW] {
-            *s = None;
-        }
-        fields.nbt.insert("view".into(), view_tag(&view));
-        let [a, b] = split(total);
-        let [c, d] = split(cap);
-        fields.data[..DASH_SEARCH].copy_from_slice(&[row as i32, total_rows as i32, a, b, c, d, types as i32, cap_types as i32]);
-        fields.data[DASH_SEARCH..DASH_OWN].copy_from_slice(&crate::mb_screen::pack_text(&query)[..crate::filters::TEXT_SLOTS]);
-        fields.data[DASH_SORT] = sort as i32;
-        fields.data[DASH_DESCENDING] = pack_flags(descending, into_window);
-        fields.data[DASH_WINDOW] = nbt_int(&fields.nbt, "craft_window").clamp(0, CRAFTING_WINDOWS as i32 - 1);
-        set_active(host, level, event.pos, true);
-        finish(&before, fields, event);
-    }
-
-    fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
-        screen_opened();
-        let rows = rows_now();
-        BLOCK_ROWS.store(rows, Ordering::Relaxed);
-        let up = lift(rows);
-        Some(Screen { width: WIDTH, height: DASH_H - up, slots: crate::machine::screen_slots(dash_slots(rows)), inventory_y: DASH_INV_Y - up, inventory_x: 8.0, own_background: true, own_labels: true, ..Default::default() })
-    }
-
-    fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        if SEARCHING.with(|s| s.replace(false)) {
-            crate::text_input::set_focus(DASHBOARD, false);
-            crate::text_input::set_prefix(DASHBOARD, "");
-        }
-        if let Some(b) = crate::qio_select::tab_click(event.at, event.right) {
-            return Some(b);
-        }
-        if crate::mb_screen::inside(event.at, SEARCH_FIELD) {
-            SEARCHING.with(|s| s.set(true));
-            focus_search(DASHBOARD);
-            return Some(crate::sides::button::NOTHING);
-        }
-        let rows = BLOCK_ROWS.load(Ordering::Relaxed);
-        controls_click(host, event.at, rows).or_else(|| crate::qio_scroll::click(host, event.at, rows))
-    }
-
-    fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
-        let d = event.data;
-        if d.len() >= DASH_DATA {
-            crate::qio_select::tab_tooltip(host, event.at, event.lines);
-            auto_focus_tooltip(host, event.at, event.lines);
-            let (descending, into_window) = flags(d[DASH_DESCENDING]);
-            target_tooltip(host, event.at, into_window, event.lines);
-            crate::qio_scroll::tooltip(host, event.at, BLOCK_ROWS.load(Ordering::Relaxed), event.lines);
-            let at = [event.at[0], event.at[1] + lift(BLOCK_ROWS.load(Ordering::Relaxed))];
-            sort_and_window_tooltip(host, at, d[DASH_SORT], descending, event.lines);
-        }
-    }
-
-    fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
-        let d = event.data;
-        if d.len() < DASH_DATA {
-            return;
-        }
-        let [ox, oy] = event.origin;
-        let rows = BLOCK_ROWS.load(Ordering::Relaxed);
-        let slots = dash_slots(rows);
-        // What lies under the item list is placed for five rows, then moved up as one.
-        let low = [ox, oy - lift(rows)];
-        crate::gui::background(
-            &mut *event.draw,
-            event.origin,
-            [WIDTH, DASH_H - lift(rows)],
-            &slots,
-            |i| if i == CRAFT_RESULT { crate::gui::SlotKind::Output } else { crate::gui::SlotKind::Extra },
-            [8.0, DASH_INV_Y - lift(rows)],
-        );
-        let draw = &mut *event.draw;
-        // The search field (`GuiQIOItemViewer`), then the crafting arrow.
-        let pos: [i32; 3] = std::array::from_fn(|i| (d[DASH_OWN + 2 * i] << 16) | (d[DASH_OWN + 2 * i + 1] & 0xFFFF));
-        crate::text_input::attach(DASHBOARD, pos, 2 * crate::filters::TEXT_SLOTS, crate::frequencies::valid_char);
-        if pos != [0; 3] {
-            send_sort(host, DASHBOARD, pos);
-        }
-        target_tab(draw, event.origin, flags(d[DASH_DESCENDING]).1);
-        if let Some(focus) = opening(host) {
-            SEARCHING.with(|s| s.set(focus));
-            if focus {
-                focus_search(DASHBOARD);
-            }
-        }
-        auto_focus_tab(host, draw, event.origin);
-        let f = [ox + SEARCH_FIELD[0], oy + SEARCH_FIELD[1], SEARCH_FIELD[2], SEARCH_FIELD[3]];
-        let searching = SEARCHING.with(std::cell::Cell::get);
-        draw.fill(f, if searching { 0xFF_FF_FF_FF } else { 0xFF_A0_A0_A0 });
-        draw.fill([f[0] + 1.0, f[1] + 1.0, f[2] - 2.0, f[3] - 2.0], 0xFF_00_00_00);
-        let saved = crate::mb_screen::unpack_text(&d[DASH_SEARCH..DASH_OWN]);
-        let text = if searching {
-            crate::text_input::shown(DASHBOARD).0
-        } else if saved.is_empty() {
-            host.translate("qio.mekanism.list_search").unwrap_or_else(|| "Search:".into())
-        } else {
-            saved
-        };
-        crate::text_input::draw_text(draw, &text, searching, f, [3.0, 3.0], 0.65, 0xFF_E0_E0_E0);
-        crate::gui::progress(draw, [ox + 66.0, low[1] + 154.0], 0.0);
-        crate::qio_scroll::draw(host, draw, event.origin, DASHBOARD, d[0], d[1], rows);
-        let items = host.translate("qio.mekanism.items").unwrap_or_else(|| "Items".into());
-        let types = host.translate("qio.mekanism.types").unwrap_or_else(|| "Types".into());
-        draw.text_scaled(&format!("{items}: {} / {}", join(d, 2), join(d, 4)), [ox + 8.0, low[1] + 116.0], 0xFF_40_40_40, false, 0.7);
-        draw.text_scaled(&format!("{types}: {} / {}", d[6], d[7]), [ox + 8.0, low[1] + 124.0], 0xFF_40_40_40, false, 0.7);
-        dashboard_labels(host, draw, low);
-        draw_sort_and_windows(host, draw, low, d[DASH_SORT], flags(d[DASH_DESCENDING]).0, d[DASH_WINDOW]);
-        crate::qio_select::draw_tab(draw, event.origin);
+        set_active(host, level, event.pos, freq.is_some());
+        finish(host, &before, fields, event);
     }
 }
 
-/// Both dashboards' labels. Their title row holds the frequency slot, the search field and the
-/// deposit controls, so there is no room for `renderTitleText`; the inventory label sits between the crafting grid and the
-/// inventory (Mekanism's `imageHeight - 93` would cut the grid's last row here).
-pub fn dashboard_labels(host: &dyn mod_api::ClientHost, draw: &mut dyn mod_api::DrawContext, origin: [f32; 2]) {
-    let label = host.translate("container.inventory").unwrap_or_else(|| "Inventory".into());
-    // The grid's frames end at 189 and the inventory's begin at 197.
-    crate::gui::inventory_label(draw, origin, &label, [8.0, DASH_INV_Y - 8.0]);
-}
-
-/// The dashboards' auto focus tab (`GuiToggleClientConfigTab` at y 6, on the right).
-const AUTO_FOCUS_TAB: [f32; 4] = [WIDTH, 6.0, 26.0, 18.0];
-/// A dashboard was opened (or resized) and not drawn since.
-static OPENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-thread_local! {
-    /// The sort type dropdown is open (`GuiDropdown.isOpen`).
-    static DROPDOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-fn auto_focus(host: &dyn Host) -> bool {
-    host.setting(crate::MOD_ID, crate::settings::QIO_AUTO_FOCUS).is_none_or(|v| v != "false")
-}
-
-/// A dashboard's screen is made.
-pub fn screen_opened() {
-    OPENING.store(true, Ordering::Relaxed);
-    SORT_CHANGED.store(true, Ordering::Relaxed);
-}
-
-/// The player's sorting is to be sent: a dashboard was opened, or the sorting changed.
-static SORT_CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// The player's sort type and direction (`MekanismConfig.client.qioItemViewerSortType`,
-/// `qioItemViewerSortDirection`).
-fn own_sort(host: &dyn mod_api::ClientHost) -> (usize, bool) {
-    let sort = host.setting_choice(crate::settings::QIO_SORT).unwrap_or(0) as usize;
-    (sort.min(SORTS.len() - 1), crate::settings::client_bool(host, crate::settings::QIO_DESCENDING, false))
-}
-
-/// Sends the player's sorting for the open dashboard when it is due.
-pub fn send_sort(host: &dyn mod_api::ClientHost, menu: &'static str, pos: [i32; 3]) {
-    if SORT_CHANGED.swap(false, Ordering::Relaxed) {
-        let (sort, descending) = own_sort(host);
-        crate::text_input::send(menu, pos, sort_text(sort, descending));
-    }
-}
-
-/// The block's NBT: shift-clicks fill the crafting window before the frequency. Absent, the
-/// frequency comes first (`TileEntityQIODashboard.DEFAULT_INSERT_INTO_FREQUENCY`).
-pub const INTO_WINDOW: &str = "insert_into_window";
-
-fn pack_flags(descending: bool, into_window: bool) -> i32 {
-    i32::from(descending) | i32::from(into_window) << 1
-}
-
-fn flags(d: i32) -> (bool, bool) {
-    (d & 1 != 0, d & 2 != 0)
-}
-
-/// `GuiTargetDirectionTab`, at the left.
-pub fn target_tab(draw: &mut dyn mod_api::DrawContext, origin: [f32; 2], into_window: bool) {
-    let [x, y, w, h] = TARGET_TAB;
-    let r = [origin[0] + x, origin[1] + y, w, h];
-    crate::mb_screen::panel(draw, r);
-    let sprite = if into_window { "mekanism:button/crafting_in" } else { "mekanism:button/crafting_out" };
-    if !draw.sprite(sprite, [0.0, 0.0, 18.0, 18.0], [r[0] + 4.0, r[1] + 4.0, 18.0, 18.0], None) {
-        draw.text(if into_window { ">" } else { "<" }, [r[0] + 10.0, r[1] + 9.0], 0xFF_40_40_40, false);
-    }
-}
-
-/// The tab's tooltip says what a click on it will do.
-pub fn target_tooltip(host: &dyn mod_api::ClientHost, at: [f32; 2], into_window: bool, lines: &mut Vec<String>) {
-    if crate::mb_screen::inside(at, TARGET_TAB) {
-        let key = if into_window { "qio.mekanism.transfer.to_frequency" } else { "qio.mekanism.transfer.to_window" };
-        lines.push(crate::mb_screen::tr(host, key, &[]));
-    }
-}
-
-/// On a dashboard's first draw: whether its search field takes the typing (`setInitialFocus`).
-pub fn opening(host: &dyn mod_api::ClientHost) -> Option<bool> {
-    if !OPENING.swap(false, Ordering::Relaxed) {
-        return None;
-    }
-    DROPDOWN.set(false);
-    Some(auto_focus(host))
-}
-
-/// Gives the typing to `menu`'s search field.
-pub fn focus_search(menu: &'static str) {
-    crate::text_input::set_prefix(menu, SEARCH_PREFIX);
-    crate::text_input::set_rules(menu, 2 * crate::filters::TEXT_SLOTS, crate::frequencies::valid_char);
-    crate::text_input::set_focus(menu, true);
-}
-
-pub fn auto_focus_tab(host: &dyn mod_api::ClientHost, draw: &mut dyn mod_api::DrawContext, origin: [f32; 2]) {
-    let [x, y, w, h] = AUTO_FOCUS_TAB;
-    let r = [origin[0] + x, origin[1] + y, w, h];
-    crate::mb_screen::panel(draw, r);
-    let on = auto_focus(host);
-    let sprite = if on { "mekanism:button/searchbar_autofocus_on" } else { "mekanism:button/searchbar_autofocus_off" };
-    if !crate::gui::whole(draw, sprite, [r[0] + 7.0, r[1] + 3.0, 12.0, 12.0], None) {
-        draw.text("S", [r[0] + 10.0, r[1] + 5.0], if on { 0xFF_20_80_20 } else { 0xFF_40_40_40 }, false);
-    }
-}
-
-/// The tab's tooltip says what a click on it will do, as `GuiQIOItemViewer` has it.
-pub fn auto_focus_tooltip(host: &dyn mod_api::ClientHost, at: [f32; 2], lines: &mut Vec<String>) {
-    if crate::mb_screen::inside(at, AUTO_FOCUS_TAB) {
-        let key = if auto_focus(host) { "qio.mekanism.search.focus.manual" } else { "qio.mekanism.search.focus.auto" };
-        lines.push(crate::mb_screen::tr(host, key, &[]));
-    }
-}
-
-/// The open dropdown's option `i`: above its button, clear of the inventory's slots (Mekanism
-/// opens it downward, over them).
-fn sort_option(i: usize) -> [f32; 4] {
-    let [x, y, w, _] = SORT_RECT;
-    [x, y - 8.0 * (SORTS.len() - i) as f32, w, 8.0]
-}
-
-/// What a click at `at` does with the dropdown `open`: the server button, and whether it is open
-/// after (`GuiDropdown.onClick`: an option or anywhere else closes it).
-fn dropdown_click(at: [f32; 2], open: bool) -> (Option<i32>, bool) {
-    if open && let Some(i) = (0..SORTS.len()).find(|&i| crate::mb_screen::inside(at, sort_option(i))) {
-        return (Some(SORT_PICK + i as i32), false);
-    }
-    match sort_and_window_click(at) {
-        Some(SORT_BUTTON) => (Some(crate::sides::button::NOTHING), !open),
-        other => (other, false),
-    }
-}
-
-/// A click on the controls both dashboards share: the auto focus tab, the sort type dropdown and
-/// direction, the crafting window tabs. The dropdown and the direction beep on
-/// (`playDownSound`: `BEEP_ON` whichever way they go).
-pub fn controls_click(host: &dyn mod_api::ClientHost, at: [f32; 2], rows: usize) -> Option<i32> {
-    if crate::mb_screen::inside(at, AUTO_FOCUS_TAB) {
-        host.set_setting(crate::MOD_ID, crate::settings::QIO_AUTO_FOCUS, if auto_focus(host) { "false" } else { "true" });
-        return Some(crate::sides::button::NOTHING);
-    }
-    if crate::mb_screen::inside(at, TARGET_TAB) {
-        return Some(TARGET_BUTTON);
-    }
-    let was = DROPDOWN.get();
-    let (button, open) = dropdown_click([at[0], at[1] + lift(rows)], was);
-    DROPDOWN.set(open);
-    if open != was && button.is_some() || button == Some(DIRECTION_BUTTON) {
-        crate::gui::beep(host, true);
-    }
-    // The sorting is the player's own setting (`QIOItemViewerContainer.setSortType`,
-    // `setSortDirection`); the next draw sends it.
-    if let Some(sort) = button.and_then(picked_sort) {
-        host.set_setting(crate::MOD_ID, crate::settings::QIO_SORT, &sort.to_string());
-    } else if button == Some(DIRECTION_BUTTON) {
-        crate::settings::toggle_client(host, crate::settings::QIO_DESCENDING, false);
-    } else {
-        return button;
-    }
-    SORT_CHANGED.store(true, Ordering::Relaxed);
-    Some(crate::sides::button::NOTHING)
-}
-
-/// A click on the sort buttons or a crafting window tab (both dashboards).
-pub fn sort_and_window_click(at: [f32; 2]) -> Option<i32> {
-    if crate::mb_screen::inside(at, SORT_RECT) {
-        return Some(SORT_BUTTON);
-    }
-    if crate::mb_screen::inside(at, DIRECTION_RECT) {
-        return Some(DIRECTION_BUTTON);
-    }
-    (0..CRAFTING_WINDOWS).find(|&i| crate::mb_screen::inside(at, window_tab(i))).map(|i| WINDOW_BUTTON + i as i32)
-}
-
-/// The sort buttons' and tabs' tooltips: the sort type's description, the direction's.
-pub fn sort_and_window_tooltip(host: &dyn mod_api::ClientHost, at: [f32; 2], sort: i32, descending: bool, lines: &mut Vec<String>) {
-    let tr = |k: &str| host.translate(k).unwrap_or_else(|| k.to_owned());
-    if DROPDOWN.get() && let Some(i) = (0..SORTS.len()).find(|&i| crate::mb_screen::inside(at, sort_option(i))) {
-        lines.push(tr(SORTS[i].1));
-    } else if crate::mb_screen::inside(at, SORT_RECT) {
-        lines.push(tr(SORTS[(sort.max(0) as usize).min(SORTS.len() - 1)].1));
-    } else if crate::mb_screen::inside(at, DIRECTION_RECT) {
-        lines.push(tr(if descending { "qio.mekanism.sort_descending_desc" } else { "qio.mekanism.sort_ascending_desc" }));
-    } else if let Some(i) = (0..CRAFTING_WINDOWS).find(|&i| crate::mb_screen::inside(at, window_tab(i))) {
-        lines.push(tr("gui.mekanism.crafting.window").replace("%1$s", &(i + 1).to_string()));
-    }
-}
-
-/// "Sort:", the sort type and direction buttons, and the crafting window tabs (the shown one
-/// lit), as `GuiQIOItemViewer` lays them out under the item list.
-pub fn draw_sort_and_windows(host: &dyn mod_api::ClientHost, draw: &mut dyn mod_api::DrawContext, origin: [f32; 2], sort: i32, descending: bool, window: i32) {
-    let [ox, oy] = origin;
-    let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
-    let tr = |k: &str| host.translate(k).unwrap_or_else(|| k.to_owned());
-    let label = tr("qio.mekanism.list_sort");
-    draw.text_scaled(&label, [ox + SORT_RECT[0], oy + SORT_RECT[1] - 8.0], 0xFF_40_40_40, false, 0.7);
-    let r = at(SORT_RECT);
-    crate::gui::button_frame(draw, r, true);
-    let name = tr(SORTS[(sort.max(0) as usize).min(SORTS.len() - 1)].0);
-    let nw = draw.text_width(&name) * 0.7;
-    draw.text_scaled(&name, [r[0] + (r[2] - nw) / 2.0, r[1] + 3.0], 0xFF_FF_FF_FF, true, 0.7);
-    let r = at(DIRECTION_RECT);
-    crate::gui::button_frame(draw, r, true);
-    let arrow = if descending { "mekanism:button/arrow_down" } else { "mekanism:button/arrow_up" };
-    if !draw.sprite(arrow, [0.0, 0.0, 6.0, 6.0], [r[0] + 3.0, r[1] + 3.0, 6.0, 6.0], None) {
-        draw.text(if descending { "v" } else { "^" }, [r[0] + 3.0, r[1] + 2.0], 0xFF_FF_FF_FF, true);
-    }
-    for i in 0..CRAFTING_WINDOWS {
-        let r = at(window_tab(i));
-        crate::gui::button_frame(draw, r, i as i32 != window);
-        let n = (i + 1).to_string();
-        draw.text(&n, [r[0] + 4.0, r[1] + 3.0], if i as i32 == window { 0xFF_FF_FF_A0 } else { 0xFF_FF_FF_FF }, true);
-    }
-    if DROPDOWN.get() {
-        for (i, (name, _)) in SORTS.iter().enumerate() {
-            let r = at(sort_option(i));
-            draw.fill(r, if i as i32 == sort { 0xFF_5A_5A_5A } else { 0xFF_20_20_20 });
-            draw.text_scaled(&tr(name), [r[0] + 2.0, r[1] + 1.0], 0xFF_FF_FF_FF, false, 0.7);
-        }
-    }
-}
-
-fn dash_slots(rows: usize) -> Vec<Option<[f32; 2]>> {
-    let up = lift(rows);
-    let mut s = vec![Some([8.0, 4.0]), Some([152.0, 118.0 - up])];
-    s.extend(view_slots(rows));
-    s.extend(grid(8.0, 136.0 - up, 3, 9));
-    s.push(Some([100.0, 154.0 - up]));
-    s.extend(std::iter::repeat_n(Some([-10_000.0, -10_000.0]), STORED_GRIDS.len()));
-    s
+/// How many of `stack` still fit the player's main inventory and hotbar.
+pub fn room_for(host: &dyn Host, player: mod_api::PlayerRef, stack: &ItemStack, max: u32) -> u32 {
+    let held: Vec<ItemStack> = player.inventory_slots(host).unwrap_or_default().into_iter().filter(|(i, _)| *i < 36).map(|(_, s)| s).collect();
+    let empty = 36 - held.len().min(36) as u32;
+    empty * max + held.iter().filter(|s| s.stacks_with(stack)).map(|s| max.saturating_sub(s.count())).sum::<u32>()
 }
 
 // ------------------------------------------------------------------ importer and exporter
@@ -1861,7 +1077,7 @@ impl mod_api::BlockEntityPart for Mover {
             fields.nbt.insert("delay".into(), Tag::Int(delay));
         }
         fields.data[IO_RR] = i32::from(read_rr(&fields.nbt).0);
-        finish(&before, fields, event);
+        finish(host, &before, fields, event);
     }
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
@@ -2169,7 +1385,7 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
         if level.block_property(&*host, event.pos, "emitting").as_deref() != Some(want) {
             host.set_block_property(event.pos, "emitting", want);
         }
-        finish(&before, fields, event);
+        finish(host, &before, fields, event);
     }
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
@@ -2335,11 +1551,11 @@ pub fn register(r: &mut dyn Registrar) {
     crate::use_prediction::open_menu(r, block);
     crate::security_tab::secured(&be);
 
-    let block = container(r, DASHBOARD, DASH_SLOTS);
+    let block = r.block_key(DASHBOARD);
+    r.block_container(&block, ModContainer { slots: DASH_SLOTS, faces: std::array::from_fn(|_| Vec::new()), inputs: vec![], outputs: vec![], menu: None, ..Default::default() });
     let be = r.block_entity_type(&crate::mek_id(DASHBOARD)).blocks(&[DASHBOARD]).build();
     r.block_entity_part(&be, Dashboard).expect("mekanism qio dashboard type");
     crate::own_block_part(r, block, Dashboard);
-    r.menu_part(DASHBOARD, DashboardSlots);
     crate::use_prediction::open_menu(r, block);
     crate::security_tab::secured(&be);
 
@@ -2387,13 +1603,6 @@ mod tests {
     }
 
     #[test]
-    fn the_dashboard_sees_what_was_taken_from_its_view() {
-        let shown = vec![Some((item("a"), 64)), Some((item("b"), 5)), Some((item("c"), 3)), None];
-        let now = vec![Some((item("a"), 32)), None, Some((item("c"), 3)), None];
-        assert_eq!(taken(&shown, &now), vec![(item("a"), 32), (item("b"), 5)]);
-    }
-
-    #[test]
     fn the_view_lists_by_name_and_merges_drives() {
         let mut all = vec![(item("b"), 5)];
         merge(&mut all, &[(item("a"), 9), (item("b"), 1)]);
@@ -2430,38 +1639,16 @@ mod tests {
     }
 
     #[test]
-    fn crafting_windows_swap_through_the_shown_grid() {
-        for sorting in [(0, false), (3, true)] {
-            assert_eq!(parse_sort(&sort_text(sorting.0, sorting.1)), Some(sorting));
-            assert_eq!(flags(pack_flags(sorting.1, !sorting.1)), (sorting.1, !sorting.1));
-        }
-        assert_eq!((parse_sort("sort:4:0"), parse_sort("search:a")), (None, None));
-        let grid = [Some('a'), Some('b')];
-        assert!(grid_takes(&grid, &[false, false], |s| *s == 'b') && !grid_takes(&grid, &[false, true], |s| *s == 'b'));
-        assert!(grid_takes(&[Some('a'), None], &[true, false], |_| false));
-        // The sort button opens the dropdown; an option picks and closes, a click elsewhere closes.
-        let mid = |r: [f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
-        assert_eq!(dropdown_click(mid(SORT_RECT), false), (Some(crate::sides::button::NOTHING), true));
-        assert_eq!(dropdown_click(mid(sort_option(2)), true), (Some(SORT_PICK + 2), false));
-        assert_eq!(dropdown_click(mid(sort_option(2)), false), (None, false));
-        assert_eq!(dropdown_click([1.0, 1.0], true), (None, false));
-        assert_eq!((picked_sort(SORT_PICK + 3), picked_sort(SORT_PICK + 4), picked_sort(2)), (Some(3), None, None));
-        assert_eq!(dash_slots(MAX_ROWS).len(), DASH_SLOTS);
-        // Stand-ins: a window's grid is told apart by which slots hold something.
-        let mark = |n: usize| -> Vec<Option<u8>> { (0..9).map(|i| (i == n).then_some(1)).collect() };
-        let mut items: Vec<Option<u8>> = vec![None; DASH_SLOTS];
-        place_crafting_windows(&mut items, &[mark(0), mark(1), mark(2)], 0);
-        assert!(items[CRAFT_GRID.start].is_some() && items[STORED_GRIDS.start + 1].is_some() && items[STORED_GRIDS.start + 9 + 2].is_some());
-        let windows = crafting_windows(&items, 0);
-        place_crafting_windows(&mut items, &windows, 2);
-        assert!(items[CRAFT_GRID.start + 2].is_some(), "window 3 is shown");
-        assert_eq!(crafting_windows(&items, 2), windows, "nothing lost or moved between windows");
-        assert_eq!(sort_and_window_click([window_tab(1)[0] + 1.0, window_tab(1)[1] + 1.0]), Some(WINDOW_BUTTON + 1));
-        assert_eq!(sort_and_window_click([SORT_RECT[0] + 1.0, SORT_RECT[1] + 1.0]), Some(SORT_BUTTON));
-        // The buttons stay clear of the slots the screen shows.
-        for p in dash_slots(MAX_ROWS).into_iter().flatten().filter(|p| p[0] >= 0.0) {
-            assert_eq!(sort_and_window_click([p[0] + 8.0, p[1] + 8.0]), None, "{p:?}");
-        }
+    fn an_older_dashboards_grids_find_their_places() {
+        let mut items: Vec<Option<char>> = vec![None; DASH_SLOTS];
+        // Window 2 was shown; 1 and 3 were stored after it, and the list held copies.
+        (items[2], items[CRAFT_GRID + 4], items[CRAFT_RESULT], items[STORED_GRIDS], items[STORED_GRIDS + 17]) = (Some('x'), Some('b'), Some('r'), Some('a'), Some('c'));
+        settle_windows(&mut items, 1);
+        assert_eq!([items[window_slot(0, 0)], items[window_slot(1, 4)], items[window_slot(2, 8)]], [Some('a'), Some('b'), Some('c')]);
+        assert_eq!(items.iter().flatten().count(), 3, "the copies and the result are gone");
+        let mut slots: Vec<usize> = (0..3).flat_map(|w| (0..9).map(move |i| window_slot(w, i))).collect();
+        slots.dedup();
+        assert!(slots.len() == 27 && slots.iter().all(|s| (CRAFT_GRID..DASH_SLOTS).contains(s) && *s != CRAFT_RESULT));
     }
 
     #[test]
@@ -2481,25 +1668,17 @@ mod tests {
     fn dashboard_search_reads_names_mods_and_tags() {
         let tags = vec!["c:ingots/iron".to_owned(), "minecraft:beacon_payment_items".to_owned()];
         // The name as the language has it, not the id.
-        let iron = |q: &str| search_matches(&parse_search(q), "Lingot de fer", "minecraft:iron_ingot", &tags);
+        let iron = |q: &str| search_matches(&parse_search(q), "Lingot de fer", "minecraft:iron_ingot", &tags, &["forged by hand".to_owned()]);
         assert!(iron("lingot de") && iron("FER") && iron(""));
         assert!(!iron("iron") && !iron("fer lingot"));
         assert!(iron("@mine") && !iron("@mek"));
         assert!(iron("#ingots") && !iron("#ores"));
+        assert!(iron("$forged") && !iron("$cast") && iron("$\"by hand\""));
         assert!(iron("@mine fer") && iron("fer @mine") && !iron("@mek fer"));
         assert!(iron("or|fer") && iron("@mek | #ingots") && !iron("or|cuivre"));
         assert!(iron("(or|fer)") && iron("@(mek|minecraft) 'de fer'") && !iron("'or'"));
         // Unfinished queries: everything, as `ISearchQuery.INVALID`.
         assert!(iron("(or") && iron("\"or") && iron("@"));
-    }
-
-    #[test]
-    fn shift_clicks_craft_as_a_crafting_table_or_up_to_a_stack() {
-        assert_eq!(shift_crafts(&[16, 0, 12], 4, 64, true), 12);
-        assert_eq!(shift_crafts(&[1, 0, 12], 4, 64, true), 16);
-        assert_eq!(shift_crafts(&[1], 3, 64, true), 21);
-        assert_eq!(shift_crafts(&[1], 1, 1, true), 1);
-        assert_eq!(shift_crafts(&[1], 4, 64, false), 1);
     }
 
     #[test]
@@ -2516,41 +1695,7 @@ mod tests {
         crate::gui::assert_slots_inside("qio_importer", IO_SIZE, IO_INVENTORY[1], &io_slots());
         crate::gui::assert_slots_inside("qio_drive_array", ARRAY_SIZE, 124.0, &array_slots());
         crate::gui::assert_slots_inside("qio_redstone_adapter", RA_SIZE, RA_SIZE[1] - 82.0, &RA_SLOTS.map(Some));
-        const { assert!(IO_DATA <= 256 && DASH_DATA <= 256) };
-        for rows in MIN_ROWS..=MAX_ROWS {
-            assert_eq!(dash_slots(rows).len(), DASH_SLOTS);
-            // The stored crafting windows and the rows left out sit off the screen.
-            let all: Vec<[f32; 2]> = dash_slots(rows).into_iter().flatten().filter(|p| p[0] >= 0.0).collect();
-            assert_eq!(all.len(), STORED_GRIDS.start - (MAX_ROWS - rows) * COLUMNS);
-            for (i, a) in all.iter().enumerate() {
-                for b in &all[i + 1..] {
-                    assert!((a[0] - b[0]).abs() >= 18.0 || (a[1] - b[1]).abs() >= 18.0, "{a:?} {b:?}");
-                }
-                assert!(a[1] + 18.0 <= DASH_INV_Y - lift(rows), "{a:?} above the inventory");
-            }
-        }
-    }
-
-    #[test]
-    fn short_windows_show_fewer_rows() {
-        assert_eq!(rows_for(0), 5);
-        assert_eq!(rows_for(280), 5);
-        assert_eq!(rows_for(279), 4);
-        // The smallest GUI vanilla scales to.
-        assert_eq!(rows_for(240), 2);
-        assert_eq!(rows_for(100), 2);
-        for h in 240..400 {
-            assert!(DASH_H - lift(rows_for(h)) <= h as f32, "{h}");
-        }
-    }
-
-    #[test]
-    fn saved_rows_stay_in_the_list() {
-        assert_eq!((clamp_row(3, 0), clamp_row(4, 45), clamp_row(9, 46), clamp_row(5, 200)), (0, 4, 1, 5));
-        // Worlds saved with pages of five rows.
-        let mut nbt = Compound::new();
-        nbt.insert("page".into(), Tag::Int(2));
-        assert_eq!(saved_row(&nbt), 10);
+        const { assert!(IO_DATA <= 256) };
     }
 
     #[test]

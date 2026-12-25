@@ -48,6 +48,12 @@ pub const QIO_SORT: &str = "qio_sort_type";
 /// `ClientConfig.qioItemViewerSortDirection`: descending instead of ascending.
 pub const QIO_DESCENDING: &str = "qio_sort_descending";
 
+/// `ClientConfig.qioRejectsToInventory`: what a recipe viewer's transfer moves out of a crafting
+/// window goes to the inventory before the frequency.
+pub const QIO_REJECTS: &str = "qio_rejects_to_inventory";
+
+/// `ClientConfig.qioItemViewerSlotsX`: the slots a row of the dashboards' list has.
+pub const QIO_SLOTS_WIDE: &str = "qio_slots_wide";
 /// `ClientConfig.qioItemViewerSlotsY`: the rows the dashboards show, also set by their height
 /// control.
 pub const QIO_SLOTS_TALL: &str = "qio_slots_tall";
@@ -135,7 +141,9 @@ pub fn register(r: &mut dyn Registrar) {
         SettingSpec::toggle(QIO_AUTO_FOCUS, "QIO dashboards focus their search bar when opened", true),
         SettingSpec::choice(crate::units::TEMPERATURE, "Temperature unit", crate::units::NAMES, 0),
         SettingSpec::choice(QIO_SORT, "QIO dashboards sort by", crate::qio::SORTS.map(|(name, _)| name), 0),
-        SettingSpec::range(QIO_SLOTS_TALL, "QIO dashboards' item rows", crate::qio::MIN_ROWS as f64, crate::qio::MAX_ROWS as f64, 1.0, crate::qio_scroll::DEFAULT_ROWS as f64),
+        SettingSpec::toggle(QIO_REJECTS, "Recipe viewers move what is in a QIO crafting window to the inventory first", false),
+        SettingSpec::range(QIO_SLOTS_WIDE, "QIO dashboards' slots in a row", crate::qio_viewer::COLUMNS[0] as f64, crate::qio_viewer::COLUMNS[1] as f64, 1.0, crate::qio_viewer::DEFAULT[0] as f64),
+        SettingSpec::range(QIO_SLOTS_TALL, "QIO dashboards' item rows", crate::qio_viewer::ROWS[0] as f64, crate::qio_viewer::ROWS[1] as f64, 1.0, crate::qio_viewer::DEFAULT[1] as f64),
         SettingSpec::toggle(QIO_DESCENDING, "QIO dashboards sort descending", false),
         SettingSpec::toggle(crate::holiday::SETTING, "Holiday greetings and Christmas machine tunes", true),
         SettingSpec::toggle(RADIATION, "Radiation (server)", true),
