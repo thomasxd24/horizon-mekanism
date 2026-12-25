@@ -27,6 +27,10 @@ $launcher = "$env:LOCALAPPDATA\Programs\Horizon Launcher\horizon-launcher.exe"
 $versions = "$env:APPDATA\horizon-launcher\versions"
 New-Item -ItemType Directory -Force $Out | Out-Null
 Remove-Item -Force -ErrorAction SilentlyContinue "$Out\DONE", "$Out\result.json"
+# One run at a time: they share C:\hz-e2e\game, run-load and run-gametests, and the VM's port 25565.
+# Windows gives the lock back when the process ends, however it ends.
+$lock = New-Object Threading.Mutex($false, "Global\hz-e2e")
+try { [void]$lock.WaitOne() } catch [Threading.AbandonedMutexException] { }
 $result = [ordered]@{ ok = $false; steps = [ordered]@{}; failures = @(); tests = @() }
 
 function Save-Result {
@@ -102,6 +106,15 @@ $game = Join-Path $versions $m.Matches[0].Groups[1].Value
 $copy = "C:\hz-e2e\game"
 robocopy $game $copy /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { Fail "build" "robocopy of $game to $copy failed ($LASTEXITCODE)"; Save-Result; "x" | Set-Content "$Out\DONE"; exit 1 }
+if (-not $SkipBuild) {
+    # The launcher keeps every native build (0.4 GB each), and thirty of them once filled the disk.
+    # The copy is all this run needs: this run's own build goes, unless another instance uses it.
+    $built = Split-Path $game -Leaf
+    Launcher "instance version $Instance $($base.Name)" $buildLog | Out-Null
+    $uses = Get-Content "$env:APPDATA\horizon-launcher\instances.json" -Raw -ErrorAction SilentlyContinue
+    $mine = Select-String -Path $buildLog -SimpleMatch "$built built and selected" -Quiet
+    if ($mine -and $uses -and -not $uses.Contains($built)) { Remove-Item -Recurse -Force $game -ErrorAction SilentlyContinue }
+}
 $game = $copy
 # The Nightly keeps the game's resources under .local\horizon-client\<game version> (26.3, 26.4.1...).
 $resources = Get-ChildItem $versions -Directory -Filter "nightly-*-$HorizonCommit" | Sort-Object Name | Select-Object -Last 1 | ForEach-Object {
