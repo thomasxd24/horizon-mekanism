@@ -7,20 +7,22 @@
 //!
 //! - [`pre`] leaves the vanilla model's parts out of the frame;
 //! - [`posed`] notes how vanilla posed them (so ours walks, aims and stares the same) and moves
-//!   the arms and charge to where the baby's parts are;
+//!   the arms to where the baby's are;
 //! - [`Body`], a layer, draws Mekanism's model in that pose, and [`armour`] over it in place of
 //!   the game's, which puts the baby's textures on the adult's model.
 //!
 //! A layer has no overlay texture, so the hurt red and a swelling creeper's white are see-through
-//! copies of the body just over it ([`overlay_image`]), and it has no additive blending, so a
-//! creeper's charge is blended ([`swirl_image`]). Both are dynamic textures made from Mekanism's.
+//! copies of the body just over it ([`overlay_image`], dynamic textures made from Mekanism's). It
+//! has no additive blending either, so a creeper's charge is drawn with the world's own geometry
+//! ([`draw_charges`]).
 //!
 //! Adapted: a carried block isn't a layer the game lets a mod hide or move, so the enderman's is
 //! half as big as Java's (a quarter of a block) and an eighth of a block lower and further back
 //! than `BabyEndermanCarriedBlockLayer` puts it.
 
+use crate::stand_model::Affine;
 use mod_api::{ArmorLayerPass, ArmorLayerSlot, EquipmentSlot, StockLayer, Tag};
-use mod_api::{BlockEntityDrawContext, CubeDeformation, CubeListBuilder, EntityRenderState, LayerDefinition, MeshDefinition, ModelPart, PartPose, PosedParts};
+use mod_api::{BlockEntityDrawContext, CubeDeformation, CubeListBuilder, EntityRenderState, LayerDefinition, MeshDefinition, ModelPart, PartPose, PipelineQuad, PosedParts};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
@@ -310,20 +312,6 @@ fn overlay_image(body: &Image, flashes: bool) -> Image {
     Image { width: body.width, height: body.height * frames.len() as u32, rgba }
 }
 
-/// `EnergySwirlLayer`'s half bright texture for blending: its brightness as alpha, so that black
-/// adds nothing.
-fn swirl_image(charge: &Image) -> Image {
-    let texel = |p: &[u8; 4]| {
-        let top = p[0].max(p[1]).max(p[2]);
-        if p[3] <= 25 || top == 0 {
-            return [0; 4];
-        }
-        let full = |c: u8| (u32::from(c) * 255 / u32::from(top)) as u8;
-        [full(p[0]), full(p[1]), full(p[2]), (u32::from(top) * 0x80 / 255) as u8]
-    };
-    Image { width: charge.width, height: charge.height, rgba: charge.rgba.as_chunks::<4>().0.iter().flat_map(texel).collect() }
-}
-
 /// Inflates a zlib stream (RFC 1950 and 1951) of at most `limit` bytes.
 fn inflate(data: &[u8], limit: usize) -> Option<Vec<u8>> {
     struct Bits<'a>(&'a [u8], usize);
@@ -503,18 +491,18 @@ fn png(file: &[u8]) -> Option<Image> {
     (rgba.len() == width * height * 4).then_some(Image { width: width as u32, height: height as u32, rgba })
 }
 
-/// The dynamic textures: each body's overlay by `LOOKS`' index, and the charge.
+/// The dynamic textures: each body's overlay by `LOOKS`' index.
 #[derive(Clone, Copy, Default)]
 struct Made {
     overlays: [Option<mod_api::RenderTypeRef>; LOOKS.len()],
-    swirl: Option<mod_api::RenderTypeRef>,
 }
 
 static MADE: RwLock<Option<Made>> = RwLock::new(None);
 /// How the baby creepers swell, read each tick, since a frame can't ask for it.
 static SWELLS: RwLock<Vec<(u32, crate::baby_mobs::Swell)>> = RwLock::new(Vec::new());
 
-const SWIRL: &str = "mekanismadditions:entity/baby/creeper/creeper_armor";
+/// The charge's texture (`BabyCreeperPowerLayer`).
+pub(crate) const SWIRL: &str = "mekanismadditions:entity/baby/creeper/creeper_armor";
 
 /// Makes the dynamic texture `name` from the texture `sprite`.
 fn make(host: &mut dyn mod_api::ClientHost, name: &str, sprite: &str, change: impl Fn(&Image) -> Image) -> Option<mod_api::RenderTypeRef> {
@@ -536,8 +524,7 @@ fn make(host: &mut dyn mod_api::ClientHost, name: &str, sprite: &str, change: im
 pub fn client_tick(host: &mut dyn mod_api::ClientHost) {
     if MADE.read().unwrap().is_none() {
         let overlays = std::array::from_fn(|i| make(host, &format!("overlay_{i}"), LOOKS[i].2, |body| overlay_image(body, LOOKS[i].1 == Family::Creeper)));
-        let swirl = make(host, "charge", SWIRL, swirl_image);
-        *MADE.write().unwrap() = Some(Made { overlays, swirl });
+        *MADE.write().unwrap() = Some(Made { overlays });
     }
     *SWELLS.write().unwrap() = crate::baby_mobs::swells(&*host);
 }
@@ -557,6 +544,52 @@ fn draw_part(draw: &mut dyn BlockEntityDrawContext, part: &ModelPart, texture: m
         draw_part(draw, child, texture, uv);
     }
     draw.pop();
+}
+
+/// The charges' quads in the world, by creeper: a layer has no additive blending, so
+/// [`draw_charges`] draws what the layers worked out.
+static CHARGES: Mutex<Option<HashMap<u32, Vec<PipelineQuad>>>> = Mutex::new(None);
+
+/// `submit_custom_geometry`: the charges of the creepers drawn since the last frame.
+pub fn draw_charges(host: &dyn mod_api::ClientHost, event: &mut mod_api::SubmitCustomGeometryEvent<'_>) {
+    let Some(charges) = CHARGES.lock().unwrap().take() else { return };
+    let quads: Vec<_> = charges.into_values().flatten().collect();
+    crate::bolts::draw(host, &mut *event.draw, crate::bolts::Glow::Charge, &quads);
+}
+
+/// The model frame of a creeper from its feet (`LivingEntityRenderer.submit`, `CreeperRenderer.scale`).
+fn creeper_frame(l: &mod_api::LivingRenderState, swelling: f32) -> Affine {
+    let mut m = Affine::ONE.scale([l.scale * l.age_scale; 3]).rotate([0.0, 1.0, 0.0], (180.0 - l.body_rot).to_radians());
+    if l.death_time > 0.0 {
+        m = m.rotate([0.0, 0.0, 1.0], ((l.death_time - 1.0) / 20.0 * 1.6).max(0.0).sqrt().min(1.0) * std::f32::consts::FRAC_PI_2);
+    }
+    let [wide, tall] = swollen(swelling);
+    m.scale([-wide, -tall, wide]).translate([0.0, -1.501, 0.0])
+}
+
+/// `CreeperRenderer.scale`: how much wider and taller a swelling creeper is.
+fn swollen(swelling: f32) -> [f32; 2] {
+    let wobble = 1.0 + (swelling * 100.0).sin() * swelling * 0.01;
+    let g = swelling.clamp(0.0, 1.0).powi(4);
+    [(1.0 + g * 0.4) * wobble, (1.0 + g * 0.1) / wobble]
+}
+
+/// The faces of `part` and what is under it, `m` from `at` in the world.
+fn charge_quads(part: &ModelPart, m: Affine, at: [f64; 3], by: f32, out: &mut Vec<PipelineQuad>) {
+    if !part.visible {
+        return;
+    }
+    let m = m.part(&part.store_pose());
+    for face in &part.polygons {
+        let corners = face.vertices.map(|v| {
+            let p = m.apply(v.pos.map(|c| c / 16.0));
+            std::array::from_fn(|i| at[i] + f64::from(p[i]))
+        });
+        out.push(PipelineQuad::new(corners, face.vertices.map(|v| [v.u + by, v.v + by]), 0xFF_80_80_80));
+    }
+    for (_, child) in part.children() {
+        charge_quads(child, m, at, by, out);
+    }
 }
 
 /// How vanilla posed one entity's model this frame.
@@ -603,46 +636,11 @@ pub fn pre(host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderLivingPreE
     }
 }
 
-/// `v` turned as `ModelPart.translateAndRotate` turns a part's children: about x, then y, then z.
-fn turn(p: &PartPose, [x, y, z]: [f32; 3]) -> [f32; 3] {
-    let (s, c) = p.x_rot.sin_cos();
-    let (y, z) = (y * c - z * s, y * s + z * c);
-    let (s, c) = p.y_rot.sin_cos();
-    let (x, z) = (x * c + z * s, z * c - x * s);
-    let (s, c) = p.z_rot.sin_cos();
-    [x * c - y * s, x * s + y * c, z]
-}
-
 /// A pose in the baby's full-size model as one in the half-size frame vanilla draws in.
 fn in_half_frame(mut p: PartPose) -> PartPose {
     let up = 1.0 / HALF;
     (p.x, p.y, p.z) = (p.x * up, p.y * up - ROOT * (up - 1.0), p.z * up);
     (p.x_scale, p.y_scale, p.z_scale) = (p.x_scale * up, p.y_scale * up, p.z_scale * up);
-    p
-}
-
-type Box3 = ([f32; 3], [f32; 3]);
-
-/// The adult's box of a part and the baby's it is fitted to, for the game's own charge of a
-/// creeper while Mekanism's can't be read.
-fn fitted(family: Family, part: &str) -> Option<(Box3, Box3)> {
-    const HEAD: Box3 = ([-4.0, -8.0, -4.0], [8.0, 8.0, 8.0]);
-    const BODY: Box3 = ([-4.0, 0.0, -2.0], [8.0, 12.0, 4.0]);
-    const SMALL_HEAD: Box3 = ([-3.0, -8.0, -3.0], [6.0, 6.0, 6.0]);
-    Some(match (family, part) {
-        (Family::Creeper, "head") => (HEAD, SMALL_HEAD),
-        (Family::Creeper, "body") => (BODY, ([-4.0, 0.0, -2.0], [4.0, 6.0, 2.0])),
-        (Family::Creeper, leg) if leg.ends_with("_leg") => (([-2.0, 0.0, -2.0], [4.0, 6.0, 4.0]), ([-2.0, 0.0, -2.0], [2.0, 4.0, 2.0])),
-        _ => return None,
-    })
-}
-
-/// The pose that puts the adult's box over the baby's, for a baby part posed at `p`.
-fn fit(mut p: PartPose, (adult, baby): (Box3, Box3)) -> PartPose {
-    let ratio: [f32; 3] = std::array::from_fn(|i| baby.1[i] / adult.1[i]);
-    let shift = turn(&p, std::array::from_fn(|i| baby.0[i] - ratio[i] * adult.0[i]));
-    (p.x, p.y, p.z) = (p.x + shift[0], p.y + shift[1], p.z + shift[2]);
-    [p.x_scale, p.y_scale, p.z_scale] = ratio;
     p
 }
 
@@ -665,7 +663,7 @@ pub fn posed(event: &mut mod_api::LivingModelPosedEvent<'_>) {
     let Some(seen) = seen.as_mut().and_then(|s| s.get_mut(&event.entity.id)) else { return };
     let (_, family, _) = LOOKS[seen.look];
     let clothes = event.layer.ends_with("#outer");
-    let charge = event.layer.ends_with("#armor") && MADE.read().unwrap().is_some_and(|m| m.swirl.is_some());
+    let charge = event.layer.ends_with("#armor");
     if clothes || charge {
         // The stray's and bogged's clothing is part of the baby's texture, and the charge has
         // Mekanism's own.
@@ -693,11 +691,7 @@ pub fn posed(event: &mut mod_api::LivingModelPosedEvent<'_>) {
     for name in family.parts() {
         let (Some(part), Some((_, moved))) = (model.get_child(name), seen.moves.iter().find(|(n, _)| n == name)) else { continue };
         let pose = follow(family, name, part.initial_pose(), *moved);
-        if !body {
-            if let Some(boxes) = fitted(family, name) {
-                event.model.set_pose_by_name(name, in_half_frame(fit(pose, boxes)));
-            }
-        } else if family == Family::Skeleton && name.ends_with("_arm") {
+        if body && family == Family::Skeleton && name.ends_with("_arm") {
             // `translateToHand`: a bow at its full size in the small hand, without the texel
             // vanilla moves a skeleton's arm by.
             let mut hand = in_half_frame(pose);
@@ -747,14 +741,15 @@ impl mod_api::EntityRenderLayer for Body {
             draw_part(draw, &over, texture, &|[u, v]| [u, (v + frame as f32) / frames]);
             draw.set_shade(true);
         }
-        if let (Some(texture), true) = (made.swirl, seen.charged) {
-            // `BabyCreeperPowerLayer`: both offsets are a hundredth of the age.
+        if let (true, Some(living), Some(at)) = (seen.charged, &entity.living, draw.entity_transform()) {
             let mut charge = models()[CHARGE].lock().unwrap();
             pose_model(&mut charge, family, seen);
+            // `BabyCreeperPowerLayer`: both offsets are a hundredth of the age, in half bright.
             let by = entity.age * 0.01 % 1.0;
-            draw.unlit(true);
-            draw_part(draw, &charge, texture, &|[u, v]| [u + by, v + by]);
-            draw.unlit(false);
+            let mut quads = Vec::new();
+            let half = Affine::ONE.translate([0.0, ROOT / 16.0, 0.0]).scale([up; 3]).translate([0.0, -ROOT / 16.0, 0.0]);
+            charge_quads(&charge, creeper_frame(living, swelling).then(half), at.position_at(entity.partial), by, &mut quads);
+            CHARGES.lock().unwrap().get_or_insert_default().insert(entity.id, quads);
         }
         if self.0 == ENDERMAN {
             // `BabyEndermanEyesLayer`.
@@ -811,21 +806,6 @@ pub fn register_layers(event: &mut mod_api::RegisterEntityLayersEvent<'_>) {
 mod tests {
     use super::*;
 
-    fn close(a: [f32; 3], b: [f32; 3]) -> bool {
-        a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3)
-    }
-
-    /// A point of a part posed at `p`, in the model.
-    fn place(p: &PartPose, v: [f32; 3]) -> [f32; 3] {
-        let t = turn(p, [v[0] * p.x_scale, v[1] * p.y_scale, v[2] * p.z_scale]);
-        [t[0] + p.x, t[1] + p.y, t[2] + p.z]
-    }
-
-    /// What the half-size frame makes of a point.
-    fn halved([x, y, z]: [f32; 3]) -> [f32; 3] {
-        [x * HALF, (y - ROOT) * HALF + ROOT, z * HALF]
-    }
-
     #[test]
     fn every_baby_has_a_model_with_its_parts() {
         assert!(LOOKS.iter().map(|(k, _, _)| *k).eq(crate::baby_mobs::BABIES.iter().map(|(_, b)| *b)));
@@ -840,14 +820,23 @@ mod tests {
     }
 
     #[test]
-    fn the_games_charge_covers_the_turned_baby_head() {
-        let head = PartPose::offset_and_rotation(0.0, 17.0, 0.0, 0.4, -0.7, 0.2);
-        let boxes = fitted(Family::Creeper, "head").unwrap();
-        let worn = in_half_frame(fit(head, boxes));
-        let (adult, baby) = boxes;
-        assert!(close(halved(place(&worn, adult.0)), place(&head, baby.0)));
-        let far = |b: Box3| std::array::from_fn(|i| b.0[i] + b.1[i]);
-        assert!(close(halved(place(&worn, far(adult))), place(&head, far(baby))));
+    fn the_charge_lies_around_the_creeper_in_the_world() {
+        let mut quads = Vec::new();
+        let half = Affine::ONE.translate([0.0, ROOT / 16.0, 0.0]).scale([2.0; 3]).translate([0.0, -ROOT / 16.0, 0.0]);
+        let feet = Affine::ONE.scale([HALF; 3]).scale([-1.0, -1.0, 1.0]).translate([0.0, -1.501, 0.0]);
+        charge_quads(&models()[CHARGE].lock().unwrap(), feet.then(half), [10.0, 64.0, -3.0], 0.25, &mut quads);
+        let ys: Vec<f64> = quads.iter().flat_map(|q| q.corners.map(|c| c[1])).collect();
+        let (low, high) = (ys.iter().copied().fold(f64::MAX, f64::min), ys.iter().copied().fold(f64::MIN, f64::max));
+        assert!(low > 63.8 && low < 64.1 && high > 64.8 && high < 65.3, "{low} to {high}");
+        assert!(quads.iter().all(|q| (q.corners[0][0] - 10.0).abs() < 0.6));
+    }
+
+    #[test]
+    fn a_creeper_swells_as_its_renderer_scales_it() {
+        assert_eq!(swollen(0.0), [1.0, 1.0]);
+        let [wide, tall] = swollen(1.0);
+        let wobble = 1.0 + 100f32.sin() * 0.01;
+        assert!((wide - 1.4 * wobble).abs() < 1e-5 && (tall - 1.1 / wobble).abs() < 1e-5);
     }
 
     #[test]
@@ -883,13 +872,11 @@ mod tests {
     }
 
     #[test]
-    fn overlays_and_charge_keep_the_textures_holes() {
+    fn overlays_keep_the_textures_holes() {
         let body = Image { width: 2, height: 1, rgba: vec![9, 9, 9, 255, 9, 9, 9, 0] };
         assert_eq!(overlay_image(&body, false), Image { width: 2, height: 1, rgba: vec![255, 0, 0, 77, 0, 0, 0, 0] });
         let flash = overlay_image(&body, true);
         assert_eq!((flash.height, &flash.rgba[8..12]), (10, &[255, 255, 255, 90][..]));
-        let charge = Image { width: 2, height: 1, rgba: vec![0, 100, 200, 255, 0, 0, 0, 255] };
-        assert_eq!(swirl_image(&charge).rgba, [0, 127, 255, 100, 0, 0, 0, 0]);
     }
 
     #[test]

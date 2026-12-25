@@ -219,22 +219,25 @@ impl Bolts {
     }
 }
 
-/// The additive pipelines: plain colour, and the SPS's two textures.
+/// The additive pipelines: plain colour, the SPS's two textures and the baby creeper's charge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Glow {
     Bolt,
     Core,
     Orb,
+    /// The baby creeper's charge (`RenderTypes.energySwirl`).
+    Charge,
 }
 
 impl Glow {
-    const ALL: [Glow; 3] = [Glow::Bolt, Glow::Core, Glow::Orb];
+    const ALL: [Glow; 4] = [Glow::Bolt, Glow::Core, Glow::Orb, Glow::Charge];
 
     fn id(self) -> Identifier {
         let name = match self {
             Glow::Bolt => "mekanism:lightning",
             Glow::Core => "mekanism:sps_core",
             Glow::Orb => "mekanism:sps_orbit",
+            Glow::Charge => "mekanism:baby_creeper_charge",
         };
         Identifier::parse(name).expect("a valid pipeline id")
     }
@@ -244,6 +247,7 @@ impl Glow {
             Glow::Bolt => None,
             Glow::Core => Some(crate::sps_render::CORE),
             Glow::Orb => Some(crate::sps_render::ORB),
+            Glow::Charge => Some(crate::baby_models::SWIRL),
         }
     }
 }

@@ -223,6 +223,7 @@ impl Hooks for Mekanism {
         config::register(r, ctx);
         vein_placement::register(r);
         farm_rules::register(r);
+        mekasuit_model::register(r);
         ore_feature::register(r);
         lightning::register(r);
         sparkle::register(r);
@@ -741,6 +742,7 @@ impl Hooks for Mekanism {
     fn submit_custom_geometry(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::SubmitCustomGeometryEvent<'_>) {
         stabilizer::draw_visuals(host, event);
         balloons::draw(host, event);
+        baby_models::draw_charges(host, event);
         stand_model::draw(host, event);
         flame::draw(host, event);
         sps_render::draw(host, event);

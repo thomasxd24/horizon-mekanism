@@ -38,7 +38,7 @@ impl Affine {
     pub(crate) const ONE: Self = Self(mod_api::IDENTITY_TRANSFORM);
 
     /// `self`, then `o` inside it, as poses stack.
-    fn then(self, o: Self) -> Self {
+    pub(crate) fn then(self, o: Self) -> Self {
         let (a, b) = (self.0, o.0);
         Self(std::array::from_fn(|i| {
             let (row, col) = (i / 4 * 4, i % 4);
@@ -76,7 +76,7 @@ impl Affine {
     }
 
     /// `ModelPart.translateAndRotate`.
-    fn part(self, p: &PartPose) -> Self {
+    pub(crate) fn part(self, p: &PartPose) -> Self {
         self.translate([p.x / 16.0, p.y / 16.0, p.z / 16.0])
             .rotate([0.0, 0.0, 1.0], p.z_rot)
             .rotate([0.0, 1.0, 0.0], p.y_rot)
@@ -84,8 +84,7 @@ impl Affine {
             .scale([p.x_scale, p.y_scale, p.z_scale])
     }
 
-    #[cfg(test)]
-    fn apply(self, [x, y, z]: [f32; 3]) -> [f32; 3] {
+    pub(crate) fn apply(self, [x, y, z]: [f32; 3]) -> [f32; 3] {
         std::array::from_fn(|i| self.0[i * 4] * x + self.0[i * 4 + 1] * y + self.0[i * 4 + 2] * z + self.0[i * 4 + 3])
     }
 }

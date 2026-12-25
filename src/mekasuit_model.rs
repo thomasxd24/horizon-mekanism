@@ -19,7 +19,8 @@
 //! Each piece is tinted with its colour modulation unit's colour (lit parts aren't),
 //! shows the armour glint when enchanted, and the chest's arm is drawn in first person.
 //!
-//! Adapted: the bolts' sections are straight strips, and the tank shows no glint. Horizon refuses
+//! Adapted: the bolts' sections are straight strips, and an enchanted suit's tank is an item,
+//! the only see-through thing Horizon gives a glint. Horizon refuses
 //! layers on armour stands: `stand_model.rs` draws the suit over them.
 
 use mod_api::{EquipmentSlot, HumanoidPart, ModelPart, ModelPolygon, ModelRef, ModelVertex, PartPose, Tag};
@@ -958,6 +959,22 @@ impl mod_api::EntityRenderStateModifier for Worn {
     }
 }
 
+static TANK_ITEM: OnceLock<mod_api::ItemKey> = OnceLock::new();
+
+pub fn register(r: &mut dyn mod_api::Registrar) {
+    let _ = TANK_ITEM.set(r.item_key("mekanism:mekasuit_bodyarmor"));
+}
+
+/// The modulator's tank as an enchanted item (`items/mekasuit_glass_tank.json`).
+fn glinting_tank() -> Option<mod_api::ItemStack> {
+    let mut c = mod_api::Compound::new();
+    c.insert("minecraft:item_model".into(), Tag::String("mekanism:mekasuit_glass_tank".into()));
+    c.insert("minecraft:enchantment_glint_override".into(), Tag::Byte(1));
+    let mut stack = mod_api::ItemStack::of(*TANK_ITEM.get()?);
+    stack.set_components(c).ok()?;
+    Some(stack)
+}
+
 /// Draws the worn pieces' parts on the posed body.
 struct Layer;
 
@@ -1009,10 +1026,14 @@ impl mod_api::EntityRenderLayer for Layer {
                 // From the OBJ's frame, as `to_model`.
                 draw.translate([0.0, 1.5, 0.0]);
                 draw.scale([-1.0, -1.0, 1.0]);
-                // An alpha under 255 sends the model to the translucent pass. An enchanted suit's
-                // has no glint (`ARMOR_TRANSLUCENT_GLINT`): Horizon gives terrain models none, and
-                // `model` with `set_glint` draws in the opaque pass.
-                let _ = draw.terrain_model_colored(glass, mod_api::TerrainModelOptions::default(), 0xFE_FF_FF_FF);
+                // An alpha under 255 sends the model to the translucent pass. Horizon gives models
+                // no glint there (`ARMOR_TRANSLUCENT_GLINT`), but items: an item is centred.
+                if let Some(tank) = glinting_tank().filter(|_| l.foil & 2 != 0) {
+                    draw.translate([0.5; 3]);
+                    draw.item_tinted(&tank, mod_api::ItemDisplayContext::None, None, 0, 0xFE_FF_FF_FF);
+                } else {
+                    let _ = draw.terrain_model_colored(glass, mod_api::TerrainModelOptions::default(), 0xFE_FF_FF_FF);
+                }
                 draw.pop();
             }
         }
