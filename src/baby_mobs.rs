@@ -11,12 +11,18 @@
 //! - Wherever a parent may spawn, its baby may too, at 0.05 of the weight in groups of half the
 //!   size (`SpawnConfig.getSpawnersToAdd`), in a biome's list or a structure's.
 //!
-//! `AdditionsConfig`'s `baby_mobs` values are settings ([`Config`]). Adapted: the two spawn cost
-//! percentages stay at 1, since the costs are data (`neoforge/biome_modifier/baby_*_cost_*`), and
-//! the values Mekanism reads at world start (spawning, size, weight) apply at once.
+//! - Where a biome gives a parent a spawn cost, its baby has one too ([`costs`]).
+//!
+//! `AdditionsConfig`'s `baby_mobs` values are settings ([`Config`]). Adapted: the values Mekanism
+//! reads at world start (spawning, size, weight) apply at once, the two spawn cost percentages
+//! when the game starts, and the costs are of the vanilla biomes' ([`PARENT_COSTS`]).
 
-use mod_api::{AttributeModifier, AttributeOperation, Compound, EquipmentSlot, ExplosionInteraction, ExplosionSettings, Host, Identifier, ModifierLifetime, Registrar, ServerHost, SettingSpec, SpawnEntry};
-use std::collections::BTreeMap;
+use mod_api::{
+    AttributeModifier, AttributeOperation, BiomeModifier, BiomeModifierOperation, Compound, EquipmentSlot, ExplosionInteraction, ExplosionSettings, Host, Identifier, ModifierLifetime, Registrar,
+    ServerHost, SettingSpec, SpawnEntry,
+};
+use mod_api::{AttachmentCodec, AttachmentError, AttachmentHolder, AttachmentQueries, AttachmentType, Holder, Tag};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
 
@@ -42,6 +48,9 @@ struct Spawn {
     /// `weightPercentage` and `sizePercentage`.
     weight: f64,
     size: f64,
+    /// `spawnCostPerEntityPercentage` and `maxSpawnCostPercentage`.
+    cost: f64,
+    max_cost: f64,
 }
 
 /// `AdditionsConfig`'s `baby_mobs`: the arrows' multiplier and each baby's spawning, in `BABIES`'
@@ -52,7 +61,7 @@ struct Config {
     spawns: [Spawn; 7],
 }
 
-const DEFAULTS: Config = Config { arrow_damage: 0.25, spawns: [Spawn { enabled: true, no_armor: false, weight: 0.05, size: 0.5 }; 7] };
+const DEFAULTS: Config = Config { arrow_damage: 0.25, spawns: [Spawn { enabled: true, no_armor: false, weight: 0.05, size: 0.5, cost: 1.0, max_cost: 1.0 }; 7] };
 static CONFIG: RwLock<Config> = RwLock::new(DEFAULTS);
 
 const ARROW_KEY: &str = "baby_arrow_damage_multiplier";
@@ -79,6 +88,8 @@ fn parse(read: impl Fn(&str) -> Option<String>) -> Config {
                 no_armor: is_archer(BABIES[i].1) && flag(&format!("{name}_disable_armor_spawning"), default.no_armor),
                 weight: number(&format!("{name}_weight_percentage"), 100.0, default.weight),
                 size: number(&format!("{name}_size_percentage"), 10.0, default.size),
+                cost: number(&format!("{name}_spawn_cost_per_entity_percentage"), 100.0, default.cost),
+                max_cost: number(&format!("{name}_max_spawn_cost_percentage"), 100.0, default.max_cost),
             }
         }),
     }
@@ -96,20 +107,83 @@ fn specs() -> Vec<SettingSpec> {
         }
         out.push(SettingSpec::range(format!("{name}_size_percentage"), format!("{label}: group size to its parent's (server)"), 0.0, 10.0, 0.01, default.size));
         out.push(SettingSpec::range(format!("{name}_weight_percentage"), format!("{label}: spawn weight to its parent's (server)"), 0.0, 100.0, 0.01, default.weight));
+        out.push(SettingSpec::range(format!("{name}_spawn_cost_per_entity_percentage"), format!("{label}: spawn cost per mob to its parent's (server, after a restart)"), 0.0, 100.0, 0.01, default.cost));
+        out.push(SettingSpec::range(format!("{name}_max_spawn_cost_percentage"), format!("{label}: highest spawn cost to its parent's (server, after a restart)"), 0.0, 100.0, 0.01, default.max_cost));
     }
     out
 }
 
-pub fn register(r: &mut dyn Registrar) {
+pub fn register(r: &mut dyn Registrar, context: &mod_api::RegistrationContext) {
     for spec in specs() {
         let _ = r.register_setting(spec);
     }
+    let config = parse(|key| context.setting(crate::MOD_ID, key).unwrap_or_else(|_| crate::config::stored(key)));
+    for (path, modifier) in costs(&config) {
+        if let Err(why) = r.declare_biome_modifier(&path, modifier) {
+            eprintln!("[mekanism] no spawn cost {path}: {why:?}");
+        }
+    }
+}
+
+/// The spawn costs vanilla's biomes give the babies' parents: the parent, the biome, the charge
+/// and the energy budget. Horizon can't tell a mod a biome's costs before it is built.
+const PARENT_COSTS: [(&str, &str, f64, f64); 3] = [
+    ("minecraft:enderman", "minecraft:soul_sand_valley", 0.7, 0.15),
+    ("minecraft:enderman", "minecraft:warped_forest", 1.0, 0.12),
+    ("minecraft:skeleton", "minecraft:soul_sand_valley", 0.7, 0.15),
+];
+
+/// `BabyEntitySpawnBiomeModifier.modify`: each baby's cost where its parent has one, by the
+/// modifier's path. A baby that doesn't spawn has it too, since spawning can be turned on later.
+fn costs(config: &Config) -> Vec<(String, BiomeModifier)> {
+    let one = |(parent, biome, charge, budget): &(&str, &str, f64, f64)| {
+        let i = BABIES.iter().position(|(p, _)| p == parent)?;
+        let spawn = config.spawns[i];
+        let operation = BiomeModifierOperation::AddSpawnCosts { entity_types: vec![BABIES[i].1.to_owned()], energy_budget: budget * spawn.max_cost, charge: charge * spawn.cost };
+        // In the mod's own namespace: Horizon refuses any other.
+        let path = format!("{}_cost_{}", name(i), biome.trim_start_matches("minecraft:"));
+        Some((path, BiomeModifier { biomes: vec![(*biome).to_owned()], operation }))
+    };
+    PARENT_COSTS.iter().filter_map(one).collect()
 }
 
 /// Reads the settings where the world runs (called by [`crate::server_config::refresh`]).
 pub fn refresh(host: &dyn Host) {
     let new = parse(|key| host.setting(crate::MOD_ID, key));
     *CONFIG.write().unwrap() = new;
+    // Tags change with a reload only, but nothing here tells when.
+    let mut lists = BLACKLISTS.lock().unwrap();
+    if lists.age.is_multiple_of(10) {
+        lists.biomes = listed(host, "minecraft:worldgen/biome");
+        lists.structures = listed(host, "minecraft:worldgen/structure");
+    }
+    lists.age = lists.age.wrapping_add(1);
+}
+
+/// Each baby's biomes or structures, in `BABIES`' order.
+type PerBaby = [BTreeSet<String>; 7];
+
+/// `BabyType.biomeBlacklist` and `structureBlacklist`: what `#mekanismadditions:blacklist/baby_*`
+/// names, read every ten seconds.
+struct Blacklists {
+    age: u32,
+    biomes: PerBaby,
+    structures: PerBaby,
+}
+
+static BLACKLISTS: Mutex<Blacklists> = Mutex::new(Blacklists { age: 0, biomes: [const { BTreeSet::new() }; 7], structures: [const { BTreeSet::new() }; 7] });
+
+fn listed(host: &dyn Host, registry: &str) -> PerBaby {
+    let mut out = PerBaby::default();
+    for id in host.registry_entries(registry).unwrap_or_default().iter().map(ToString::to_string) {
+        let Some(entry) = host.registry_entry(registry, &id) else { continue };
+        for (i, set) in out.iter_mut().enumerate() {
+            if host.registry_entry_in_tag(&entry, &format!("mekanismadditions:blacklist/{}", name(i))) == Some(true) {
+                set.insert(id.clone());
+            }
+        }
+    }
+    out
 }
 
 /// `BABY_SPEED_NERF_MODIFIER`, `BABY_HEALTH_NERF_MODIFIER` and `BABY_ATTACK_NERF_MODIFIER`.
@@ -134,10 +208,10 @@ pub fn joined(host: &mut dyn ServerHost, event: &mod_api::EntityJoinLevelEvent<'
     if !is_baby(event.kind) {
         return;
     }
-    if event.kind == SKELETON {
-        FREEZING.lock().unwrap().insert(event.entity, (event.dimension.to_owned(), Freezing::default()));
-    }
     let Some(living) = host.entity(event.entity).and_then(|e| host.living(e)) else { return };
+    if event.kind == CREEPER {
+        FUSES.lock().unwrap().insert(event.entity, Fuse::default());
+    }
     for (attribute, id, amount, operation) in MODIFIERS {
         if let Ok(id) = Identifier::parse(id) {
             living.add_attribute_modifier(host, attribute, AttributeModifier::new(id, amount, operation), ModifierLifetime::Permanent);
@@ -170,6 +244,144 @@ pub fn launched(host: &mut dyn ServerHost, event: &mod_api::ProjectileLaunchEven
     }
 }
 
+/// A baby creeper's fuse on the server, worked out as the game does: it can't be read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fuse {
+    /// `getSwellDir` and `swell`.
+    dir: i32,
+    swell: i32,
+    /// What the clients were told. None once loaded: the world has saved the last one's.
+    told: Option<Swell>,
+}
+
+impl Default for Fuse {
+    fn default() -> Self {
+        Self { dir: -1, swell: 0, told: None }
+    }
+}
+
+/// How a baby creeper swells, as its clients know it: `at` ticks at game time `since`, changing
+/// by `dir` a tick up to `max` (`maxSwell`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Swell {
+    at: i32,
+    dir: i32,
+    since: i64,
+    max: i32,
+}
+
+impl Default for Swell {
+    fn default() -> Self {
+        Self { at: 0, dir: -1, since: 0, max: 30 }
+    }
+}
+
+impl Swell {
+    fn ticks(&self, now: i64) -> i32 {
+        let passed = (now - self.since).clamp(0, 1 << 20) as i32;
+        (self.at + self.dir * passed).clamp(0, self.max.max(0))
+    }
+
+    /// `Creeper.getSwelling`.
+    pub fn swelling(&self, now: i64, partial: f32) -> f32 {
+        let (old, new) = (self.ticks(now - 1) as f32, self.ticks(now) as f32);
+        // A fuse of two ticks divides by zero in vanilla.
+        (old + (new - old) * partial) / (self.max - 2).max(1) as f32
+    }
+
+    fn save(&self) -> Compound {
+        let mut c = Compound::new();
+        c.insert("at".into(), Tag::Int(self.at));
+        c.insert("dir".into(), Tag::Int(self.dir));
+        c.insert("since".into(), Tag::Long(self.since));
+        c.insert("max".into(), Tag::Int(self.max));
+        c
+    }
+
+    fn load(c: &Compound) -> Self {
+        let int = |key: &str, default| if let Some(Tag::Int(v)) = c.get(&key.into()) { *v } else { default };
+        let since = if let Some(Tag::Long(v)) = c.get(&"since".into()) { *v } else { 0 };
+        Self { at: int("at", 0), dir: int("dir", -1).clamp(-1, 1), since, max: int("max", 30) }
+    }
+}
+
+fn copy(c: &Compound) -> Result<Compound, AttachmentError> {
+    Ok(c.clone())
+}
+
+/// A baby creeper's [`Swell`], synced to the clients.
+static SWELL: AttachmentType<Compound> = AttachmentType {
+    namespace: "mekanismadditions",
+    name: "baby_creeper_swell",
+    default: Compound::new,
+    codec: Some(AttachmentCodec { encode: copy, decode: copy }),
+    copy_on_death: false,
+    sync: true,
+};
+
+static FUSES: Mutex<BTreeMap<u32, Fuse>> = Mutex::new(BTreeMap::new());
+
+/// `SwellGoal.canUse` and `tick`: the new `swellDir`. `target` is the square of how far the
+/// target is and whether the creeper sees it.
+fn swell_dir(dir: i32, target: Option<(f64, bool)>) -> i32 {
+    if dir <= 0 && !target.is_some_and(|(far, _)| far < 9.0) {
+        return dir;
+    }
+    if target.is_some_and(|(far, sees)| far <= 49.0 && sees) { 1 } else { -1 }
+}
+
+/// `entity_tick_listened`: whether a baby creeper is loaded.
+pub fn ticks_wanted() -> bool {
+    !FUSES.lock().unwrap().is_empty()
+}
+
+/// `entity_leave_level`.
+pub fn left(entity: u32) {
+    FUSES.lock().unwrap().remove(&entity);
+}
+
+/// `entity_tick_post`: `Creeper.tick`'s fuse, told to the clients when it turns.
+pub fn ticked(host: &mut dyn ServerHost, event: &mod_api::EntityTickPostEvent<'_>) {
+    if event.kind != CREEPER {
+        return;
+    }
+    let Some(mut fuse) = FUSES.lock().unwrap().get(&event.entity).copied() else { return };
+    let Some(creeper) = host.entity(event.entity) else { return };
+    let Some(now) = host.level(event.dimension).and_then(|l| l.game_time(&*host)) else { return };
+    if creeper.is_alive(&*host) != Some(true) {
+        return;
+    }
+    let target = host.mob(creeper).and_then(|m| m.target(&*host)).map(|t| t.entity()).filter(|t| t.is_alive(&*host) == Some(true));
+    let target = target.and_then(|t| {
+        let far = creeper.distance_to_sqr(&*host, t.position(&*host)?)?;
+        let sees = far <= 49.0 && host.living(creeper)?.has_line_of_sight(&*host, t)?;
+        Some((far, sees))
+    });
+    let Some(nbt) = creeper.nbt(host) else { return };
+    let ignited = matches!(nbt.get(&"ignited".into()), Some(Tag::Byte(b)) if *b != 0);
+    let max = if let Some(Tag::Short(v)) = nbt.get(&"Fuse".into()) { i32::from(*v) } else { 30 };
+    fuse.dir = if ignited { 1 } else { swell_dir(fuse.dir, target) };
+    fuse.swell = (fuse.swell + fuse.dir).clamp(0, max.max(0));
+    if fuse.told.is_none_or(|t| t.max != max || t.ticks(now) != fuse.swell) {
+        let swell = Swell { at: fuse.swell, dir: fuse.dir, since: now, max };
+        fuse.told = Some(swell);
+        let _ = SWELL.set(host.attachments(), Holder::Entity(event.entity), swell.save());
+    }
+    if let Some(kept) = FUSES.lock().unwrap().get_mut(&event.entity) {
+        *kept = fuse;
+    }
+}
+
+/// Every baby creeper's swelling this client was told of.
+pub fn swells(host: &dyn Host) -> Vec<(u32, Swell)> {
+    let Ok(rows) = host.query(&SWELL) else { return vec![] };
+    let known = rows.iter().filter_map(Result::ok).filter_map(|row| match row.holder {
+        AttachmentHolder::Entity(e) => Some((e.id(), Swell::load(row.value))),
+        _ => None,
+    });
+    known.collect()
+}
+
 /// Set while a baby creeper's smaller blast goes off, so that one isn't halved again.
 static HALVED: AtomicBool = AtomicBool::new(false);
 
@@ -195,12 +407,47 @@ fn scale(value: u32, by: f64) -> u32 {
     (f64::from(value) * by).ceil() as u32
 }
 
-/// `SpawnConfig.getSpawnersToAdd`: a baby's entry for each of its parent's.
-pub fn add_spawns(category: &str, entries: &mut Vec<SpawnEntry>) {
-    add_spawns_with(&config(), category, entries);
+/// `potential_spawns`: a baby's entry for each of its parent's, where no blacklist forbids it.
+pub fn potential_spawns(host: &dyn Host, event: &mut mod_api::PotentialSpawnsEvent<'_>) {
+    if event.category == "monster" {
+        let barred = barred(host, event.dimension, event.pos, event.entries);
+        add_spawns(&config(), barred, event.category, event.entries);
+    }
 }
 
-fn add_spawns_with(config: &Config, category: &str, entries: &mut Vec<SpawnEntry>) {
+/// Which babies the biome or the structure whose list this is forbids. A structure's own list
+/// stands in for the biome's (`ChunkGenerator.getMobsAt`), so the biome counts only while the
+/// list has its spawners.
+fn barred(host: &dyn Host, dimension: &str, pos: [i32; 3], entries: &[SpawnEntry]) -> [bool; 7] {
+    let lists = BLACKLISTS.lock().unwrap();
+    let mut out = [false; 7];
+    if lists.biomes.iter().chain(&lists.structures).all(BTreeSet::is_empty) {
+        return out;
+    }
+    let Some(level) = host.level(dimension) else { return out };
+    let Some(biome) = level.biome_at(host, pos) else { return out };
+    let own = level.biome_spawners(host, &biome).unwrap_or_default().into_iter().find(|s| s.category == "monster").map(|s| s.entries).unwrap_or_default();
+    if same_parents(&own, entries) {
+        return std::array::from_fn(|i| lists.biomes[i].contains(&biome));
+    }
+    for at in level.structures_at(host, pos).unwrap_or_default() {
+        for (i, barred) in out.iter_mut().enumerate() {
+            *barred |= lists.structures[i].contains(&at.structure);
+        }
+    }
+    out
+}
+
+/// Whether two lists spawn the babies' parents alike.
+fn same_parents(a: &[SpawnEntry], b: &[SpawnEntry]) -> bool {
+    let parents = |list: &[SpawnEntry]| -> Vec<(String, u32, u32, u32)> {
+        list.iter().filter(|e| BABIES.iter().any(|(parent, _)| *parent == e.entity)).map(|e| (e.entity.clone(), e.weight, e.min, e.max)).collect()
+    };
+    parents(a) == parents(b)
+}
+
+/// `SpawnConfig.getSpawnersToAdd`, without the `barred` babies.
+fn add_spawns(config: &Config, barred: [bool; 7], category: &str, entries: &mut Vec<SpawnEntry>) {
     if category != "monster" {
         return;
     }
@@ -215,43 +462,14 @@ fn add_spawns_with(config: &Config, category: &str, entries: &mut Vec<SpawnEntry
             max: scale(parent.max, spawn.size),
             constant: parent.constant,
         };
-        if spawn.enabled && entry.weight > 0 && entry.max > 0 {
+        if spawn.enabled && !barred[which] && entry.weight > 0 && entry.max > 0 {
             entries.push(entry);
         }
     }
 }
 
 const SKELETON: &str = "mekanismadditions:baby_skeleton";
-
-/// Vanilla's `ConversionTracker` of a `Skeleton`: how long it has stood in powder snow, and how
-/// long it still shakes.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Freezing {
-    afflicted: i32,
-    converting: Option<i32>,
-}
-
-impl Freezing {
-    /// `ConversionTracker.tick`: true when it converts now.
-    fn tick(&mut self, in_snow: bool) -> bool {
-        if !in_snow {
-            *self = Self { afflicted: -1, converting: None };
-            return false;
-        }
-        if let Some(left) = &mut self.converting {
-            *left -= 1;
-            return *left < 0;
-        }
-        self.afflicted += 1;
-        if self.afflicted >= 140 {
-            self.converting = Some(300);
-        }
-        false
-    }
-}
-
-/// The loaded baby skeletons, with the level each is in.
-static FREEZING: Mutex<BTreeMap<u32, (String, Freezing)>> = Mutex::new(BTreeMap::new());
+const STRAY: &str = "mekanismadditions:baby_stray";
 
 /// What a converted mob keeps (`Mob.convertTo` with `ConversionParams.single(mob, true, true)`).
 const KEPT: [&str; 17] = [
@@ -274,51 +492,27 @@ const KEPT: [&str; 17] = [
     "Tags",
 ];
 
-/// `EntityBabySkeleton` keeps `Skeleton`'s freezing: after 140 ticks in powder snow it shakes for
-/// 300 more and becomes a stray. That is vanilla's grown `minecraft:stray`, not a baby one:
-/// Mekanism doesn't override the conversion.
+/// Whether this conversion is a freezing baby skeleton's.
+fn freezing(kind: &str, outcome: &str) -> bool {
+    kind == SKELETON && outcome == "minecraft:stray"
+}
+
+/// `EntityBabySkeleton`'s `freezingTracker.convertsTo`: true when the mob about to convert is a
+/// baby skeleton, which becomes a baby stray instead of a grown one.
 ///
-/// Adapted: Horizon has neither the conversion nor a call for one, so the stray is spawned with
-/// the skeleton's gear and the skeleton discarded. It doesn't shake, and the time starts again
-/// when its chunk loads.
-pub fn tick(host: &mut dyn ServerHost, level: mod_api::LevelRef) {
+/// The freezing itself is the game's, as the baby's template is the skeleton: 140 ticks in powder
+/// snow and 300 more of shaking, whatever it wears, both saved with it. Adapted: a mod can't
+/// change the outcome, so that conversion is cancelled and the baby stray summoned with the
+/// skeleton's gear.
+pub fn converting(host: &mut dyn ServerHost, event: &mod_api::LivingConversionPreEvent<'_>) -> bool {
+    if !freezing(event.kind, event.outcome) {
+        return false;
+    }
     let dimension = host.dimension().to_string();
-    if host.level(&dimension) != Some(level) {
-        return;
+    if let (Some(level), Some(skeleton)) = (host.level(&dimension), host.entity(event.entity)) {
+        let _ = become_stray(host, level, &dimension, skeleton);
     }
-    let here: Vec<u32> = FREEZING.lock().unwrap().iter().filter(|(_, (d, _))| *d == dimension).map(|(id, _)| *id).collect();
-    for id in here {
-        let entity = host.entity(id).filter(|e| e.kind(&*host).is_some_and(|k| k.id(&*host) == SKELETON));
-        let Some(entity) = entity else {
-            FREEZING.lock().unwrap().remove(&id);
-            continue;
-        };
-        if entity.is_alive(&*host) != Some(true) || host.mob(entity).and_then(|m| m.no_ai(&*host)) == Some(true) {
-            continue;
-        }
-        let snow = in_powder_snow(&*host, level, entity) && !wears_leather(&*host, entity);
-        let done = FREEZING.lock().unwrap().get_mut(&id).is_some_and(|(_, f)| f.tick(snow));
-        if done {
-            FREEZING.lock().unwrap().remove(&id);
-            become_stray(host, level, &dimension, entity);
-        }
-    }
-}
-
-/// `Entity.isInPowderSnow`: a block of it touches the box.
-fn in_powder_snow(host: &dyn ServerHost, level: mod_api::LevelRef, entity: mod_api::EntityRef) -> bool {
-    let Some([min, max]) = entity.bounding_box(host) else { return false };
-    let span = |i: usize| (min[i] + 1e-5).floor() as i32..=(max[i] - 1e-5).floor() as i32;
-    span(0).any(|x| span(1).any(|y| span(2).any(|z| level.block_state(host, [x, y, z]).is_some_and(|s| s.block().id(host) == "minecraft:powder_snow"))))
-}
-
-/// `LivingEntity.isWearingFreezeImmuneWearables`: `#minecraft:freeze_immune_wearables`, whose
-/// pieces for a skeleton are the leather armour.
-fn wears_leather(host: &dyn ServerHost, entity: mod_api::EntityRef) -> bool {
-    let Some(living) = host.living(entity) else { return false };
-    [EquipmentSlot::Head, EquipmentSlot::Chest, EquipmentSlot::Legs, EquipmentSlot::Feet]
-        .into_iter()
-        .any(|slot| living.equipment(host, slot).is_some_and(|s| s.item().id(host).starts_with("minecraft:leather_")))
+    true
 }
 
 fn become_stray(host: &mut dyn ServerHost, level: mod_api::LevelRef, dimension: &str, skeleton: mod_api::EntityRef) -> Option<u32> {
@@ -329,7 +523,7 @@ fn become_stray(host: &mut dyn ServerHost, level: mod_api::LevelRef, dimension: 
             kept.insert(key.into(), value.clone());
         }
     }
-    let stray = host.summon(dimension, "minecraft:stray", at, kept)?;
+    let stray = host.summon(dimension, STRAY, at, kept)?;
     let silent = skeleton.is_silent(&*host) == Some(true);
     skeleton.discard(host);
     if !silent {
@@ -340,7 +534,7 @@ fn become_stray(host: &mut dyn ServerHost, level: mod_api::LevelRef, dimension: 
 }
 
 /// The game test `additions/baby_freezes`: a baby skeleton with a bow and a name at `at` becomes
-/// a stray that has both, and is gone.
+/// a baby stray that has both, and is gone.
 pub fn freezes(host: &mut dyn ServerHost, level: mod_api::LevelRef, at: [f64; 3]) -> Result<(), String> {
     let dimension = host.dimension().to_string();
     let mut nbt = Compound::new();
@@ -359,7 +553,7 @@ pub fn freezes(host: &mut dyn ServerHost, level: mod_api::LevelRef, at: [f64; 3]
     let named = stray.nbt(host).is_some_and(|n| n.contains_key(&"CustomName".into()));
     let left = host.entity(id).is_some_and(|e| e.is_alive(&*host) == Some(true));
     let _ = stray.discard(host);
-    if kind.as_deref() == Some("minecraft:stray") && bow && named && !left { Ok(()) } else { Err(format!("became {kind:?}, bow {bow}, name {named}, skeleton left {left}")) }
+    if kind.as_deref() == Some(STRAY) && bow && named && !left { Ok(()) } else { Err(format!("became {kind:?}, bow {bow}, name {named}, skeleton left {left}")) }
 }
 
 #[cfg(test)]
@@ -374,7 +568,7 @@ mod tests {
     fn babies_spawn_beside_their_parents_only() {
         // A plains-like list, and the fortress' five wither skeletons.
         let mut entries = vec![entry("minecraft:zombie", 95, 4, 4), entry("minecraft:creeper", 100, 4, 4), entry("minecraft:enderman", 10, 1, 4), entry("minecraft:wither_skeleton", 8, 5, 5)];
-        add_spawns("monster", &mut entries);
+        add_spawns(&DEFAULTS, [false; 7], "monster", &mut entries);
         let added: Vec<_> = entries[4..].iter().map(|e| (e.entity.as_str(), e.weight, e.min, e.max, e.constant)).collect();
         assert_eq!(
             added,
@@ -389,28 +583,38 @@ mod tests {
     #[test]
     fn other_categories_keep_their_lists() {
         let mut entries = vec![entry("minecraft:creeper", 100, 4, 4)];
-        add_spawns("creature", &mut entries);
+        add_spawns(&DEFAULTS, [false; 7], "creature", &mut entries);
         assert_eq!(entries.len(), 1);
     }
 
     #[test]
-    fn powder_snow_turns_a_skeleton_after_440_ticks_and_leaving_it_starts_over() {
-        let ticks = |f: &mut Freezing| (1..1000).find(|_| f.tick(true));
-        let mut f = Freezing::default();
-        assert_eq!(ticks(&mut f), Some(140 + 301));
-        let mut f = Freezing::default();
-        for _ in 0..400 {
-            assert!(!f.tick(true));
-        }
-        assert!(!f.tick(false));
-        assert_eq!(ticks(&mut f), Some(141 + 301));
+    fn a_blacklisted_baby_does_not_spawn() {
+        let mut entries = vec![entry("minecraft:creeper", 100, 4, 4), entry("minecraft:skeleton", 100, 4, 4)];
+        let barred = std::array::from_fn(|i| BABIES[i].1 == CREEPER);
+        add_spawns(&DEFAULTS, barred, "monster", &mut entries);
+        assert_eq!(entries[2..].iter().map(|e| e.entity.as_str()).collect::<Vec<_>>(), [SKELETON]);
+    }
+
+    #[test]
+    fn a_structures_list_is_told_from_its_biomes() {
+        let nether = [entry("minecraft:enderman", 1, 4, 4), entry("minecraft:ghast", 50, 4, 4)];
+        let fortress = [entry("minecraft:blaze", 10, 2, 3), entry("minecraft:wither_skeleton", 8, 5, 5)];
+        // Another mod's zombie doesn't matter.
+        let more = [entry("minecraft:zombie", 5, 1, 1), entry("minecraft:enderman", 1, 4, 4)];
+        assert!(same_parents(&nether, &more) && !same_parents(&nether, &fortress));
+    }
+
+    #[test]
+    fn only_a_baby_skeletons_freezing_is_taken_over() {
+        assert!(freezing(SKELETON, "minecraft:stray"));
+        assert!(!freezing("minecraft:skeleton", "minecraft:stray") && !freezing(SKELETON, "minecraft:zombie"));
     }
 
     #[test]
     fn settings_are_mekanisms_and_change_the_spawns() {
         assert_eq!(parse(|_| None), DEFAULTS);
         let specs = specs();
-        assert_eq!(specs.len(), 1 + 7 * 3 + 4);
+        assert_eq!(specs.len(), 1 + 7 * 5 + 4);
         assert!(specs.iter().all(|s| s.check().is_ok()));
         let config = parse(|key| match key {
             "baby_creeper_should_spawn" => Some("false".into()),
@@ -421,9 +625,34 @@ mod tests {
         });
         assert_eq!(config.spawns.map(|s| s.no_armor), [false, false, false, false, false, true, false]);
         let mut entries = vec![entry("minecraft:creeper", 100, 4, 4), entry("minecraft:skeleton", 100, 1, 2)];
-        add_spawns_with(&config, "monster", &mut entries);
+        add_spawns(&config, [false; 7], "monster", &mut entries);
         let added: Vec<_> = entries[2..].iter().map(|e| (e.entity.as_str(), e.weight, e.min, e.max)).collect();
         assert_eq!(added, [("mekanismadditions:baby_skeleton", 50, 10, 20)]);
+    }
+
+    #[test]
+    fn babies_cost_their_parents_share() {
+        let cost = |config: &Config| -> Vec<(String, f64, f64)> {
+            costs(config)
+                .into_iter()
+                .map(|(path, m)| {
+                    assert_eq!(m.check(), Ok(()));
+                    let BiomeModifierOperation::AddSpawnCosts { energy_budget, charge, .. } = m.operation else { panic!("{path} is no cost") };
+                    (path, charge, energy_budget)
+                })
+                .collect()
+        };
+        let row = |path: &str, charge, budget| (path.to_owned(), charge, budget);
+        assert_eq!(
+            cost(&DEFAULTS),
+            [row("baby_enderman_cost_soul_sand_valley", 0.7, 0.15), row("baby_enderman_cost_warped_forest", 1.0, 0.12), row("baby_skeleton_cost_soul_sand_valley", 0.7, 0.15)]
+        );
+        let config = parse(|key| match key {
+            "baby_enderman_spawn_cost_per_entity_percentage" => Some("2".into()),
+            "baby_enderman_max_spawn_cost_percentage" => Some("0.5".into()),
+            _ => None,
+        });
+        assert_eq!(cost(&config)[1..], [row("baby_enderman_cost_warped_forest", 2.0, 0.06), row("baby_skeleton_cost_soul_sand_valley", 0.7, 0.15)]);
     }
 
     #[test]
@@ -431,5 +660,26 @@ mod tests {
         let archers = BABIES.iter().filter(|(_, baby)| is_archer(baby)).count();
         assert_eq!(archers, 4);
         assert!(!is_archer("minecraft:skeleton") && !is_archer("mekanismadditions:baby_wither_skeleton"));
+    }
+
+    #[test]
+    fn a_creeper_swells_near_its_target_until_it_is_far_or_hidden() {
+        assert_eq!(swell_dir(-1, None), -1);
+        assert_eq!(swell_dir(-1, Some((9.0, true))), -1, "not within three blocks");
+        assert_eq!(swell_dir(-1, Some((8.9, true))), 1);
+        assert_eq!(swell_dir(1, Some((49.0, true))), 1, "goes on up to seven blocks");
+        assert_eq!((swell_dir(1, Some((49.1, true))), swell_dir(1, Some((4.0, false))), swell_dir(1, None)), (-1, -1, -1));
+    }
+
+    #[test]
+    fn clients_carry_a_swelling_on() {
+        let up = Swell { at: 1, dir: 1, since: 100, max: 30 };
+        assert_eq!((up.ticks(100), up.ticks(110), up.ticks(500)), (1, 11, 30));
+        assert_eq!(up.swelling(110, 0.5), 10.5 / 28.0);
+        let down = Swell { at: 5, dir: -1, since: 100, max: 30 };
+        assert_eq!((down.ticks(103), down.ticks(200)), (2, 0));
+        assert_eq!(Swell::load(&up.save()), up);
+        assert_eq!(Swell::load(&Compound::new()), Swell::default());
+        assert_eq!(Swell::default().swelling(1000, 0.3), 0.0);
     }
 }

@@ -435,6 +435,12 @@ fn is_free_runners(k: &Keys, stack: &ItemStack) -> bool {
     stack.item() == k.free_runners || stack.item() == k.free_runners_armored
 }
 
+/// How much higher worn free runners let their wearer step.
+pub fn free_runner_step(stack: &ItemStack) -> f64 {
+    let ours = KEYS.get().is_some_and(|k| is_free_runners(k, stack));
+    if ours && free_runner_mode(stack).steps_up() { 0.5 } else { 0.0 }
+}
+
 /// Steps the mode of the item worn on the chest or the feet (`changeMode`).
 fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, feet: bool, back: bool) -> Option<()> {
     let k = KEYS.get()?;
@@ -1078,7 +1084,8 @@ mod tests {
         ] {
             let def: mod_api::serde_json::Value = mod_api::serde_json::from_str(declared).unwrap();
             assert_eq!(def["initializer"]["size"], "0", "{name} isn't drawn before its first tick");
-            assert_eq!(def.get("light_level").is_some(), name != "scuba_bubble", "{name}");
+            // `withBlock(coords, 190..210)` shifts by 4, past the light map's end at any gamma: 15.
+            assert_eq!(def.get("light_level").and_then(|l| l.as_i64()), (name != "scuba_bubble").then_some(15), "{name}");
             let set: mod_api::serde_json::Value = mod_api::serde_json::from_str(sprites).unwrap();
             assert!(!set["textures"].as_array().unwrap().is_empty(), "{name}");
         }

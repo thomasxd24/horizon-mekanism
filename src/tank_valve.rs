@@ -20,19 +20,21 @@ type Place = (LevelRef, [i32; 3]);
 /// What came in through a tank's top since its last tick, and what it held before.
 static NOTED: Mutex<Option<HashMap<Place, (String, u32)>>> = Mutex::new(None);
 
-/// Answers the top face's `FLUIDS` with the tank's own handler, noting insertions
-/// (`ValveFluidTankWrapper`).
-pub fn provide(r: &mut dyn Registrar, kind: &BlockEntityTypeKey) {
-    r.block_entity_capability_offer_before_game(&FLUIDS, kind, |_, _, side, offer| {
-        if side == Some(Direction::Up) && !crate::networks::asking_inner() {
-            offer.offer(|_, at| Box::new(Top(at)) as Box<dyn ResourceHandler<FluidResource>>);
+/// Answers a fluid tank's `FLUIDS` with the game's own handler up to what `tier` holds now, the
+/// top face noting insertions (`ValveFluidTankWrapper`).
+pub fn provide(r: &mut dyn Registrar, kind: &BlockEntityTypeKey, tier: usize) {
+    r.block_entity_capability_offer_before_game(&FLUIDS, kind, move |_, _, _, offer| {
+        if !crate::networks::asking_inner() {
+            offer.offer(move |_, at| Box::new(Tank(at, tier)) as Box<dyn ResourceHandler<FluidResource>>);
         }
     });
 }
 
-struct Top(BlockSide);
+/// The game's own tank as one face reaches it, up to what its tier holds now; the top notes
+/// what comes in for the valve.
+struct Tank(BlockSide, usize);
 
-impl ResourceHandler<FluidResource> for Top {
+impl ResourceHandler<FluidResource> for Tank {
     fn size(&self, host: &mut dyn ServerHost) -> usize {
         inner(host, self.0, &FLUIDS).map_or(0, |f| f.size(host))
     }
@@ -43,13 +45,18 @@ impl ResourceHandler<FluidResource> for Top {
         inner(host, self.0, &FLUIDS).map_or(0, |f| f.amount(host, index))
     }
     fn capacity(&self, host: &mut dyn ServerHost, index: usize, resource: &FluidResource) -> u32 {
-        inner(host, self.0, &FLUIDS).map_or(0, |f| f.capacity(host, index, resource))
+        inner(host, self.0, &FLUIDS).map_or(0, |f| f.capacity(host, index, resource).min(crate::logistics::fluid_tank(self.1).0))
     }
     fn insert(&self, host: &mut dyn ServerHost, tx: &Transaction, index: usize, resource: &FluidResource, amount: u32) -> u32 {
         let Some(tank) = inner(host, self.0, &FLUIDS) else { return 0 };
         let before = tank.amount(host, index);
-        let went = tank.insert(host, tx, index, resource, amount);
+        let room = crate::logistics::fluid_tank(self.1).0.saturating_sub(before);
+        if room == 0 {
+            return 0;
+        }
+        let went = tank.insert(host, tx, index, resource, amount.min(room));
         if went > 0
+            && self.0.side == Some(Direction::Up)
             && let Some(key) = resource.fluid().key()
         {
             let id = key.id(&*host).to_string();

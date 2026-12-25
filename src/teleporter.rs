@@ -236,25 +236,11 @@ pub fn cost_with((base, per_block, penalty): Costs, from: [f64; 3], to: [i32; 3]
 /// A teleporter somewhere: dimension and position.
 pub type Place = (String, [i32; 3]);
 
-/// `TeleporterFrequency.getClosestCoords`: the nearest other one in this dimension, else the
-/// first in another.
+/// `TeleporterFrequency.getClosestCoords`: the nearest other one in this dimension, else the one
+/// in another with the nearest coordinates.
 pub fn closest<'a>(here: &Place, others: impl Iterator<Item = &'a Place>) -> Option<Place> {
-    let mut best: Option<(f64, &Place)> = None;
-    let mut elsewhere = None;
-    for p in others {
-        if p == here {
-            continue;
-        }
-        if p.0 == here.0 {
-            let d: f64 = (0..3).map(|i| f64::from(p.1[i] - here.1[i]).powi(2)).sum();
-            if best.is_none_or(|(bd, _)| d < bd) {
-                best = Some((d, p));
-            }
-        } else if elsewhere.is_none() {
-            elsewhere = Some(p);
-        }
-    }
-    best.map(|(_, p)| p).or(elsewhere).cloned()
+    let far = |p: &Place| -> f64 { (0..3).map(|i| (f64::from(p.1[i]) - f64::from(here.1[i])).powi(2)).sum() };
+    others.filter(|p| *p != here).min_by(|a, b| (a.0 != here.0).cmp(&(b.0 != here.0)).then(far(a).total_cmp(&far(b)))).cloned()
 }
 
 /// The loaded teleporters by frequency, with the game time each last ticked.
@@ -870,6 +856,8 @@ mod tests {
         let nether: Place = ("minecraft:the_nether".into(), [1, 64, 0]);
         assert_eq!(closest(&here, [here.clone(), far.clone(), near.clone(), nether.clone()].iter()), Some(near));
         assert_eq!(closest(&here, [here.clone(), nether.clone()].iter()), Some(nether));
+        let elsewhere = |x| -> Place { ("minecraft:the_end".into(), [x, 64, 0]) };
+        assert_eq!(closest(&here, [elsewhere(50), elsewhere(5), elsewhere(20)].iter()), Some(elsewhere(5)), "by coordinates");
         assert_eq!(closest(&here, [here.clone()].iter()), None);
     }
 

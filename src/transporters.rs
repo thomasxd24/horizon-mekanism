@@ -454,12 +454,13 @@ pub fn draw_position(progress: f32, from: Option<Direction>, to: Option<Directio
     [0.5 + n[0] as f32 * along, 0.5 + n[1] as f32 * along, 0.5 + n[2] as f32 * along]
 }
 
-static KEYS: OnceLock<Vec<(BlockKey, Tier)>> = OnceLock::new();
+/// The transporters, in [`transporters`]' order: the tier's numbers are read when used.
+static KEYS: OnceLock<Vec<BlockKey>> = OnceLock::new();
 static CONDUCTOR_KEYS: OnceLock<Vec<BlockKey>> = OnceLock::new();
 
 fn tier_of(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<Tier> {
     let block = level.block(host, pos)?;
-    KEYS.get()?.iter().find(|(k, _)| *k == block).map(|(_, t)| *t)
+    KEYS.get()?.iter().position(|k| *k == block).map(|i| transporters()[i].1)
 }
 
 /// The `block_changed` hook: forgets the paths past the block, and what a transporter there
@@ -468,7 +469,7 @@ pub fn block_changed(event: &mod_api::BlockChangedEvent) {
     let (old, new) = (event.old.block(), event.new.block());
     let pos = [event.pos.x, event.pos.y, event.pos.z];
     paths::block_changed(pos, old == new);
-    if old != new && KEYS.get().is_some_and(|keys| keys.iter().any(|(k, _)| *k == old)) {
+    if old != new && KEYS.get().is_some_and(|keys| keys.contains(&old)) {
         paths::carrier_gone(pos);
     }
 }
@@ -699,7 +700,14 @@ fn try_pull(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], side: Dir
     any.then_some(None)
 }
 
-struct Transporter(Tier);
+/// The transporter at this place in [`transporters`].
+struct Transporter(usize);
+
+impl Transporter {
+    fn tier(&self) -> Tier {
+        transporters()[self.0].1
+    }
+}
 
 #[mod_api::horizon_part]
 impl mod_api::BlockPart for Transporter {}
@@ -740,8 +748,9 @@ impl mod_api::BlockEntityPart for Transporter {
         let color = color_of(&nbt);
         let mut list = read_transit(&nbt);
         let mut changed = false;
-        TICKING.with(|t| t.set(Some((pos, self.0.cost, sides, color))));
-        paths::note(level, pos, Node { cost: self.0.cost, sides, color });
+        let tier = self.tier();
+        TICKING.with(|t| t.set(Some((pos, tier.cost, sides, color))));
+        paths::note(level, pos, Node { cost: tier.cost, sides, color });
         struct Clear;
         impl Drop for Clear {
             fn drop(&mut self) {
@@ -779,7 +788,7 @@ impl mod_api::BlockEntityPart for Transporter {
             } else {
                 delay = 3;
                 for side in Direction::ALL.into_iter().filter(|d| sides[side_index(*d)] == Connection::Pull) {
-                    match try_pull(host, level, pos, side, self.0.pull, color) {
+                    match try_pull(host, level, pos, side, tier.pull, color) {
                         Some(Some(s)) => {
                             list.push(s);
                             changed = true;
@@ -805,7 +814,7 @@ impl mod_api::BlockEntityPart for Transporter {
                 s.path = vec![pos];
                 s.heading = Heading::Idle;
             }
-            let (progress, middle, end) = advance(s.progress, self.0.speed);
+            let (progress, middle, end) = advance(s.progress, tier.speed);
             s.progress = progress;
             if end {
                 let mut bounced = None;
@@ -962,7 +971,7 @@ impl mod_api::BlockEntityPart for Transporter {
             let to = dir("to");
             // A stack with nowhere to go waits in the middle.
             let limit = if to.is_some() { 100.0 } else { 50.0 };
-            let at = draw_position((progress + self.0.speed as f32 * elapsed).min(limit), dir("from"), to);
+            let at = draw_position((progress + self.tier().speed as f32 * elapsed).min(limit), dir("from"), to);
             draw.push();
             draw.translate(at);
             if let Some(Tag::Byte(c)) = c.get(&"color".into())
@@ -990,7 +999,7 @@ pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], hit: &mod_api::BlockH
     }
     let level = player.level(&*host)?;
     let block = level.block(&*host, pos)?;
-    let transporter = KEYS.get()?.iter().any(|(k, _)| *k == block);
+    let transporter = KEYS.get()?.contains(&block);
     let core = if transporter {
         0.25
     } else if CONDUCTOR_KEYS.get()?.contains(&block) {
@@ -1194,13 +1203,13 @@ pub fn break_block(host: &mut dyn ServerHost, pos: [i32; 3]) {
 
 pub fn register(r: &mut dyn Registrar) {
     let mut keys = Vec::new();
-    for (id, tier) in transporters() {
+    for (i, (id, _)) in transporters().into_iter().enumerate() {
         let block = r.block_key(id);
-        keys.push((block, tier));
+        keys.push(block);
         let name = id.split(':').nth(1).unwrap_or(id);
         let be = r.block_entity_type(&crate::mek_id(name)).blocks(&[id]).build();
-        r.block_entity_capability_offer(&ITEMS, &be, crate::transfer::always(move |at| Box::new(Input { at, tier }) as Box<dyn ResourceHandler<ItemResource>>));
-        r.block_entity_part(&be, Transporter(tier)).expect("mekanism transporter type");
+        r.block_entity_capability_offer(&ITEMS, &be, crate::transfer::always(move |at| Box::new(Input { at, tier: transporters()[i].1 }) as Box<dyn ResourceHandler<ItemResource>>));
+        r.block_entity_part(&be, Transporter(i)).expect("mekanism transporter type");
         crate::config::ber_range(r, &be);
     }
     let _ = KEYS.set(keys);

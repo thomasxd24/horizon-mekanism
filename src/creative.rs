@@ -92,10 +92,16 @@ fn with_saved(key: ItemKey, saved: Compound) -> Option<ItemStack> {
     Some(stack)
 }
 
-/// The fluids a creative fluid tank comes filled with: vanilla's sources (milk when the game has
-/// it as a fluid) and Mekanism's, in registry order.
-pub fn tank_fluids(has_fluid: impl Fn(&str) -> bool) -> Vec<&'static str> {
-    crate::chemical::FLUIDS.iter().copied().filter(|f| has_fluid(f)).collect()
+/// The fluids a creative fluid tank comes filled with (`addFilledTanks`): every source of the
+/// fluid registry's `entries` but the empty and `hidden` ones. Without a registry, the fluids
+/// known here that the game has.
+pub fn tank_fluids(entries: Option<Vec<String>>, hidden: impl Fn(&str) -> bool, has_fluid: impl Fn(&str) -> bool) -> Vec<String> {
+    let Some(all) = entries.filter(|e| !e.is_empty()) else {
+        return crate::chemical::FLUIDS.iter().filter(|f| has_fluid(f)).map(|f| (*f).to_owned()).collect();
+    };
+    // A flowing fluid is named after its source.
+    let flows = |f: &str| ["flowing_", "_flowing"].iter().any(|word| f.contains(word) && all.contains(&f.replacen(word, "", 1)));
+    all.iter().filter(|f| *f != "minecraft:empty" && !flows(f) && !hidden(f)).cloned().collect()
 }
 
 /// Every chemical but the empty one (none is hidden from recipe viewers).
@@ -104,8 +110,8 @@ pub fn tank_chemicals() -> Vec<String> {
 }
 
 /// The stacks the tab lists after its declared items, in Mekanism's order: upgrades, modules,
-/// then the prefilled tanks.
-pub fn stacks(has_fluid: impl Fn(&str) -> bool) -> Vec<ItemStack> {
+/// then the prefilled tanks, a fluid tank for each of `fluids`.
+pub fn stacks(fluids: &[String]) -> Vec<ItemStack> {
     let mut out: Vec<ItemStack> = UPGRADES.iter().filter_map(|k| upgrade_stack(k, 1)).collect();
     out.extend(crate::modules::MODULES.iter().filter_map(|d| crate::modules::module_stack(d.id, 1)));
     let Some(keys) = KEYS.get() else { return out };
@@ -119,7 +125,7 @@ pub fn stacks(has_fluid: impl Fn(&str) -> bool) -> Vec<ItemStack> {
         (went > 0).then_some(stack)
     }));
     if let Some((capacity, _)) = crate::fluid_tank_item::tank_info(keys.fluid_tank).filter(|_| config::PREFILLED_FLUID_TANKS.get()) {
-        for fluid in tank_fluids(has_fluid) {
+        for fluid in fluids {
             out.extend(with_saved(keys.fluid_tank, crate::fluid_tank_item::with_fluid(Compound::new(), fluid, capacity, capacity)));
         }
     }
@@ -137,7 +143,9 @@ pub fn build(host: &dyn mod_api::ClientHost, event: &mut mod_api::BuildCreativeM
     if event.tab != TAB {
         return;
     }
-    event.items.extend(stacks(|f| host.fluid_key(f).is_some()));
+    let entries = host.registry_entries("minecraft:fluid").map(|ids| ids.iter().map(ToString::to_string).collect());
+    let hidden = |f: &str| host.registry_entry("minecraft:fluid", f).and_then(|e| host.registry_entry_in_tag(&e, "c:hidden_from_recipe_viewers")) == Some(true);
+    event.items.extend(stacks(&tank_fluids(entries, hidden, |f| host.fluid_key(f).is_some())));
 }
 
 #[cfg(test)]
@@ -168,8 +176,11 @@ mod tests {
 
     #[test]
     fn tanks_come_filled_with_every_fluid_and_chemical() {
-        let fluids = tank_fluids(|f| f != "minecraft:milk");
-        assert!(fluids.contains(&"minecraft:water") && fluids.contains(&"mekanism:brine") && !fluids.contains(&"minecraft:milk"));
+        let fluids = tank_fluids(None, |_| false, |f| f != "minecraft:milk");
+        let has = |f: &str| fluids.iter().any(|x| x == f);
+        assert!(has("minecraft:water") && has("mekanism:brine") && !has("minecraft:milk"));
+        let registry = ["minecraft:empty", "minecraft:flowing_water", "minecraft:water", "other:oil", "other:oil_flowing", "other:secret"].map(String::from).to_vec();
+        assert_eq!(tank_fluids(Some(registry), |f| f == "other:secret", |_| true), ["minecraft:water", "other:oil"]);
         let chemicals = tank_chemicals();
         assert!(chemicals.iter().any(|c| c == "mekanism:hydrogen") && chemicals.iter().any(|c| c == "mekanism:clean_iron"));
         assert!(!chemicals.iter().any(|c| c == crate::tanks::EMPTY_CHEMICAL));

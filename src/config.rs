@@ -151,12 +151,12 @@ impl Entry {
     }
 
     /// Whether part of what it sets is declared once, while the game starts: a block's energy
-    /// buffer (`Registrar::block_energy`) can't change afterwards.
+    /// buffer (`Registrar::block_energy`) can't change afterwards. The tiers' numbers are read
+    /// when used, as Mekanism's tiers read their `CachedLongValue`.
     pub fn restart(&self) -> bool {
         match self.file {
             File::Usage => !self.path.starts_with("teleporter."),
-            // The tiers' numbers are kept by block when the holders are declared.
-            File::Storage | File::Tiers | File::Startup => true,
+            File::Storage | File::Startup => true,
             _ => RESTART.iter().any(|(file, path)| *file == self.file && *path == self.path),
         }
     }
@@ -206,6 +206,8 @@ impl Int {
 
 /// `BaseTier`'s names, in the order of [`tiers`]' arrays.
 pub const TIERS: [&str; 5] = ["basic", "advanced", "elite", "ultimate", "creative"];
+/// The creative tier's place in [`TIERS`].
+pub const CREATIVE: usize = 4;
 
 impl Float {
     const fn new(file: File, path: &'static str, default: f64, min: f64, max: f64, comment: &'static str) -> Self {
@@ -311,6 +313,7 @@ pub fn wired(e: &Entry) -> bool {
 const GENERAL: &[&str] = &[
     "alphaWarning",
     "blockDeactivationDelay",
+    "cardboard_box.strictUnboxing",
     "prefilled.fluidTanks",
     "prefilled.chemicalTanks",
     "energy_conversion.maxEnergyPerSteam",
@@ -356,6 +359,7 @@ const CLIENT: &[&str] = &[
     "rendering.energyColor",
     "rendering.berRange",
     "hud.renderMekaSuitEnergyBar",
+    "hud.avoidSoundSubtitleOverlap",
     "rendering.particle.machineEffects",
     "rendering.particle.multiblockFormation",
     "rendering.particle.radiationParticleRadius",
@@ -363,6 +367,7 @@ const CLIENT: &[&str] = &[
     "rendering.particle.magneticAttraction",
     "rendering.particle.toolAOE",
     "accessibility.whiteRadialText",
+    "accessibility.opaqueTransmitters",
 ];
 
 /// `GearConfig`'s options read here.
@@ -386,6 +391,7 @@ const GEAR: &[&str] = &[
     "atomic_disassembler.fastMode",
     "atomic_disassembler.slowEnergyChance",
     "atomic_disassembler.miningCount",
+    "atomic_disassembler.veinMining",
     "mekatool.extendedMining",
     "mekatool.energy_usage.normal",
     "mekatool.energy_usage.fast",
@@ -515,13 +521,22 @@ static OREDICT_PREFIXES: [Bool; 6] = [
     prefix("oredictionificator.validItemFilters.c.raw_materials"),
 ];
 
-/// Whether a filter may name the tag `c:<path>`: by the stored list, else by the switches.
-pub fn oredict_valid(path: &str) -> bool {
+/// Whether a filter may name the tag `<ns>:<path>`: by the stored list, else by the switches,
+/// which are of `c`'s tags. A listed prefix with no namespace is of `c` too.
+pub fn oredict_valid(ns: &str, path: &str) -> bool {
     const NAMES: [&str; 6] = ["ingots/", "ores/", "dusts/", "nuggets/", "storage_blocks/", "raw_materials/"];
     match general::VALID_OREDICTIONIFICATOR_FILTERS.stored() {
-        Some(list) => list.iter().any(|p| path.starts_with(p.as_str())),
-        None => NAMES.into_iter().zip(&OREDICT_PREFIXES).any(|(name, on)| on.get() && path.starts_with(name)),
+        Some(list) => listed(&list, ns, path),
+        None => ns == "c" && NAMES.into_iter().zip(&OREDICT_PREFIXES).any(|(name, on)| on.get() && path.starts_with(name)),
     }
+}
+
+/// `TileEntityOredictionificator.isPossibleFilter` over the list's prefixes.
+fn listed(list: &[String], ns: &str, path: &str) -> bool {
+    list.iter().any(|p| {
+        let (of, prefix) = p.split_once(':').unwrap_or(("c", p));
+        of == ns && path.starts_with(prefix)
+    })
 }
 
 static TICKS: AtomicU32 = AtomicU32::new(0);
@@ -589,13 +604,60 @@ pub fn register(r: &mut dyn Registrar, context: &mod_api::RegistrationContext) {
 /// directory (`Game::game_dir`). A dedicated server is the same engine, started in the server's
 /// folder (`horizon-server-launch`: `--dedicated`, `current_dir`), so it is
 /// `<server>/horizon-mods/.horizon-mod-data/mekanism/<key>` there.
-fn stored(key: &str) -> Option<String> {
+pub(crate) fn stored(key: &str) -> Option<String> {
     std::fs::read_to_string(std::path::Path::new("horizon-mods/.horizon-mod-data").join(crate::MOD_ID).join(key)).ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_listed_prefix_may_name_its_namespace() {
+        let list = list_of("[\"ingots/\", \"forge:dusts/\"]");
+        assert!(listed(&list, "c", "ingots/tin") && listed(&list, "forge", "dusts/tin"));
+        assert!(!listed(&list, "forge", "ingots/tin") && !listed(&list, "c", "dusts/tin"));
+    }
+
+    /// Every option the code reads (`NAME.get()`) is a setting.
+    #[test]
+    fn every_option_is_read() {
+        fn read_in(dir: &std::path::Path, out: &mut std::collections::BTreeSet<String>) {
+            for path in std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()) {
+                if path.is_dir() {
+                    if !path.ends_with("generated") {
+                        read_in(&path, out);
+                    }
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("config.rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    for (at, _) in text.match_indices(".get()") {
+                        out.extend(text[..at].rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next().map(str::to_owned));
+                    }
+                }
+            }
+        }
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut read = std::collections::BTreeSet::new();
+        read_in(&src, &mut read);
+        // `pub static NAME: Kind = Kind::new(File::General, "path", ...`
+        let table = std::fs::read_to_string(src.join("generated/config.rs")).unwrap();
+        let names: std::collections::BTreeMap<String, &str> = table
+            .lines()
+            .filter_map(|line| {
+                let (name, rest) = line.trim().strip_prefix("pub static ")?.split_once(": ")?;
+                let (file, rest) = rest.split_once("File::")?.1.split_once(", \"")?;
+                Some((format!("{file} {}", rest.split_once('"')?.0), name))
+            })
+            .collect();
+        let mut found = 0;
+        each(&mut |e| {
+            if names.get(&format!("{:?} {}", e.file, e.path)).is_some_and(|name| read.contains(*name)) {
+                found += 1;
+                assert!(wired(e), "{} is read but is no setting", e.key());
+            }
+        });
+        assert!(found > 100, "only {found} options found in the code");
+    }
 
     #[test]
     fn a_stored_list_is_read() {
@@ -607,6 +669,11 @@ mod tests {
         assert!(list.has("create") && !list.has("minecraft"));
         list.0.read(None);
         assert!(!list.has("create"));
+    }
+
+    #[test]
+    fn tier_settings_apply_without_a_restart() {
+        each(&mut |e| assert!(e.file != File::Tiers || !e.restart(), "{}", e.key()));
     }
 
     #[test]

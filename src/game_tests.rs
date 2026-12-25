@@ -87,6 +87,10 @@ pub enum Check {
     BabyFreezes { pos: [i32; 3] },
     /// A balloon let go at `pos` goes to where it should be, two blocks up, as over a flying player.
     BalloonFollows { pos: [i32; 3] },
+    /// The arrow in flight at `pos` pops a balloon in its way and is spent; one beside it stays.
+    BalloonShot { pos: [i32; 3] },
+    /// Exactly `count` entities of `kind` are within two and a half blocks of `pos`.
+    Entities { pos: [i32; 3], kind: &'static str, count: usize },
     /// The chest's grid crafts `result`, whose saved tanks hold exactly this chemical and this
     /// fluid (id and mB, "" for none).
     CraftTanks { pos: [i32; 3], result: &'static str, chemical: (&'static str, u64), fluid: (&'static str, u32) },
@@ -278,6 +282,25 @@ pub const TESTS: &[Test] = &[
     Test { id: "additions/baby_health", structure: "additions_entities", setup_ticks: 1, checks: &[Check::BabyHealth { pos: [1, 1, 1] }], known_failure: None },
     Test { id: "additions/baby_freezes", structure: "additions_entities", setup_ticks: 1, checks: &[Check::BabyFreezes { pos: [1, 1, 1] }], known_failure: None },
     Test { id: "additions/balloon_follows", structure: "additions_entities", setup_ticks: 1, checks: &[Check::BalloonFollows { pos: [1, 1, 1] }], known_failure: None },
+    Test {
+        id: "additions/balloon_popped_by_arrow",
+        structure: "additions_balloon_arrow",
+        setup_ticks: 5,
+        checks: &[Check::BalloonShot { pos: [1, 1, 1] }],
+        known_failure: None,
+    },
+    // The game's own freezing makes a baby stray of a baby skeleton, not a grown one.
+    Test {
+        id: "additions/baby_conversion",
+        structure: "additions_baby_conversion",
+        setup_ticks: 40,
+        checks: &[
+            Check::Entities { pos: [1, 1, 1], kind: "mekanismadditions:baby_stray", count: 1 },
+            Check::Entities { pos: [1, 1, 1], kind: "mekanismadditions:baby_skeleton", count: 0 },
+            Check::Entities { pos: [1, 1, 1], kind: "minecraft:stray", count: 0 },
+        ],
+        known_failure: None,
+    },
     // A panel making energy shows it (`setActive(lastProductionAmount > 0)`), which is how its
     // clients hear it.
     Test {
@@ -807,8 +830,14 @@ impl GameTestFunction for Run {
                 if let Check::BalloonFollows { pos } = c {
                     return crate::balloons::follows(host, context.level, centre(context, *pos)).err();
                 }
+                if let Check::BalloonShot { pos } = c {
+                    return crate::balloons::shot(host, context.level, centre(context, *pos)).err();
+                }
                 if let Check::BabyFreezes { pos } = c {
                     return crate::baby_mobs::freezes(host, context.level, centre(context, *pos)).err();
+                }
+                if let Check::Entities { pos, kind, count } = c {
+                    return entities(&*host, context, *pos, kind, *count).err();
                 }
                 let via_items = match c {
                     Check::AnyItem { pos, item, .. } | Check::NoItem { pos, item } => held(host, context, *pos, item),
@@ -885,6 +914,15 @@ fn flame(host: &mut dyn ServerHost, context: &GameTestContext, from: [i32; 3], t
 fn centre(context: &GameTestContext, rel: [i32; 3]) -> [f64; 3] {
     let [x, y, z] = context.absolute_pos(rel).map(f64::from);
     [x + 0.5, y, z + 0.5]
+}
+
+/// [`Check::Entities`].
+fn entities(host: &dyn Host, context: &GameTestContext, rel: [i32; 3], kind: &str, count: usize) -> Result<(), String> {
+    let at = centre(context, rel);
+    let around = context.level.entities_in(host, at.map(|v| v - 2.5), at.map(|v| v + 2.5)).ok_or("the level lists no entities")?;
+    let kinds: Vec<String> = around.iter().filter(|e| e.is_alive(host) != Some(false)).filter_map(|e| Some(e.kind(host)?.id(host).to_string())).collect();
+    let found = kinds.iter().filter(|k| *k == kind).count();
+    if found == count { Ok(()) } else { Err(format!("{found} {kind}, expected {count}, among {kinds:?}")) }
 }
 
 /// [`Check::HiveSheared`].
@@ -1035,7 +1073,9 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::TankRebuilt { pos, .. }
         | Check::TowerWarmer { pos, .. }
         | Check::QioStores { pos, .. }
+        | Check::Entities { pos, .. }
         | Check::BalloonFollows { pos } => *pos,
+        Check::BalloonShot { pos } => *pos,
     };
     let pos = context.absolute_pos(rel);
     if let Check::State { property, value, .. } = check {
@@ -1088,7 +1128,9 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::TankRebuilt { .. }
         | Check::TowerWarmer { .. }
         | Check::QioStores { .. }
-        | Check::BalloonFollows { .. } => unreachable!(),
+        | Check::Entities { .. }
+        | Check::BalloonFollows { .. }
+        | Check::BalloonShot { .. } => unreachable!(),
         Check::AnyItem { item, min, .. } => {
             let slots: u32 = (0..27).map(slot_of).filter(|(id, _)| id == item).map(|(_, c)| c).sum();
             let count = slots.max(via_items.unwrap_or(0));

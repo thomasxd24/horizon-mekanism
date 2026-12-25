@@ -102,15 +102,37 @@ pub struct Spec {
     pub pull: u64,
 }
 
-static SPECS: Mutex<[Vec<(BlockKey, Spec)>; 3]> = Mutex::new([Vec::new(), Vec::new(), Vec::new()]);
+/// What a transmitter of `tier` holds and pulls as the settings have it now (`CableTier`,
+/// `PipeTier`, `TubeTier`).
+pub fn spec(medium: Medium, tier: usize) -> Spec {
+    match medium {
+        // `UniversalCable.pullFromAcceptors` pulls up to the network's room, not a tier rate.
+        Medium::Energy => {
+            let capacity = crate::energy::cable_buffer(tier) as u64;
+            Spec { capacity, pull: capacity }
+        }
+        Medium::Fluid => {
+            let (capacity, pull) = crate::logistics::pipe(tier);
+            Spec { capacity: u64::from(capacity), pull: u64::from(pull) }
+        }
+        Medium::Chemical => {
+            let (capacity, pull) = crate::logistics::tube(tier);
+            Spec { capacity, pull }
+        }
+    }
+}
 
-/// Makes `block` a member of `medium`'s networks.
-pub fn add_member(medium: Medium, block: BlockKey, spec: Spec) {
-    SPECS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[medium.index()].push((block, spec));
+/// The members of each medium's networks and their tiers.
+static TIERS: Mutex<[Vec<(BlockKey, usize)>; 3]> = Mutex::new([Vec::new(), Vec::new(), Vec::new()]);
+
+/// Makes `block`, of `tier`, a member of `medium`'s networks.
+pub fn add_member(medium: Medium, block: BlockKey, tier: usize) {
+    TIERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[medium.index()].push((block, tier));
 }
 
 fn spec_of(medium: Medium, block: BlockKey) -> Option<Spec> {
-    SPECS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[medium.index()].iter().find(|(b, _)| *b == block).map(|(_, s)| *s)
+    let tier = TIERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[medium.index()].iter().find(|(b, _)| *b == block)?.1;
+    Some(spec(medium, tier))
 }
 
 fn member_at(host: &dyn Host, level: LevelRef, medium: Medium, at: [i32; 3]) -> Option<Spec> {
@@ -243,8 +265,10 @@ fn lead(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], medium: Mediu
             }
         }
     }
-    let capacity_sum: u64 = members.iter().map(|m| m.spec.capacity).sum();
-    let mut buffer: u64 = members.iter().map(|m| m.amount).sum::<u64>().min(capacity_sum);
+    // A lowered capacity cuts the network's buffer, as when Mekanism's networks form
+    // (`DynamicBufferedNetwork.updateCapacity`, `clampBuffer`).
+    let capacity_sum = members.iter().fold(0u64, |n, m| n.saturating_add(m.spec.capacity));
+    let mut buffer = members.iter().fold(0u64, |n, m| n.saturating_add(m.amount)).min(capacity_sum);
     // `pullFromAcceptors`: each pull side takes up to its tier's rate of what the network still
     // has room for (cables: all the room).
     for e in &pull_from {
@@ -423,20 +447,20 @@ fn accepts(host: &dyn Host, at: BlockSide) -> bool {
 }
 
 /// Answers a cable's `ENERGY` or a pipe's `FLUIDS` on each face by its mode: a push or none side
-/// takes nothing in; otherwise the game's own buffer answers.
-pub fn provide_sided(r: &mut dyn Registrar, medium: Medium, kind: &mod_api::BlockEntityTypeKey) {
+/// takes nothing in; otherwise the game's own buffer answers, up to what `tier` holds now.
+pub fn provide_sided(r: &mut dyn Registrar, medium: Medium, kind: &mod_api::BlockEntityTypeKey, tier: usize) {
     match medium {
-        Medium::Energy => r.block_entity_capability_offer_before_game(&ENERGY, kind, |_, _, side, offer| {
-            if side.is_none() || INNER.with(Cell::get) {
+        Medium::Energy => r.block_entity_capability_offer_before_game(&ENERGY, kind, move |_, _, _, offer| {
+            if INNER.with(Cell::get) {
                 return;
             }
-            offer.offer(|_, at| Box::new(SidedEnergy(at)) as Box<dyn EnergyHandler>);
+            offer.offer(move |_, at| Box::new(SidedEnergy(at, tier)) as Box<dyn EnergyHandler>);
         }),
-        Medium::Fluid => r.block_entity_capability_offer_before_game(&FLUIDS, kind, |_, _, side, offer| {
-            if side.is_none() || INNER.with(Cell::get) {
+        Medium::Fluid => r.block_entity_capability_offer_before_game(&FLUIDS, kind, move |_, _, _, offer| {
+            if INNER.with(Cell::get) {
                 return;
             }
-            offer.offer(|_, at| Box::new(SidedFluids(at)) as Box<dyn ResourceHandler<FluidResource>>);
+            offer.offer(move |_, at| Box::new(SidedFluids(at, tier)) as Box<dyn ResourceHandler<FluidResource>>);
         }),
         // Tubes' chemical handler is the mod's own (`transfer::provide_tube`).
         Medium::Chemical => {}
@@ -451,7 +475,8 @@ pub(crate) fn inner<T: ?Sized + 'static>(host: &mut dyn ServerHost, at: BlockSid
     found
 }
 
-struct SidedEnergy(BlockSide);
+/// A cable's face, and its tier.
+struct SidedEnergy(BlockSide, usize);
 
 /// Whether [`inner`] is asking, so an offer before the game's must stay silent.
 pub(crate) fn asking_inner() -> bool {
@@ -463,20 +488,23 @@ impl EnergyHandler for SidedEnergy {
         inner(host, self.0, &ENERGY).map_or(0, |e| e.amount(host))
     }
     fn capacity(&self, host: &mut dyn ServerHost) -> u32 {
-        inner(host, self.0, &ENERGY).map_or(0, |e| e.capacity(host))
+        inner(host, self.0, &ENERGY).map_or(0, |e| e.capacity(host).min(crate::energy::cable_buffer(self.1) as u32))
     }
     fn insert(&self, host: &mut dyn ServerHost, tx: &Transaction, amount: u32) -> u32 {
         if !accepts(&*host, self.0) {
             return 0;
         }
-        inner(host, self.0, &ENERGY).map_or(0, |e| e.insert(host, tx, amount))
+        let Some(e) = inner(host, self.0, &ENERGY) else { return 0 };
+        let room = (crate::energy::cable_buffer(self.1) as u32).saturating_sub(e.amount(host));
+        if room == 0 { 0 } else { e.insert(host, tx, amount.min(room)) }
     }
     fn extract(&self, host: &mut dyn ServerHost, tx: &Transaction, amount: u32) -> u32 {
         inner(host, self.0, &ENERGY).map_or(0, |e| e.extract(host, tx, amount))
     }
 }
 
-struct SidedFluids(BlockSide);
+/// A pipe's face, and its tier.
+struct SidedFluids(BlockSide, usize);
 
 impl ResourceHandler<FluidResource> for SidedFluids {
     fn size(&self, host: &mut dyn ServerHost) -> usize {
@@ -489,13 +517,15 @@ impl ResourceHandler<FluidResource> for SidedFluids {
         inner(host, self.0, &FLUIDS).map_or(0, |f| f.amount(host, index))
     }
     fn capacity(&self, host: &mut dyn ServerHost, index: usize, resource: &FluidResource) -> u32 {
-        inner(host, self.0, &FLUIDS).map_or(0, |f| f.capacity(host, index, resource))
+        inner(host, self.0, &FLUIDS).map_or(0, |f| f.capacity(host, index, resource).min(crate::logistics::pipe(self.1).0))
     }
     fn insert(&self, host: &mut dyn ServerHost, tx: &Transaction, index: usize, resource: &FluidResource, amount: u32) -> u32 {
         if !accepts(&*host, self.0) {
             return 0;
         }
-        inner(host, self.0, &FLUIDS).map_or(0, |f| f.insert(host, tx, index, resource, amount))
+        let Some(f) = inner(host, self.0, &FLUIDS) else { return 0 };
+        let room = crate::logistics::pipe(self.1).0.saturating_sub(f.amount(host, index));
+        if room == 0 { 0 } else { f.insert(host, tx, index, resource, amount.min(room)) }
     }
     fn extract(&self, host: &mut dyn ServerHost, tx: &Transaction, index: usize, resource: &FluidResource, amount: u32) -> u32 {
         inner(host, self.0, &FLUIDS).map_or(0, |f| f.extract(host, tx, index, resource, amount))
@@ -510,6 +540,28 @@ pub(crate) fn side_accepts(host: &dyn Host, at: BlockSide) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The advanced tiers only: other tests read the others' defaults.
+    #[test]
+    fn a_changed_setting_changes_what_a_transmitter_holds() {
+        use crate::config::tiers;
+        let all = [
+            (Medium::Energy, &tiers::CABLE_CAPACITY[1], &tiers::CABLE_CAPACITY[1]),
+            (Medium::Fluid, &tiers::PIPE_CAPACITY[1], &tiers::PIPE_PULL[1]),
+            (Medium::Chemical, &tiers::TUBE_CAPACITY[1], &tiers::TUBE_PULL[1]),
+        ];
+        for (medium, capacity, pull) in all {
+            let before = spec(medium, 1);
+            pull.0.read(Some("77"));
+            capacity.0.read(Some("12345"));
+            let now = spec(medium, 1);
+            pull.0.read(None);
+            capacity.0.read(None);
+            assert_eq!(now.capacity, 12_345, "{medium:?}");
+            assert_eq!(now.pull, if medium == Medium::Energy { 12_345 } else { 77 }, "{medium:?}");
+            assert_eq!((spec(medium, 1).capacity, spec(medium, 1).pull), (before.capacity, before.pull));
+        }
+    }
 
     #[test]
     fn shares_follow_capacity() {

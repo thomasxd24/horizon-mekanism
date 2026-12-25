@@ -33,7 +33,9 @@
 //! before armour; vision enhancement is night vision.
 
 use crate::modules::{self, Container, Kind};
-use mod_api::{EquipmentSlot, HostSide, ItemStack, PayloadCodec, PayloadId, PlayerRef, ServerHost, ToServer};
+use mod_api::{
+    AttachmentCodec, AttachmentError, AttachmentType, Compound, EquipmentSlot, Holder, HostSide, ItemStack, PayloadCodec, PayloadId, PlayerRef, ServerHost, Tag, ToServer,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -214,6 +216,20 @@ const BYPASSES_ARMOR: [&str; 19] = [
 ];
 const IS_FIRE: [&str; 7] = ["minecraft:in_fire", "minecraft:campfire", "minecraft:on_fire", "minecraft:lava", "minecraft:hot_floor", "minecraft:fireball", "minecraft:unattributed_fireball"];
 const TECHNICAL: [&str; 2] = ["minecraft:generic_kill", "minecraft:outside_border"];
+/// Vanilla's `#minecraft:bypasses_shield` beside `#minecraft:bypasses_armor`.
+const BYPASSES_SHIELD: [&str; 11] = [
+    "minecraft:cactus",
+    "minecraft:campfire",
+    "minecraft:dry_out",
+    "minecraft:falling_anvil",
+    "minecraft:falling_stalactite",
+    "minecraft:hot_floor",
+    "minecraft:sulfur_cube_hot",
+    "minecraft:in_fire",
+    "minecraft:lava",
+    "minecraft:lightning_bolt",
+    "minecraft:sweet_berry_bush",
+];
 
 /// The damage type tags the suit reads for a hit.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -222,8 +238,15 @@ pub struct DamageTags {
     pub preventable_magic: bool,
     pub bypasses_armor: bool,
     pub is_fire: bool,
+    /// `#minecraft:damages_helmet`: a quarter less with something on the head.
+    pub damages_helmet: bool,
     pub technical: bool,
     pub sonic_boom: bool,
+    pub bypasses_shield: bool,
+    /// The ratio the data packs' `mekanism:mekasuit_absorption` gives this damage type.
+    pub mapped: Option<f32>,
+    /// Whether the data packs' map was read: Mekanism's own values stand in while it wasn't.
+    pub map_read: bool,
 }
 
 /// `damage_type`'s tags, from the game's loaded damage type tags where it answers, else from the
@@ -237,15 +260,57 @@ pub fn classify(damage_type: &str, tags: Option<&dyn mod_api::Tags>) -> DamageTa
         })
         .unwrap_or_else(|| fallback.contains(&damage_type))
     };
+    let map = ABSORPTIONS.lock().unwrap();
     DamageTags {
         always_supported: check("mekanism:mekasuit_always_supported", &ALWAYS_SUPPORTED),
         preventable_magic: check("mekanism:is_preventable_magic", &PREVENTABLE_MAGIC),
         bypasses_armor: check("minecraft:bypasses_armor", &BYPASSES_ARMOR),
         is_fire: check("minecraft:is_fire", &IS_FIRE),
+        damages_helmet: check("minecraft:damages_helmet", &["minecraft:falling_anvil", "minecraft:falling_block", "minecraft:falling_stalactite"]),
         // NeoForge's `c:is_technical`, which Horizon may not define: the list decides then.
         technical: TECHNICAL.contains(&damage_type) || tags.is_some() && check("c:is_technical", &TECHNICAL),
         sonic_boom: damage_type == "minecraft:sonic_boom",
+        bypasses_shield: check("minecraft:bypasses_shield", &BYPASSES_SHIELD) || check("minecraft:bypasses_armor", &BYPASSES_ARMOR),
+        mapped: map.get(damage_type).copied(),
+        map_read: !map.is_empty(),
     }
+}
+
+/// The data map `mekanism:mekasuit_absorption` (`MekaSuitAbsorption`): the share of a damage
+/// type the suit's armour takes.
+const ABSORPTION_MAP: &str = "mekanism:mekasuit_absorption";
+const DAMAGE_TYPES: &str = "minecraft:damage_type";
+/// The map as the data packs last left it: the damage hooks have no host to ask.
+static ABSORPTIONS: Mutex<BTreeMap<String, f32>> = Mutex::new(BTreeMap::new());
+
+/// `MekaSuitAbsorption.CODEC`: `{"absorption": 0.75}` or the number alone, 0 to 1.
+fn mapped_absorption(value: &mod_api::Tag) -> Option<f32> {
+    use mod_api::Tag;
+    let ratio = match value {
+        Tag::Compound(c) => match c.get(&"absorption".into())? {
+            Tag::Compound(_) => return None,
+            number => return mapped_absorption(number),
+        },
+        Tag::Int(v) => *v as f32,
+        Tag::Long(v) => *v as f32,
+        Tag::Double(v) => f64::from_bits(*v) as f32,
+        _ => return None,
+    };
+    (0.0..=1.0).contains(&ratio).then_some(ratio)
+}
+
+/// `data_maps_updated`: reads the suit's absorption map again.
+pub fn data_maps_updated(host: HostSide<'_>, event: &mod_api::DataMapsUpdatedEvent<'_>) {
+    if event.registry != DAMAGE_TYPES {
+        return;
+    }
+    let host: &dyn mod_api::Host = match &host {
+        HostSide::Server(h) => &**h,
+        HostSide::Client(h) => &**h,
+    };
+    // A client has no maps to read, and in its own world must not empty the server's.
+    let Ok(entries) = mod_api::data_map_entries(host, DAMAGE_TYPES, ABSORPTION_MAP) else { return };
+    *ABSORPTIONS.lock().unwrap() = entries.into_iter().filter_map(|(id, v)| Some((id, mapped_absorption(&v)?))).collect();
 }
 
 /// The share of a hit the suit's armour takes (`MekaSuitAbsorption` data map,
@@ -254,7 +319,13 @@ pub fn armor_ratio(t: &DamageTags) -> Option<f32> {
     if t.technical || (!t.always_supported && t.bypasses_armor) {
         return None;
     }
-    Some(if t.sonic_boom { 0.75 } else { config::MEKASUIT_UNSPECIFIED_DAMAGE_RATIO.get() as f32 })
+    // Mekanism's own file (`data_maps/damage_type/mekasuit_absorption.json`), before it is read.
+    Some(t.mapped.unwrap_or(match t {
+        DamageTags { map_read: true, .. } => config::MEKASUIT_UNSPECIFIED_DAMAGE_RATIO.get() as f32,
+        DamageTags { sonic_boom: true, .. } => 0.75,
+        DamageTags { always_supported: true, .. } => 1.0,
+        _ => config::MEKASUIT_UNSPECIFIED_DAMAGE_RATIO.get() as f32,
+    }))
 }
 
 /// A worn piece, as the absorption sees it.
@@ -348,8 +419,21 @@ static ARMOR: Mutex<BTreeMap<i32, [f32; 2]>> = Mutex::new(BTreeMap::new());
 /// The last hit a suit took whole (`lastHurt`) and the ticks its `invulnerableTime` has left
 /// before another as big counts, by entity id.
 static STOPPED: Mutex<BTreeMap<i32, (f32, u8)>> = Mutex::new(BTreeMap::new());
+/// The wearers holding up a shield this tick, by entity id.
+static BLOCKING: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
+/// The mobs wearing a piece, by entity id: only while there are any does the game tell of
+/// entity ticks.
+static MOBS: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
 /// `invulnerableTime` 20, of which a hit no bigger is ignored while more than 10 are left.
 const COOLDOWN: u8 = 10;
+
+/// `BlocksAttacks.resolveBlockedDamage` with a shield's 90 degrees: whether a hit from `source`
+/// comes from the side `victim` looks to. One from nowhere doesn't.
+pub fn shield_faces(victim: &mod_api::Victim, source: Option<[f64; 3]>) -> bool {
+    let Some(from) = source else { return false };
+    let to = [from[0] - victim.position[0], from[2] - victim.position[2]];
+    victim.view[0] * to[0] + victim.view[2] * to[1] >= 0.0
+}
 
 /// `CombatRules.getDamageAfterAbsorb`: what armour `[value, toughness]` leaves of `damage`, with
 /// Breach `breach` on the weapon (`modifyArmorEffectiveness`: 15% a level).
@@ -370,7 +454,14 @@ pub fn incoming_damage(level: &dyn mod_api::LevelRandomHost, event: &mut mod_api
     if crate::gear::masked(event.entity) && tags.preventable_magic {
         return mod_api::Flow::Cancel;
     }
-    let damage = event.container.new_damage();
+    // `LivingEntity.hurtServer` takes the helmet's quarter off before any armour.
+    let helmet = WORN.lock().unwrap().get(&event.entity).is_some_and(|w| w[0].0.is_some());
+    let damage = event.container.new_damage() * if tags.damages_helmet && helmet { 0.75 } else { 1.0 };
+    // `LivingEntity.hurtServer` lets a raised shield take the hit before any armour: what it
+    // leaves comes to `damage_pre`.
+    if BLOCKING.lock().unwrap().contains(&event.entity) && !tags.bypasses_shield && shield_faces(event.victim, event.source.position) {
+        return mod_api::Flow::Continue;
+    }
     let last = STOPPED.lock().unwrap().get(&event.entity).filter(|(_, left)| *left > 0).map_or(0.0, |(d, _)| *d);
     if damage <= last {
         return mod_api::Flow::Cancel;
@@ -513,6 +604,7 @@ fn kelvin(value: &mod_api::Tag) -> Option<f64> {
 /// `data_map_types`.
 pub fn data_map_types(event: &mut mod_api::DataMapTypesEvent<'_>) {
     event.types.push(mod_api::DataMap::ty(&Temperatures));
+    event.types.push(mod_api::DataMapType::new(ABSORPTION_MAP, DAMAGE_TYPES));
 }
 
 /// How hot a fluid is without a data pack's word: lava and Mekanism's own fluids above ambient
@@ -551,6 +643,11 @@ pub fn fluids_in(bounds: [[f64; 3]; 2], legs: f64, fluid: &dyn Fn([i32; 3]) -> O
     let min = bounds[0].map(|v| v + 0.001);
     let mut max = bounds[1].map(|v| v - 0.001);
     max[1] = max[1].min(min[1] + legs);
+    fluids_between(min, max, fluid)
+}
+
+/// `MekanismUtils.getFluidsIn` over the box `min` to `max`.
+fn fluids_between(min: [f64; 3], max: [f64; 3], fluid: &dyn Fn([i32; 3]) -> Option<(String, f64)>) -> BTreeMap<String, f64> {
     let from = min.map(|v| v.floor() as i32);
     let to = max.map(|v| v.ceil() as i32);
     let mut deepest = BTreeMap::new();
@@ -590,13 +687,40 @@ pub fn geothermal(count: u8, fluids: &BTreeMap<String, f64>, kelvin: &dyn Fn(&st
 /// How deep each fluid stands around an entity's legs.
 fn leg_fluids(host: &dyn mod_api::Host, entity: mod_api::EntityRef, legs: f64) -> BTreeMap<String, f64> {
     let (Some(level), Some(bounds)) = (host.level(host.dimension()), entity.bounding_box(host)) else { return BTreeMap::new() };
+    fluids_in(bounds, legs, &|pos| fluid_at(host, level, pos))
+}
+
+/// The fluid of a block and how high it stands there (`FlowingFluid.getHeight`: full under more
+/// of the same fluid).
+fn fluid_at(host: &dyn mod_api::Host, level: mod_api::LevelRef, pos: [i32; 3]) -> Option<(String, f64)> {
     let id_at = |pos: [i32; 3]| level.fluid_state(host, pos).filter(|f| !f.is_empty()).map(|f| (still(&f.fluid.id(host).to_string()), f.amount));
-    fluids_in(bounds, legs, &|pos| {
-        let (id, amount) = id_at(pos)?;
-        // `FlowingFluid.getHeight`: full under more of the same fluid.
-        let covered = id_at([pos[0], pos[1] + 1, pos[2]]).is_some_and(|(above, _)| above == id);
-        Some((id, if covered { 1.0 } else { f64::from(amount) / 9.0 }))
-    })
+    let (id, amount) = id_at(pos)?;
+    let covered = id_at([pos[0], pos[1] + 1, pos[2]]).is_some_and(|(above, _)| above == id);
+    Some((id, if covered { 1.0 } else { f64::from(amount) / 9.0 }))
+}
+
+/// `ModuleElectrolyticBreathingUnit.tickServer`'s box: the mask's breathing unit, 0.27 to 0.14
+/// under eyes `eye` high, in the middle of the wearer.
+pub fn mask_box(bounds: [[f64; 3]; 2], eye: f64) -> [[f64; 3]; 2] {
+    let (low, high) = (bounds[0].map(|v| v + 0.001), bounds[1].map(|v| v - 0.001));
+    let at = |under: f64| [(low[0] + high[0]) / 2.0, (low[1] + eye - under).min(high[1]), (low[2] + high[2]) / 2.0];
+    [at(0.27), at(0.14)]
+}
+
+/// Whether the mask is deep enough in what the breathing unit separates
+/// (`#mekanism:breathing_unit_can_separate`).
+fn mask_in_water(host: &dyn mod_api::Host, entity: mod_api::EntityRef) -> bool {
+    let (Some(level), Some(bounds), Some(eye)) = (host.level(host.dimension()), entity.bounding_box(host), entity.eye_height(host)) else { return false };
+    let [min, max] = mask_box(bounds, eye);
+    fluids_between(min, max, &|pos| fluid_at(host, level, pos))
+        .iter()
+        .any(|(id, height)| *height >= 0.11 && host.fluid_in_tag(id, "mekanism:breathing_unit_can_separate").unwrap_or(id == "minecraft:water"))
+}
+
+/// The units of water a breathing unit splits for `hydrogen` mB and `oxygen` breath
+/// (`max(ceil(hydrogen / 2), oxygen)`), each [`BREATH_USAGE`] joules.
+pub fn separated(hydrogen: u64, oxygen: i64) -> i64 {
+    (hydrogen.div_ceil(2) as i64).max(oxygen)
 }
 
 /// `speedUpEffectSafely`, nine times: the effect runs out nine ticks sooner.
@@ -640,29 +764,266 @@ fn hidden(pieces: usize) -> f64 {
     0.9_f64.powi(pieces as i32)
 }
 
+/// Players (by UUID) whose flight this mod gave.
+static FLYERS: Mutex<BTreeSet<u128>> = Mutex::new(BTreeSet::new());
+/// Players (by UUID) who logged in and had no tick since.
+static ARRIVED: Mutex<BTreeSet<u128>> = Mutex::new(BTreeSet::new());
+
+/// Saved with a player: whether the flight they have is the suit's. None for a player last saved
+/// before this was kept.
+static FLIGHT: AttachmentType<bool> = AttachmentType {
+    namespace: "mekanism",
+    name: "mekasuit_flight",
+    default: || false,
+    codec: Some(AttachmentCodec { encode: encode_flight, decode: decode_flight }),
+    copy_on_death: true,
+    sync: false,
+};
+
+fn encode_flight(ours: &bool) -> Result<Compound, AttachmentError> {
+    let mut out = Compound::new();
+    out.insert("ours".into(), Tag::Byte(i8::from(*ours)));
+    Ok(out)
+}
+
+fn decode_flight(c: &Compound) -> Result<bool, AttachmentError> {
+    match c.get(&"ours".into()) {
+        Some(Tag::Byte(b)) => Ok(*b != 0),
+        _ => Err(AttachmentError::Decode),
+    }
+}
+
+fn save_flight(host: &mut dyn ServerHost, player: u128, ours: bool) {
+    let _ = FLIGHT.set(host.attachments(), Holder::Player(player), ours);
+}
+
+/// Players (by UUID) whose night vision this mod gave.
+static SEEING: Mutex<BTreeSet<u128>> = Mutex::new(BTreeSet::new());
+/// What each sneaking wearer's step height is lowered by, by entity id.
+static SNEAK_STEP: Mutex<BTreeMap<u32, f64>> = Mutex::new(BTreeMap::new());
+/// The longest night vision [`server_tick`] gives.
+const VISION_TICKS: i32 = 300;
+
+/// `!MekanismUtils.isPlayingMode`: modules cost a creative or spectating player nothing
+/// (`Module.useAllEnergy`).
+fn free(host: &dyn mod_api::Host, player: PlayerRef) -> bool {
+    player.is_creative(host) == Some(true) || player.is_spectator(host) == Some(true)
+}
+
+/// What to do about a player's flight: `(may fly now, ours after)`. Flight another mod gave
+/// (`may_fly` and not `ours`) is left alone.
+pub fn flight_change(wants: bool, ours: bool, may_fly: bool) -> (bool, bool) {
+    if wants { (true, ours || !may_fly) } else { (may_fly && !ours, false) }
+}
+
+/// Gives or takes the suit's flight (`CREATIVE_FLIGHT` in Java, gone with the piece).
+fn update_flight(host: &mut dyn ServerHost, player: PlayerRef, wants: bool) {
+    let id = player.uuid();
+    let Some(mut a) = player.abilities(&*host) else { return };
+    let mut flyers = FLYERS.lock().unwrap();
+    let had = flyers.contains(&id);
+    let (may, ours) = flight_change(wants, had, a.may_fly);
+    if ours {
+        flyers.insert(id);
+    } else {
+        flyers.remove(&id);
+    }
+    drop(flyers);
+    if ours != had {
+        save_flight(host, id, ours);
+    }
+    if may != a.may_fly {
+        a.may_fly = may;
+        a.flying &= may;
+        let _ = player.set_abilities(host, a);
+    }
+}
+
+/// `player_logged_in`: their first tick reads whose the flight saved with them is.
+pub fn logged_in(_: &dyn mod_api::Host, player: u128) {
+    ARRIVED.lock().unwrap().insert(player);
+}
+
+/// Whether the flight a player logged in with is the suit's, by the saved `mark`. A player saved
+/// before there was one has the suit's if they wear the modulating `unit`.
+fn flight_is_ours(mark: Option<bool>, unit: bool, may_fly: bool) -> bool {
+    may_fly && mark.unwrap_or(unit)
+}
+
+/// The first tick after [`logged_in`]: takes the flight the suit gave before for its own, so it
+/// goes with the suit.
+fn settle_flight(host: &mut dyn ServerHost, player: PlayerRef, chest: Option<&ItemStack>) {
+    let id = player.uuid();
+    if !ARRIVED.lock().unwrap().remove(&id) {
+        return;
+    }
+    let mark = FLIGHT.get_existing(host.attachments(), Holder::Player(id)).ok().flatten();
+    let unit = chest.is_some_and(|c| Container::of(c).enabled("mekanism:gravitational_modulating_unit").is_some());
+    let ours = flight_is_ours(mark, unit, player.abilities(&*host).is_some_and(|a| a.may_fly));
+    if ours {
+        FLYERS.lock().unwrap().insert(id);
+    } else {
+        FLYERS.lock().unwrap().remove(&id);
+    }
+    if mark != Some(ours) {
+        save_flight(host, id, ours);
+    }
+}
+
+/// `ClientTickHandler`: night vision goes with the vision enhancement, unless a longer one than
+/// ours runs.
+fn end_vision(host: &mut dyn ServerHost, living: mod_api::LivingRef, player: PlayerRef) {
+    if !SEEING.lock().unwrap().remove(&player.uuid()) {
+        return;
+    }
+    let Some(key) = host.effect_key("minecraft:night_vision") else { return };
+    if living.effects(&*host).unwrap_or_default().iter().any(|e| e.id == key && (0..=VISION_TICKS).contains(&e.duration)) {
+        let _ = living.remove_effect(host, key);
+    }
+}
+
+/// `CommonPlayerTickHandler.getStepBoost`: no step assist while sneaking. The boots' own modifier
+/// stays on the item, so one as large the other way stands against it. `worn` is the step height
+/// the boots give, the suit's or free runners'.
+fn sneak_step(host: &mut dyn ServerHost, living: mod_api::LivingRef, entity: mod_api::EntityRef, worn: f64) {
+    let step = if entity.is_shift_key_down(&*host).unwrap_or(false) { worn } else { 0.0 };
+    let had = SNEAK_STEP.lock().unwrap().get(&entity.id()).copied().unwrap_or(0.0);
+    if step == had {
+        return;
+    }
+    let Ok(id) = mod_api::Identifier::parse("mekanism:sneaking_step_assist") else { return };
+    if step > 0.0 {
+        let against = mod_api::AttributeModifier::new(id, -step, mod_api::AttributeOperation::AddValue);
+        living.replace_attribute_modifier(host, "minecraft:step_height", against, mod_api::ModifierLifetime::Transient);
+        SNEAK_STEP.lock().unwrap().insert(entity.id(), step);
+    } else {
+        living.remove_attribute_modifier(host, "minecraft:step_height", &id);
+        SNEAK_STEP.lock().unwrap().remove(&entity.id());
+    }
+}
+
+/// The worn pieces, by [`SLOTS`].
+fn worn_pieces(host: &dyn mod_api::Host, living: mod_api::LivingRef) -> [Option<ItemStack>; 4] {
+    std::array::from_fn(|i| living.equipment(host, SLOTS[i].0).filter(|s| modules::kind_of(s) == Some(SLOTS[i].1)))
+}
+
+/// Forgets what the damage hooks know of an entity.
+fn forget(id: i32) {
+    WORN.lock().unwrap().remove(&id);
+    BILLS.lock().unwrap().remove(&id);
+    ARMOR.lock().unwrap().remove(&id);
+    STOPPED.lock().unwrap().remove(&id);
+    BLOCKING.lock().unwrap().remove(&id);
+}
+
+/// Notes what the damage hooks read of a wearer: its armour and its shield.
+fn note_defence(host: &dyn mod_api::Host, living: mod_api::LivingRef, id: i32) {
+    let armor = ["minecraft:armor", "minecraft:armor_toughness"].map(|a| living.attribute_value(host, a).unwrap_or(0.0) as f32);
+    ARMOR.lock().unwrap().insert(id, armor);
+    let blocking = living.is_blocking(host) == Some(true);
+    let mut all = BLOCKING.lock().unwrap();
+    if blocking {
+        all.insert(id);
+    } else {
+        all.remove(&id);
+    }
+}
+
+/// A tick less of the last stopped hit's `invulnerableTime`.
+fn cool_down(id: i32) {
+    if let Some((_, left)) = STOPPED.lock().unwrap().get_mut(&id) {
+        *left = left.saturating_sub(1);
+    }
+}
+
+/// A mob in the suit (`getDamageAbsorbed` takes any `LivingEntity`): pays for the hits it took
+/// and notes the suit for the next. False once it wears none.
+fn note_mob(host: &mut dyn ServerHost, entity: u32) -> bool {
+    let id = entity as i32;
+    let Some(living) = host.entity(entity).and_then(|e| host.living(e)) else { return false };
+    let stacks = worn_pieces(&*host, living);
+    if stacks.iter().all(Option::is_none) {
+        return false;
+    }
+    note_defence(&*host, living, id);
+    let owed = BILLS.lock().unwrap().remove(&id).unwrap_or_default();
+    let snapshot: [Worn; 4] = std::array::from_fn(|i| {
+        let Some(stack) = &stacks[i] else { return (None, 0, Container::default()) };
+        let held = energy(stack);
+        let left = (held - owed[i]).max(0);
+        if left != held {
+            let _ = living.set_equipment(host, SLOTS[i].0, Some(crate::energy_items::with_stored(stack, left)));
+        }
+        (Some(SLOTS[i].1), left, Container::of(stack))
+    });
+    WORN.lock().unwrap().insert(id, snapshot);
+    true
+}
+
+/// `living_equipment_change`: a mob that puts a piece on is looked after from now on.
+pub fn equipment_change(host: &mut dyn ServerHost, event: &mod_api::LivingEquipmentChangeEvent<'_>) {
+    if event.kind != "minecraft:player" && event.to.is_some_and(|s| modules::kind_of(s).is_some_and(|k| k != Kind::Tool)) && note_mob(host, event.entity) {
+        MOBS.lock().unwrap().insert(event.entity);
+    }
+}
+
+/// `entity_tick_listened`: only with a mob in the suit about.
+pub fn entity_ticks_wanted() -> bool {
+    !MOBS.lock().unwrap().is_empty()
+}
+
+/// `entity_tick_post`.
+pub fn entity_tick(host: &mut dyn ServerHost, entity: u32) {
+    let worn = MOBS.lock().unwrap().contains(&entity);
+    if !worn {
+        return;
+    }
+    cool_down(entity as i32);
+    if !note_mob(host, entity) {
+        entity_left(entity);
+    }
+}
+
+/// `entity_leave_level`.
+pub fn entity_left(entity: u32) {
+    let worn = MOBS.lock().unwrap().remove(&entity);
+    if worn {
+        forget(entity as i32);
+    }
+}
+
 /// Server: what the worn suit's modules do each tick, then the snapshot the next hits read.
 pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
     let living = host.living(player.entity())?;
     let entity = player.entity();
     let id = entity.id() as i32;
-    let creative = player.is_creative(&*host).unwrap_or(false);
-    let mut stacks: [Option<ItemStack>; 4] = std::array::from_fn(|i| living.equipment(&*host, SLOTS[i].0).filter(|s| modules::kind_of(s) == Some(SLOTS[i].1)));
+    // Creative and spectator pay nothing, and fly by their mode.
+    let creative = free(&*host, player);
+    let mut stacks = worn_pieces(&*host, living);
+    settle_flight(host, player, stacks[1].as_ref());
+    if creative {
+        let had = FLYERS.lock().unwrap().remove(&player.uuid());
+        if had {
+            save_flight(host, player.uuid(), false);
+        }
+    } else if stacks[1].is_none() {
+        update_flight(host, player, false);
+    }
+    if stacks[0].is_none() {
+        end_vision(host, living, player);
+    }
+    let step = match &stacks[3] {
+        Some(boots) => modules::step_assist(&Container::of(boots)),
+        None => living.equipment(&*host, EquipmentSlot::Feet).map_or(0.0, |s| crate::gear::free_runner_step(&s)),
+    };
+    sneak_step(host, living, entity, step);
     if stacks.iter().all(Option::is_none) {
-        WORN.lock().unwrap().remove(&id);
-        BILLS.lock().unwrap().remove(&id);
+        forget(id);
         SWIM_BOOSTED.lock().unwrap().remove(&entity.id());
-        ARMOR.lock().unwrap().remove(&id);
-        STOPPED.lock().unwrap().remove(&id);
         return None;
     }
-    {
-        let mut stopped = STOPPED.lock().unwrap();
-        if let Some((_, left)) = stopped.get_mut(&id) {
-            *left = left.saturating_sub(1);
-        }
-    }
-    let armor = ["minecraft:armor", "minecraft:armor_toughness"].map(|a| living.attribute_value(&*host, a).unwrap_or(0.0) as f32);
-    ARMOR.lock().unwrap().insert(id, armor);
+    cool_down(id);
+    note_defence(&*host, living, id);
     let original = stacks.clone();
     let mut energies: [i64; 4] = std::array::from_fn(|i| stacks[i].as_ref().map_or(0, energy));
     let caps: [i64; 4] = std::array::from_fn(|i| stacks[i].as_ref().and_then(modules::capacity_of).unwrap_or(0));
@@ -689,38 +1050,59 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
     let helmet = &containers[0];
     if stacks[0].is_some() {
         if let Some(m) = helmet.enabled("mekanism:electrolytic_breathing_unit") {
-            let water = entity.eye_fluid(&*host).flatten().is_some_and(|f| f.contains("water"));
-            let rain = level.and_then(|l| l.is_raining_at(&*host, entity.position(&*host).map(|p| [p[0].floor() as i32, p[1].floor() as i32 + 1, p[2].floor() as i32])?)).unwrap_or(false);
-            let rate = if water { 1i64 << m.amount } else if rain { (1i64 << m.amount) / 2 } else { 0 };
+            // `Entity.isInRain`: at the feet's block or the head's.
+            let rain = || {
+                let (Some(level), Some(p)) = (level, entity.position(&*host)) else { return false };
+                let top = entity.bounding_box(&*host).map_or(p[1] + 1.0, |b| b[1][1]);
+                [p[1], top].iter().any(|y| level.is_raining_at(&*host, [p[0].floor() as i32, y.floor() as i32, p[2].floor() as i32]) == Some(true))
+            };
+            let most = 1i64 << m.amount;
+            let rate = if mask_in_water(&*host, entity) { most } else if rain() { most / 2 } else { 0 };
+            // `getEnergyRateLimit`.
+            let rate = if creative { rate } else { rate.min(energies[0] / BREATH_USAGE) };
             if rate > 0 {
                 let air = entity.air_supply(&*host).unwrap_or(0);
                 let max = entity.max_air_supply(&*host).unwrap_or(300);
                 let oxygen = (max - air).clamp(0, rate as i32);
-                let affordable = if creative { rate } else { energies[0] / BREATH_USAGE };
-                let oxygen = oxygen.min(affordable as i32);
-                if oxygen > 0 && use_energy(&mut energies[0], i64::from(oxygen) * BREATH_USAGE) {
-                    entity.set_air_supply(host, air + oxygen);
-                }
-                // Hydrogen into a jetpack unit.
-                if let Some(chest) = stacks[1].as_mut()
-                    && containers[1].get("mekanism:jetpack_unit").is_some()
-                {
-                    let have = crate::gear::hydrogen(chest);
-                    let room = crate::gear::suit_hydrogen_capacity(chest).saturating_sub(have);
-                    let fill = (2 * rate as u64).min(room);
-                    if fill > 0 {
-                        *chest = crate::gear::with_hydrogen(chest, have + fill);
+                let mut left = 2 * rate as u64;
+                let mut hydrogen = 0;
+                let mut fill = |stack: &ItemStack| {
+                    let (went, after) = crate::chem_items::fill(stack, "mekanism:hydrogen", left.min(crate::chem_items::rate(stack)));
+                    left -= went;
+                    hydrogen += went;
+                    (went > 0).then_some(after)
+                };
+                // Into a jetpack unit, or whatever else worn there holds hydrogen.
+                if let Some(chest) = stacks[1].as_mut() {
+                    if let Some(after) = fill(chest) {
+                        *chest = after;
                     }
+                } else if let Some(after) = living.equipment(&*host, EquipmentSlot::Chest).and_then(|c| fill(&c)) {
+                    let _ = living.set_equipment(host, EquipmentSlot::Chest, Some(after));
+                }
+                if m.flag("breathing.held")
+                    && let Some(after) = living.hand_item(&*host, mod_api::Hand::Main).and_then(|h| fill(&h))
+                {
+                    let _ = living.set_hand_item(host, mod_api::Hand::Main, Some(after));
+                }
+                use_energy(&mut energies[0], separated(hydrogen, i64::from(oxygen)) * BREATH_USAGE);
+                if oxygen > 0 {
+                    entity.set_air_supply(host, air + oxygen);
                 }
             }
         }
-        if helmet.enabled("mekanism:vision_enhancement_unit").is_some() && use_energy(&mut energies[0], config::MEKASUIT_ENERGY_USAGE_VISION_ENHANCEMENT.get())
-            && let Some(key) = host.effect_key("minecraft:night_vision") {
-                let current = living.effects(&*host).unwrap_or_default().into_iter().find(|e| e.id == key).map_or(0, |e| e.duration);
+        if helmet.enabled("mekanism:vision_enhancement_unit").is_some() && use_energy(&mut energies[0], config::MEKASUIT_ENERGY_USAGE_VISION_ENHANCEMENT.get()) {
+            if let Some(key) = host.effect_key("minecraft:night_vision") {
+                // Below 0 it never ends.
+                let current = living.effects(&*host).unwrap_or_default().into_iter().find(|e| e.id == key).map_or(0, |e| if e.duration < 0 { i32::MAX } else { e.duration });
                 if current < 220 {
-                    let _ = living.add_effect(host, &mod_api::ActiveEffect::new(key, 300, 0, true, false, false));
+                    let _ = living.add_effect(host, &mod_api::ActiveEffect::new(key, VISION_TICKS, 0, true, false, false));
+                    SEEING.lock().unwrap().insert(player.uuid());
                 }
             }
+        } else {
+            end_vision(host, living, player);
+        }
         if let Some(m) = helmet.enabled("mekanism:inhalation_purification_unit") {
             let wants = |cat: Option<mod_api::EffectCategory>| match cat {
                 Some(mod_api::EffectCategory::Beneficial) => m.flag("purification.beneficial"),
@@ -730,7 +1112,7 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
             };
             let effects = living.effects(&*host).unwrap_or_default();
             for e in effects {
-                if e.duration <= 0 || !wants(e.id.category(&*host)) {
+                if e.duration <= 0 || !wants(e.id.category(&*host)) || !crate::effect_tags::should_speed_up(&*host, &e.id.id(&*host)) {
                     continue;
                 }
                 if !use_energy(&mut energies[0], config::MEKASUIT_ENERGY_USAGE_POTION_TICK.get()) {
@@ -751,7 +1133,6 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
         // Nutritional injection: paste in the helmet feeds a hungry player (survival only).
         if helmet.enabled("mekanism:nutritional_injection_unit").is_some()
             && !creative
-            && !player.is_spectator(&*host).unwrap_or(false)
             && let Some(food) = player.food(&*host)
             && let Some(stack) = stacks[0].as_mut()
         {
@@ -800,8 +1181,8 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
     if stacks[1].is_some() {
         let gravity_usage = config::MEKASUIT_ENERGY_USAGE_GRAVITATIONAL_MODULATION.get();
         let flight = containers[1].enabled("mekanism:gravitational_modulating_unit").is_some() && energies[1] >= gravity_usage;
-        if !creative && !player.is_spectator(&*host).unwrap_or(false)
-            && let Some(mut a) = player.abilities(&*host) {
+        if !creative
+            && let Some(a) = player.abilities(&*host) {
                 if flight && a.flying {
                     use_energy(&mut energies[1], gravity_usage);
                     let mut boosted = false;
@@ -817,26 +1198,31 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
                     }
                     crate::vibrations::gravity(host, player, boosted);
                 }
-                let allowed = flight && energies[1] >= gravity_usage;
-                if a.may_fly != allowed {
-                    a.may_fly = allowed;
-                    if !allowed {
-                        a.flying = false;
-                    }
-                    let _ = player.set_abilities(host, a);
-                }
+                update_flight(host, player, flight && energies[1] >= gravity_usage);
             }
         if let Some(m) = containers[1].enabled("mekanism:charge_distribution_unit") {
             if m.flag("charge_inventory") {
                 charge_held(host, player, &mut energies[1]);
             }
             if m.flag("charge_suit") {
-                let worn: Vec<usize> = (0..4).filter(|i| stacks[*i].is_some()).collect();
+                // Any armour with Mekanism's energy container takes part, as free runners do.
+                let others: [Option<(ItemStack, i64)>; 4] = std::array::from_fn(|i| {
+                    let stack = living.equipment(&*host, SLOTS[i].0).filter(|_| stacks[i].is_none())?;
+                    let cap = crate::energy_items::capacity_of(&stack)?;
+                    Some((stack, cap))
+                });
+                let worn: Vec<usize> = (0..4).filter(|i| stacks[*i].is_some() || others[*i].is_some()).collect();
                 if worn.len() > 1 {
-                    let total: i64 = worn.iter().map(|i| energies[*i]).sum();
-                    let shares = distribute(total, &worn.iter().map(|i| caps[*i]).collect::<Vec<_>>());
+                    let total: i64 = worn.iter().map(|i| others[*i].as_ref().map_or(energies[*i], |(s, _)| energy(s))).sum();
+                    let shares = distribute(total, &worn.iter().map(|i| others[*i].as_ref().map_or(caps[*i], |(_, cap)| *cap)).collect::<Vec<_>>());
                     for (k, i) in worn.iter().enumerate() {
-                        energies[*i] = shares[k];
+                        match &others[*i] {
+                            Some((stack, _)) if energy(stack) != shares[k] => {
+                                let _ = living.set_equipment(host, SLOTS[*i].0, Some(crate::energy_items::with_stored(stack, shares[k])));
+                            }
+                            Some(_) => {}
+                            None => energies[*i] = shares[k],
+                        }
                     }
                 }
             }
@@ -882,9 +1268,6 @@ fn charge_held(host: &mut dyn ServerHost, player: PlayerRef, energy: &mut i64) {
         if budget <= 0 {
             break;
         }
-        if modules::kind_of(&stack).is_some_and(|k| k != Kind::Tool) {
-            continue;
-        }
         let (went, charged) = crate::energy_items::charge(&*host, &stack, budget);
         if went > 0 && player.set_inventory_slot(host, slot, Some(charged)).is_ok() {
             budget -= went;
@@ -897,12 +1280,11 @@ fn charge_held(host: &mut dyn ServerHost, player: PlayerRef, energy: &mut i64) {
 /// paying for each.
 fn attract(host: &mut dyn ServerHost, player: PlayerRef, size: f64, usage: i64, energy: &mut i64, creative: bool) {
     let entity = player.entity();
-    let (Some(level), Some(at)) = (entity.level(&*host), entity.position(&*host)) else { return };
+    let (Some(level), Some(at), Some([low, high])) = (entity.level(&*host), entity.position(&*host), entity.bounding_box(&*host)) else { return };
     if !creative && *energy < usage {
         return;
     }
-    let min = [at[0] - size, at[1] - size, at[2] - size];
-    let max = [at[0] + size, at[1] + 1.8 + size, at[2] + size];
+    let (min, max) = (low.map(|v| v - size), high.map(|v| v + size));
     let Some(found) = level.entities_in(&*host, min, max) else { return };
     let motion = entity.velocity(&*host).unwrap_or([0.0; 3]);
     for e in found {
@@ -1053,6 +1435,7 @@ fn client_tick(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> Option<
         let _ = token.send(host, &Jumped { sprint: LOCAL_SPRINTING.load(Ordering::Relaxed) });
     }
     let living = host.living(entity)?;
+    let free = free(&*host, player);
     let legs = living.equipment(&*host, EquipmentSlot::Legs).filter(|s| modules::kind_of(s) == Some(Kind::Legs));
     LOCAL_SWIM.store(legs.as_ref().is_some_and(|l| swim_boosted(&Container::of(l), energy(l))), Ordering::Relaxed);
     let mut boosting = false;
@@ -1063,7 +1446,7 @@ fn client_tick(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> Option<
     {
         let in_water = entity.is_in_water(&*host).unwrap_or(false);
         let (push, usage) = sprint_boost(modules::SPRINT_BOOST[m.choice("sprint_boost")], host.local_is_on_ground(), in_water);
-        if push > 0.0 && energy(&legs) >= usage {
+        if push > 0.0 && (free || energy(&legs) >= usage) {
             boosting = true;
             let yaw = host.local_rotation().unwrap_or([0.0, 0.0])[0];
             let v = entity.velocity(&*host)?;
@@ -1094,7 +1477,7 @@ fn client_tick(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> Option<
         .and_then(|b| {
             let m = Container::of(&b).enabled("mekanism:hydraulic_propulsion_unit")?.clone();
             let (up, usage) = jump_boost(modules::JUMP_BOOST[m.choice("jump_boost")], boosting);
-            (up > 0.0 && energy(&b) >= usage).then_some(up as f32)
+            (up > 0.0 && (free || energy(&b) >= usage)).then_some(up as f32)
         })
         .unwrap_or(0.0);
     LOCAL_JUMP.store(jump.to_bits(), Ordering::Relaxed);
@@ -1178,6 +1561,64 @@ mod tests {
 
     fn suit(energy: i64) -> [Piece; 4] {
         [Kind::Helmet, Kind::Chest, Kind::Legs, Kind::Feet].map(|k| Piece { kind: Some(k), energy, modules: vec![] })
+    }
+
+    #[test]
+    fn only_flight_of_our_own_is_taken() {
+        assert_eq!(flight_change(true, false, false), (true, true), "given");
+        assert_eq!(flight_change(true, true, true), (true, true));
+        assert_eq!(flight_change(true, false, true), (true, false), "another mod's stays theirs");
+        assert_eq!(flight_change(false, true, true), (false, false), "taken with the piece");
+        assert_eq!(flight_change(false, false, true), (true, false), "another mod's is left");
+        assert_eq!(flight_change(false, false, false), (false, false));
+    }
+
+    #[test]
+    fn flight_at_login_is_ours_by_its_mark() {
+        assert!(flight_is_ours(Some(true), false, true));
+        assert!(!flight_is_ours(Some(false), true, true), "another mod's");
+        assert!(!flight_is_ours(Some(true), true, false), "none left to take");
+        assert!(!flight_is_ours(None, false, true), "saved before the mark, without the unit");
+        assert!(flight_is_ours(None, true, true), "saved before the mark, with it");
+        for ours in [false, true] {
+            assert_eq!(decode_flight(&encode_flight(&ours).unwrap()).unwrap(), ours);
+        }
+    }
+
+    #[test]
+    fn a_shield_stops_what_comes_from_the_front() {
+        let victim = mod_api::Victim { position: [0.0, 64.0, 0.0], view: [0.0, -0.5, 0.8] };
+        assert!(shield_faces(&victim, Some([1.0, 70.0, 3.0])));
+        assert!(!shield_faces(&victim, Some([1.0, 64.0, -3.0])));
+        assert!(!shield_faces(&victim, None));
+        assert!(classify("minecraft:magic", None).bypasses_shield && !classify("minecraft:mob_attack", None).bypasses_shield);
+    }
+
+    #[test]
+    fn absorption_follows_the_data_map() {
+        use mod_api::Tag;
+        let number = |v: f64| Tag::Double(v.to_bits());
+        let record = |t: Tag| Tag::Compound([("absorption".into(), t)].into_iter().collect());
+        assert_eq!(mapped_absorption(&record(number(0.5))), Some(0.5));
+        assert_eq!(mapped_absorption(&number(0.25)), Some(0.25));
+        assert_eq!(mapped_absorption(&Tag::Int(1)), Some(1.0));
+        assert_eq!(mapped_absorption(&number(1.5)), None);
+        let boom = classify("minecraft:sonic_boom", None);
+        assert_eq!(armor_ratio(&DamageTags { mapped: Some(0.1), ..boom }), Some(0.1));
+        assert_eq!(armor_ratio(&boom), Some(0.75));
+    }
+
+    #[test]
+    fn the_breathing_unit_works_under_the_eyes() {
+        let bounds = [[0.2, 64.0, 0.2], [0.8, 65.8, 0.8]];
+        let [min, max] = mask_box(bounds, 1.62);
+        assert!((min[1] - 65.351).abs() < 1e-9 && (max[1] - 65.481).abs() < 1e-9);
+        let deep = |height: f64| fluids_between(min, max, &|pos| (pos == [0, 65, 0]).then(|| ("minecraft:water".to_owned(), height))).get("minecraft:water").copied().unwrap_or(0.0);
+        assert!(deep(0.5) >= 0.11, "the water ends under the eyes");
+        assert!(deep(0.4) < 0.11);
+        assert_eq!(separated(5, 1), 3);
+        assert_eq!(separated(2, 4), 4);
+        assert_eq!(separated(0, 0), 0);
     }
 
     #[test]

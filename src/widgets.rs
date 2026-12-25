@@ -167,9 +167,13 @@ pub fn color_slot(draw: &mut dyn DrawContext, at: [f32; 2], argb: u32) {
     draw.fill([at[0] + 1.0, at[1] + 1.0, 16.0, 16.0], argb);
 }
 
-/// `GuiColorPickerSlot.updateTooltip`: the colour in hex, without its alpha.
+/// `GuiColorPickerSlot.updateTooltip`: the colour in hex, without its alpha, in grey.
 pub fn color_tooltip(host: &dyn ClientHost, argb: u32) -> String {
-    tr(host, "generic.mekanism.hex").replace("%1$s", &format!("{:06X}", argb & 0xFF_FF_FF))
+    hex_tooltip(host, &format!("{:06X}", argb & 0xFF_FF_FF))
+}
+
+fn hex_tooltip(host: &dyn ClientHost, hex: &str) -> String {
+    format!("§7{}", tr(host, "generic.mekanism.hex").replace("%1$s", hex))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,6 +187,8 @@ enum Picker {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColorPress {
     Stay,
+    /// On nothing of its own: the window's top drags it.
+    Grip,
     /// The close button, or nothing chosen.
     Close,
     /// Confirm: take [`ColorWindow::argb`] and close.
@@ -206,17 +212,22 @@ pub struct ColorWindow {
     /// degrees, counterclockwise seen from above; and whether the mouse is turning it.
     turn: f32,
     turning: bool,
-    /// Where the window is, relative to the screen.
-    pub at: [f32; 2],
+    /// Where the window first opens, relative to the screen.
+    first: [f32; 2],
+    /// Whether the close button and Confirm are lit (the mouse or the keyboard's focus on them).
+    pub lit: [bool; 2],
 }
+
+/// `WindowType.COLOR`, for [`crate::windows`].
+pub const COLOR_WINDOW: &str = "color";
 
 impl ColorWindow {
     /// The window over a screen `gui` in size, centred as `ColorSelection` and
     /// `GuiColorPickerSlot` do.
     pub fn new(gui: [f32; 2], argb: u32, handles_alpha: bool, preview: bool) -> Self {
-        let at = [((gui[0] - 160.0) / 2.0).floor(), ((gui[1] - 120.0) / 2.0).floor()];
+        let first = [((gui[0] - 160.0) / 2.0).floor(), ((gui[1] - 120.0) / 2.0).floor()];
         let text = Field::standalone(if handles_alpha { 15 } else { 11 }, |c| c.is_ascii_digit() || c == ',');
-        let mut w = Self { hue: 0.0, saturation: 0.5, value: 0.5, alpha: 1.0, handles_alpha, preview, text, dragging: None, turn: 0.0, turning: false, at };
+        let mut w = Self { hue: 0.0, saturation: 0.5, value: 0.5, alpha: 1.0, handles_alpha, preview, text, dragging: None, turn: 0.0, turning: false, first, lit: [false; 2] };
         w.set_from(argb);
         w.text.set(&w.numbers());
         w
@@ -225,6 +236,55 @@ impl ColorWindow {
     pub fn size(&self) -> [f32; 2] {
         let (w, h) = if self.handles_alpha { (184.0, 152.0) } else { (158.0, 140.0) };
         [w + if self.preview { 83.0 } else { 0.0 }, h]
+    }
+
+    /// Where the window first opens, relative to the screen.
+    pub fn first(&self) -> [f32; 4] {
+        let [w, h] = self.size();
+        [self.first[0], self.first[1], w, h]
+    }
+
+    /// Where the window is now, relative to the screen.
+    pub fn rect(&self) -> [f32; 4] {
+        crate::windows::place(COLOR_WINDOW, self.first())
+    }
+
+    /// `GuiColorView`, relative to the window.
+    fn view(&self) -> [f32; 4] {
+        [7.0, 18.0, if self.handles_alpha { 45.0 } else { 39.0 }, 80.0]
+    }
+
+    /// `GuiColorView.updateTooltip`: the colour's hex, its alpha first when it has one, while
+    /// `at` (relative to the screen) is on the colour; or the close button's tooltip.
+    pub fn tooltip(&self, host: &dyn ClientHost, at: [f32; 2]) -> Option<String> {
+        if self.button_at(at) == Some(ColorPress::Close) {
+            return Some(tr(host, "gui.mekanism.close"));
+        }
+        inside(self.local(at), self.view()).then(|| hex_tooltip(host, &self.hex()))
+    }
+
+    fn hex(&self) -> String {
+        if self.handles_alpha { format!("{:08X}", self.argb()) } else { format!("{:06X}", self.argb() & 0xFF_FF_FF) }
+    }
+
+    /// The button at `at`, relative to the screen.
+    pub fn button_at(&self, at: [f32; 2]) -> Option<ColorPress> {
+        let at = self.local(at);
+        if inside(at, CLOSE) {
+            return Some(ColorPress::Close);
+        }
+        inside(at, self.confirm()).then_some(ColorPress::Confirm)
+    }
+
+    /// Whether the numbers have the keyboard's focus.
+    pub fn text_focused(&self) -> bool {
+        self.text.has_focus()
+    }
+
+    /// Gives the numbers the keyboard's focus, the cursor after them, or takes it away.
+    pub fn focus_text(&mut self, on: bool) {
+        self.text.click(on.then_some(f32::MAX), false);
+        self.text.release();
     }
 
     /// The chosen colour; opaque when the window doesn't handle alpha.
@@ -285,7 +345,8 @@ impl ColorWindow {
 
     /// Where the armour preview goes, relative to the screen.
     pub fn preview_rect(&self) -> [f32; 4] {
-        [self.at[0] + 155.0 + self.extra(), self.at[1] + 17.0, 80.0, self.size()[1] - 24.0]
+        let [x, y, _, h] = self.rect();
+        [x + 155.0 + self.extra(), y + 17.0, 80.0, h - 24.0]
     }
 
     /// How far the armour preview is turned, in degrees ([`mod_api::GuiEntityLook::Turned`]).
@@ -322,28 +383,28 @@ impl ColorWindow {
     }
 
     fn local(&self, at: [f32; 2]) -> [f32; 2] {
-        [at[0] - self.at[0], at[1] - self.at[1]]
+        let [x, y, ..] = self.rect();
+        [at[0] - x, at[1] - y]
     }
 
     /// A left press at `at` (relative to the screen), with `shift` extending the selection of the
     /// numbers.
     pub fn press(&mut self, at: [f32; 2], shift: bool) -> ColorPress {
         self.turning = self.preview && inside(at, self.preview_rect());
+        let button = self.button_at(at);
         let at = self.local(at);
         let x = inside(at, self.field()).then(|| self.text_x(at));
         self.text.click(x, shift);
-        if inside(at, CLOSE) {
-            return ColorPress::Close;
-        }
-        if inside(at, self.confirm()) {
-            return ColorPress::Confirm;
+        if let Some(button) = button {
+            return button;
         }
         let pickers = [Some(Picker::Shade), Some(Picker::Hue), self.handles_alpha.then_some(Picker::Alpha)];
         if let Some(p) = pickers.into_iter().flatten().find(|p| inside(at, self.picker(*p))) {
             self.dragging = Some(p);
             self.pick(p, at);
+            return ColorPress::Stay;
         }
-        ColorPress::Stay
+        if self.turning || x.is_some() { ColorPress::Stay } else { ColorPress::Grip }
     }
 
     /// The mouse dragged to `at`, `dx` pixels to the right.
@@ -400,17 +461,14 @@ impl ColorWindow {
     }
 
     pub fn draw(&mut self, host: &dyn ClientHost, draw: &mut dyn DrawContext, origin: [f32; 2]) {
-        let [ox, oy] = [origin[0] + self.at[0], origin[1] + self.at[1]];
+        let [x, y, w, h] = self.rect();
+        let [ox, oy] = [origin[0] + x, origin[1] + y];
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
-        let [w, h] = self.size();
-        crate::gui::window(draw, [ox, oy, w, h]);
-        if !draw.sprite("mekanism:button/close", [0.0, 0.0, 12.0, 12.0], at(CLOSE), None) {
-            draw.text("x", [ox + 7.0, oy + 6.0], crate::gui::TEXT, false);
-        }
-        let title = tr(host, "gui.mekanism.color_picker");
-        scroll_text(draw, visible_ms(), &title, [ox + 4.0, oy + 6.0, w - 8.0], Align::Center, 1.0, crate::gui::TEXT);
+        crate::gui::floating_window(draw, [ox, oy, w, h]);
+        crate::gui::close_button(draw, at(CLOSE), self.lit[0]);
+        crate::gui::title(draw, [ox, oy], &tr(host, "gui.mekanism.color_picker"), [12.0, w], 6.0);
         // `GuiColorView`.
-        let view = at([7.0, 18.0, if self.handles_alpha { 45.0 } else { 39.0 }, 80.0]);
+        let view = at(self.view());
         if self.handles_alpha {
             grid(draw, view);
         }
@@ -454,7 +512,7 @@ impl ColorWindow {
         let label = tr(host, if self.handles_alpha { "gui.mekanism.rgba" } else { "gui.mekanism.rgb" });
         scroll_text(draw, visible_ms(), &label, [ox + 4.0, oy + h - 18.0, field[0] - ox - 6.0], Align::Right, 1.0, crate::gui::TEXT);
         self.text.draw(draw, host.millis(), field, TEXT_INSET, 0xFF_FF_FF_FF);
-        crate::miner_config::text_button(draw, at(self.confirm()), &tr(host, "button.mekanism.confirm"), true);
+        crate::gui::text_button(draw, at(self.confirm()), &tr(host, "button.mekanism.confirm"), true, self.lit[1]);
     }
 }
 
@@ -527,6 +585,14 @@ const BAR_START: f32 = 10.0;
 /// `IHasModeIcon`: the options of the settings drawn as icons.
 fn icons(setting: &str) -> Option<&'static [&'static str]> {
     (setting == "jetpack_mode").then_some(&["mekanism:mode/jetpack_normal", "mekanism:mode/jetpack_hover", "mekanism:mode/jetpack_vector", "mekanism:mode/jetpack_off"])
+}
+
+/// `JetpackMode`'s colours, the only options drawn as icons.
+const ICON_COLORS: [u32; 4] = [0xFF_59_C1_5F, 0xFF_00_F3_D0, 0xFF_FF_A1_60, 0xFF_C9_07_1F];
+
+/// `EnumToggle`: the colour of option `i`: its own (`JetpackMode`), else the screen's.
+fn option_color(icons: bool, i: usize) -> u32 {
+    if icons { ICON_COLORS.get(i).copied().unwrap_or(SCREEN_TEXT) } else { SCREEN_TEXT }
 }
 
 /// The settings module `def` has with `amount` installed, in Mekanism's order.
@@ -741,11 +807,17 @@ pub fn module_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, r: [f32;
                 if !draw.sprite("mekanism:slider/bar", [0.0, 0.0, 2.0, 2.0], [x + BAR_START, y + 17.0, bar, 2.0], None) {
                     draw.fill([x + BAR_START, y + 17.0, bar, 2.0], SCREEN_TEXT);
                 }
-                let label = if icons.is_some() { format!("{}: {}", e.label, options.get(*now).map_or("", String::as_str)) } else { e.label.clone() };
-                line(draw, &label, [x + 2.0, y, width - 10.0], SCREEN_TEXT);
+                if icons.is_some() {
+                    // `GENERIC_STORED`: the chosen mode after the name, in its own colour.
+                    let value = options.get(*now).map_or("", String::as_str);
+                    let runs = [(format!("{}: ", e.label), SCREEN_TEXT), (value.to_owned(), option_color(true, *now))];
+                    small_runs(draw, ms, &runs, [x + 2.0, y, width - 10.0]);
+                } else {
+                    line(draw, &e.label, [x + 2.0, y, width - 10.0], SCREEN_TEXT);
+                }
                 for (i, option) in options.iter().enumerate() {
                     let cx = x + BAR_START + step * i as f32;
-                    draw.fill([cx, y + 17.0, 1.0, 3.0], SCREEN_TEXT);
+                    draw.fill([cx, y + 17.0, 1.0, 3.0], option_color(icons.is_some(), i));
                     if let Some(icon) = icons.and_then(|all| all.get(i)) {
                         let _ = crate::gui::whole(draw, icon, [cx - 8.0, y + 19.0, 16.0, 16.0], None);
                     } else {
@@ -764,6 +836,20 @@ pub fn module_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, r: [f32;
                 scroll_text(draw, ms, &format!("#{argb:08X}"), [x + 3.0, y + 11.0, width - 32.0], Align::Left, 1.0, SCREEN_TEXT);
             }
         }
+    }
+    if clipped {
+        let _ = draw.pop_clip();
+    }
+}
+
+/// [`scroll_text`] of runs in their own colours from the left at the module screen's scale.
+fn small_runs(draw: &mut dyn DrawContext, ms: u64, runs: &[(String, u32)], [x, y, width]: [f32; 3]) {
+    let over = runs.iter().map(|(t, _)| draw.text_width(t) * 0.8).sum::<f32>() - width;
+    let clipped = over > 0.0 && draw.push_clip([x, y, width, 9.0]).is_ok();
+    let mut x = if over > 0.0 { x - scroll_offset(over, ms) } else { x };
+    for (text, argb) in runs {
+        draw.text_scaled(text, [x, y + 4.5 * (1.0 - 0.8)], *argb, false, 0.8);
+        x += draw.text_width(text) * 0.8;
     }
     if clipped {
         let _ = draw.pop_clip();
@@ -933,11 +1019,34 @@ mod tests {
     }
 
     #[test]
+    fn colour_window_moves_and_names_its_colour() {
+        let mut w = ColorWindow::new([266.0, 186.0], 0x80_12_34_56, true, false);
+        assert_eq!((w.hex(), ColorWindow::new([266.0, 186.0], 0xAB_CD_EF, false, false).hex()), ("80123456".into(), "ABCDEF".into()));
+        crate::windows::gui([500.0, 400.0]);
+        assert_eq!(w.press([150.0, 36.0], false), ColorPress::Grip);
+        crate::windows::press(COLOR_WINDOW, w.rect(), [10.0, 10.0], [150.0, 36.0]);
+        let _ = crate::windows::dragged([180.0, 56.0]);
+        crate::windows::released();
+        assert_eq!(w.rect(), [73.0, 43.0, 184.0, 152.0]);
+        // Its controls move along.
+        assert_eq!(w.button_at([80.0, 50.0]), Some(ColorPress::Close));
+        w.focus_text(true);
+        assert!(w.text_focused());
+        assert_eq!(w.press([110.0, 43.0 + 134.0], false), ColorPress::Stay);
+    }
+
+    #[test]
+    fn jetpack_modes_have_their_own_colours() {
+        assert_eq!((option_color(true, 0), option_color(true, 3)), (0xFF_59_C1_5F, 0xFF_C9_07_1F));
+        assert_eq!(option_color(false, 0), SCREEN_TEXT);
+    }
+
+    #[test]
     fn colour_window_picks_types_and_confirms() {
         let mut w = ColorWindow::new([266.0, 186.0], 0x80_FF_00_00, true, false);
         assert_eq!((w.argb(), w.text.text()), (0x80_FF_00_00, "255,0,0,128"));
-        assert_eq!((w.at, w.size()), ([53.0, 33.0], [184.0, 152.0]));
-        let at = |w: &ColorWindow, x: f32, y: f32| [w.at[0] + x, w.at[1] + y];
+        assert_eq!(w.rect(), [53.0, 33.0, 184.0, 152.0]);
+        let at = |w: &ColorWindow, x: f32, y: f32| [w.rect()[0] + x, w.rect()[1] + y];
         // A third along the hue bar is green; dragging past the end stops at red again.
         assert_eq!(w.press(at(&w, 7.0 + 170.0 / 3.0, 106.0), false), ColorPress::Stay);
         assert_eq!(w.argb(), 0x80_00_FF_00);

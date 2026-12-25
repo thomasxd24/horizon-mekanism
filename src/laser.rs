@@ -9,7 +9,8 @@
 //! half a heart for every 2,500 it carries, each taking from the beam what it took in damage.
 //! What is left hits the block: an amplifier takes what fits, a fusion reactor's laser focus
 //! matrix takes it all as heat, and any other block is dug once 100,000 per point of hardness
-//! has hit it, dropping as to an atomic disassembler. No beam is drawn.
+//! has hit it, dropping as to an atomic disassembler, with chips flying from it meanwhile. Each
+//! tick's beam goes to the level's players, whose clients draw it for 5 ticks ([`draw`]).
 //!
 //! The laser tractor beam (`TileEntityLaserTractorBeam`) takes beams as an amplifier does (up to
 //! 5,000,000) and fires all it holds every tick; what its beam digs, and dropped items its beam
@@ -18,9 +19,13 @@
 //! (`storedExperience`) until a player takes it with the screen's button; without one, dug
 //! blocks drop their experience as usual.
 
-use mod_api::{BlockEntityEvent, BlockEntityTickEvent, BlockKey, Compound, Direction, Host, InteractionResult, LevelRef, LevelSide, ModEnergyBuffer, Registrar, ServerHost, Tag};
+use mod_api::{
+    BlockEntityEvent, BlockEntityTickEvent, BlockFace, BlockKey, BlockShapeKind, BlockState, ClipBlock, ClipFluid, Compound, Direction, Host, Identifier, InteractionResult, LevelRef, LevelSide, ModEnergyBuffer, PayloadCodec, PayloadId,
+    PipelineBlend, PipelineDrawError, PipelineQuad, PipelineTexture, RandomSource as _, Registrar, RenderPipeline, RenderPipelineRef, ServerHost, Tag, ToClient, WorldDepth,
+};
 use crate::machine::Stack as _;
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 /// `usage.laser`, and the storage machines get: four ticks of it (`AttributeEnergy`).
 pub fn laser_usage() -> i64 {
@@ -74,8 +79,8 @@ struct Keys {
     laser: BlockKey,
     amplifier: BlockKey,
     tractor: BlockKey,
-    air: [BlockKey; 3],
     disassembler: mod_api::ItemKey,
+    chip: mod_api::ParticleKey,
 }
 
 static KEYS: OnceLock<Keys> = OnceLock::new();
@@ -124,23 +129,167 @@ pub fn shield_wear(damage: f32) -> i32 {
 
 /// `particles/laser.json`'s texture (tools/convert.py puts it on the block atlas).
 const BEAM_SPRITE: &str = "mekanism:particle/laser";
+/// The pipeline the beams draw with.
+const BEAM_PIPELINE: &str = "mekanism:laser";
+/// `LaserParticle`'s lifetime, in ticks.
+const BEAM_LIFE: i64 = 5;
+/// `LaserFeatureRenderer`'s colour (0x1AFF0000; the texture is red already) and its alpha.
+const BEAM_RGB: u32 = 0xFF_00_00;
+const BEAM_ALPHA: f64 = 26.0 / 255.0;
+/// No more beams than this wait for a frame.
+const MOST_BEAMS: usize = 1_024;
+/// The quads left to beams in a view (4,096 for all effects drawn so).
+const MOST_BEAM_QUADS: usize = 1_000;
 
-/// The beam's two crossed quads in the laser's own block (`LaserParticleGroup`: turned 45° and
-/// 135° about the beam; `LaserFeatureRenderer`: `scale` blocks to each side): from its front
-/// face out `length` blocks along `normal`, corners from the far end's left.
-pub fn beam_quads(normal: [i32; 3], length: f32, scale: f32) -> [[[f32; 3]; 4]; 2] {
-    let axis = normal.iter().position(|n| *n != 0).unwrap_or(1);
-    let half = scale * std::f32::consts::FRAC_1_SQRT_2;
+/// One piece of a beam (`LaserParticleData`): its ends and its width.
+#[derive(PayloadCodec, Clone, Copy, Debug, PartialEq)]
+pub struct Beam {
+    x: f64,
+    y: f64,
+    z: f64,
+    tx: f64,
+    ty: f64,
+    tz: f64,
+    scale: f64,
+}
+
+impl Beam {
+    fn new(from: [f64; 3], to: [f64; 3], scale: f64) -> Self {
+        Self { x: from[0], y: from[1], z: from[2], tx: to[0], ty: to[1], tz: to[2], scale }
+    }
+
+    fn key(&self) -> [u64; 7] {
+        [self.x, self.y, self.z, self.tx, self.ty, self.tz, self.scale].map(f64::to_bits)
+    }
+}
+
+static TOKEN: OnceLock<ToClient<Beam>> = OnceLock::new();
+/// Client: beams received since the last frame.
+static WAITING: Mutex<Vec<Beam>> = Mutex::new(Vec::new());
+/// Client: the beams alive, and the dimension they are in.
+static BEAMS: Mutex<Option<(String, Beams)>> = Mutex::new(None);
+static BUILT: Mutex<Option<RenderPipelineRef>> = Mutex::new(None);
+
+/// `sendLaserDataToPlayers`: shows a piece of beam to every player of the level.
+fn show_beam(host: &mut dyn ServerHost, level: LevelRef, from: [f64; 3], to: [f64; 3], scale: f64) {
+    if let Some(token) = TOKEN.get() {
+        let _ = token.send_in_level(host, level, &Beam::new(from, to, scale));
+    }
+}
+
+/// The beams alive (`LaserParticle`s), and the ticks at which the copies of each came.
+#[derive(Default)]
+struct Beams(HashMap<[u64; 7], (Beam, Vec<i64>)>);
+
+impl Beams {
+    /// One more copy; a laser sends one a tick, so no more than its lifetime's worth are kept.
+    fn take(&mut self, beam: Beam, now: i64) {
+        let (_, born) = self.0.entry(beam.key()).or_insert_with(|| (beam, Vec::new()));
+        born.push(now);
+        if born.len() > BEAM_LIFE as usize {
+            born.remove(0);
+        }
+    }
+
+    fn age(&mut self, now: i64) {
+        self.0.retain(|_, (_, born)| {
+            born.retain(|b| (0..BEAM_LIFE).contains(&(now - b)));
+            !born.is_empty()
+        });
+    }
+
+    fn quads(&self) -> Vec<PipelineQuad> {
+        self.0.values().flat_map(|(b, born)| beam_quads([b.x, b.y, b.z], [b.tx, b.ty, b.tz], b.scale).map(|q| PipelineQuad::spanning(q, beam_color(born.len())))).collect()
+    }
+}
+
+/// The colour of `copies` beams laid over each other, drawn as one.
+fn beam_color(copies: usize) -> u32 {
+    let alpha = 1.0 - (1.0 - BEAM_ALPHA).powi(copies as i32);
+    ((alpha * 255.0).round() as u32) << 24 | BEAM_RGB
+}
+
+/// The beam's two crossed quads (`LaserParticleGroup`: turned 45° and 135° about the beam;
+/// `LaserFeatureRenderer`: `scale` blocks to each side), corners from the far end's left.
+pub fn beam_quads(from: [f64; 3], to: [f64; 3], scale: f64) -> [[[f64; 3]; 4]; 2] {
+    let axis = (0..3).max_by(|a, b| (to[*a] - from[*a]).abs().total_cmp(&(to[*b] - from[*b]).abs())).unwrap_or(1);
+    let half = scale * std::f64::consts::FRAC_1_SQRT_2;
     [1.0, -1.0].map(|turn| {
-        let corner = |along: f32, side: f32| {
-            let mut p = [0.5; 3];
-            p[axis] += normal[axis] as f32 * (0.5 + along);
+        let corner = |mut p: [f64; 3], side: f64| {
             p[(axis + 1) % 3] += side * half;
             p[(axis + 2) % 3] += side * turn * half;
             p
         };
-        [corner(length, -1.0), corner(0.0, -1.0), corner(0.0, 1.0), corner(length, 1.0)]
+        [corner(to, -1.0), corner(from, -1.0), corner(from, 1.0), corner(to, 1.0)]
     })
+}
+
+/// `register_render_pipelines`: the texture in the beam's colour, laid over the frame, hidden
+/// behind the world, writing no depth.
+pub fn register_pipelines(event: &mut mod_api::RegisterRenderPipelinesEvent<'_>) {
+    let id = |s: &str| Identifier::parse(s).expect("a valid id");
+    event.pipelines.push(RenderPipeline::new(id(BEAM_PIPELINE), id("mekanism:sps"), PipelineBlend::Translucent, WorldDepth::Tested).optional().textured(PipelineTexture::Sprite(id(BEAM_SPRITE))));
+}
+
+/// `submit_custom_geometry`: takes in the beams received and draws those alive.
+pub fn draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::SubmitCustomGeometryEvent<'_>) {
+    let now = event.view.game_time;
+    let mut shown = BEAMS.lock().unwrap_or_else(|e| e.into_inner());
+    let (dimension, beams) = shown.get_or_insert_default();
+    if *dimension != host.dimension() {
+        *dimension = host.dimension().to_owned();
+        beams.0.clear();
+    }
+    for beam in std::mem::take(&mut *WAITING.lock().unwrap_or_else(|e| e.into_inner())) {
+        beams.take(beam, now);
+    }
+    beams.age(now);
+    let mut quads = beams.quads();
+    if quads.is_empty() {
+        return;
+    }
+    quads.truncate(MOST_BEAM_QUADS);
+    // The pipeline is found again after a resource reload.
+    let mut built = BUILT.lock().unwrap_or_else(|e| e.into_inner());
+    for _ in 0..2 {
+        let found = built.or_else(|| host.render_assets().render_pipeline(&Identifier::parse(BEAM_PIPELINE).ok()?).ok());
+        let Some(pipeline) = found else { return };
+        *built = found;
+        match event.draw.pipeline_quads(pipeline, &quads) {
+            Err(PipelineDrawError::Pipeline(_)) => *built = None,
+            _ => return,
+        }
+    }
+}
+
+/// Where a chip starts on `face` of a block with outline `bounds`, for three rolls of 0 to 1
+/// (`ClientLevel.addBreakingBlockEffects`), from the block's corner.
+fn chip_at(bounds: [f64; 6], face: BlockFace, roll: [f64; 3]) -> [f64; 3] {
+    let mut p: [f64; 3] = std::array::from_fn(|i| roll[i] * (bounds[i + 3] - bounds[i] - 0.2) + 0.1 + bounds[i]);
+    match face {
+        BlockFace::Down => p[1] = bounds[1] - 0.1,
+        BlockFace::Up => p[1] = bounds[4] + 0.1,
+        BlockFace::North => p[2] = bounds[2] - 0.1,
+        BlockFace::South => p[2] = bounds[5] + 0.1,
+        BlockFace::West => p[0] = bounds[0] - 0.1,
+        // East.
+        _ => p[0] = bounds[3] + 0.1,
+    }
+    p
+}
+
+/// `PacketHitBlockEffect`: a chip of the block being dug flies from the face hit.
+fn chip(host: &mut dyn ServerHost, level: LevelRef, at: [i32; 3], state: BlockState, face: BlockFace) {
+    let Some(keys) = KEYS.get() else { return };
+    let bounds = level
+        .block_shape(&*host, state, at, BlockShapeKind::Outline)
+        .unwrap_or_default()
+        .into_iter()
+        .reduce(|a, b| std::array::from_fn(|i| if i < 3 { a[i].min(b[i]) } else { a[i].max(b[i]) }))
+        .unwrap_or([0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+    let Some(roll) = level.with_random(host, |r| std::array::from_fn(|_| r.next_double())) else { return };
+    let p = chip_at(bounds, face, roll);
+    let _ = level.send_particles_forced(host, &mod_api::ParticleOptions::simple(keys.chip), Some(state), std::array::from_fn(|i| f64::from(at[i]) + p[i]), [0.0; 3], 0.0, 1);
 }
 
 /// The box the beam fills from `from` to `to` (`getLaserBox`).
@@ -210,9 +359,8 @@ impl Catch<'_> {
 }
 
 /// Fires `energy` out of the front of the laser at `pos` (`TileEntityBasicLaser.fireLaser`),
-/// keeping its digging in `nbt`; a tractor beam's catch goes into `catch`.
-/// Fires `energy` out of the front; true when an entity was in the beam
-/// (`setEmittingRedstone(!hitEntities.isEmpty())`).
+/// keeping its digging in `nbt`; a tractor beam's catch goes into `catch`. True when an entity
+/// was in the beam (`setEmittingRedstone(!hitEntities.isEmpty())`).
 fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direction, energy: i64, nbt: &mut Compound, mut catch: Option<&mut Catch<'_>>) -> bool {
     let Some(keys) = KEYS.get() else { return false };
     let n = facing.normal();
@@ -221,35 +369,39 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
         let c = centre(pos);
         [c[0] + f64::from(n[0]) * d, c[1] + f64::from(n[1]) * d, c[2] + f64::from(n[2]) * d]
     };
-    let from = along(0.501);
-    let mut hit = None;
-    for i in 1..=range() {
-        let at = [pos[0] + n[0] * i, pos[1] + n[1] * i, pos[2] + n[2] * i];
-        let Some(block) = level.block(&*host, at) else { break };
-        if !keys.air.contains(&block) {
-            hit = Some((at, block, i));
-            break;
-        }
+    let mut from = along(0.501);
+    let mut to = along(0.501 + f64::from(range()) - 0.002);
+    // By outlines, so through the empty part of slabs, torches and grass. None (an unloaded
+    // chunk in the way) hits nothing.
+    let hit = level.clip(&*host, from, to, ClipBlock::Outline, ClipFluid::None).filter(|h| !h.miss);
+    if let Some(h) = &hit {
+        to = h.location;
     }
-    let to = hit.map_or_else(|| along(0.501 + f64::from(range()) - 0.002), |(_, _, i)| along(f64::from(i) - 0.5));
     // Entities in the beam, nearest first.
     let mut remaining = energy;
-    let (min, max) = beam_box(facing, from, to, beam_width(energy));
-    let mut entities: Vec<(f64, mod_api::EntityRef)> = level
+    let mut width = beam_width(energy);
+    let (min, max) = beam_box(facing, from, to, width);
+    let mut entities: Vec<(f64, mod_api::EntityRef, [f64; 3])> = level
         .entities_in(&*host, min, max)
         .unwrap_or_default()
         .into_iter()
         .filter_map(|e| {
             let p = e.position(&*host)?;
-            Some(((0..3).map(|i| (p[i] - from[i]).powi(2)).sum::<f64>(), e))
+            Some(((0..3).map(|i| (p[i] - from[i]).powi(2)).sum::<f64>(), e, p))
         })
         .collect();
     entities.sort_by(|a, b| a.0.total_cmp(&b.0));
     let found = !entities.is_empty();
-    let full = (0..3).map(|i| (to[i] - from[i]).powi(2)).sum::<f64>().sqrt();
-    let mut beam_end = full;
-    for (d2, e) in entities {
-        let here = d2.sqrt().min(full);
+    // The box of what is left of a beam that got narrower on its way.
+    let mut narrowed: Option<([f64; 3], [f64; 3])> = None;
+    for (_, e, p) in entities {
+        if let Some((min, max)) = narrowed
+            && e.bounding_box(&*host).is_some_and(|[a, b]| !(0..3).all(|i| a[i] < max[i] && b[i] > min[i]))
+        {
+            continue;
+        }
+        // Where the beam is beside the entity.
+        let here: [f64; 3] = std::array::from_fn(|i| if n[i] == 0 { from[i] } else { p[i] });
         // A tractor beam takes dropped items it touches (`handleHitItem`).
         if let (Some(c), Some(item)) = (catch.as_mut(), host.item_entity(e))
             && let Some(stack) = item.stack(&*host)
@@ -287,56 +439,62 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
                 crate::advancements::fire(host, uuid, "mekanism:block_laser");
             }
             remaining = 0;
-            beam_end = here;
+            to = here;
             break;
         }
         let (dissipation, refraction) = living.map_or((0.0, 0.0), |l| crate::mekasuit::laser_shares(&*host, l));
         if dissipation > 0.0 {
             remaining = (remaining as f64 * (1.0 - dissipation.min(1.0))) as i64;
             if remaining == 0 {
-                beam_end = here;
+                to = here;
                 break;
             }
         }
         let value = remaining as f64 / energy_per_damage();
         let mut damage = (remaining as f64 * (1.0 - refraction.min(1.0)) / energy_per_damage()) as f32;
-        if damage <= 0.0 {
-            if refraction > 0.0 {
-                continue;
+        let mut took = refraction > 0.0;
+        if damage > 0.0 {
+            if e.fire_immune(&*host) == Some(false) {
+                let _ = e.set_remaining_fire_ticks(host, value as i32);
             }
-            beam_end = here;
-            break;
-        }
-        if e.fire_immune(&*host) == Some(false) {
-            let _ = e.set_remaining_fire_ticks(host, value as i32);
-        }
-        let health = living.and_then(|l| l.health(&*host));
-        let player = e.uuid(host).filter(|u| host.player(*u).is_some());
-        let totems = player.and_then(|u| crate::hardcore::totems(&*host, u));
-        if e.hurt(host, "mekanism:laser", damage, None, None) == Some(true) {
-            if let (Some(l), Some(before)) = (living, health) {
-                let after = l.health(&*host).unwrap_or(0.0);
-                damage = (before - after).clamp(0.0, damage);
-                // A player hurt (or killed) by the laser: `mekanism:damage` (laser_death). A totem
-                // used in a hardcore world counts as a death.
-                if let Some(uuid) = player {
-                    let killed = after <= 0.0 || e.is_alive(&*host) == Some(false) || crate::hardcore::totem_used(&*host, uuid, totems);
-                    crate::advancements::fire_damage(host, uuid, "mekanism:laser", killed);
+            let health = living.and_then(|l| l.health(&*host));
+            let player = e.uuid(host).filter(|u| host.player(*u).is_some());
+            let totems = player.and_then(|u| crate::hardcore::totems(&*host, u));
+            if e.hurt(host, "mekanism:laser", damage, None, None) == Some(true) {
+                if let (Some(l), Some(before)) = (living, health) {
+                    let after = l.health(&*host).unwrap_or(0.0);
+                    damage = (before - after).clamp(0.0, damage);
+                    // A player hurt (or killed) by the laser: `mekanism:damage` (laser_death). A
+                    // totem used in a hardcore world counts as a death.
+                    if let Some(uuid) = player {
+                        let killed = after <= 0.0 || e.is_alive(&*host) == Some(false) || crate::hardcore::totem_used(&*host, uuid, totems);
+                        crate::advancements::fire_damage(host, uuid, "mekanism:laser", killed);
+                    }
                 }
+                remaining = (remaining - (energy_per_damage() * f64::from(damage)) as i64).max(0);
+                if remaining == 0 {
+                    to = here;
+                    break;
+                }
+                took = true;
             }
-            remaining = (remaining - (energy_per_damage() * f64::from(damage)) as i64).max(0);
-            if remaining == 0 {
-                beam_end = here;
-                break;
-            }
+        }
+        // The beam goes on narrower behind an entity that took of it.
+        let left = beam_width(remaining);
+        if took && width - left > 0.01 {
+            show_beam(host, level, from, here, width);
+            width = left;
+            from = here;
+            narrowed = Some(beam_box(facing, from, to, width));
         }
     }
-    // What the client draws (`LaserParticleData`): length and width, in thousandths.
-    nbt.insert("beam".into(), Tag::IntArray(vec![(beam_end * 1000.0) as i32, (beam_width(energy) * 1000.0) as i32]));
-    let Some((at, block, _)) = hit.filter(|_| remaining > 0) else {
+    show_beam(host, level, from, to, width);
+    let target = hit.filter(|_| remaining > 0).and_then(|h| Some((h.block, level.block_state(&*host, h.block)?, h.face)));
+    let Some((at, state, face)) = target else {
         nbt.remove(&"digging".into());
         return found;
     };
+    let block = state.block();
     let digging = match nbt.get(&"digging".into()) {
         Some(Tag::IntArray(v)) if v.len() == 3 => Some([v[0], v[1], v[2]]),
         _ => None,
@@ -357,14 +515,16 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
             let _ = be.merge_data(host, patch);
         }
     } else if crate::fusion::receive_laser(host, level, at, remaining as u64).is_none() {
-        // Any other block is dug (`aestheticWorldDamage`, on by default).
-        if !crate::settings::server_bool(&*host, crate::settings::WORLD_DAMAGE, true) {
-            return found;
-        }
-        let hardness = level.block_state(&*host, at).and_then(|state| mod_api::HostBlockStates::block_states(&*host).destroy_speed(state)).unwrap_or(-1.0);
+        // Any other block is dug.
+        let hardness = mod_api::HostBlockStates::block_states(&*host).destroy_speed(state).unwrap_or(-1.0);
         if hardness >= 0.0 {
             progress += remaining;
-            if progress as f64 >= f64::from(hardness) * energy_per_hardness() {
+            if (progress as f64) < f64::from(hardness) * energy_per_hardness() {
+                chip(host, level, at, state, face);
+            } else if !crate::settings::server_bool(&*host, crate::settings::WORLD_DAMAGE, true) {
+                // `aestheticWorldDamage`, on by default: off, it digs for nothing.
+                progress = 0;
+            } else {
                 let tool = mod_api::ItemStack::of(keys.disassembler);
                 match catch.as_mut() {
                     // `handleBreakBlock`: the drops go into the slots, the rest out in front.
@@ -544,6 +704,10 @@ impl mod_api::BlockEntityPart for Laser {
         let Some(keys) = KEYS.get() else { return };
         let pos = event.pos;
         let Some(facing) = level.block_property(&*host, pos, "facing").and_then(|f| crate::transfer::direction(&f)) else { return };
+        // Worlds of older versions have the beam saved, which nothing reads now.
+        if event.entity.nbt.remove(&"beam".into()).is_some() {
+            *event.reply = mod_api::BlockEntityTickReply::Changed;
+        }
         let stored = crate::power::energy_of(&event.entity.nbt);
         let block = level.block(&*host, pos);
         let amplifier = block == Some(keys.amplifier);
@@ -608,10 +772,8 @@ impl mod_api::BlockEntityPart for Laser {
                 saw_entity = fire(host, level, pos, facing, firing, &mut event.entity.nbt, None);
             }
         } else {
-            // Digging starts over once the laser stops, and the beam goes out.
-            let dug = event.entity.nbt.remove(&"digging".into()).is_some();
-            let lit = event.entity.nbt.remove(&"beam".into()).is_some();
-            if dug || lit {
+            // Digging starts over once the laser stops.
+            if event.entity.nbt.remove(&"digging".into()).is_some() {
                 *event.reply = mod_api::BlockEntityTickReply::Changed;
             }
         }
@@ -654,34 +816,10 @@ impl mod_api::BlockEntityPart for Laser {
         }
     }
 
-    /// The client sees the beam (`LaserParticleData`).
     fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
         let mut tag = Compound::new();
-        if let Some(beam) = event.entity.nbt.get(&"beam".into()) {
-            tag.insert("beam".into(), beam.clone());
-        }
         crate::security_tab::tag_into(&event.entity.nbt, &mut tag);
         Some(tag)
-    }
-
-    /// The beam (`LaserParticle`): two crossed full-bright quads of its texture out of the front,
-    /// as long as it reaches and as wide as its energy. Drawn here by the block entity, not as a
-    /// particle: a mod's particle is a square facing the camera.
-    fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
-        let Some(Tag::IntArray(b)) = event.entity.nbt.get(&"beam".into()) else { return };
-        let [length, width] = [b.first(), b.get(1)].map(|v| v.copied().unwrap_or(0) as f32 / 1000.0);
-        if length <= 0.0 {
-            return;
-        }
-        let states = mod_api::HostBlockStates::block_states(host);
-        let Some(facing) = event.state.property(&states, "facing").ok().flatten().and_then(crate::transfer::direction) else { return };
-        let draw = &mut *event.draw;
-        draw.unlit(true);
-        for [a, b, c, d] in beam_quads(facing.normal(), length, width) {
-            draw.quad(BEAM_SPRITE, [a, b, c, d], [0.0, 0.0, 16.0, 16.0], 0xFF_FF_FF);
-            draw.quad(BEAM_SPRITE, [d, c, b, a], [16.0, 0.0, 0.0, 16.0], 0xFF_FF_FF);
-        }
-        draw.unlit(false);
     }
 
     /// The tractor beam's experience button (0): the stored experience goes to the player
@@ -1011,10 +1149,18 @@ pub fn register(r: &mut dyn Registrar) {
         laser: r.block_key("mekanism:laser"),
         amplifier: r.block_key("mekanism:laser_amplifier"),
         tractor: r.block_key("mekanism:laser_tractor_beam"),
-        air: [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")],
         // `ItemAtomicDisassembler.fullyChargedStack`: loot looks at the item, not its charge.
         disassembler: r.item_key("mekanism:atomic_disassembler"),
+        chip: r.particle_key("minecraft:block"),
     };
+    let token = r.payload_handlers().registrar("2").play_to_client_typed::<Beam>(PayloadId("mekanism:laser_beam".into()), |value, _| {
+        let mut waiting = WAITING.lock().unwrap_or_else(|e| e.into_inner());
+        if waiting.len() < MOST_BEAMS {
+            waiting.push(value);
+        }
+        Ok(())
+    });
+    let _ = TOKEN.set(token);
     // Lasers take energy at the back only (`provide_back_energy` below); amplifiers take only beams
     // and give to cables on every side.
     r.block_energy(
@@ -1096,15 +1242,49 @@ mod tests {
         assert!(shield_faces(90.0, [0.0, 64.0, 0.0], [-5.0, 64.0, 0.0]));
         assert_eq!(shield_wear(2.0), 0);
         assert_eq!(shield_wear(8.4), 9);
-        // A beam 2 blocks north (-z), 0.5 wide.
-        let quads = beam_quads([0, 0, -1], 2.0, 0.5);
-        for q in quads {
-            assert_eq!([q[0][2], q[1][2], q[2][2], q[3][2]], [-2.0, 0.0, 0.0, -2.0]);
+    }
+
+    #[test]
+    fn a_beam_is_two_crossed_quads() {
+        // 2 blocks north (-z), half a block to each side.
+        for q in beam_quads([0.5, 0.5, 0.0], [0.5, 0.5, -2.0], 0.5) {
+            assert_eq!(q.map(|c| c[2]), [-2.0, 0.0, 0.0, -2.0]);
             // Half a block to each side of the middle, across the diagonal.
             let across = [q[2][0] - q[1][0], q[2][1] - q[1][1]];
             assert!((across[0].hypot(across[1]) - 1.0).abs() < 1e-6);
         }
-        assert_eq!(beam_quads([0, 1, 0], 1.0, 0.1)[0][0][1], 2.0);
+        assert_eq!(beam_quads([0.5, 1.0, 0.5], [0.5, 2.0, 0.5], 0.1)[0][0][1], 2.0);
+    }
+
+    #[test]
+    fn a_beam_lives_five_ticks_and_its_copies_overlap() {
+        let beam = Beam::new([0.0; 3], [0.0, 0.0, 9.0], 0.1);
+        let mut beams = Beams::default();
+        for now in 100..110 {
+            beams.take(beam, now);
+            beams.age(now);
+        }
+        let quads = beams.quads();
+        assert_eq!((quads.len(), quads[0].color), (2, beam_color(5)), "one a tick: five at a time");
+        assert_eq!((beam_color(1), beam_color(5)), (0x1A_FF_00_00, 0x6A_FF_00_00));
+        beams.take(Beam::new([0.0; 3], [0.0, 0.0, 9.0], 0.05), 109);
+        assert_eq!(beams.quads().len(), 4, "a narrower one is another");
+        beams.age(113);
+        assert_eq!(beams.quads()[0].color, beam_color(1));
+        beams.age(114);
+        assert!(beams.0.is_empty());
+        beams.take(beam, 500);
+        beams.age(3);
+        assert!(beams.0.is_empty(), "another world's clock");
+    }
+
+    #[test]
+    fn chips_fly_from_the_face_hit() {
+        let slab = [0.0, 0.0, 0.0, 1.0, 0.5, 1.0];
+        let up = chip_at(slab, BlockFace::Up, [0.0, 0.5, 1.0]);
+        assert!([0.1, 0.6, 0.9].iter().zip(up).all(|(a, b)| (a - b).abs() < 1e-9), "{up:?}");
+        assert_eq!(chip_at(slab, BlockFace::West, [0.5; 3])[0], -0.1);
+        assert!((chip_at(slab, BlockFace::South, [0.5; 3])[2] - 1.1).abs() < 1e-9);
     }
 
     #[test]

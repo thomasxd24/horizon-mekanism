@@ -47,8 +47,14 @@ struct Keys {
     port: BlockKey,
     glass: BlockKey,
     air: [BlockKey; 3],
-    cells: Vec<(BlockKey, u64)>,
-    providers: Vec<(BlockKey, u64)>,
+    /// By tier; what they hold and move is read when used ([`cells`], [`providers`]).
+    cells: Vec<BlockKey>,
+    providers: Vec<BlockKey>,
+}
+
+/// What the cell `block` holds as the settings have it now, if it is one.
+fn cell_capacity(keys: &Keys, block: BlockKey) -> Option<u64> {
+    keys.cells.iter().position(|c| *c == block).map(|tier| cells()[tier].1)
 }
 
 static KEYS: OnceLock<Keys> = OnceLock::new();
@@ -60,7 +66,7 @@ fn cell_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Cell {
         Some(k) if k == keys.casing => Cell::Frame,
         Some(k) if k == keys.port || k == keys.glass => Cell::Face,
         Some(k) if keys.air.contains(&k) => Cell::Air,
-        Some(k) if keys.cells.iter().chain(&keys.providers).any(|(c, _)| *c == k) => Cell::Inner,
+        Some(k) if keys.cells.iter().chain(&keys.providers).any(|c| *c == k) => Cell::Inner,
         Some(_) => Cell::Other,
     }
 }
@@ -102,7 +108,8 @@ pub fn matrix_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<Matr
     let rates = match known {
         Some((at, r)) if now >= at && now - at < 20 => r,
         _ => {
-            let r = rate(cuboid.inside().map(|p| level.block(host, p)), &keys.cells, &keys.providers);
+            let by = |keys: &[BlockKey], tiers: [(&str, u64); 4]| keys.iter().zip(tiers).map(|(k, (_, n))| (*k, n)).collect::<Vec<_>>();
+            let r = rate(cuboid.inside().map(|p| level.block(host, p)), &by(&keys.cells, cells()), &by(&keys.providers, providers()));
             let mut cache = RATES.lock().unwrap();
             let map = cache.get_or_insert_with(HashMap::new);
             if map.len() > 1024 {
@@ -179,11 +186,11 @@ fn long(v: u64) -> Tag {
     Tag::Long(v.min(i64::MAX as u64) as i64)
 }
 
-/// `energy` as the cell at `pos` can hold it; none when no cell is there.
+/// `energy` as the cell at `pos` keeps it, over its capacity too (`BasicEnergyContainer`, whose
+/// `deserialize` doesn't clamp); none when no cell is there.
 pub fn cell_energy(host: &dyn Host, level: LevelRef, pos: [i32; 3], energy: i64) -> Option<i64> {
     let block = level.block(host, pos)?;
-    let (_, capacity) = KEYS.get()?.cells.iter().find(|(c, _)| *c == block)?;
-    Some(energy.clamp(0, (*capacity).min(i64::MAX as u64) as i64))
+    KEYS.get()?.cells.contains(&block).then(|| energy.max(0))
 }
 
 /// One cell of a matrix: where, how much it can hold and how much it does.
@@ -225,7 +232,7 @@ fn cells_of(host: &dyn Host, level: LevelRef, m: &Matrix, now: i64) -> Option<(i
         .inside()
         .filter_map(|p| {
             let block = level.block(host, p)?;
-            keys.cells.iter().find(|(c, _)| *c == block).map(|(_, n)| (p, *n))
+            cell_capacity(keys, block).map(|n| (p, n))
         })
         .collect();
     let cells = match known {
@@ -234,7 +241,7 @@ fn cells_of(host: &dyn Host, level: LevelRef, m: &Matrix, now: i64) -> Option<(i
             .into_iter()
             .map(|(pos, capacity)| {
                 let data = host.block_entity(level, pos).and_then(|e| e.data(host)).unwrap_or_default();
-                Held { pos, capacity, energy: read_long(&data, "energy").min(capacity) }
+                Held { pos, capacity, energy: read_long(&data, "energy") }
             })
             .collect(),
     };
@@ -262,7 +269,8 @@ fn share(cells: &mut [Held], total: u64) -> Vec<usize> {
         if add == 0 && take == 0 {
             break;
         }
-        let (more, less) = (add.min(c.capacity - c.energy), take.min(c.energy));
+        // A cell over a lowered capacity keeps what it has and takes no more.
+        let (more, less) = (add.min(c.capacity.saturating_sub(c.energy)), take.min(c.energy));
         if more + less > 0 {
             c.energy = c.energy + more - less;
             (add, take) = (add - more, take - less);
@@ -306,10 +314,11 @@ fn settle_cells(host: &mut dyn ServerHost, level: LevelRef, m: &Matrix, now: i64
     true
 }
 
-/// The energy the matrix holds, cut to its capacity.
+/// The energy the matrix holds: at most its capacity, or what its cells held before a setting
+/// lowered theirs.
 fn stored(host: &dyn Host, level: LevelRef, m: &Matrix) -> u64 {
     let data = host.block_entity(level, m.cuboid.min).and_then(|e| e.data(host)).unwrap_or_default();
-    read_energy(&data).min(m.capacity)
+    read_energy(&data).min(m.capacity.max(read_long(&data, IN_CELLS)))
 }
 
 fn set_stored(host: &mut dyn ServerHost, level: LevelRef, m: &Matrix, energy: u64) -> bool {
@@ -631,9 +640,9 @@ fn parts(host: &dyn Host, level: LevelRef, m: &Matrix) -> (usize, usize) {
     let Some(keys) = KEYS.get() else { return (0, 0) };
     let (mut c, mut p) = (0, 0);
     for b in m.cuboid.inside().filter_map(|at| level.block(host, at)) {
-        if keys.cells.iter().any(|(k, _)| *k == b) {
+        if keys.cells.contains(&b) {
             c += 1;
-        } else if keys.providers.iter().any(|(k, _)| *k == b) {
+        } else if keys.providers.contains(&b) {
             p += 1;
         }
     }
@@ -684,8 +693,8 @@ pub fn register(r: &mut dyn Registrar) {
     let port = r.block_key("mekanism:induction_port");
     let glass = r.block_key("mekanism:structural_glass");
     let air = [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")];
-    let cells = cells().iter().map(|(t, c)| (r.block_key(&format!("mekanism:{t}_induction_cell")), *c)).collect();
-    let providers = providers().iter().map(|(t, c)| (r.block_key(&format!("mekanism:{t}_induction_provider")), *c)).collect();
+    let cells = cells().iter().map(|(t, _)| r.block_key(&format!("mekanism:{t}_induction_cell"))).collect();
+    let providers = providers().iter().map(|(t, _)| r.block_key(&format!("mekanism:{t}_induction_provider"))).collect();
     crate::mb_cache::add_family("induction", vec![casing], &[KEY, IN_CELLS], |h, l, p| matrix_at(h, l, p).map(|m| m.cuboid.min));
     for (tier, _) in self::cells() {
         let name = format!("{tier}_induction_cell");
@@ -712,6 +721,25 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The advanced tiers only: other tests read the others' defaults.
+    #[test]
+    fn a_changed_setting_changes_cells_and_a_full_cell_keeps_its_energy() {
+        use crate::config::tiers;
+        for (setting, of) in [(&tiers::INDUCTION_CELL_CAPACITY[1].0, cells as fn() -> [(&'static str, u64); 4]), (&tiers::INDUCTION_PROVIDER_OUTPUT[1].0, providers)] {
+            let before = of()[1];
+            setting.read(Some("1234"));
+            let now = of()[1].1;
+            setting.read(None);
+            assert_eq!((now, of()[1]), (1_234, before));
+        }
+        // 100 J in a cell lowered to 40: nothing more goes in, and it empties as any other.
+        let mut cells = vec![Held { pos: [0; 3], capacity: 40, energy: 100 }, Held { pos: [1, 0, 0], capacity: 40, energy: 0 }];
+        assert_eq!(share(&mut cells, 110), vec![1]);
+        assert_eq!((cells[0].energy, cells[1].energy), (100, 10));
+        assert_eq!(share(&mut cells, 30), vec![0]);
+        assert_eq!(sum(&cells), 30);
+    }
 
     /// Energy goes cell by cell, and no joule is made or lost when one is taken out or put in.
     #[test]

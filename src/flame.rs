@@ -30,6 +30,7 @@ use mod_api::{
     AttachmentCodec, AttachmentError, AttachmentQueries, AttachmentType, BlockFace, ClipBlock, ClipFluid, Compound, EntityRef, EntitySpawn, Hand, Holder, Host, Identifier, ItemStack, LevelRef, MainHand, ModelRef, PlayerRef, RecipeInput,
     BlockKey, BlockState, BlockUpdateFlags, GameEventContext, RandomSource, Registrar, ServerHost, SoundSource, SpawnBody, StatType, Tag,
 };
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
 pub const ENTITY: &str = "mekanism:flame";
@@ -42,6 +43,7 @@ const POWER: f64 = 0.5;
 const INACCURACY: f64 = 0.0172275;
 /// `EntityFlame`'s width and height.
 const SIZE: f64 = 0.5;
+const EYE_HEIGHT: f64 = 0.13;
 /// How old a dropped stack must be to smelt or burn in Heat mode.
 const ITEM_AGE: i32 = 100;
 const EXTINGUISH: &str = "minecraft:block.fire.extinguish";
@@ -224,6 +226,10 @@ pub fn tick(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef, age: i32) 
         return;
     }
     let owner = flame.owner.and_then(|u| level.entity_by_uuid(&*host, mod_api::EntityUuid(u)));
+    // `Projectile.tick`: heard once, from its shooter.
+    if age == 1 {
+        let _ = level.game_event(host, "minecraft:projectile_shoot", at, GameEventContext { source_entity: owner, affected_state: None });
+    }
     // The box it sweeps this tick, a block wider all round (`expandTowards`, `inflate`).
     let half = SIZE / 2.0;
     let low = [at[0] - half, at[1], at[2] - half];
@@ -246,10 +252,17 @@ pub fn tick(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef, age: i32) 
         let invulnerable = victim.and_then(|v| v.abilities(&*host)).is_some_and(|a| a.invulnerable);
         // It flies through a player it can't harm, and through the block behind them.
         block = None;
-        if !spared && !invulnerable {
-            hit_entity(host, level, &flame, e, owner, target);
-            let _ = e.discard(host);
-            return;
+        if !spared {
+            if !invulnerable {
+                hit_entity(host, level, &flame, e, owner, target);
+            }
+            // `Projectile.onHit`, also for one it does nothing to.
+            let place = target.position(&*host).unwrap_or(at);
+            let _ = level.game_event(host, "minecraft:projectile_land", place, GameEventContext { source_entity: Some(e), affected_state: None });
+            if !invulnerable {
+                let _ = e.discard(host);
+                return;
+            }
         }
     }
     if let Some(hit) = block {
@@ -736,7 +749,44 @@ pub fn resolve(host: &dyn mod_api::ClientHost) {
     *MODEL_REF.lock().unwrap_or_else(|e| e.into_inner()) = made;
 }
 
-/// Where the model goes for a flame at `at` flying along `motion`: the instance's origin and its
+/// Which way a flame of `rotation` points (`RenderFlame.submit`): [`facing`] back.
+fn pointing([yaw, pitch]: [f32; 2]) -> [f64; 3] {
+    let (sy, cy) = f64::from(yaw).to_radians().sin_cos();
+    let (sp, cp) = f64::from(pitch).to_radians().sin_cos();
+    [sy * cp, sp, cy * cp]
+}
+
+/// How far the way of a flame this client knows of was searched for blocks, in ticks of its
+/// life, and when it meets one.
+#[derive(Clone, Copy, Debug, Default)]
+struct Path {
+    ticks: f64,
+    ends: Option<f64>,
+}
+
+impl Path {
+    /// Whether it still flies at `age`. `meets` tells how far (0 to 1) between two ages a block
+    /// is in its way; it is asked once a tick of flight.
+    fn flies(&mut self, age: f64, meets: impl FnOnce(f64, f64) -> Option<f64>) -> bool {
+        let next = age.ceil();
+        if self.ends.is_none() && next > self.ticks {
+            self.ends = meets(self.ticks, next).map(|t| self.ticks + (next - self.ticks) * t);
+            self.ticks = next;
+        }
+        self.ends.is_none_or(|end| age < end)
+    }
+}
+
+static PATHS: Mutex<Option<HashMap<u32, Path>>> = Mutex::new(None);
+
+/// Whether Java shows a flame `off` from the camera: within its tracking range on the level
+/// (4 chunks) and `Entity.shouldRenderAtSqrDistance` of its half block box.
+fn in_sight(off: [f64; 3], render_distance: i32, entity_distance: f32) -> bool {
+    let scale = (f64::from(render_distance) / 8.0).clamp(1.0, 2.5) * f64::from(entity_distance);
+    off[0].hypot(off[2]) <= 64.0 && off.iter().map(|v| v * v).sum::<f64>() < (SIZE * 64.0 * scale).powi(2)
+}
+
+/// Where the model goes for a flame at `at` pointing along `motion`: the instance's origin and its
 /// 3 by 4 matrix (rows), at the model's 0.9 scale and its box 4 texels behind the flame's place.
 fn pose(at: [f64; 3], motion: [f64; 3]) -> ([f64; 3], [f32; 12]) {
     let length = motion.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-9);
@@ -750,12 +800,16 @@ fn pose(at: [f64; 3], motion: [f64; 3]) -> ([f64; 3], [f32; 12]) {
     (origin, std::array::from_fn(|i| if i % 4 == 3 { 0.0 } else { m[i / 4][i % 4] as f32 }))
 }
 
-/// `submit_custom_geometry`: `RenderFlame.submit` for every flame this client knows of, fading
-/// out over its life.
+/// `submit_custom_geometry`: `RenderFlame.submit` for every flame this client knows of, up to the
+/// block it meets, fading out over its life, in the light where it is.
 pub fn draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::SubmitCustomGeometryEvent<'_>) {
     let Some(model) = *MODEL_REF.lock().unwrap_or_else(|e| e.into_inner()) else { return };
     let Some(level) = host.level(host.dimension()) else { return };
     let Ok(flames) = host.query(&STATE) else { return };
+    let options = host.graphics_options();
+    let mut paths = PATHS.lock().unwrap_or_else(|e| e.into_inner());
+    let paths = paths.get_or_insert_default();
+    let mut known = HashSet::new();
     let mut copies = vec![];
     for row in flames.iter().filter_map(Result::ok) {
         let mod_api::AttachmentHolder::Entity(e) = row.holder else { continue };
@@ -768,10 +822,30 @@ pub fn draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::SubmitCustomGeo
         if life >= 1.0 {
             continue;
         }
-        let (origin, transform) = pose(along(from, flame.motion, age), flame.motion);
+        known.insert(e.id());
+        let meets = |a: f64, b: f64| {
+            let (start, end) = (along(from, flame.motion, a), along(from, flame.motion, b));
+            let hit = level.clip(host, start, end, ClipBlock::Collider, ClipFluid::Any).filter(|h| !h.miss)?;
+            let way = |p: [f64; 3]| (0..3).map(|i| (p[i] - start[i]).powi(2)).sum::<f64>().sqrt();
+            Some(way(hit.location) / way(end).max(1e-9))
+        };
+        if !paths.entry(e.id()).or_default().flies(age, meets) {
+            continue;
+        }
+        let at = along(from, flame.motion, age);
+        if !in_sight(std::array::from_fn(|i| at[i] - event.view.camera[i]), options.render_distance, options.entity_distance) {
+            continue;
+        }
+        // `shootFromRotation` turns it before the shooter's own motion comes on top.
+        let (origin, transform) = pose(at, e.rotation(host).map_or(flame.motion, pointing));
+        // `getLightProbePosition`: at its eyes.
+        let probe = block_of(add(at, [0.0, EYE_HEIGHT, 0.0]));
+        let light = |layer, dark| level.brightness(host, layer, probe).unwrap_or(dark).clamp(0, 15) as u8;
+        let light = mod_api::LightCoords::new(light(mod_api::LightLayer::Block, 0), light(mod_api::LightLayer::Sky, 15)).unwrap_or(mod_api::LightCoords::FULL_BRIGHT);
         let alpha = ((1.0 - life) * 255.0) as u32;
-        copies.push(mod_api::ModelInstance::new(origin, transform, 0xFFFF_FFFF, mod_api::LightCoords::FULL_BRIGHT, mod_api::Overlay::NONE).with_color(alpha << 24 | 0xFF_FF_FF));
+        copies.push(mod_api::ModelInstance::new(origin, transform, 0xFFFF_FFFF, light, mod_api::Overlay::NONE).with_color(alpha << 24 | 0xFF_FF_FF));
     }
+    paths.retain(|id, _| known.contains(id));
     if !copies.is_empty() {
         let _ = event.draw.draw_model_instances(model, &copies);
     }
@@ -779,8 +853,9 @@ pub fn draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::SubmitCustomGeo
 
 pub fn register(r: &mut dyn Registrar) {
     let _ = SMOKE.set(r.particle_key("minecraft:smoke"));
-    // The entity stays where it was shot, so its box is in nothing's way.
-    let _ = r.declare_general_entity(ENTITY, mod_api::GeneralEntityCategory::Misc, SIZE, SIZE, mod_api::GeneralSavePolicy::Save, true, 4, 1, 1, &[]);
+    // The entity stays where it was shot, so its box is in nothing's way, and it is tracked 3
+    // chunks further than Java's 4: the flame gets 40 blocks away from it ([`in_sight`]).
+    let _ = r.declare_general_entity(ENTITY, mod_api::GeneralEntityCategory::Misc, SIZE, SIZE, mod_api::GeneralSavePolicy::Save, true, 7, 1, 1, &[]);
     #[cfg(not(target_arch = "wasm32"))]
     r.entity_part(ENTITY, Part);
 }
@@ -847,6 +922,27 @@ mod tests {
     fn faces_where_it_flies() {
         assert_eq!(facing([0.5, 0.0, 0.0]), [90.0, 0.0]);
         assert_eq!(facing([0.0, 0.5, 0.0])[1], 90.0);
+        for dir in [[0.6, 0.0, 0.8], [-0.36, 0.8, -0.48], [0.0, -1.0, 0.0]] {
+            let back = pointing(facing(dir));
+            assert!((0..3).all(|i| (back[i] - dir[i]).abs() < 1e-6), "{dir:?} {back:?}");
+        }
+    }
+
+    #[test]
+    fn it_is_drawn_up_to_the_block_it_meets() {
+        // A wall 2.5 ticks of flight away.
+        let wall = |a: f64, b: f64| (a..b).contains(&2.5).then(|| (2.5 - a) / (b - a));
+        let mut path = Path::default();
+        assert!(path.flies(0.2, wall) && path.flies(1.9, wall) && path.flies(2.4, wall));
+        assert!(path.flies(2.45, |_, _| panic!("once a tick")));
+        assert!(!path.flies(2.6, wall) && !path.flies(7.0, wall));
+        assert!(!Path::default().flies(9.3, wall), "first seen past it");
+    }
+
+    #[test]
+    fn it_is_seen_from_as_far_as_java_shows_it() {
+        assert!(in_sight([31.0, 0.0, 0.0], 8, 1.0) && !in_sight([33.0, 0.0, 0.0], 8, 1.0));
+        assert!(in_sight([60.0, 0.0, 0.0], 16, 1.0) && !in_sight([65.0, 0.0, 0.0], 32, 1.0));
     }
 
     #[test]

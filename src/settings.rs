@@ -38,6 +38,8 @@ pub const HUD_DANGER_COLOR: &str = "hud_danger_color";
 pub const HUD_JITTER: &str = "hud_jitter";
 /// `ClientConfig.hudCompassEnabled`.
 pub const HUD_COMPASS: &str = "meka_suit_helmet_compass";
+/// `LocalConfig.enableDecayTimers`: the time radiation takes to decay on the MekaSuit's HUD.
+pub const DECAY_TIMERS: &str = "enable_decay_timers";
 
 /// `ClientConfig.qioAutoFocusSearchBar`, also switched by the QIO dashboards' tab.
 pub const QIO_AUTO_FOCUS: &str = "qio_auto_focus_search_bar";
@@ -102,6 +104,7 @@ const HUD_KEY: &str = "key_hud";
 
 /// Client tick: each press of the HUD key flips `enableHUD` (`MekanismKeyHandler`).
 pub fn client_tick(host: &mut dyn ClientHost) {
+    crate::windows::client_tick(&*host);
     while host.consume_click(crate::MOD_ID, HUD_KEY) {
         toggle_client(&*host, HUD, true);
     }
@@ -125,6 +128,7 @@ pub fn register(r: &mut dyn Registrar) {
         SettingSpec::color(HUD_DANGER_COLOR, "MekaSuit helmet HUD danger colour", 0xFF_38_3C),
         SettingSpec::range(HUD_JITTER, "MekaSuit helmet HUD jitter", 1.0, 100.0, 0.1, 6.0),
         SettingSpec::toggle(HUD_COMPASS, "MekaSuit helmet compass", true),
+        SettingSpec::toggle(DECAY_TIMERS, "Radiation decay times on the MekaSuit helmet HUD", true),
         SettingSpec::toggle(crate::machine_sound::SETTING, "Machine sounds", true),
         SettingSpec::toggle(PLAYER_SOUNDS, "Gear sounds (jetpack, scuba mask, flamethrower)", true),
         SettingSpec::range(BASE_VOLUME, "Mekanism sound volume", 0.0, 10.0, 0.1, 1.0),
@@ -143,6 +147,7 @@ pub fn register(r: &mut dyn Registrar) {
     ] {
         let _ = r.register_setting(spec);
     }
+    crate::windows::register_settings(r);
 }
 
 #[cfg(test)]

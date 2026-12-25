@@ -23,7 +23,7 @@
 
 use mod_api::serde_json::{self, Value};
 use mod_api::{Compound, CraftingGrid, CraftingRecipeCodec, CraftingRecipeKind, Host, Identifier, ItemKey, ItemStack, Registrar, Tag};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::RwLock;
 
 /// The serializer `tools/convert.py` names in the rewritten recipes.
@@ -72,6 +72,20 @@ struct ItemInfo {
     keys: HashMap<String, ItemKey>,
     max_stack: HashMap<ItemKey, u32>,
     max_damage: HashMap<ItemKey, u32>,
+    takes: Takes,
+}
+
+/// The items a machine's slots take: what its recipes name, read with the tags.
+#[derive(Default)]
+struct Takes {
+    /// By recipe type: what goes in the input slot, and the combiner's extra one.
+    inputs: HashMap<String, [HashSet<ItemKey>; 2]>,
+    /// `mekanism:energy_conversion`.
+    energy: HashSet<ItemKey>,
+    /// `mekanism:chemical_conversion`, with the chemical they become.
+    chemicals: Vec<(HashSet<ItemKey>, String)>,
+    /// Filled buckets.
+    buckets: HashMap<ItemKey, String>,
 }
 
 static ITEMS: RwLock<Option<ItemInfo>> = RwLock::new(None);
@@ -235,12 +249,27 @@ fn merge_data(result: &mut ItemStack, inputs: &[&ItemStack], info: Option<&ItemI
     let keeps = crate::keep::item_keeps(result.item());
     let parts = crate::tooltips::kept_parts(&id_of(result));
     let has = |part: u8| parts & part != 0;
-    let capacity = crate::energy_items::capacity_of(result);
+    // `EnergyRecipeData.applyToStack`: energy over what the result holds is lost.
+    let capacity = crate::energy_items::full_capacity(result, &id_of(result));
     if (keeps && has(crate::tooltips::ENERGY)) || capacity.is_some() {
         let joules: i64 = inputs.iter().filter_map(|s| crate::energy_items::stored(s)).fold(0i64, i64::saturating_add);
-        let joules = capacity.map_or(joules, |c| joules.min(c));
+        let joules = capped(joules, capacity);
         if joules > 0 {
             patch.insert(crate::energy_items::COMPONENT.into(), Tag::Long(joules));
+        }
+    }
+    // The robit's item is no block's, so `keep` doesn't know it.
+    if id_of(result) == ROBIT {
+        let saved: Vec<Compound> = inputs
+            .iter()
+            .filter_map(|s| match comp(s, crate::keep::COMPONENT) {
+                Some(Tag::Compound(c)) => Some(c),
+                _ => None,
+            })
+            .collect();
+        let Some(out) = robit_data(&saved) else { return false };
+        if !out.is_empty() {
+            patch.insert(crate::keep::COMPONENT.into(), Tag::Compound(out));
         }
     }
     if keeps {
@@ -277,6 +306,10 @@ fn merge_data(result: &mut ItemStack, inputs: &[&ItemStack], info: Option<&ItemI
                     Some(None) => {}
                 }
             }
+            // Before the items: a slot takes what goes with its tank's contents.
+            let tanks: Vec<&Compound> = saved.iter().map(|(_, c)| c).collect();
+            let Some(merged) = merge_tanks(out, &tanks, result, &id_of(result)) else { return false };
+            out = merged;
             let held: Vec<(String, Vec<(u32, Compound)>)> = saved.iter().map(|(id, c)| (id.clone(), saved_items(c))).collect();
             // Personal storage takes items too, though its loot table doesn't list them.
             let takes_items = has(crate::tooltips::ITEMS) || id_of(result).starts_with("mekanism:personal_");
@@ -288,12 +321,11 @@ fn merge_data(result: &mut ItemStack, inputs: &[&ItemStack], info: Option<&ItemI
                     };
                     info.and_then(|i| i.keys.get(&id).and_then(|k| i.max_stack.get(k)).copied()).unwrap_or(64)
                 };
-                let Some(placed) = place_items(&id_of(result), &held, max_stack) else { return false };
+                let to = id_of(result);
+                let fits = |role: crate::installers::Role, item: &Compound| info.is_some_and(|i| slot_takes(i, &to, role, item, &out));
+                let Some(placed) = place_items(&to, &held, max_stack, fits) else { return false };
                 out.insert("items".into(), items_tag(&placed));
             }
-            let tanks: Vec<&Compound> = saved.iter().map(|(_, c)| c).collect();
-            let Some(merged) = merge_tanks(out, &tanks, result, &id_of(result)) else { return false };
-            out = merged;
             if !out.is_empty() {
                 patch.insert(crate::keep::COMPONENT.into(), Tag::Compound(out));
             }
@@ -333,6 +365,76 @@ fn merge_data(result: &mut ItemStack, inputs: &[&ItemStack], info: Option<&ItemI
         }
     }
     true
+}
+
+const ROBIT: &str = "mekanism:robit";
+
+/// What a robit takes from its ingredients' saved data: the owner and security mode
+/// (`SecurityRecipeData`). None when the craft fails: two owners, or a personal storage with items
+/// (the robit's item has slots in Mekanism, none here).
+fn robit_data(saved: &[Compound]) -> Option<Compound> {
+    if saved.iter().any(|c| !saved_items(c).is_empty()) {
+        return None;
+    }
+    let securities: Vec<crate::personal::Security> = saved.iter().map(crate::personal::Security::read).collect();
+    let mut out = Compound::new();
+    if let Some(security) = merge_security(&securities)? {
+        security.write(&mut out);
+    }
+    Some(out)
+}
+
+/// `joules`, at most what the result holds.
+fn capped(joules: i64, capacity: Option<i64>) -> i64 {
+    capacity.map_or(joules, |c| joules.min(c))
+}
+
+/// Whether a slot of `block` with this role takes `item` by hand
+/// (`IResourceContainer.isValidForInsertion` of `ItemSlotsBuilder`'s slots), `inside` being what
+/// the block's tanks hold.
+fn slot_takes(info: &ItemInfo, block: &str, role: crate::installers::Role, item: &Compound, inside: &Compound) -> bool {
+    use crate::installers::Role;
+    let Some(stack) = stack_of(info, item, 1) else { return false };
+    let kinds = crate::installers::recipe_types(block);
+    let recipes_take = |side: usize| kinds.iter().any(|k| info.takes.inputs.get(*k).is_some_and(|sides| sides[side].contains(&stack.item())));
+    let chemical_in = |tank: usize| crate::tanks::read_chemicals(inside, &[u64::MAX; 8]).into_iter().nth(tank).filter(|t| t.amount > 0).and_then(|t| t.chemical);
+    let fluid_in = || crate::tanks::read_fluids(inside, &[u32::MAX; 8]).into_iter().next().filter(|t| t.amount > 0).and_then(|t| t.fluid);
+    let fills = |tank: usize, convert: bool| {
+        let tanks = crate::chem_machines::item_tanks(block);
+        let goes_in = |chemical: &str| tanks.as_ref().is_some_and(|t| t.takes_chemical(tank, chemical)) && chemical_in(tank).is_none_or(|c| c == chemical);
+        crate::chem_items::contents(&stack).is_some_and(|(chemical, n)| n > 0 && goes_in(&chemical))
+            || (convert && info.takes.chemicals.iter().any(|(items, chemical)| items.contains(&stack.item()) && goes_in(chemical)))
+    };
+    let tank_fluid = || match stack.components().and_then(|c| c.as_nbt().get(&crate::keep::COMPONENT.into()).cloned()) {
+        Some(Tag::Compound(saved)) => crate::fluid_tank_item::saved_fluid(&saved).filter(|(_, n)| *n > 0),
+        _ => None,
+    };
+    match role {
+        Role::Output | Role::Upgrade => false,
+        Role::Input => recipes_take(0),
+        Role::Extra if kinds.contains(&"mekanism:combining") => recipes_take(1),
+        Role::Extra => fills(0, true),
+        Role::Energy => {
+            info.takes.energy.contains(&stack.item()) || (crate::energy_items::outside(&stack).is_some_and(|o| o.gives) && crate::energy_items::stored(&stack).unwrap_or(0) > 0)
+        }
+        Role::ChemicalFill { tank, convert } => fills(tank, convert),
+        Role::ChemicalDrain(tank) => crate::chem_items::holds(&stack).is_some_and(|h| {
+            let held = crate::chem_items::contents(&stack);
+            match chemical_in(tank) {
+                Some(chemical) => crate::chem_items::room(h, held.as_ref(), &chemical, 1) > 0,
+                None => held.is_none_or(|(_, n)| n < h.capacity),
+            }
+        }),
+        Role::FluidFill => {
+            let fluid = info.takes.buckets.get(&stack.item()).cloned().or_else(|| tank_fluid().map(|(f, _)| f));
+            fluid.is_some_and(|f| crate::chem_machines::item_tanks(block).is_some_and(|t| t.takes_fluid(&f)) && fluid_in().is_none_or(|i| i == f))
+        }
+        Role::FluidDrain => match crate::fluid_tank_item::tank_info(stack.item()) {
+            Some((capacity, _)) => tank_fluid().is_none_or(|(f, n)| n < capacity && fluid_in().is_none_or(|i| i == f)),
+            None => info.ids.get(&stack.item()).is_some_and(|id| id == "minecraft:bucket"),
+        },
+        Role::Drive => info.ids.get(&stack.item()).is_some_and(|id| crate::qio::DRIVES.iter().any(|(d, ..)| d == id)),
+    }
 }
 
 /// The contents of every ingredient's tank in one tank of `capacity` (`ResourceRecipeData`):
@@ -480,13 +582,20 @@ fn family(id: &str) -> &str {
 
 /// `ItemRecipeData.applyToStack` for kept blocks: each ingredient's slot items (by the block
 /// they came from) go into the result's slots that take them, a slot already holding the item
-/// first, then empty ones, a stack at most (`ResourceRecipeData.insertInto`). A machine's or
-/// factory's slots take what the same kind of slot held, but an output slot takes nothing
-/// (`OUTPUT_SLOT_CREATOR` is internal only); a tier of the same block keeps each slot as it
-/// was. `None` when something doesn't fit.
-fn place_items(result: &str, held: &[(String, Vec<(u32, Compound)>)], max_stack: impl Fn(&Compound) -> u32) -> Option<Vec<(u32, Compound)>> {
+/// first, then empty ones, a stack at most (`ResourceRecipeData.insertInto`). Each item is tried
+/// in every slot of a machine or factory: `fits` says whether a slot's role takes it, what the
+/// same slot of a machine with the same recipes held always goes in, and an output slot takes
+/// nothing (`OUTPUT_SLOT_CREATOR` is internal only). A tier of the same block keeps each slot as
+/// it was. `None` when something doesn't fit.
+fn place_items(
+    result: &str,
+    held: &[(String, Vec<(u32, Compound)>)],
+    max_stack: impl Fn(&Compound) -> u32,
+    fits: impl Fn(crate::installers::Role, &Compound) -> bool,
+) -> Option<Vec<(u32, Compound)>> {
     use crate::installers::Role;
     let to_roles = crate::installers::roles(result);
+    let to_types = crate::installers::recipe_types(result);
     let count_of = |c: &Compound| match c.get(&"count".into()) {
         Some(Tag::Int(n)) => (*n).max(0) as u32,
         Some(Tag::Byte(n)) => (*n).max(0) as u32,
@@ -503,13 +612,16 @@ fn place_items(result: &str, held: &[(String, Vec<(u32, Compound)>)], max_stack:
     let mut out: Vec<(u32, Compound)> = Vec::new();
     for (from, items) in held {
         let from_roles = crate::installers::roles(from);
+        let same_recipes = !to_types.is_empty() && crate::installers::recipe_types(from) == to_types;
         for (slot, item) in items {
-            let takes = |to: u32| match (&from_roles, &to_roles) {
-                (Some(f), Some(t)) => {
-                    let role = f.get(*slot as usize).copied();
-                    role != Some(Role::Output) && role == t.get(to as usize).copied()
+            let from_role = from_roles.as_ref().and_then(|f| f.get(*slot as usize).copied());
+            let takes = |to: u32| {
+                let Some(roles) = &to_roles else { return family(from) == family(result) && to == *slot };
+                match roles.get(to as usize).copied() {
+                    None | Some(Role::Output) => false,
+                    Some(Role::Upgrade) => from_role == Some(Role::Upgrade),
+                    Some(role) => from_role != Some(Role::Upgrade) && ((same_recipes && from_role == Some(role)) || fits(role, item)),
                 }
-                _ => family(from) == family(result) && to == *slot,
             };
             let max = max_stack(item).max(1);
             let mut left = count_of(item);
@@ -690,6 +802,27 @@ fn merge_security(all: &[crate::personal::Security]) -> Option<Option<crate::per
 mod merge_tests {
     use super::*;
     use crate::personal::Security;
+
+    #[test]
+    fn a_robit_keeps_its_chests_owner() {
+        let chest = |owner, mode| {
+            let mut c = Compound::new();
+            Security { owner, mode }.write(&mut c);
+            c
+        };
+        let read = |c: &Compound| {
+            let s = Security::read(c);
+            (s.owner, s.mode)
+        };
+        let robit = robit_data(&[chest(Some(7), 0), chest(Some(7), 1)]).unwrap();
+        assert_eq!(read(&robit), (Some(7), 1));
+        assert!(robit_data(&[]).is_some_and(|c| c.is_empty()));
+        assert!(robit_data(&[chest(None, 0)]).is_some_and(|c| c.is_empty()), "nobody's chest");
+        assert!(robit_data(&[chest(Some(7), 0), chest(Some(8), 0)]).is_none());
+        let mut full = chest(Some(7), 0);
+        full.insert("items".into(), items_tag(&[(0, Compound::new())]));
+        assert!(robit_data(&[full]).is_none(), "a chest with items has nowhere to put them");
+    }
 
     #[test]
     fn one_owner_keeps_the_most_restrictive_mode() {
@@ -929,18 +1062,21 @@ pub fn bind(host: &dyn Host) {
     names.sort();
     names.dedup();
     let tags = host.tags();
+    let keys_of = |name: &str| -> Vec<ItemKey> {
+        match name.strip_prefix('#') {
+            Some(tag) => Identifier::parse(tag).ok().and_then(|id| tags.key(&id)).and_then(|k| tags.items(k)).unwrap_or_default(),
+            None => Identifier::parse(name).ok().and_then(|id| host.item_key(&id)).into_iter().collect(),
+        }
+    };
     let resolved = names
         .into_iter()
         .map(|name| {
-            let keys = match name.strip_prefix('#') {
-                Some(tag) => Identifier::parse(tag).ok().and_then(|id| tags.key(&id)).and_then(|k| tags.items(k)).unwrap_or_default(),
-                None => Identifier::parse(&name).ok().and_then(|id| host.item_key(&id)).into_iter().collect(),
-            };
+            let keys = keys_of(&name);
             (name, keys)
         })
         .collect();
     *RESOLVED.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(resolved);
-    let mut info = ItemInfo::default();
+    let mut info = ItemInfo { takes: takes_of(host, &keys_of), ..Default::default() };
     for id in host.item_ids() {
         let Some(key) = host.item_key(&id) else { continue };
         if let Some(n) = host.max_stack_size(key) {
@@ -949,10 +1085,43 @@ pub fn bind(host: &dyn Host) {
         if let Some(n) = host.max_damage(key).filter(|n| *n > 0) {
             info.max_damage.insert(key, n);
         }
+        if let Some(fluid) = host.bucket_fluid(key) {
+            info.takes.buckets.insert(key, fluid.id(host));
+        }
         info.ids.insert(key, id.to_string());
         info.keys.insert(id.to_string(), key);
     }
     *ITEMS.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(info);
+}
+
+/// The items one recipe file takes: in the input slot, and in the combiner's extra one.
+fn recipe_inputs(json: &Value) -> [Vec<String>; 2] {
+    let named = |v: &Value| ingredient(v.get("ingredient").unwrap_or(v)).unwrap_or_default();
+    let main = ["item_input", "main_input", "input", "ingredient"].iter().find_map(|k| json.get(*k)).map(named).unwrap_or_default();
+    [main, json.get("extra_input").map(named).unwrap_or_default()]
+}
+
+fn takes_of(host: &dyn Host, keys_of: &dyn Fn(&str) -> Vec<ItemKey>) -> Takes {
+    let mut out = Takes::default();
+    let items = |names: Vec<String>| names.iter().flat_map(|n| keys_of(n)).collect::<HashSet<ItemKey>>();
+    let kinds = crate::machine::MACHINES.iter().flat_map(|m| m.recipe_types).chain(crate::chem_machines::CHEM_MACHINES.iter().filter(|d| d.layout.item_in.is_some()).flat_map(|d| d.recipe_types));
+    for kind in kinds {
+        let sides = out.inputs.entry((*kind).to_owned()).or_default();
+        for r in host.recipes_of_type(kind).iter() {
+            let [main, extra] = recipe_inputs(&r.json);
+            sides[0].extend(items(main));
+            sides[1].extend(items(extra));
+        }
+    }
+    for r in host.recipes_of_type("mekanism:energy_conversion").iter() {
+        out.energy.extend(items(recipe_inputs(&r.json)[0].clone()));
+    }
+    for r in host.recipes_of_type("mekanism:chemical_conversion").iter() {
+        if let Some(chemical) = r.json["output"]["id"].as_str() {
+            out.chemicals.push((items(recipe_inputs(&r.json)[0].clone()), chemical.to_owned()));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1028,11 +1197,12 @@ mod tests {
         use crate::installers::{roles, Role};
         let machine = "mekanism:enrichment_chamber";
         let factory = "mekanism:basic_enriching_factory";
+        let none = |_: Role, _: &Compound| false;
         let m = roles(machine).unwrap();
         let f = roles(factory).unwrap();
         let at = |r: &[Role], role: Role| r.iter().position(|x| *x == role).unwrap() as u32;
         let held = vec![(machine.to_owned(), vec![(at(&m, Role::Input), item("minecraft:iron_ore", 40)), (at(&m, Role::Energy), item("mekanism:energy_tablet", 1)), (at(&m, Role::Upgrade), item("mekanism:upgrade_speed", 3))])];
-        let placed = place_items(factory, &held, |_| 64).unwrap();
+        let placed = place_items(factory, &held, |_| 64, |role, _| role == Role::Energy).unwrap();
         let roles_of: Vec<Role> = placed.iter().map(|(s, _)| f[*s as usize]).collect();
         assert_eq!(placed.len(), 3);
         assert!(roles_of.contains(&Role::Input) && roles_of.contains(&Role::Energy) && roles_of.contains(&Role::Upgrade));
@@ -1041,19 +1211,57 @@ mod tests {
         assert_eq!(input.1.get(&"count".into()), Some(&Tag::Int(40)));
         // Two machines' inputs stack in one slot, then spill into the next input.
         let two = vec![(machine.to_owned(), vec![(at(&m, Role::Input), item("minecraft:iron_ore", 40))]), (machine.to_owned(), vec![(at(&m, Role::Input), item("minecraft:iron_ore", 40))])];
-        let placed = place_items(factory, &two, |_| 64).unwrap();
+        let placed = place_items(factory, &two, |_| 64, none).unwrap();
         let counts: Vec<_> = placed.iter().map(|(_, c)| c.get(&"count".into()).cloned()).collect();
         assert_eq!(counts, [Some(Tag::Int(64)), Some(Tag::Int(16))]);
         // An output slot takes nothing back (`OUTPUT_SLOT_CREATOR` is internal only).
         let out = vec![(machine.to_owned(), vec![(at(&m, Role::Output), item("mekanism:iron_dust", 2))])];
-        assert_eq!(place_items(factory, &out, |_| 64), None);
+        assert_eq!(place_items(factory, &out, |_| 64, none), None);
+    }
+
+    #[test]
+    fn another_machines_items_go_where_a_slot_takes_them() {
+        use crate::installers::{roles, Role};
+        // The pump's energy item and upgrades go on; its bucket would have to be a full one.
+        let pump = |slot, id: &str| vec![(crate::pump::ID.to_owned(), vec![(slot, item(id, 1))])];
+        let energy = |role: Role, i: &Compound| role == Role::Energy && *i == item("mekanism:energy_tablet", 1);
+        let to = crate::plenisher::ID;
+        assert_eq!(place_items(to, &pump(2, "mekanism:energy_tablet"), |_| 1, energy).map(|p| p[0].0), Some(2));
+        assert_eq!(place_items(to, &pump(3, "mekanism:upgrade"), |_| 64, energy).map(|p| p[0].0), Some(3));
+        assert_eq!(place_items(to, &pump(0, "minecraft:bucket"), |_| 16, energy), None);
+        // Even an output slot's item is tried in every slot.
+        assert_eq!(place_items(to, &pump(1, "mekanism:energy_tablet"), |_| 1, energy).map(|p| p[0].0), Some(2));
+        // The reaction chamber takes an enrichment chamber's input only if a reaction uses it.
+        let chamber = "mekanism:pressurized_reaction_chamber";
+        assert_eq!(roles(chamber).unwrap(), [Role::Input, Role::Output, Role::Energy, Role::Upgrade, Role::Upgrade]);
+        let held = vec![("mekanism:enrichment_chamber".to_owned(), vec![(0, item("a:b", 5))])];
+        assert_eq!(place_items(chamber, &held, |_| 64, |role, _| role == Role::Input).map(|p| p[0].0), Some(0));
+        assert_eq!(place_items(chamber, &held, |_| 64, |_, _| false), None);
+        // A personal chest's drives fill a drive array.
+        let chest = vec![("mekanism:personal_chest".to_owned(), vec![(30, item("mekanism:qio_drive_base", 1)), (31, item("mekanism:qio_drive_base", 1))])];
+        assert_eq!(place_items("mekanism:qio_drive_array", &chest, |_| 1, |role, _| role == Role::Drive).map(|p| p.len()), Some(2));
+        let washer = roles("mekanism:chemical_washer").unwrap();
+        assert_eq!(washer, [Role::Energy, Role::Upgrade, Role::Upgrade, Role::ChemicalDrain(1), Role::FluidFill, Role::Output]);
+    }
+
+    #[test]
+    fn recipe_files_name_what_their_slots_take() {
+        let of = |json: &str| recipe_inputs(&serde_json::from_str(json).unwrap());
+        assert_eq!(of(r##"{"item_input":{"count":1,"ingredient":"#c:ores"},"fluid_input":{"ingredient":"x:y"}}"##), [vec!["#c:ores".to_owned()], vec![]]);
+        assert_eq!(of(r#"{"main_input":{"count":1,"ingredient":"a:b"},"extra_input":{"count":8,"ingredient":["c:d","e:f"]}}"#), [vec!["a:b".to_owned()], vec!["c:d".to_owned(), "e:f".to_owned()]]);
+        assert_eq!(of(r#"{"ingredient":"a:b"}"#)[0], ["a:b"]);
+    }
+
+    #[test]
+    fn energy_over_the_results_capacity_is_lost() {
+        assert_eq!((capped(500, Some(200)), capped(150, Some(200)), capped(500, None)), (200, 150, 500));
     }
 
     #[test]
     fn tiers_of_one_block_keep_their_slots() {
         let held = vec![("mekanism:basic_energy_cube".to_owned(), vec![(1, item("mekanism:energy_tablet", 1))])];
-        assert_eq!(place_items("mekanism:advanced_energy_cube", &held, |_| 1), Some(vec![(1, item("mekanism:energy_tablet", 1))]));
-        assert_eq!(place_items("mekanism:basic_fluid_tank", &held, |_| 1), None, "another kind of block takes nothing");
+        assert_eq!(place_items("mekanism:advanced_energy_cube", &held, |_| 1, |_, _| false), Some(vec![(1, item("mekanism:energy_tablet", 1))]));
+        assert_eq!(place_items("mekanism:basic_fluid_tank", &held, |_| 1, |_, _| false), None, "another kind of block takes nothing");
         assert_eq!(family("mekanism:ultimate_chemical_tank"), "chemical_tank");
     }
 

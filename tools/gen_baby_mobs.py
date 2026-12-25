@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
 """Writes Mekanism Additions' baby mobs as Horizon data into tools/overrides (convert.py then
-copies them into data/): the entity types of `AdditionsEntityTypes` and the spawn costs of
-`BabyEntitySpawnBiomeModifier`.
+copies them into data/): the entity types of `AdditionsEntityTypes`.
 
-The spawns themselves are src/baby_mobs.rs's. Mekanism reads the parents' costs from the biomes
-when a world loads; Horizon has no hook for that, so this copies the vanilla biomes' from the
-game's jar.
+The spawns and their costs are src/baby_mobs.rs's. Mekanism reads the parents' costs from the
+biomes when a world loads; Horizon has no hook for that, so with --jar this prints the vanilla
+biomes' for its `PARENT_COSTS`.
 
-    python3 tools/gen_baby_mobs.py --jar <26.4.1.jar>
+    python3 tools/gen_baby_mobs.py [--jar <26.4.1.jar>]
     python3 tools/convert.py --mekanism <mekanism>
 """
 import argparse
-import collections
 import json
-import shutil
 import zipfile
 from pathlib import Path
 
@@ -28,16 +25,13 @@ MOBS = {
     "stray": (0.6, 1.99, 0.5),
     "wither_skeleton": (0.7, 2.4, 0.5),
 }
-# `AdditionsConfig.SpawnConfig`'s defaults.
-COST_PER_ENTITY = 1.0
-MAX_COST = 1.0
 EXPERIENCE = 2.5
 
 
 def main() -> None:
     args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument("--jar", required=True, type=Path)
-    jar = zipfile.ZipFile(args.parse_args().jar)
+    args.add_argument("--jar", type=Path)
+    jar = args.parse_args().jar
     out = Path(__file__).resolve().parent / "overrides" / "data" / "mekanismadditions"
 
     def write(path: Path, value: dict) -> None:
@@ -53,7 +47,12 @@ def main() -> None:
             "experience_multiplier": EXPERIENCE,
         })
 
-    costs = collections.defaultdict(list)
+    if jar:
+        print_costs(zipfile.ZipFile(jar))
+
+
+def print_costs(jar: zipfile.ZipFile) -> None:
+    """The parents' spawn costs: parent, biome, charge, energy budget."""
     prefix = "data/minecraft/worldgen/biome/"
     for name in sorted(jar.namelist()):
         if not (name.startswith(prefix) and name.endswith(".json")):
@@ -67,17 +66,7 @@ def main() -> None:
             mob = parent.removeprefix("minecraft:")
             cost = settings.get("spawn_costs", {}).get(parent)
             if mob in MOBS and cost:
-                costs[mob, (cost["charge"] * COST_PER_ENTITY, cost["energy_budget"] * MAX_COST)].append(biome_id)
-
-    modifiers = out / "neoforge" / "biome_modifier"
-    shutil.rmtree(modifiers, ignore_errors=True)
-    for index, ((mob, (charge, budget)), biomes) in enumerate(sorted(costs.items())):
-        write(modifiers / f"baby_{mob}_cost_{index}.json", {
-            "type": "neoforge:add_spawn_costs",
-            "biomes": biomes,
-            "entity_types": f"mekanismadditions:baby_{mob}",
-            "spawn_cost": {"charge": charge, "energy_budget": budget},
-        })
+                print(parent, biome_id, cost["charge"], cost["energy_budget"])
 
 
 if __name__ == "__main__":

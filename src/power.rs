@@ -5,7 +5,8 @@
 //! `ENERGY` capability reads and fills, so Mekanism's blocks and other mods' meet through it.
 //! Cables join networks that share one buffer, as Mekanism's (`networks.rs`).
 
-use crate::energy::{self, energy_cubes};
+use crate::config::{CREATIVE, TIERS};
+use crate::energy;
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, BlockKey, Compound, Direction, Host, HostTransaction, LevelRef, LevelSide,
     ModEnergyBuffer, Registrar, ServerHost, Tag, ENERGY_LONG,
@@ -107,13 +108,26 @@ fn level_of(host: &dyn Host) -> Option<LevelRef> {
 /// A block entity part that holds energy and pushes it on.
 struct Holder {
     kind: HolderKind,
-    capacity: i64,
+    /// A generator's buffer; what a cable or a cube holds is its tier's, [`Holder::capacity`].
+    buffer: i64,
 }
 
+impl Holder {
+    /// What it holds as the settings have it now.
+    fn capacity(&self) -> i64 {
+        match self.kind {
+            HolderKind::Cable(tier) => energy::cable_buffer(tier),
+            HolderKind::Cube(tier) => energy::cube_buffer(tier),
+            HolderKind::Solar { .. } | HolderKind::Wind => self.buffer,
+        }
+    }
+}
+
+/// Cables and cubes by tier.
 #[derive(Clone, Copy)]
 enum HolderKind {
-    Cable,
-    Cube { output: i64, creative: bool },
+    Cable(usize),
+    Cube(usize),
     Solar { max: i64 },
     Wind,
 }
@@ -125,7 +139,7 @@ impl mod_api::BlockPart for Holder {}
 impl mod_api::BlockEntityPart for Holder {
     fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
         let mut nbt = Compound::new();
-        set_energy(&mut nbt, if matches!(self.kind, HolderKind::Cube { creative: true, .. }) { self.capacity } else { 0 });
+        set_energy(&mut nbt, if matches!(self.kind, HolderKind::Cube(CREATIVE)) { self.capacity() } else { 0 });
         Some(nbt)
     }
 
@@ -135,8 +149,8 @@ impl mod_api::BlockEntityPart for Holder {
 
     fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
         let tag = match self.kind {
-            HolderKind::Cable => Some(crate::transmitter_model::cable_update_tag(&event.entity.nbt)),
-            HolderKind::Cube { creative, .. } => Some(crate::visuals::cube_update_tag(&event.entity.nbt, self.capacity, creative)),
+            HolderKind::Cable(_) => Some(crate::transmitter_model::cable_update_tag(&event.entity.nbt)),
+            HolderKind::Cube(tier) => Some(crate::visuals::cube_update_tag(&event.entity.nbt, self.capacity(), tier == CREATIVE)),
             HolderKind::Wind => Some(crate::looks::wind_update_tag(&event.entity.nbt)),
             _ => None,
         };
@@ -145,8 +159,8 @@ impl mod_api::BlockEntityPart for Holder {
 
     fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
         match self.kind {
-            HolderKind::Cable => crate::transmitter_model::submit_cable(host, event),
-            HolderKind::Cube { creative, .. } => crate::visuals::cube_submit(host, event, creative),
+            HolderKind::Cable(_) => crate::transmitter_model::submit_cable(host, event),
+            HolderKind::Cube(tier) => crate::visuals::cube_submit(host, event, tier == CREATIVE),
             HolderKind::Wind => crate::looks::wind_submit(host, event),
             _ => {}
         }
@@ -163,12 +177,12 @@ impl mod_api::BlockEntityPart for Holder {
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
         let Some(level) = level_of(host) else { return };
         let pos = event.pos;
-        if let HolderKind::Cube { output, creative } = self.kind {
-            cube_tick(host, level, event, self.capacity, output, creative);
+        if let HolderKind::Cube(tier) = self.kind {
+            cube_tick(host, level, event, self.capacity(), energy::energy_cube(tier).output, tier == CREATIVE);
             return;
         }
-        if let HolderKind::Cable = self.kind {
-            cable_tick(host, level, event, self.capacity);
+        if let HolderKind::Cable(_) = self.kind {
+            cable_tick(host, level, event, self.capacity());
             return;
         }
         let before = energy_of(&event.entity.nbt);
@@ -193,14 +207,14 @@ impl mod_api::BlockEntityPart for Holder {
         let mut touched = upgrading || crate::redstone::powered(&event.entity.nbt) != was;
         if !can {
             show_active(host, level, pos, false);
-            touched |= generator_screen(host, level, pos, event, stored, self.capacity, 0, 0);
+            touched |= generator_screen(host, level, pos, event, stored, self.buffer, 0, 0);
             if !touched {
                 *event.reply = mod_api::BlockEntityTickReply::Unchanged;
             }
             return;
         }
         let (sides, rate, production, flags): (Vec<Direction>, i64, i64, i32) = match self.kind {
-            HolderKind::Cable | HolderKind::Cube { .. } => return,
+            HolderKind::Cable(_) | HolderKind::Cube(_) => return,
             HolderKind::Solar { max } => {
                 // The advanced panel sits on a pole: its 3×3 panel is two blocks up, so the
                 // sky is checked above the panel, not above the pole's bounding block.
@@ -227,7 +241,7 @@ impl mod_api::BlockEntityPart for Holder {
                 if max > 2 {
                     out.extend(front_of(host, level, pos));
                 }
-                (out, self.capacity, made, flags)
+                (out, self.buffer, made, flags)
             }
             HolderKind::Wind => {
                 // `TileEntityWindGenerator`: the multiplier is worked out again once a second.
@@ -268,10 +282,10 @@ impl mod_api::BlockEntityPart for Holder {
                 stored += production;
                 let mut out = vec![Direction::Down];
                 out.extend(front_of(host, level, pos));
-                (out, self.capacity, production, i32::from(multiplier != 0.0))
+                (out, self.buffer, production, i32::from(multiplier != 0.0))
             }
         };
-        stored = stored.min(self.capacity);
+        stored = stored.min(self.buffer);
         // `EnergyInventorySlot.drainContainer`: the slot's item is charged from the generator.
         if let Some(stack) = event.entity.items.first().cloned().flatten() {
             let (went, charged) = crate::energy_items::charge(&*host, &stack, stored);
@@ -283,7 +297,7 @@ impl mod_api::BlockEntityPart for Holder {
         }
         let moved = push(host, level, pos, &sides, stored, rate);
         stored -= moved;
-        touched |= generator_screen(host, level, pos, event, stored, self.capacity, production, flags);
+        touched |= generator_screen(host, level, pos, event, stored, self.buffer, production, flags);
         if stored == before && !touched {
             *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         } else {
@@ -321,7 +335,7 @@ impl mod_api::BlockEntityPart for Holder {
                 ..Default::default()
             });
         }
-        matches!(self.kind, HolderKind::Cube { .. }).then(|| {
+        matches!(self.kind, HolderKind::Cube(_)).then(|| {
             mod_api::Screen {
                 width: 176.0,
                 height: 166.0,
@@ -455,7 +469,8 @@ fn cube_tick(host: &mut dyn ServerHost, level: LevelRef, event: &mut BlockEntity
     let mut fields = before.clone();
     fields.items.resize(fields.items.len().max(cube_slot::COUNT), None);
     fields.data.resize(fields.data.len().max(CUBE_DATA), 0);
-    let mut stored = if creative { capacity } else { energy_of(&fields.nbt).min(capacity) };
+    // Over a lowered capacity it keeps what it has and takes no more (`BasicEnergyContainer`).
+    let mut stored = if creative { capacity } else { energy_of(&fields.nbt) };
     // `getInputRate` (`LastEnergyTracker`): what reached it from outside since its last tick.
     let last_end = match fields.nbt.get(&"last_end".into()) {
         Some(Tag::Long(v)) => *v,
@@ -811,17 +826,17 @@ pub const GENERATOR_ENERGY: [(&str, i64); 3] =
 pub fn register(r: &mut dyn Registrar) {
     let _ = LAVA.set(r.block_key("minecraft:lava"));
     let mut holders: Vec<(String, &'static str, HolderKind, i64)> = Vec::new();
-    for (tier, rate) in energy::cable_capacity() {
-        let id = format!("mekanism:{tier}_universal_cable");
-        let capacity = rate.max(0) as u64;
-        // `UniversalCable.pullFromAcceptors` pulls up to the network's room, not a tier rate.
-        crate::networks::add_member(crate::networks::Medium::Energy, r.block_key(&id), crate::networks::Spec { capacity, pull: capacity });
-        holders.push((id, "universal_cable", HolderKind::Cable, rate));
+    // The game's buffer is declared once, so cables and cubes declare the most it can be; what
+    // reaches it is held to the tier's capacity (`networks::provide_sided`,
+    // `sides::provide_cube_energy`).
+    let most = i64::from(i32::MAX);
+    for (tier, name) in TIERS.into_iter().enumerate().take(CREATIVE) {
+        let id = format!("mekanism:{name}_universal_cable");
+        crate::networks::add_member(crate::networks::Medium::Energy, r.block_key(&id), tier);
+        holders.push((id, "universal_cable", HolderKind::Cable(tier), most));
     }
-    for cube in energy_cubes() {
-        let id = format!("mekanism:{}_energy_cube", cube.name);
-        let creative = cube.name == "creative";
-        holders.push((id, "energy_cube", HolderKind::Cube { output: cube.output, creative }, cube.capacity));
+    for (tier, name) in TIERS.into_iter().enumerate() {
+        holders.push((format!("mekanism:{name}_energy_cube"), "energy_cube", HolderKind::Cube(tier), most));
     }
     for ((id, most), kind) in GENERATOR_ENERGY.into_iter().zip([HolderKind::Solar { max: 2 }, HolderKind::Solar { max: 12 }, HolderKind::Wind]) {
         holders.push((id.to_owned(), id.trim_start_matches("mekanismgenerators:"), kind, most));
@@ -849,12 +864,12 @@ pub fn register(r: &mut dyn Registrar) {
         let ns = id.split(':').next().unwrap_or("mekanism");
         let type_id = format!("{ns}:{name}");
         let be = r.block_entity_type(&crate::mek_id(&type_id)).blocks(&[id.as_str()]).build();
-        if matches!(kind, HolderKind::Cable) {
-            crate::networks::provide_sided(r, crate::networks::Medium::Energy, &be);
+        if let HolderKind::Cable(tier) = kind {
+            crate::networks::provide_sided(r, crate::networks::Medium::Energy, &be, tier);
         }
-        if matches!(kind, HolderKind::Cube { .. }) {
-            crate::sides::provide_cube_energy(r, block, &be);
-            if matches!(kind, HolderKind::Cube { creative: true, .. }) {
+        if let HolderKind::Cube(tier) = kind {
+            crate::sides::provide_cube_energy(r, block, &be, tier);
+            if tier == CREATIVE {
                 crate::sides::provide_creative_cube_long(r, &be);
             }
             r.block_container(
@@ -886,7 +901,7 @@ pub fn register(r: &mut dyn Registrar) {
             r.menu_part(&id, GeneratorSlot(id.clone()));
             crate::gui::ARMOR_GENERATOR.declare(r, &id);
         }
-        r.block_entity_part(&be, Holder { kind, capacity }).expect("mekanism energy type");
+        r.block_entity_part(&be, Holder { kind, buffer: capacity }).expect("mekanism energy type");
         crate::machine_sound::attach(r, &be, &id);
     }
 }
@@ -894,6 +909,20 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The advanced tiers only: other tests read the others' defaults.
+    #[test]
+    fn a_changed_setting_changes_what_a_cube_or_cable_holds() {
+        use crate::config::tiers;
+        let cube = Holder { kind: HolderKind::Cube(1), buffer: 0 };
+        let setting = &tiers::ENERGY_CUBE_CAPACITY[1].0;
+        setting.read(Some("50"));
+        let small = cube.capacity();
+        setting.read(Some("9223372036854775807"));
+        let large = cube.capacity();
+        setting.read(None);
+        assert_eq!((small, large, cube.capacity()), (50, i64::from(i32::MAX), 10_000));
+    }
 
     #[test]
     fn pushes_fill_what_has_room() {

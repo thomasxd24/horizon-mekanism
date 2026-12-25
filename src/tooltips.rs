@@ -16,11 +16,12 @@
 //! barrel show their tier's or configured numbers; QIO drives how full they are.
 //!
 //! Adapted: a client knows the names of the players its Tab list has shown it; any other owner
-//! reads as `<uuid>`, as Mekanism shows one it has no name for. A public frequency's owner is
-//! known to the server only, so its line is left out.
+//! reads as `<uuid>`, as Mekanism shows one it has no name for. An item linked to a public
+//! frequency before its owner was saved with the link has no owner line.
 
 use crate::generated::KEPT_PARTS;
-use mod_api::text::TextStyle;
+use mod_api::item::item_tooltip::TooltipDisplay;
+use mod_api::text::{TextContent, TextStyle};
 use mod_api::{ClientHost, Compound, ItemStack, Tag, Text};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -44,7 +45,6 @@ mod color {
     pub const RED: u32 = 0xFF383C;
     pub const PINK: u32 = 0xD55ECB;
     pub const YELLOW: u32 = 0xFFDD4F;
-    pub const WHITE: u32 = 0xFFFFFF;
 }
 
 /// `BaseTier`'s text colours, basic to creative.
@@ -183,9 +183,15 @@ struct Arg(String, u32);
 
 /// `ILangEntry.translateColored`: `key`'s text in `base`, each argument in its own colour.
 fn line(host: &dyn ClientHost, key: &str, base: u32, args: &[Arg]) -> Text {
+    let args: Vec<Text> = args.iter().map(|Arg(text, rgb)| styled(Text::literal(text.as_str()), *rgb)).collect();
     let template = host.translate(key).unwrap_or_else(|| key.to_owned());
+    filled(&template, base, &args)
+}
+
+/// `template` in `base` with `args`, styled already, in its places.
+fn filled(template: &str, base: u32, args: &[Text]) -> Text {
     let mut out = Text::literal("");
-    let mut rest = template.as_str();
+    let mut rest = template;
     let mut next = 0;
     while let Some(at) = rest.find('%') {
         let after = &rest[at + 1..];
@@ -209,8 +215,8 @@ fn line(host: &dyn ClientHost, key: &str, base: u32, args: &[Arg]) -> Text {
         if at > 0 {
             out = out.append(styled(Text::literal(&rest[..at]), base));
         }
-        if let Some(Arg(text, rgb)) = args.get(index) {
-            out = out.append(styled(Text::literal(text.as_str()), *rgb));
+        if let Some(arg) = args.get(index) {
+            out = out.append(arg.clone());
         }
         rest = &after[len..];
     }
@@ -256,6 +262,9 @@ fn energy(v: u64, full: bool) -> String {
 
 /// The description key a block item shows (`IHasDescription`): its own, or its family's.
 fn description_key(host: &dyn ClientHost, id: &str) -> Option<String> {
+    if let Some(key) = item_description(id) {
+        return Some(key.to_owned());
+    }
     let (ns, name) = id.split_once(':')?;
     host.translate(&format!("block.{ns}.{name}"))?;
     let mut names = vec![name.to_owned()];
@@ -282,16 +291,40 @@ fn description_key(host: &dyn ClientHost, id: &str) -> Option<String> {
     names.into_iter().map(|n| format!("description.{ns}.{n}")).find(|k| host.translate(k).is_some())
 }
 
-/// Whether the key bound to Mekanism's mapping `id` is held (`MekKeyHandler.isKeyPressed`: the
-/// key itself, as a key mapping isn't updated behind a screen).
-fn held(host: &dyn ClientHost, id: &str) -> bool {
-    host.mod_key(crate::MOD_ID, id).is_some_and(|(key, _)| host.is_key_down(&key))
+/// The plain items with a description component (`ItemDictionary`, `ItemSeismicReader`).
+fn item_description(id: &str) -> Option<&'static str> {
+    match id {
+        crate::readers::DICTIONARY => Some("description.mekanism.dictionary"),
+        "mekanism:seismic_reader" => Some("description.mekanism.seismic_reader"),
+        _ => None,
+    }
 }
 
-/// The bound key's name, as `getTranslatedKeyMessage` gives it.
+/// Whether the key bound to Mekanism's mapping `id` is held (`MekKeyHandler.isKeyPressed`: the
+/// key itself, as a key mapping isn't updated behind a screen, with the modifier it is bound to).
+fn held(host: &dyn ClientHost, id: &str) -> bool {
+    host.mod_key(crate::MOD_ID, id).is_some_and(|(key, needed)| modifiers_held(&key, needed.bits, host.modifiers().bits) && host.is_key_down(&key))
+}
+
+/// Shift, control and alt among a binding's modifier bits.
+const MODIFIERS: u32 = 7;
+
+/// `KeyModifier.isActive` in a screen: the bound modifier is down, or none is for a binding
+/// without one. A key that is itself a modifier (`isKeyCodeModifier`) needs neither.
+fn modifiers_held(key: &str, needed: u32, down: u32) -> bool {
+    let (needed, down) = (needed & MODIFIERS, down & MODIFIERS);
+    [".shift", ".control", ".alt"].iter().any(|k| key.ends_with(k)) || if needed == 0 { down == 0 } else { down & needed == needed }
+}
+
+/// The bound key's name, as `getTranslatedKeyMessage` gives it (`KeyModifier.getCombinedName`).
 fn key_name(host: &dyn ClientHost, id: &str, default: &str) -> String {
-    let key = host.mod_key(crate::MOD_ID, id).map_or_else(|| default.to_owned(), |(k, _)| k);
-    host.translate(&key).unwrap_or(key)
+    let (key, needed) = host.mod_key(crate::MOD_ID, id).map_or_else(|| (default.to_owned(), 0), |(k, m)| (k, m.bits));
+    combined_name(host.translate(&key).unwrap_or(key), needed)
+}
+
+/// `name` with the binding's modifiers before it.
+fn combined_name(name: String, needed: u32) -> String {
+    [(1, "SHIFT"), (4, "ALT"), (2, "CTRL")].iter().filter(|(bit, _)| needed & bit != 0).fold(name, |name, (_, modifier)| format!("{modifier} + {name}"))
 }
 
 fn tier_color(name: &str) -> u32 {
@@ -326,11 +359,12 @@ fn more_restrictive(base: usize, other: usize) -> bool {
     rank(other) > rank(base)
 }
 
-/// OWNER, then SECURITY: `secured` when the item has a security mode to show.
-fn security_lines(host: &dyn ClientHost, saved: &Compound, secured: bool) -> Vec<Text> {
+/// OWNER, then SECURITY: `owned` when the owner may show, `secured` when the item has a security
+/// mode to show.
+fn security_lines(host: &dyn ClientHost, saved: &Compound, owned: bool, secured: bool) -> Vec<Text> {
     let mut out = Vec::new();
     let security = crate::personal::Security::read(saved);
-    if let Some(owner) = security.owner {
+    if let Some(owner) = security.owner.filter(|_| owned) {
         let mine = host.local_player().is_some_and(|p| p.uuid() == owner);
         let rgb = if mine { color::BRIGHT_GREEN } else { color::RED };
         out.push(line(host, "owner.mekanism.format", color::DARK_GRAY, &[Arg(owner_name(host, owner), rgb)]));
@@ -369,13 +403,14 @@ fn frequency_lines(host: &dyn ClientHost, id: &str, components: &Compound, saved
         None => crate::frequencies::of(saved),
     };
     let Some(key) = key else { return Vec::new() };
+    let owner = key.owner.or_else(|| crate::freq_select::saved_maker(saved, &key));
     let mode = match (key.owner, key.trusted) {
         (None, _) => 0,
         (Some(_), true) => 2,
         (Some(_), false) => 1,
     };
     let mut out = vec![line(host, "frequency.mekanism.format", color::INDIGO, &[Arg(key.name, color::GRAY)])];
-    if let Some(owner) = key.owner {
+    if let Some(owner) = owner {
         out.push(line(host, "owner.mekanism.format", color::INDIGO, &[Arg(owner_name(host, owner), color::GRAY)]));
     }
     out.push(line(host, "tooltip.mekanism.mode", color::INDIGO, &[Arg(tr(host, MODE_KEYS[mode]), color::GRAY)]));
@@ -536,21 +571,62 @@ fn stored_mb(host: &dyn ClientHost, name: String, amount: Option<u64>, rgb: u32)
     }
 }
 
-/// The lines Mekanism adds for `stack`.
-pub fn lines(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Text> {
-    let Some((id, components)) = id_and_components(host, stack) else { return Vec::new() };
+/// The lines Mekanism adds for a stack, by where they go.
+#[derive(Default)]
+struct Groups {
+    /// Right under the name: the owner and security (`registerComponentAppenderBeforeAll`).
+    top: Vec<Text>,
+    /// Before the attribute modifiers.
+    details: Vec<Text>,
+    /// After all components: the description (`registerComponentAppenderAfterAll`).
+    last: Vec<Text>,
+}
+
+/// The component Mekanism shows a transmitter's, cell's or provider's lines for.
+fn tier_component(name: &str) -> &'static str {
+    match name {
+        "restrictive_transporter" | "diversion_transporter" => "specialized_transporter",
+        _ if name.ends_with("_universal_cable") => "tier/cable",
+        _ if name.ends_with("_thermodynamic_conductor") => "tier/conductor",
+        _ if name.ends_with("_mechanical_pipe") => "tier/pipe",
+        _ if name.ends_with("_pressurized_tube") => "tier/tube",
+        _ if name.ends_with("_logistical_transporter") => "tier/transporter",
+        _ if name.ends_with("_induction_provider") => "tier/induction_provider",
+        _ => "tier/induction_cell",
+    }
+}
+
+/// The component a mode item keeps its mode in.
+fn mode_component(id: &str) -> &'static str {
+    match id {
+        "mekanism:configurator" => "configurator_mode",
+        "mekanism:atomic_disassembler" => "disassembler_mode",
+        "mekanism:electric_bow" => "electric_bow_mode",
+        "mekanism:flamethrower" => "flamethrower_mode",
+        "mekanism:free_runners" | "mekanism:free_runners_armored" => "free_runner_mode",
+        "mekanism:jetpack" | "mekanism:jetpack_armored" => "jetpack_mode",
+        _ => "scuba_tank_mode",
+    }
+}
+
+/// The lines Mekanism adds for `stack`, without those of components `display` hides
+/// (`ItemTooltipUtils.createSimpleAppender`).
+fn lines(host: &dyn ClientHost, stack: &ItemStack, display: &TooltipDisplay<'_>) -> Groups {
+    let mut groups = Groups::default();
+    let shows = |component: &str| display.shows(&format!("mekanism:{component}"));
+    let Some((id, components)) = id_and_components(host, stack) else { return groups };
     if !id.starts_with("mekanism") {
-        return Vec::new();
+        return groups;
     }
     let name = id.split_once(':').map_or(id.as_str(), |(_, n)| n).to_owned();
     let mut out = Vec::new();
-    let description = description_key(host, &id);
+    let description = if shows("description") { description_key(host, &id) } else { None };
     if let Some(key) = &description
         && held(host, DESCRIPTION_KEY)
     {
         // `shouldHideDetails`: the description alone.
-        out.push(Text::literal(tr(host, key)));
-        return out;
+        groups.last.push(Text::literal(tr(host, key)));
+        return groups;
     }
     // `shouldDisplayDetails` goes by the details key; `EnergyDisplay` by Shift itself.
     let details = held(host, DETAILS_KEY);
@@ -560,11 +636,20 @@ pub fn lines(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Text> {
         Some(Tag::Compound(c)) => c.clone(),
         _ => Compound::new(),
     };
-    // OWNER and SECURITY, before all; then the frequencies.
-    out.extend(security_lines(host, &saved, kept & SECURITY != 0 && id != crate::security::ID));
-    out.extend(frequency_lines(host, &id, &components, &saved));
+    // OWNER and SECURITY, before all; then the frequencies. The robit's item is no block's, but
+    // has a security mode (`ItemRobit`).
+    let secured = (kept & SECURITY != 0 && id != crate::security::ID) || id == ROBIT;
+    groups.top = security_lines(host, &saved, shows("owner"), secured && shows("security"));
+    if id == ROBIT {
+        // ROBIT_NAME and ROBIT_SKIN, before the owner.
+        let robit = robit_lines(host, &components, shows("robit_name"), shows("robit_skin"));
+        groups.top.splice(0..0, robit);
+    }
+    if shows(frequency_component(&id)) {
+        out.extend(frequency_lines(host, &id, &components, &saved));
+    }
     // MODULE_CONTAINER: what a Meka-Tool or MekaSuit piece has installed.
-    if crate::modules::Kind::ALL.iter().any(|k| k.item_id() == id) {
+    if shows("module_container") && crate::modules::Kind::ALL.iter().any(|k| k.item_id() == id) {
         let installed = crate::modules::Container::of(stack);
         if !details {
             let key = key_name(host, DETAILS_KEY, "key.keyboard.left.shift");
@@ -589,7 +674,7 @@ pub fn lines(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Text> {
     // Read from the stack's components as the client sees them (`stack.get` answers nothing
     // for a creative tab's stack there).
     let module_type = match components.get(&crate::modules::MODULE_TYPE.into()) {
-        Some(Tag::String(m)) if id == "mekanism:module" => Some(m.to_string_lossy()),
+        Some(Tag::String(m)) if id == "mekanism:module" && shows("module_type") => Some(m.to_string_lossy()),
         _ => None,
     };
     if let Some(d) = module_type.and_then(|m| crate::modules::def_of(&m)) {
@@ -614,7 +699,7 @@ pub fn lines(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Text> {
         }
     }
     // UPGRADES: what a broken machine had installed.
-    if kept & UPGRADE_BITS != 0 {
+    if kept & UPGRADE_BITS != 0 && shows("upgrades") {
         let upgrades = saved_upgrades(&saved);
         if !upgrades.is_empty() {
             out.push(styled(Text::literal(tr(host, "tooltip.mekanism.upgrade.installed.list")), color::ORANGE));
@@ -631,7 +716,8 @@ pub fn lines(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Text> {
         }
     }
     // UPGRADE_TYPE.
-    if let Some(kind) = crate::machines::upgrade_type(host, stack).and_then(|k| k.strip_prefix("mekanism:").map(str::to_owned))
+    if shows("upgrade_type")
+        && let Some(kind) = crate::machines::upgrade_type(host, stack).and_then(|k| k.strip_prefix("mekanism:").map(str::to_owned))
         && let Some((_, max, rgb)) = UPGRADES.iter().find(|(n, ..)| *n == kind)
     {
         out.push(line(host, "tooltip.mekanism.upgrade.type", color::PURPLE, &[Arg(tr(host, &format!("upgrade.mekanism.{kind}")), *rgb)]));
@@ -639,7 +725,9 @@ pub fn lines(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Text> {
         out.push(Text::literal(tr(host, &format!("upgrade.mekanism.{kind}.description"))));
     }
     // DRIVE_METADATA.
-    if let Some((_, size, types)) = crate::qio::DRIVES.iter().find(|(d, ..)| *d == id) {
+    if shows("drive_metadata")
+        && let Some((_, size, types)) = crate::qio::DRIVES.iter().find(|(d, ..)| *d == id)
+    {
         let contents = crate::qio::Contents::read(components.get(&crate::qio::CONTENTS.into()));
         let number = crate::mb_screen::format;
         out.push(line(host, "qio.mekanism.items_detail", color::GRAY, &[Arg(number(contents.total()), color::INDIGO), Arg(number(*size), color::GRAY)]));
@@ -647,53 +735,67 @@ pub fn lines(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Text> {
     }
     if id.starts_with("mekanism:") {
         // FACTORY_TYPE.
-        if let Some(kind) = factory_type(&name) {
+        if let Some(kind) = factory_type(&name).filter(|_| shows("factory_type")) {
             out.push(line(host, "factory.mekanism.type", color::INDIGO, &[Arg(tr(host, &format!("factory.mekanism.{kind}")), color::GRAY)]));
         }
         // CABLE_TIER to INDUCTION_CELL_TIER.
-        out.extend(tier_lines(host, &name, full));
+        if shows(tier_component(&name)) {
+            out.extend(tier_lines(host, &name, full));
+        }
     }
     // ATTACHED_ENERGY, then ENERGY_CUBE_TIER.
-    let capacity = crate::energy_items::capacity_of(stack).map(|c| c.max(0) as u64);
+    let gear = crate::energy_items::capacity_of(stack).is_some();
+    let capacity = crate::energy_items::full_capacity(stack, &id).map(|c| c.max(0) as u64);
     let stored = crate::energy_items::stored(stack).map(|v| v as u64);
-    if kept & ENERGY != 0 || capacity.is_some() {
+    if kept & ENERGY != 0 || gear {
         let have = stored.unwrap_or(0);
         let shown = match capacity.filter(|_| have < i64::MAX as u64) {
             Some(c) => tr(host, "generic.mekanism.fraction").replace("%1$s", &energy(have, full)).replace("%2$s", &energy(c, full)),
             None => energy(have, full),
         };
-        out.push(line(host, "tooltip.mekanism.stored_energy", color::BRIGHT_GREEN, &[Arg(shown, color::GRAY)]));
+        if shows("energy") {
+            out.push(line(host, "tooltip.mekanism.stored_energy", color::BRIGHT_GREEN, &[Arg(shown, color::GRAY)]));
+        }
         if name.ends_with("_energy_cube")
+            && shows("tier/energy_cube")
             && let Some(c) = capacity
         {
             out.push(line(host, "capacity.mekanism.generic", tier_color(&name), &[Arg(energy(c, full), color::GRAY)]));
         }
     }
     // WASTE_DECAY.
-    if id == "mekanism:radioactive_waste_barrel" {
+    if id == "mekanism:radioactive_waste_barrel" && shows("waste_decay") {
         out.extend(waste_barrel_lines(host));
     }
     // ATTACHED_CHEMICALS, then CHEMICAL_TANK_TIER.
     if id == "mekanism:gauge_dropper" {
-        out.push(dropper_line(host, stack));
+        let fluid = crate::dropper::held(stack).is_none() && crate::dropper::fluid_held(stack).is_some();
+        if shows(if fluid { "fluids" } else { "chemicals" }) {
+            out.push(dropper_line(host, stack));
+        }
     } else if let Some(h) = crate::chem_items::holds(stack) {
         let creative = h.store == crate::chem_items::Store::Creative;
         match crate::chem_items::contents(stack) {
+            _ if !shows("chemicals") => {}
             Some((chem, amount)) => out.push(stored_mb(host, chemical_name(host, &chem), (!creative).then_some(amount), color::ORANGE)),
             None => match h.chemical {
                 Some(chem) => out.push(stored_mb(host, chemical_name(host, chem), Some(0), color::ORANGE)),
                 None => out.push(styled(Text::literal(tr(host, "tooltip.mekanism.no_chemical")), color::DARK_RED)),
             },
         }
-        if name.ends_with("_chemical_tank") {
+        if name.ends_with("_chemical_tank") && shows("tier/chemical_tank") {
             out.push(capacity_line(host, &name, creative, h.capacity, "capacity.mekanism.mb"));
         }
-    } else if kept & CHEMICALS != 0 {
+    } else if kept & CHEMICALS != 0 && shows("chemicals") {
         let tanks: Vec<_> = crate::tanks::read_chemicals(&saved, &[u64::MAX; 8]).into_iter().filter_map(|t| t.chemical.filter(|_| t.amount > 0).map(|c| (c, t.amount))).collect();
         stored_list(host, &mut out, tanks.into_iter().map(|(c, a)| (chemical_name(host, &c), a)).collect(), "tooltip.mekanism.no_chemical", "tooltip.mekanism.stored.chemical", color::ORANGE, kept & FLUIDS != 0);
     }
     // ATTACHED_FLUIDS, then FLUID_TANK_TIER.
-    if id == crate::liquifier::CANTEEN {
+    if !shows("fluids") {
+        if let Some((cap, creative)) = crate::fluid_tank_item::tank_info(stack.item()).filter(|_| shows("tier/fluid_tank")) {
+            out.push(capacity_line(host, &name, creative, u64::from(cap), "capacity.mekanism.mb"));
+        }
+    } else if id == crate::liquifier::CANTEEN {
         out.push(stored_mb(host, fluid_name(host, crate::liquifier::PASTE), Some(u64::from(crate::liquifier::paste_in(stack))), color::PINK));
     } else if id == "mekanism:mekasuit_helmet" && crate::modules::Container::of(stack).get("mekanism:nutritional_injection_unit").is_some() {
         out.push(match crate::liquifier::paste_in(stack) {
@@ -707,7 +809,9 @@ pub fn lines(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Text> {
                 Some((f, a)) => out.push(stored_mb(host, fluid_name(host, f), (!creative).then_some(*a), color::PINK)),
                 None => out.push(styled(Text::literal(tr(host, "tooltip.mekanism.no_fluid")), color::DARK_RED)),
             }
-            out.push(capacity_line(host, &name, creative, u64::from(cap), "capacity.mekanism.mb"));
+            if shows("tier/fluid_tank") {
+                out.push(capacity_line(host, &name, creative, u64::from(cap), "capacity.mekanism.mb"));
+            }
         } else {
             stored_list(host, &mut out, tanks.into_iter().map(|(f, a)| (fluid_name(host, &f), a)).collect(), "tooltip.mekanism.no_fluid", "tooltip.mekanism.stored.fluid", color::PINK, kept & CHEMICALS != 0);
         }
@@ -730,10 +834,11 @@ pub fn lines(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Text> {
             _ => None,
         });
         let locked = contents.as_ref().is_some_and(|c| matches!(c.get(&"locked".into()), Some(Tag::Byte(1))));
-        if let (true, Some(item)) = (locked, &item) {
+        if let (true, Some(item)) = (locked && shows("lock"), &item) {
             out.push(line(host, "tooltip.mekanism.locked", color::AQUA, &[Arg(name_of(host, item), color::GRAY)]));
         }
         match (item, count) {
+            _ if !shows("items") => {}
             (Some(item), Some(count)) if count > 0 => {
                 out.push(line(host, "gui.mekanism.storing", color::BRIGHT_GREEN, &[Arg(name_of(host, &item), color::GRAY)]));
                 let amount = if capacity.is_none() { tr(host, "gui.mekanism.infinite") } else { crate::mb_screen::format(count) };
@@ -741,20 +846,22 @@ pub fn lines(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Text> {
             }
             _ => out.push(styled(Text::literal(tr(host, "gui.mekanism.empty")), color::DARK_RED)),
         }
-        out.push(capacity_line(host, &name, capacity.is_none(), capacity.unwrap_or(0), "capacity.mekanism.items"));
-    } else if kept & ITEMS != 0 {
+        if shows("tier/bin") {
+            out.push(capacity_line(host, &name, capacity.is_none(), capacity.unwrap_or(0), "capacity.mekanism.items"));
+        }
+    } else if kept & ITEMS != 0 && shows("items") {
         let has = matches!(saved.get(&"items".into()), Some(Tag::List(l)) if !l.is_empty());
         let (key, rgb) = if has { ("boolean.mekanism.yes", color::BRIGHT_GREEN) } else { ("boolean.mekanism.no", color::RED) };
         out.push(line(host, "tooltip.mekanism.inventory", color::AQUA, &[Arg(tr(host, key), rgb)]));
     }
     // BUCKET_MODE.
-    if crate::fluid_tank_item::tank_info(stack.item()).is_some() {
+    if crate::fluid_tank_item::tank_info(stack.item()).is_some() && shows("bucket_mode") {
         let on = crate::fluid_tank_item::bucket_mode(stack);
         let (key, rgb) = if on { ("boolean.mekanism.yes", color::BRIGHT_GREEN) } else { ("boolean.mekanism.no", color::RED) };
         out.push(line(host, "tooltip.mekanism.bucket_mode", color::INDIGO, &[Arg(tr(host, key), rgb)]));
     }
     // BLOCK_DATA (`BlockData.addToTooltip`): whether a cardboard box holds a block, and which.
-    if id == crate::cardboard::ID {
+    if id == crate::cardboard::ID && shows("block_data") {
         let packed = crate::cardboard::held(stack);
         let entity = packed.as_ref().and_then(crate::cardboard::entity_id);
         let held = packed.and_then(|c| crate::cardboard::unpack(&c));
@@ -771,19 +878,70 @@ pub fn lines(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Text> {
         }
     }
     // CONFIGURATION_DATA (`ConfigurationData.addToTooltip`): the block the card copied, or none.
-    if id == "mekanism:configuration_card" {
+    if id == "mekanism:configuration_card" && shows("configuration_data") {
         let name = crate::config_card::Card::of(stack).map_or_else(|| tr(host, "gui.mekanism.none"), |c| tr(host, &crate::config_card::name_key(&c.block)));
         out.push(line(host, "configuration_card.mekanism.has_data", color::GRAY, &[Arg(name, color::INDIGO)]));
     }
     // CONFIGURATOR_MODE, DISASSEMBLER_MODE, ELECTRIC_BOW_MODE, FLAMETHROWER_MODE,
     // FREE_RUNNER_MODE, JETPACK_MODE, SCUBA_TANK_MODE: the item's mode.
-    out.extend(mode_lines(host, &id, &components));
+    if shows(mode_component(&id)) {
+        out.extend(mode_lines(host, &id, &components));
+    }
+    groups.details = out;
     // DESCRIPTION, after all.
     if description.is_some() {
         let key = key_name(host, DESCRIPTION_KEY, "key.keyboard.left.alt");
-        out.push(line(host, "tooltip.mekanism.hold_for_description", color::GRAY, &[Arg(key, color::AQUA)]));
+        groups.last.push(line(host, "tooltip.mekanism.hold_for_description", color::GRAY, &[Arg(key, color::AQUA)]));
+    }
+    groups
+}
+
+const ROBIT: &str = "mekanism:robit";
+
+/// ROBIT_NAME, then ROBIT_SKIN, those that may show. `ItemRobit` has both by default, so an item
+/// without them saved shows "Robit" and the default skin.
+fn robit_lines(host: &dyn ClientHost, components: &Compound, named: bool, skinned: bool) -> Vec<Text> {
+    let mut out = Vec::new();
+    if named && !removed(components, "mekanism:robit_name") {
+        let saved = components.get(&"mekanism:robit_name".into()).and_then(|t| host.text_from_nbt(t).ok().flatten());
+        let name = saved.unwrap_or_else(|| Text::literal(tr(host, "robit.mekanism.robit")));
+        out.push(filled(&tr(host, "robit.mekanism.name"), color::INDIGO, &[or_coloured(name, color::GRAY)]));
+    }
+    if skinned && !removed(components, "mekanism:robit_skin") {
+        let skin = tr(host, &robit_skin_key(components));
+        out.push(line(host, "robit.mekanism.skin", color::INDIGO, &[Arg(skin, color::GRAY)]));
     }
     out
+}
+
+/// Whether a stack's components take default `component` away.
+fn removed(components: &Compound, component: &str) -> bool {
+    components.contains_key(&format!("!{component}").as_str().into())
+}
+
+/// `text` in `rgb` unless it has a colour of its own.
+fn or_coloured(mut text: Text, rgb: u32) -> Text {
+    text.style.color.get_or_insert_with(|| format!("#{:06X}", rgb & 0xFF_FFFF));
+    text
+}
+
+/// `RobitSkin.getTranslationKey` of the item's skin, `MekanismRobitSkins.BASE` without one.
+fn robit_skin_key(components: &Compound) -> String {
+    let skin = match components.get(&"mekanism:robit_skin".into()) {
+        Some(Tag::String(s)) => s.to_string_lossy(),
+        _ => ROBIT.to_owned(),
+    };
+    let (ns, path) = skin.split_once(':').unwrap_or(("minecraft", &skin));
+    format!("robit_skin.{ns}.{}", path.replace('/', "."))
+}
+
+/// The component a linked item's or block's frequency is in.
+fn frequency_component(id: &str) -> &'static str {
+    match id {
+        crate::portable_teleporter::ID | "mekanism:teleporter" => "teleporter_frequency",
+        "mekanism:quantum_entangloporter" => "inventory_frequency",
+        _ => "qio_frequency",
+    }
 }
 
 /// The mode lines of a mode item (`MekanismDataComponents`' mode appenders), defaults for an
@@ -811,15 +969,10 @@ fn mode_lines(host: &dyn ClientHost, id: &str, components: &Compound) -> Vec<Tex
         }
         "mekanism:atomic_disassembler" => {
             let m = crate::disassembler::Mode::parse(&text(crate::disassembler::MODE, "normal"));
-            let rgb = match m {
-                crate::disassembler::Mode::Normal => color::BRIGHT_GREEN,
-                crate::disassembler::Mode::Slow => color::PINK,
-                crate::disassembler::Mode::Fast => color::RED,
-                crate::disassembler::Mode::Vein => color::AQUA,
-                crate::disassembler::Mode::Off => color::WHITE,
-            };
+            // `DisassemblerMode.getTextComponent` hands its colour to `translate`, which only
+            // takes it as an argument: the name stays in the line's.
             vec![
-                line(host, "tooltip.mekanism.mode", color::INDIGO, &[Arg(tr(host, &m.lang()), rgb)]),
+                line(host, "tooltip.mekanism.mode", color::INDIGO, &[Arg(tr(host, &m.lang()), color::INDIGO)]),
                 line(host, "disassembler.mekanism.efficiency", color::INDIGO, &[Arg((m.efficiency() as i32).to_string(), color::INDIGO)]),
             ]
         }
@@ -889,16 +1042,74 @@ fn stored_list(host: &dyn ClientHost, out: &mut Vec<Text>, tanks: Vec<(String, u
     }
 }
 
-/// The `item_tooltip` hook: Mekanism's lines go before the advanced id and component count.
+/// What a line of the game's tooltip is, to place Mekanism's by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Mark {
+    Blank,
+    /// "When in Main Hand:" and the like.
+    Slot,
+    Unbreakable,
+    /// Durability, id, component count, disabled item and operator warning.
+    Tail,
+    Other,
+}
+
+/// The slot groups with a heading (`EquipmentSlotGroup`).
+const SLOTS: [&str; 11] = ["any", "mainhand", "offhand", "hand", "feet", "legs", "chest", "head", "armor", "body", "saddle"];
+
+/// Whether `text` is the line of translation `key`: by its key, else by its words up to the first
+/// argument.
+fn says(host: &dyn ClientHost, text: &Text, plain: &str, key: &str) -> bool {
+    if let TextContent::Translatable { key: k, .. } = &text.content {
+        return k == key;
+    }
+    let words = tr(host, key);
+    match words.split_once('%') {
+        Some((before, _)) => !before.is_empty() && plain.starts_with(before),
+        None => !words.is_empty() && plain == words,
+    }
+}
+
+fn mark(host: &dyn ClientHost, text: &Text, id: &str, advanced: bool) -> Mark {
+    let plain = text.plain();
+    if plain.is_empty() {
+        return Mark::Blank;
+    }
+    let says = |key: &str| says(host, text, &plain, key);
+    if SLOTS.iter().any(|s| says(&format!("item.modifiers.{s}"))) {
+        return Mark::Slot;
+    }
+    if says("item.unbreakable") {
+        return Mark::Unbreakable;
+    }
+    let count = || tr(host, "item.components").split_once("%s").is_some_and(|(a, b)| plain.strip_prefix(a).and_then(|p| p.strip_suffix(b)).is_some_and(|n| n.parse::<u32>().is_ok()));
+    let tail = (advanced && (plain == id || says("item.durability") || count()))
+        || ["item.disabled", "item.op_warning.line1", "item.op_warning.line2", "item.op_warning.line3"].iter().any(|k| says(k));
+    if tail { Mark::Tail } else { Mark::Other }
+}
+
+/// Where the three groups go among the game's lines: under the name, before the attribute lines
+/// (and the blank line above them), and after every component's lines.
+fn places(marks: &[Mark]) -> [usize; 3] {
+    let top = marks.len().min(1);
+    let last = marks.iter().rposition(|m| *m == Mark::Tail).map_or(marks.len(), |end| marks[..end].iter().rposition(|m| *m != Mark::Tail).map_or(0, |i| i + 1)).max(top);
+    let heading = (top..last).find(|&i| marks[i] == Mark::Slot && i > top && marks[i - 1] == Mark::Blank).map(|i| i - 1);
+    let details = heading.or_else(|| (top..last).rfind(|&i| marks[i] == Mark::Unbreakable)).unwrap_or(last);
+    [top, details, last]
+}
+
+/// The `item_tooltip` hook: Mekanism's lines go where `registerTooltipAppenders` puts them.
 pub fn item_tooltip(host: &dyn ClientHost, event: &mut mod_api::ItemTooltipEvent<'_>) {
-    let add = lines(host, event.stack);
-    if add.is_empty() {
+    let add = lines(host, event.stack, event.display);
+    if add.top.is_empty() && add.details.is_empty() && add.last.is_empty() {
         return;
     }
-    let tail = if event.advanced { 2.min(event.lines.len().saturating_sub(1)) } else { 0 };
-    let at = event.lines.len() - tail;
-    for (i, t) in add.into_iter().enumerate() {
-        event.lines.insert(at + i, (t, u32::MAX));
+    let id = event.stack.item().id(host);
+    let marks: Vec<Mark> = event.lines.iter().map(|(t, _)| mark(host, t, &id, event.advanced)).collect();
+    let [top, details, last] = places(&marks);
+    // From the end, so that the earlier places stay right.
+    for (at, group) in [(last, add.last), (details, add.details), (top, add.top)] {
+        event.lines.splice(at..at, group.into_iter().map(|t| (t, u32::MAX)));
     }
 }
 
@@ -916,6 +1127,47 @@ pub fn register(r: &mut dyn mod_api::Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_robits_item_names_its_skin_and_keeps_its_names_style() {
+        let mut c = Compound::new();
+        assert_eq!(robit_skin_key(&c), "robit_skin.mekanism.robit");
+        c.insert("mekanism:robit_skin".into(), Tag::String("mekanism:trans".into()));
+        assert_eq!(robit_skin_key(&c), "robit_skin.mekanism.trans");
+        assert!(!removed(&c, "mekanism:robit_skin"));
+        c.insert("!mekanism:robit_skin".into(), Tag::Compound(Compound::new()));
+        assert!(removed(&c, "mekanism:robit_skin"));
+        let gold = or_coloured(styled(Text::literal("Bob"), 0xFF_AA_00), color::GRAY);
+        assert_eq!(gold.style.color.as_deref(), Some("#FFAA00"));
+        let shown = filled("Name: %1$s", color::INDIGO, &[or_coloured(Text::literal("Bob"), color::GRAY)]);
+        assert_eq!(shown.plain(), "Name: Bob");
+        assert_eq!(shown.children[1].style.color.as_deref(), Some("#CFCFCF"));
+    }
+
+    #[test]
+    fn lines_go_under_the_name_before_the_attributes_and_last() {
+        use Mark::{Blank, Other, Slot, Tail, Unbreakable};
+        assert_eq!(places(&[Other]), [1, 1, 1]);
+        // A plain block with advanced tooltips.
+        assert_eq!(places(&[Other, Tail, Tail]), [1, 1, 1]);
+        // Name, enchantment, blank, heading, modifier, durability, id, count.
+        assert_eq!(places(&[Other, Other, Blank, Slot, Other, Tail, Tail, Tail]), [1, 2, 5]);
+        // Only the first heading counts, and a second mod's line after the id stays there.
+        assert_eq!(places(&[Other, Blank, Slot, Other, Blank, Slot, Other, Tail, Other]), [1, 1, 7]);
+        assert_eq!(places(&[Other, Other, Unbreakable]), [1, 2, 3]);
+        // A lore line that reads like a heading has no blank line above.
+        assert_eq!(places(&[Other, Slot, Other]), [1, 3, 3]);
+        assert_eq!(places(&[]), [0, 0, 0]);
+    }
+
+    #[test]
+    fn hidden_components_name_mekanisms() {
+        assert_eq!(tier_component("elite_universal_cable"), "tier/cable");
+        assert_eq!(tier_component("diversion_transporter"), "specialized_transporter");
+        assert_eq!(mode_component("mekanism:jetpack_armored"), "jetpack_mode");
+        assert_eq!(frequency_component("mekanism:portable_teleporter"), "teleporter_frequency");
+        assert_eq!(frequency_component("mekanism:qio_exporter"), "qio_frequency");
+    }
 
     #[test]
     fn a_boxed_block_tells_what_it_holds() {
@@ -975,5 +1227,25 @@ mod tests {
         assert_eq!(tier_color("elite_fluid_tank"), 0x4BF8FF);
         assert_eq!(tier_color("crusher"), color::GRAY);
         assert!(KEPT_PARTS.iter().any(|(b, bits)| *b == "mekanism:crusher" && bits & ENERGY != 0 && bits & ITEMS != 0));
+    }
+
+    #[test]
+    fn a_bound_modifier_is_needed_and_named() {
+        let k = "key.keyboard.k";
+        assert!(modifiers_held(k, 2, 2) && modifiers_held(k, 2, 3));
+        assert!(!modifiers_held(k, 2, 0) && !modifiers_held(k, 2, 1));
+        assert!(modifiers_held(k, 0, 0) && !modifiers_held(k, 0, 1), "a plain key with shift down isn't it");
+        assert!(modifiers_held("key.keyboard.left.shift", 0, 1) && modifiers_held("key.keyboard.left.alt", 0, 5));
+        assert_eq!(combined_name("K".into(), 2), "CTRL + K");
+        assert_eq!(combined_name("K".into(), 0), "K");
+    }
+
+    #[test]
+    fn the_dictionary_and_seismic_reader_have_a_description() {
+        let lang = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/mekanism/lang/en_us.json")).unwrap();
+        for id in ["mekanism:dictionary", "mekanism:seismic_reader"] {
+            assert!(lang.contains(&format!("\"{}\"", item_description(id).unwrap())), "{id}");
+        }
+        assert_eq!(item_description("mekanism:network_reader"), None);
     }
 }

@@ -43,10 +43,13 @@ static TURNABLE: OnceLock<Vec<(BlockKey, bool)>> = OnceLock::new();
 const KEY: &str = "mode";
 const MOD: &str = crate::MOD_ID;
 
-/// `PacketModeChange`: step the mode of the configurator in hand, backwards with sneak.
+/// `PacketModeChange`: step the mode of the item in the main hand, or the off hand, backwards
+/// with sneak; `quiet` when the client already shows it.
 #[derive(PayloadCodec)]
 pub struct ModeChange {
     back: bool,
+    off: bool,
+    quiet: bool,
 }
 
 /// The configurator's mode in `stack`.
@@ -84,19 +87,18 @@ pub(crate) fn actionbar(host: &mut dyn ServerHost, player: PlayerRef, json: &str
     let _ = host.commands().run_command(&format!("title {name} actionbar {json}"));
 }
 
-/// Steps the mode of the configurator in `player`'s main hand, else the off hand (`changeMode`).
-fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, back: bool) -> Option<()> {
+/// Steps the mode of the configurator in one of `player`'s hands (`changeMode`).
+fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, step: crate::status_overlay::Step) -> Option<()> {
     let configurator = *CONFIGURATOR.get()?;
     let living = host.living(player.entity())?;
-    let hand = [Hand::Main, Hand::Off].into_iter().find(|h| living.hand_item(&*host, *h).is_some_and(|s| s.item() == configurator))?;
-    let mut stack = living.hand_item(&*host, hand)?;
-    let next = adjust(&mode(&stack), if back { -1 } else { 1 });
+    let mut stack = living.hand_item(&*host, step.hand).filter(|s| s.item() == configurator)?;
+    let next = adjust(&mode(&stack), step.shift());
     let mut patch = Compound::new();
     patch.insert(COMPONENT.into(), Tag::String(next.into()));
     stack.apply_components(&patch).ok()?;
-    living.set_hand_item(host, hand, Some(stack)).ok()?;
+    living.set_hand_item(host, step.hand, Some(stack)).ok()?;
     let text = mode_json(next);
-    actionbar(host, player, &format!("{{\"translate\":\"configurator.mekanism.configure_state\",\"color\":\"gray\",\"with\":[{text}]}}"));
+    crate::status_overlay::changed(host, player, step, &format!("{{\"translate\":\"configurator.mekanism.configure_state\",\"color\":\"gray\",\"with\":[{text}]}}"));
     Some(())
 }
 
@@ -141,8 +143,11 @@ pub fn mouse_scrolling(host: &mut dyn mod_api::ClientHost, event: &mut mod_api::
         steps
     };
     if let Some(token) = MODE_CHANGE.get() {
+        if steps != 0 {
+            crate::status_overlay::show();
+        }
         for _ in 0..steps.unsigned_abs().min(8) {
-            let _ = token.send(host, &ModeChange { back: steps < 0 });
+            let _ = token.send(host, &ModeChange { back: steps < 0, off: false, quiet: true });
         }
     }
     mod_api::Flow::Cancel
@@ -150,11 +155,12 @@ pub fn mouse_scrolling(host: &mut dyn mod_api::ClientHost, event: &mut mod_api::
 
 /// Whether the mode key steps the mode of a held item (`MekanismKeyHandler.handModeSwitchKey`):
 /// the main hand's, or the off hand's when the main hand has no mode item. One with a radial
-/// menu isn't stepped by the key.
-fn key_steps(host: &dyn mod_api::ClientHost) -> bool {
-    let Some(living) = host.local_player().and_then(|p| host.living(p.entity())) else { return false };
+/// menu isn't stepped by the key. Gives whether it is the off hand's.
+fn key_steps(host: &dyn mod_api::ClientHost) -> Option<bool> {
+    let living = host.local_player().and_then(|p| host.living(p.entity()))?;
     let mode_item = |hand: Hand| living.hand_item(host, hand).filter(|s| held_mode_item(host, s));
-    mode_item(Hand::Main).or_else(|| mode_item(Hand::Off)).is_some_and(|s| !crate::radial::has_ring(host, &s))
+    let (stack, off) = mode_item(Hand::Main).map(|s| (s, false)).or_else(|| Some((mode_item(Hand::Off)?, true)))?;
+    (!crate::radial::has_ring(host, &stack)).then_some(off)
 }
 
 /// `IModeItem.isModeItem` in a hand: a Meka-Tool only with an enabled module that has modes
@@ -175,12 +181,10 @@ pub fn client_tick(host: &mut dyn mod_api::ClientHost, _: &mut ClientTickPostEve
         clicks += 1;
     }
     crate::radial::key_tick(host, clicks, |host| {
-        if !key_steps(&*host) {
-            return;
-        }
+        let Some(off) = key_steps(&*host) else { return };
         let back = host.mapping("key.sneak").ok().flatten().is_some_and(|m| m.down);
         if let Some(token) = MODE_CHANGE.get() {
-            let _ = token.send(host, &ModeChange { back });
+            let _ = token.send(host, &ModeChange { back, off, quiet: false });
         }
     });
 }
@@ -373,9 +377,14 @@ pub fn register(r: &mut dyn Registrar) {
     let token = r.payload_handlers().registrar("1").play_to_server_typed::<ModeChange>(PayloadId("mekanism:mode_change".into()), |value, cx| {
         let player = cx.player().map_err(|e| format!("{e:?}"))?;
         let host = cx.server_host().map_err(|e| format!("{e:?}"))?;
-        if !crate::fluid_tank_item::change_mode(host, player)
-            && !crate::disassembler::change_mode(host, player, value.back) && !crate::mekatool::change_mode(host, player, value.back) && !crate::weapons::change_mode(host, player, value.back) && !crate::walkie::change_mode(host, player, value.back) {
-            change_mode(host, player, value.back);
+        let step = crate::status_overlay::Step { hand: if value.off { Hand::Off } else { Hand::Main }, back: value.back, quiet: value.quiet };
+        if !crate::fluid_tank_item::change_mode(host, player, step)
+            && !crate::disassembler::change_mode(host, player, step)
+            && !crate::mekatool::change_mode(host, player, step)
+            && !crate::weapons::change_mode(host, player, step)
+            && !crate::walkie::change_mode(host, player, step)
+        {
+            change_mode(host, player, step);
         }
         Ok(())
     });

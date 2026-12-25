@@ -23,11 +23,12 @@ const REACH: f64 = 4.5;
 /// `FluidType.BUCKET_VOLUME`.
 const BUCKET: u32 = 1000;
 
-/// The tank items: key, capacity, creative.
-static TANKS: OnceLock<Vec<(ItemKey, u32, bool)>> = OnceLock::new();
+/// The tank items, by tier.
+static TANKS: OnceLock<Vec<ItemKey>> = OnceLock::new();
 
 fn tank_of(item: ItemKey) -> Option<(u32, bool)> {
-    TANKS.get()?.iter().find(|(k, ..)| *k == item).map(|(_, c, creative)| (*c, *creative))
+    let tier = TANKS.get()?.iter().position(|k| *k == item)?;
+    Some((crate::logistics::fluid_tank(tier).0, tier == crate::config::CREATIVE))
 }
 
 /// A fluid tank item's capacity and whether it is creative; none for another item.
@@ -51,7 +52,8 @@ pub fn saved_fluid(saved: &Compound) -> Option<(String, u32)> {
 pub fn with_fluid(mut saved: Compound, fluid: &str, amount: u32, capacity: u32) -> Compound {
     let mut t = FluidTank::new(capacity);
     if amount > 0 {
-        t.insert(fluid, amount, false);
+        // Unchecked: it may hold more than a capacity lowered since (`setContents`).
+        (t.fluid, t.amount) = (Some(fluid.to_owned()), amount);
     }
     tanks::write_fluids(&mut saved, &[t]);
     saved
@@ -132,20 +134,20 @@ impl ResourceHandler<FluidResource> for TankItem {
 /// The mode key on a fluid tank in `player`'s main hand, else the off hand: toggles bucket
 /// mode (`changeMode`, an odd shift), shown as `Bucket Mode: on/off`. False when neither hand
 /// holds a tank.
-pub fn change_mode(host: &mut dyn ServerHost, player: PlayerRef) -> bool {
+pub fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, step: crate::status_overlay::Step) -> bool {
     let Some(living) = host.living(player.entity()) else { return false };
-    let Some(hand) = [Hand::Main, Hand::Off].into_iter().find(|h| living.hand_item(&*host, *h).is_some_and(|s| tank_of(s.item()).is_some())) else {
+    let Some(mut stack) = living.hand_item(&*host, step.hand).filter(|s| tank_of(s.item()).is_some()) else {
         return false;
     };
-    let Some(mut stack) = living.hand_item(&*host, hand) else { return false };
     let on = !bucket_mode(&stack);
     let mut patch = Compound::new();
     patch.insert(BUCKET_MODE.into(), Tag::Byte(i8::from(on)));
-    if stack.apply_components(&patch).is_ok() && living.set_hand_item(host, hand, Some(stack)).is_ok() {
+    if stack.apply_components(&patch).is_ok() && living.set_hand_item(host, step.hand, Some(stack)).is_ok() {
         let (word, color) = if on { ("boolean.mekanism.on", "green") } else { ("boolean.mekanism.off", "red") };
-        crate::configurator::actionbar(
+        crate::status_overlay::changed(
             host,
             player,
+            step,
             &format!("{{\"translate\":\"tooltip.mekanism.bucket_mode\",\"color\":\"gray\",\"with\":[{{\"translate\":\"{word}\",\"color\":\"{color}\"}}]}}"),
         );
     }
@@ -313,14 +315,14 @@ pub fn register(r: &mut dyn Registrar) {
         r.item_part(item, BucketFluid(key));
     }
     let mut tanks = Vec::new();
-    for (tier, capacity, _) in crate::logistics::fluid_tanks() {
-        let id = format!("mekanism:{tier}_fluid_tank");
+    for (tier, name) in crate::config::TIERS.into_iter().enumerate() {
+        let id = format!("mekanism:{name}_fluid_tank");
         let key = r.item_key(&id);
-        let creative = tier == "creative";
-        tanks.push((key, capacity, creative));
+        tanks.push(key);
         r.item_part(key, BucketMode);
         r.item_capability(&mod_api::ITEM_FLUIDS, &id, move |_, place: &ItemPlace| {
             let component = mod_api::ComponentId::new(crate::keep::COMPONENT)?;
+            let (capacity, creative) = (crate::logistics::fluid_tank(tier).0, tier == crate::config::CREATIVE);
             Some(Box::new(TankItem { item: ItemComponentHandler::new(place.clone(), component), capacity, creative }) as Box<dyn ResourceHandler<FluidResource>>)
         });
     }

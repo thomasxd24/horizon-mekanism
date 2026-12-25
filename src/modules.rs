@@ -973,16 +973,20 @@ pub fn attribute_modifiers(kind: Kind, c: &Container, energy: i64) -> Vec<Tag> {
             if surf > 0.0 {
                 out.push(m("movement_efficiency", "mekanism:movement_efficiency", (surf / 3.0).min(1.0), "feet"));
             }
-            if let Some(p) = c.enabled("mekanism:hydraulic_propulsion_unit") {
-                let step = STEP_ASSIST[p.choice("step_assist")];
-                if step > 0.0 {
-                    out.push(m("step_height", "mekanism:step_assist", step, "feet"));
-                }
+            let step = step_assist(c);
+            if step > 0.0 {
+                out.push(m("step_height", "mekanism:step_assist", step, "feet"));
             }
         }
         _ => {}
     }
     out
+}
+
+/// `ModuleHydraulicPropulsionUnit.getStepHeight` of boots, 0 without the unit. While sneaking
+/// `mekasuit::server_tick` takes it off again.
+pub fn step_assist(c: &Container) -> f64 {
+    c.enabled("mekanism:hydraulic_propulsion_unit").map_or(0.0, |p| STEP_ASSIST[p.choice("step_assist")])
 }
 
 /// The enchantment levels modules give (`EnchantmentAwareModule`): silk touch and fortune on the

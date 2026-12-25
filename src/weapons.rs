@@ -102,11 +102,11 @@ impl Mode {
     }
 }
 
-fn fire_mode(stack: &ItemStack) -> bool {
+pub fn fire_mode(stack: &ItemStack) -> bool {
     stack.get(&Flag(BOW_MODE)).unwrap_or(false)
 }
 
-fn flame_mode(stack: &ItemStack) -> Mode {
+pub fn flame_mode(stack: &ItemStack) -> Mode {
     stack.get(&Name(FLAMETHROWER_MODE)).map_or(Mode::Combat, |s| Mode::parse(&s))
 }
 
@@ -222,10 +222,10 @@ impl mod_api::Component for RawTag {
     }
 }
 
-/// The mode key with the bow or the flamethrower in the main hand (`changeMode`). True when it
+/// The mode key with the bow or the flamethrower in a hand (`changeMode`). True when it
 /// was there.
-pub fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, back: bool) -> bool {
-    let Some(mut stack) = hand_item(host, player, Hand::Main) else { return false };
+pub fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, step: crate::status_overlay::Step) -> bool {
+    let Some(mut stack) = hand_item(host, player, step.hand) else { return false };
     let id = stack.item().id(&*host);
     let json = if id == BOW {
         let on = !fire_mode(&stack);
@@ -239,7 +239,7 @@ pub fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, back: bool) -> 
             if on { "green" } else { "red" }
         )
     } else if id == FLAMETHROWER {
-        let next = flame_mode(&stack).adjust(if back { -1 } else { 1 });
+        let next = flame_mode(&stack).adjust(step.shift());
         if stack.set(&Name(FLAMETHROWER_MODE), next.name().to_owned()).is_err() {
             return true;
         }
@@ -251,8 +251,8 @@ pub fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, back: bool) -> 
     } else {
         return false;
     };
-    set_hand(host, player, Hand::Main, stack);
-    crate::configurator::actionbar(host, player, &json);
+    set_hand(host, player, step.hand, stack);
+    crate::status_overlay::changed(host, player, step, &json);
     true
 }
 
@@ -260,23 +260,41 @@ struct Flamethrower;
 
 #[mod_api::horizon_part]
 impl mod_api::ItemPart for Flamethrower {
-    fn use_item(&self, host: HostSide<'_>, event: &mut mod_api::UseItemEvent<'_>) -> Option<InteractionResult> {
-        let HostSide::Server(host) = host else { return None };
+    /// `ItemFlamethrower.useOn`: on a block, once the block itself let the click through, it
+    /// starts without a swing. The game counts it as used, as `ItemStack.useOn` does.
+    fn use_on(&self, host: HostSide<'_>, event: &mut mod_api::UseOnEvent<'_>) -> Option<InteractionResult> {
         if crate::gear::hydrogen(event.stack) == 0 {
-            return Some(InteractionResult::Pass);
+            return None;
         }
-        let player = host.player(event.player)?;
-        let living = host.living(player.entity())?;
-        living.start_using_item(host, event.hand);
+        if let HostSide::Server(host) = host {
+            let player = host.player(event.player)?;
+            host.living(player.entity())?.start_using_item(host, event.hand);
+        }
         Some(InteractionResult::Consume)
     }
 
-    fn use_duration(&self, _: &dyn Host, event: &mut mod_api::UseDurationEvent<'_>) {
-        event.duration = USE_FOREVER;
+    /// `ItemFlamethrower.use`: both sides answer; the client takes up the use the server starts.
+    fn use_item(&self, host: HostSide<'_>, event: &mut mod_api::UseItemEvent<'_>) -> Option<InteractionResult> {
+        if crate::gear::hydrogen(event.stack) == 0 {
+            // The other hand goes on; `use_duration` keeps the game from starting this one.
+            return Some(InteractionResult::Pass);
+        }
+        if let HostSide::Server(host) = host {
+            let player = host.player(event.player)?;
+            let _ = player.award_stat(host, mod_api::StatType::Used, FLAMETHROWER, 1);
+            host.living(player.entity())?.start_using_item(host, event.hand);
+        }
+        Some(InteractionResult::Success)
     }
 
+    fn use_duration(&self, _: &dyn Host, event: &mut mod_api::UseDurationEvent<'_>) {
+        // Java's is always `USE_FOREVER`; the game starts using any passed item with a duration.
+        event.duration = if crate::gear::hydrogen(event.stack) == 0 { 0 } else { USE_FOREVER };
+    }
+
+    /// Java leaves `getUseAnimation` alone: no pose.
     fn use_animation_v2(&self, _: &dyn Host, event: &mut mod_api::UseAnimationV2Event<'_>) {
-        *event.animation = UseAnimation::Bow;
+        *event.animation = UseAnimation::None;
     }
 
     fn on_use_tick(&self, host: HostSide<'_>, event: &mut mod_api::OnUseTickEvent<'_>) {

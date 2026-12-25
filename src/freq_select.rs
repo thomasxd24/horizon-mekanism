@@ -11,7 +11,7 @@
 use crate::entangloporter::Key;
 use crate::frequencies::{self, PRIVATE, PUBLIC, TRUSTED};
 use crate::mb_screen::{inside, tr};
-use mod_api::{ClientHost, DrawContext, Flow, PayloadCodec, PayloadId, Registrar, ServerHost, ToClient, ToServer};
+use mod_api::{ClientHost, Compound, DrawContext, Flow, PayloadCodec, PayloadId, Registrar, ServerHost, Tag, ToClient, ToServer};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, OnceLock};
@@ -220,6 +220,61 @@ fn put(host: &mut dyn ServerHost, player: u128, menu: &str, kind: &str, target: 
         Target::Item if menu == crate::portable_teleporter::ID => crate::portable_teleporter::pick(host, player, &key),
         Target::Item => crate::qio_select::pick(host, player, &key),
     }
+    if *target == Target::Item {
+        save_maker(host, player, kind, &key);
+    }
+}
+
+/// In a linked item's saved data: a public frequency and its owner (`FrequencyIdentity.ownerUUID`),
+/// which its key leaves out.
+const MAKER: &str = "frequency_owner";
+
+/// Notes the owner of the public frequency `key` on the held items linked to it, for their tooltip.
+fn save_maker(host: &mut dyn ServerHost, player: u128, kind: &str, key: &Key) {
+    let Some(maker) = frequencies::maker(kind, key).filter(|_| key.owner.is_none()) else { return };
+    let Some(p) = host.player(player) else { return };
+    let (item, link) = if kind == crate::teleporter::KIND { (crate::portable_teleporter::ID, crate::teleporter::LINK) } else { (crate::portable_qio::ID, crate::portable_qio::LINK) };
+    for hand in [mod_api::Hand::Main, mod_api::Hand::Off] {
+        let Some(mut stack) = host.living(p.entity()).and_then(|l| l.hand_item(&*host, hand)) else { continue };
+        let mut patch = stack.components().map(|c| c.as_nbt().clone()).unwrap_or_default();
+        let linked = matches!(patch.get(&link.into()), Some(Tag::String(s)) if s.to_string_lossy() == frequencies::link(key));
+        if !linked || stack.item().id(&*host) != item {
+            continue;
+        }
+        let mut saved = match patch.get(&crate::keep::COMPONENT.into()) {
+            Some(Tag::Compound(c)) => c.clone(),
+            _ => Compound::new(),
+        };
+        if saved_maker(&saved, key) == Some(maker) {
+            continue;
+        }
+        write_maker(&mut saved, key, maker);
+        patch.insert(crate::keep::COMPONENT.into(), Tag::Compound(saved));
+        if stack.set_components(patch).is_ok() {
+            crate::teleporter::set_held(host, p, hand, stack);
+        }
+    }
+}
+
+fn write_maker(saved: &mut Compound, key: &Key, maker: u128) {
+    let mut c = Compound::new();
+    c.insert("key".into(), Tag::String(key.encode().as_str().into()));
+    c.insert("owner".into(), Tag::String(format!("{maker:032x}").as_str().into()));
+    saved.insert(MAKER.into(), Tag::Compound(c));
+}
+
+/// The owner of the public frequency `key` as an item's saved data notes it; none when the note is
+/// of another frequency.
+pub fn saved_maker(saved: &Compound, key: &Key) -> Option<u128> {
+    let Some(Tag::Compound(c)) = saved.get(&MAKER.into()) else { return None };
+    let text = |k: &str| match c.get(&k.into()) {
+        Some(Tag::String(s)) => Some(s.to_string_lossy()),
+        _ => None,
+    };
+    if text("key")? != key.encode() {
+        return None;
+    }
+    u128::from_str_radix(&text("owner")?, 16).ok()
 }
 
 /// A name typed into the field of the menu `player` has open (`mekanism:text_entry`:
@@ -410,6 +465,7 @@ pub fn closed() {
 }
 
 pub fn client_tick(host: &mut dyn ClientHost) {
+    crate::dictionary::client_tick(host);
     let queue = with(|c| std::mem::take(&mut c.queue));
     if let Some(token) = TO_SERVER.get() {
         for act in &queue {
@@ -648,6 +704,9 @@ fn row_text(row: &Row) -> String {
 pub fn render(host: &dyn ClientHost, event: &mut mod_api::ScreenRenderForegroundEvent<'_>) {
     let origin = [event.screen.rect[0], event.screen.rect[1]];
     let menu = event.screen.menu;
+    if !with(|c| c.confirm) {
+        crate::portable_teleporter::status_tip(host, event);
+    }
     with(|c| {
         let Some(sel) = c.at.filter(|s| std::mem::take(&mut c.drawn) && menu == Some(s.menu) && c.confirm) else { return };
         let draw = &mut *event.draw;
@@ -793,6 +852,16 @@ mod tests {
         SEL.press(mid(SEL.mode(TRUSTED)), false, &info, &mut c);
         assert_eq!((c.mode(), c.top, c.rows(&info).len()), (TRUSTED, 0, 1));
         assert!(!SEL.press([170.0, 200.0], false, &info, &mut c));
+    }
+
+    #[test]
+    fn an_item_notes_who_made_its_public_frequency() {
+        let key = |name: &str| Key { owner: None, trusted: false, name: name.into() };
+        let mut saved = Compound::new();
+        assert_eq!(saved_maker(&saved, &key("base")), None, "an item from before");
+        write_maker(&mut saved, &key("base"), 7);
+        assert_eq!(saved_maker(&saved, &key("base")), Some(7));
+        assert_eq!(saved_maker(&saved, &key("mine")), None, "linked to another since");
     }
 
     #[test]

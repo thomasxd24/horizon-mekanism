@@ -42,7 +42,7 @@ pub struct Filter {
 
 /// Whether `tag` is under a valid prefix (`isPossibleFilter`).
 pub fn possible_filter(tag: &str) -> bool {
-    tag.split_once(':').is_some_and(|(ns, path)| ns == "c" && crate::config::oredict_valid(path))
+    tag.split_once(':').is_some_and(|(ns, path)| crate::config::oredict_valid(ns, path))
 }
 
 /// Why a typed tag can't be a filter (`GuiOredictionificatorFilter.setText`), or the tag.
@@ -381,6 +381,10 @@ impl mod_api::BlockEntityPart for Oredictionificator {
                 continue;
             }
             if let Some(b) = row_buttons(r).iter().position(|b| mb_screen::inside(event.at, *b)) {
+                // `RadioButton.playDownSound`.
+                if b == 2 {
+                    crate::gui::beep(host, event.data[D_ROWS + r * ROW] & 2 == 0);
+                }
                 return Some(match b {
                     0 => 310,
                     1 => 320,

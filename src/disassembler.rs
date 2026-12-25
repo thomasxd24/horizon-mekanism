@@ -10,7 +10,10 @@
 //! joined to a mined one (`mekatool::disassembler_vein`), at normal speed and cost for the first
 //! and more the further away for the others.
 
-use mod_api::{Hand, HostSide, ItemStack, PlayerBreakSpeedEvent, PlayerRef, ServerHost, Tag};
+use mod_api::{
+    AttributeModifier, AttributeOperation, EquipmentSlotGroup, Hand, HostSide, Identifier, ItemAttributeModifierEvent, ItemKey, ItemStack, PlayerBreakSpeedEvent, PlayerRef, ServerHost, Tag,
+};
+use std::sync::OnceLock;
 
 pub const ID: &str = "mekanism:atomic_disassembler";
 pub const MODE: &str = "mekanism:disassembler_mode";
@@ -203,18 +206,23 @@ pub fn destroyed(host: &mut dyn ServerHost, pos: [i32; 3], hardness: f32) {
     }
 }
 
-/// The attack modifiers for the energy held (`adjustAttributes`).
-fn modifiers(energy: i64) -> Tag {
-    let modifier = |kind: &str, id: &str, amount: f64| {
-        let mut c = mod_api::Compound::new();
-        c.insert("type".into(), Tag::String(format!("minecraft:{kind}").as_str().into()));
-        c.insert("id".into(), Tag::String(id.into()));
-        c.insert("amount".into(), Tag::Double(amount.to_bits()));
-        c.insert("operation".into(), Tag::String("add_value".into()));
-        c.insert("slot".into(), Tag::String("mainhand".into()));
-        Tag::Compound(c)
-    };
-    Tag::List(vec![modifier("attack_damage", "minecraft:base_attack_damage", attack_damage(energy)), modifier("attack_speed", "minecraft:base_attack_speed", attack_speed())])
+static KEY: OnceLock<ItemKey> = OnceLock::new();
+
+/// The attack modifiers for the energy held: attribute, modifier id and amount.
+fn modifiers(energy: i64) -> [(&'static str, &'static str, f64); 2] {
+    [("minecraft:attack_damage", "minecraft:base_attack_damage", attack_damage(energy)), ("minecraft:attack_speed", "minecraft:base_attack_speed", attack_speed())]
+}
+
+/// `adjustAttributes`: the hit's damage and speed for the energy the stack holds, in place of any
+/// the stack has of its own.
+pub fn attributes(event: &mut ItemAttributeModifierEvent<'_>) {
+    if KEY.get() != Some(&event.stack.item()) {
+        return;
+    }
+    for (attribute, id, amount) in modifiers(energy(event.stack)) {
+        let (Ok(attribute), Ok(id)) = (Identifier::parse(attribute), Identifier::parse(id)) else { continue };
+        event.modifiers.replace(attribute, AttributeModifier::new(id, amount, AttributeOperation::AddValue), EquipmentSlotGroup::MainHand);
+    }
 }
 
 struct Disassembler;
@@ -231,49 +239,39 @@ impl mod_api::ItemPart for Disassembler {
         }
         let _ = living.set_hand_item(host, Hand::Main, Some(with_energy(event.stack, held - weapon_usage().min(held))));
     }
-
-    /// Keeps the hit's damage in step with the energy held.
-    fn inventory_tick(&self, host: &mut dyn ServerHost, event: &mut mod_api::InventoryTickEvent<'_>) {
-        if !event.selected {
-            return;
-        }
-        let want = modifiers(energy(event.stack));
-        if event.stack.get(&Raw("minecraft:attribute_modifiers")).as_ref() == Some(&want) {
-            return;
-        }
-        let Some(player) = host.acting_player() else { return };
-        let Some(living) = host.living(player.entity()) else { return };
-        let mut stack = event.stack.clone();
-        let mut patch = mod_api::Compound::new();
-        patch.insert("minecraft:attribute_modifiers".into(), want);
-        if stack.apply_components(&patch).is_ok() {
-            let _ = living.set_hand_item(host, Hand::Main, Some(stack));
-        }
-    }
 }
 
-/// The mode key with the disassembler in the main hand (`changeMode`). True when it was there.
-pub fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, back: bool) -> bool {
+/// `DISASSEMBLER_MODE_CHANGE`: the mode's name and its speed, as the mode key says it for the
+/// off hand.
+fn mode_message(mode: Mode) -> String {
+    format!(
+        "{{\"translate\":\"disassembler.mekanism.mode_change\",\"with\":[{{\"translate\":\"{}\",\"color\":\"#559EFF\"}},{{\"text\":\"{}\",\"color\":\"#30FFF9\"}}]}}",
+        mode.lang(),
+        mode.efficiency()
+    )
+}
+
+/// The mode key with the disassembler in a hand (`changeMode`). True when it was there.
+pub fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, step: crate::status_overlay::Step) -> bool {
     let Some(living) = host.living(player.entity()) else { return false };
-    let Some(mut stack) = living.hand_item(&*host, Hand::Main) else { return false };
+    let Some(mut stack) = living.hand_item(&*host, step.hand) else { return false };
     if !is_disassembler(&*host, &stack) {
         return false;
     }
-    let next = mode(&stack).adjust(if back { -1 } else { 1 });
+    let next = mode(&stack).adjust(step.shift());
     let mut patch = mod_api::Compound::new();
     patch.insert(MODE.into(), Tag::String(next.name().into()));
     if stack.apply_components(&patch).is_err() {
         return true;
     }
-    let _ = living.set_hand_item(host, Hand::Main, Some(stack));
-    let name = format!("{{\"translate\":\"{}\",\"color\":\"dark_purple\"}}", next.lang());
-    let json = format!("{{\"translate\":\"disassembler.mekanism.mode_change\",\"color\":\"gray\",\"with\":[{name},{{\"text\":\"{}\",\"color\":\"aqua\"}}]}}", next.efficiency());
-    crate::configurator::actionbar(host, player, &json);
+    let _ = living.set_hand_item(host, step.hand, Some(stack));
+    crate::status_overlay::changed(host, player, step, &mode_message(next));
     true
 }
 
 pub fn register(r: &mut dyn mod_api::Registrar) {
     let key = r.item_key(ID);
+    let _ = KEY.set(key);
     r.item_part(key, Disassembler);
 }
 
@@ -313,5 +311,14 @@ mod tests {
         assert_eq!(attack_damage(1_500), 20.0);
         assert_eq!(attack_damage(0), 4.0);
         assert!((attack_damage(2) - (4.0 + 16.0 * 0.4)).abs() < 1e-9);
+        assert_eq!(modifiers(1_500)[0], ("minecraft:attack_damage", "minecraft:base_attack_damage", 20.0));
+        assert_eq!(modifiers(0).map(|m| m.2), [4.0, attack_speed()]);
+    }
+
+    #[test]
+    fn the_mode_key_shows_the_name_and_speed_alone() {
+        let json: mod_api::serde_json::Value = mod_api::serde_json::from_str(&mode_message(Mode::Fast)).unwrap();
+        assert_eq!(json["translate"], "disassembler.mekanism.mode_change");
+        assert_eq!((json["with"][0]["translate"].as_str(), json["with"][1]["text"].as_str()), (Some("radial.mekanism.excavation_speed.fast"), Some("128")));
     }
 }

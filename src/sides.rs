@@ -1082,14 +1082,14 @@ pub fn cube_out_sides(data: &Compound, facing: Direction) -> Vec<Direction> {
 }
 
 /// Answers `ENERGY` for the energy cube type `kind` by its configuration: faces set to none or
-/// output take nothing.
-pub fn provide_cube_energy(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEntityTypeKey) {
+/// output take nothing, the others up to what `tier` holds now.
+pub fn provide_cube_energy(r: &mut dyn Registrar, block: BlockKey, kind: &BlockEntityTypeKey, tier: usize) {
     CUBES.lock().unwrap().push(block);
-    r.block_entity_capability_offer_before_game(&ENERGY, kind, move |_, _, side, offer| {
-        if side.is_none() || INNER.with(Cell::get) {
+    r.block_entity_capability_offer_before_game(&ENERGY, kind, move |_, _, _, offer| {
+        if INNER.with(Cell::get) {
             return;
         }
-        offer.offer(|_, at| Box::new(SidedEnergy { at, faces: Faces::Cube }) as Box<dyn EnergyHandler>);
+        offer.offer(move |_, at| Box::new(SidedEnergy { at, faces: Faces::Cube(tier) }) as Box<dyn EnergyHandler>);
     });
 }
 
@@ -1151,8 +1151,8 @@ fn energy_capacity(nbt: Option<&Compound>, game: u32) -> u32 {
 enum Faces {
     /// Those its energy configuration opens.
     Machine,
-    /// An energy cube's configuration.
-    Cube,
+    /// The configuration of an energy cube of this tier.
+    Cube(usize),
     /// Its back.
     Back,
     /// Those the game's buffer opens.
@@ -1167,22 +1167,27 @@ struct SidedEnergy {
 
 impl SidedEnergy {
     fn open(&self, host: &mut dyn ServerHost) -> Option<mod_api::Capability<dyn EnergyHandler>> {
-        let side = self.at.side?;
+        let cube = matches!(self.faces, Faces::Cube(_));
+        let Some(side) = self.at.side else {
+            // A cube without a side: all of it, still held to its tier's capacity.
+            return if cube { self.game(host) } else { None };
+        };
         let open = if self.faces == Faces::Game {
             true
         } else if self.faces == Faces::Back {
             relative(facing(&*host, self.at.level, self.at.pos), side) == Relative::Back
         } else {
-            let cube = self.faces == Faces::Cube;
             let defaults = if cube { cube_defaults() } else { [DataType::Input; 6] };
             let t = type_at(host, self.at, side, Transmission::Energy, defaults);
             t != DataType::None && !(cube && t == DataType::Output)
         };
-        if !open {
-            return None;
-        }
+        if open { self.game(host) } else { None }
+    }
+
+    /// The game's own buffer.
+    fn game(&self, host: &mut dyn ServerHost) -> Option<mod_api::Capability<dyn EnergyHandler>> {
         INNER.with(|c| c.set(true));
-        let found = self.at.level.capability(host, &ENERGY, self.at.pos, Some(side));
+        let found = self.at.level.capability(host, &ENERGY, self.at.pos, self.at.side);
         INNER.with(|c| c.set(false));
         found
     }
@@ -1194,6 +1199,9 @@ impl EnergyHandler for SidedEnergy {
     }
     fn capacity(&self, host: &mut dyn ServerHost) -> u32 {
         let Some(game) = self.open(host).map(|e| e.capacity(host)) else { return 0 };
+        if let Faces::Cube(tier) = self.faces {
+            return game.min(crate::energy::cube_buffer(tier) as u32);
+        }
         let data = host.block_entity(self.at.level, self.at.pos).and_then(|e| e.data(&*host));
         energy_capacity(data.as_ref(), game)
     }

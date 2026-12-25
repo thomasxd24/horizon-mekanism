@@ -3,7 +3,7 @@
   "kill_when_not_in_view": false,
   "render_type": "opaque",
   "has_physics": true,
-  "light_level": 12,
+  "light_level": 15,
   "initializer": {
     "lifetime": "max(1, floor(8 / (r.rand() * 0.8 + 0.2)))",
     "size": "0",

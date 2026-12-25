@@ -47,15 +47,17 @@ pub struct Spec {
 /// Thermodynamic conductor tiers: inverse conduction, heat capacity, inverse insulation
 /// (`ConductorTier`).
 pub fn conductors() -> [(&'static str, Spec); 4] {
-    use crate::config::{TIERS, tiers};
-    std::array::from_fn(|i| {
-        let spec = Spec {
-            capacity: tiers::CONDUCTOR_HEAT_CAPACITY[i].get(),
-            inverse_conduction: tiers::CONDUCTOR_INVERSE_CONDUCTION[i].get(),
-            inverse_insulation: tiers::CONDUCTOR_INSULATION[i].get(),
-        };
-        (TIERS[i], spec)
-    })
+    std::array::from_fn(|i| (crate::config::TIERS[i], conductor(i)))
+}
+
+/// A conductor of `tier` as the settings have it now.
+pub fn conductor(tier: usize) -> Spec {
+    use crate::config::tiers;
+    Spec {
+        capacity: tiers::CONDUCTOR_HEAT_CAPACITY[tier].get(),
+        inverse_conduction: tiers::CONDUCTOR_INVERSE_CONDUCTION[tier].get(),
+        inverse_insulation: tiers::CONDUCTOR_INSULATION[tier].get(),
+    }
 }
 
 /// Both heaters (`TileEntityResistiveHeater`, `TileEntityFuelwoodHeater`).
@@ -431,7 +433,8 @@ fn heater_tab_tooltip(host: &dyn mod_api::ClientHost, at: [f32; 2], temperature:
 
 #[derive(Clone, Copy)]
 enum Kind {
-    Conductor(Spec),
+    /// A thermodynamic conductor of this tier.
+    Conductor(usize),
     Resistive,
     Fuelwood,
 }
@@ -439,7 +442,7 @@ enum Kind {
 impl Kind {
     fn spec(self) -> Spec {
         match self {
-            Kind::Conductor(s) => s,
+            Kind::Conductor(tier) => conductor(tier),
             Kind::Resistive | Kind::Fuelwood => HEATER,
         }
     }
@@ -584,8 +587,8 @@ impl mod_api::BlockEntityPart for Holder {
         let mut active = None;
         match self.0 {
             // Its network moves its heat once every block entity has ticked.
-            Kind::Conductor(spec) => {
-                let member = Member { pos, spec, open: open_sides(&fields.nbt) };
+            Kind::Conductor(tier) => {
+                let member = Member { pos, spec: conductor(tier), open: open_sides(&fields.nbt) };
                 let mut ticked = TICKED.lock().unwrap_or_else(|e| e.into_inner());
                 ticked.get_or_insert_default().entry(host.dimension().to_owned()).or_default().push(member);
             }
@@ -876,7 +879,7 @@ pub fn is_conductor(block: BlockKey) -> bool {
 
 pub fn register(r: &mut dyn Registrar) {
     let _ = BUCKETS.set((r.item_key("minecraft:bucket"), r.item_key("minecraft:lava_bucket")));
-    let mut holders: Vec<(String, Kind)> = conductors().iter().map(|(t, s)| (format!("mekanism:{t}_thermodynamic_conductor"), Kind::Conductor(*s))).collect();
+    let mut holders: Vec<(String, Kind)> = conductors().iter().enumerate().map(|(i, (t, _))| (format!("mekanism:{t}_thermodynamic_conductor"), Kind::Conductor(i))).collect();
     let _ = CONDUCTOR_BLOCKS.set(holders.iter().map(|(id, _)| r.block_key(id)).collect());
     holders.push(("mekanism:resistive_heater".into(), Kind::Resistive));
     holders.push(("mekanism:fuelwood_heater".into(), Kind::Fuelwood));
@@ -905,7 +908,6 @@ pub fn register(r: &mut dyn Registrar) {
         let name = id.split(':').nth(1).unwrap_or(&id).to_owned();
         let be = r.block_entity_type(&crate::mek_id(&name)).blocks(&[id.as_str()]).build();
         crate::machine_sound::attach(r, &be, &id);
-        let spec = kind.spec();
         if matches!(kind, Kind::Conductor(_)) {
             // `TileEntityThermodynamicConductor`: no handler on a side set to `none`.
             r.block_entity_capability_offer(&HEAT, &be, move |level, pos, side, offer| {
@@ -914,10 +916,10 @@ pub fn register(r: &mut dyn Registrar) {
                 {
                     return;
                 }
-                offer.offer(move |_, at| Box::new(SavedHeat { at, spec }) as Box<dyn HeatHandler>);
+                offer.offer(move |_, at| Box::new(SavedHeat { at, spec: kind.spec() }) as Box<dyn HeatHandler>);
             });
         } else {
-            provide(r, &be, spec);
+            provide(r, &be, kind.spec());
         }
         if matches!(kind, Kind::Resistive) {
             r.block_entity_capability_offer(&mod_api::ENERGY, &be, crate::transfer::always(|at| Box::new(HeaterPower { at }) as Box<dyn mod_api::EnergyHandler>));

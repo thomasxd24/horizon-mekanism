@@ -232,12 +232,20 @@ fn pack_at(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Option<
 /// Puts the packed block back at `pos`. True when it did.
 fn unpack_at(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], packed: &Compound) -> Option<()> {
     let (state_nbt, data, items) = unpack(packed)?;
-    let state_nbt = if level.dimension_type(&*host).is_some_and(|d| d.water_evaporates) {
-        dried(&state_nbt, crate::config::general::STRICT_UNBOXING.get())?
-    } else {
-        state_nbt
-    };
     let state = host.block_state_from_nbt(&state_nbt)?;
+    // `Block.updateFromNeighbourShapes`: half a double chest becomes a single one, and what can't
+    // stand here stays packed.
+    let mut state = level.update_from_neighbour_shapes_typed(host, pos, state).ok()?;
+    if mod_api::HostBlockStates::block_states(&*host).is_air(state).unwrap_or(true) {
+        return None;
+    }
+    if level.dimension_type(&*host).is_some_and(|d| d.water_evaporates) {
+        let dry = dried(&state_nbt, crate::config::general::STRICT_UNBOXING.get())?;
+        if dry != state_nbt {
+            let dry = host.block_state_from_nbt(&dry)?;
+            state = level.update_from_neighbour_shapes_typed(host, pos, dry).ok()?;
+        }
+    }
     let flags = BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS | BlockUpdateFlags::SKIP_BLOCK_ENTITY_SIDE_EFFECTS;
     if level.set_block(host, pos, state, flags) != Ok(true) {
         return None;
@@ -259,6 +267,25 @@ fn unpack_at(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], packed: 
     Some(())
 }
 
+/// Set while [`may_replace`] asks whether a break would go through: nothing breaks then.
+static ASKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the `break_block` told now is only [`may_replace`]'s question.
+pub fn asking() -> bool {
+    ASKING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `ItemBlockCardboardBox.canReplace`: the player may interact there and break the block.
+fn may_replace(host: &mut dyn ServerHost, player: mod_api::PlayerRef, pos: [i32; 3]) -> bool {
+    if player.may_interact(&*host, pos) != Some(true) {
+        return false;
+    }
+    ASKING.store(true, std::sync::atomic::Ordering::Relaxed);
+    let canceled = player.break_canceled(host, pos);
+    ASKING.store(false, std::sync::atomic::Ordering::Relaxed);
+    canceled == Some(false)
+}
+
 struct BoxItem;
 
 #[mod_api::horizon_part]
@@ -275,6 +302,9 @@ impl mod_api::ItemPart for BoxItem {
         let level = player.level(&*host)?;
         // `IBlockSecurityUtils.canAccessOrDisplayError`.
         if !crate::security_tab::may_use(host, level, click.pos, click.player) {
+            return Some(InteractionResult::Fail);
+        }
+        if !may_replace(host, player, click.pos) {
             return Some(InteractionResult::Fail);
         }
         if pack_at(host, level, click.pos).is_none() {

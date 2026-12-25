@@ -10,34 +10,57 @@
 use crate::chemical::ChemicalTank;
 use crate::networks::{self, Medium};
 use crate::tanks::{self, FluidTank};
-use crate::transfer::{self, ChemicalPorts};
+use crate::transfer;
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, BlockKey, Compound, Direction, Host, LevelRef, LevelSide, ModFluidTanks, Registrar,
     ServerHost,
 };
-use crate::config::{TIERS, tiers};
+use crate::config::{CREATIVE, TIERS, tiers};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+// The settings are read when used, as Mekanism's tiers read their `CachedLongValue`.
+
+/// What a tube of `tier` holds and pulls a tick, mB (`TubeTier`).
+pub fn tube(tier: usize) -> (u64, u64) {
+    (tiers::TUBE_CAPACITY[tier].get() as u64, tiers::TUBE_PULL[tier].get() as u64)
+}
+fn tube_capacity(tier: usize) -> u64 {
+    tube(tier).0
+}
+/// What a pipe of `tier` holds and pulls a tick, mB (`PipeTier`).
+pub fn pipe(tier: usize) -> (u32, u32) {
+    (tiers::PIPE_CAPACITY[tier].fluid_amount(), tiers::PIPE_PULL[tier].fluid_amount())
+}
+/// A chemical tank's capacity and output a tick, mB (`ChemicalTankTier`).
+pub fn chemical_tank(tier: usize) -> (u64, u64) {
+    (chemical_tank_capacity(tier), tiers::CHEMICAL_TANK_OUTPUT[tier].get() as u64)
+}
+/// `ChemicalTankTier.getCapacity`.
+pub fn chemical_tank_capacity(tier: usize) -> u64 {
+    tiers::CHEMICAL_TANK_CAPACITY[tier].get() as u64
+}
+/// A fluid tank's capacity and output a tick, mB (`FluidTankTier`).
+pub fn fluid_tank(tier: usize) -> (u32, u32) {
+    (tiers::FLUID_TANK_CAPACITY[tier].fluid_amount(), tiers::FLUID_TANK_OUTPUT[tier].fluid_amount())
+}
+
 /// Tube tiers: mB a tube holds and passes on each tick (`assumed`, PORT.md).
 pub fn tubes() -> [(&'static str, u64); 4] {
-    std::array::from_fn(|i| (TIERS[i], tiers::TUBE_CAPACITY[i].get() as u64))
-}
-/// Tube tiers' transfer rate, which is what a pull arm takes a tick (`TubeTier`).
-pub fn tube_pull() -> [u64; 4] {
-    std::array::from_fn(|i| tiers::TUBE_PULL[i].get() as u64)
+    std::array::from_fn(|i| (TIERS[i], tube_capacity(i)))
 }
 /// Pipe tiers: mB a pipe holds, and mB it passes on each tick (Mekanism wiki, Mechanical Pipe).
 pub fn pipes() -> [(&'static str, u32, u32); 4] {
-    std::array::from_fn(|i| (TIERS[i], tiers::PIPE_CAPACITY[i].fluid_amount(), tiers::PIPE_PULL[i].fluid_amount()))
+    std::array::from_fn(|i| (TIERS[i], pipe(i).0, pipe(i).1))
 }
 /// Chemical tank tiers: capacity and output per tick, mB (Mekanism wiki, Chemical Tanks).
+#[cfg(test)]
 pub fn chemical_tanks() -> [(&'static str, u64, u64); 5] {
-    std::array::from_fn(|i| (TIERS[i], tiers::CHEMICAL_TANK_CAPACITY[i].get() as u64, tiers::CHEMICAL_TANK_OUTPUT[i].get() as u64))
+    std::array::from_fn(|i| (TIERS[i], chemical_tank(i).0, chemical_tank(i).1))
 }
 /// Fluid tank tiers: capacity and output per tick, mB (`assumed`, PORT.md).
 pub fn fluid_tanks() -> [(&'static str, u32, u32); 5] {
-    std::array::from_fn(|i| (TIERS[i], tiers::FLUID_TANK_CAPACITY[i].fluid_amount(), tiers::FLUID_TANK_OUTPUT[i].fluid_amount()))
+    std::array::from_fn(|i| (TIERS[i], fluid_tank(i).0, fluid_tank(i).1))
 }
 
 static TUBE_BLOCKS: OnceLock<Vec<BlockKey>> = OnceLock::new();
@@ -48,14 +71,15 @@ static PIPE_BLOCKS: OnceLock<Vec<BlockKey>> = OnceLock::new();
 fn client_tag(kind: Kind, nbt: &Compound) -> Option<Compound> {
     match kind {
         // The line's shared scale (`net_fill.rs`), as a network's `currentScale`.
-        Kind::Tube { .. } | Kind::Pipe { .. } => {
+        Kind::Tube(_) | Kind::Pipe(_) => {
             let mut tag = crate::transmitter_model::update_tag(nbt);
             if let Some((fill, id)) = crate::net_fill::read(nbt) {
-                crate::transmitter_model::contents_tag(&mut tag, Some(&id), fill, crate::net_fill::UNIT, matches!(kind, Kind::Tube { .. }));
+                crate::transmitter_model::contents_tag(&mut tag, Some(&id), fill, crate::net_fill::UNIT, matches!(kind, Kind::Tube(_)));
             }
             Some(tag)
         }
-        Kind::FluidTank { capacity, .. } => {
+        Kind::FluidTank(tier) => {
+            let capacity = fluid_tank(tier).0;
             let t = tanks::read_fluids(nbt, &[capacity]).remove(0);
             let mut tag = Compound::new();
             if let Some(f) = t.fluid.filter(|_| t.amount > 0) {
@@ -68,16 +92,17 @@ fn client_tag(kind: Kind, nbt: &Compound) -> Option<Compound> {
             }
             Some(tag)
         }
-        Kind::ChemicalTank { .. } => None,
+        Kind::ChemicalTank(_) => None,
     }
 }
 
+/// A holder and its tier.
 #[derive(Clone, Copy)]
 enum Kind {
-    Tube { capacity: u64 },
-    Pipe { capacity: u32 },
-    ChemicalTank { capacity: u64, rate: u64, creative: bool },
-    FluidTank { capacity: u32, rate: u32, creative: bool },
+    Tube(usize),
+    Pipe(usize),
+    ChemicalTank(usize),
+    FluidTank(usize),
 }
 
 struct Holder(Kind);
@@ -86,7 +111,8 @@ struct Holder(Kind);
 impl mod_api::BlockPart for Holder {
     /// `BlockFluidTank.getLightEmission`: a tank holding a glowing fluid glows as it does.
     fn light_emission(&self, host: &dyn Host, event: &mut mod_api::LightEmissionEvent) -> Option<u8> {
-        let Kind::FluidTank { capacity, .. } = self.0 else { return None };
+        let Kind::FluidTank(tier) = self.0 else { return None };
+        let capacity = fluid_tank(tier).0;
         let dim = event.dimension.key().to_string();
         let pos = [event.pos.x, event.pos.y, event.pos.z];
         let read = host
@@ -148,8 +174,8 @@ impl mod_api::BlockEntityPart for Holder {
     fn block_entity(&self, _: LevelSide<'_>, _: &mut BlockEntityEvent<'_>) -> Option<Compound> {
         let mut nbt = Compound::new();
         match self.0 {
-            Kind::Tube { capacity, .. } | Kind::ChemicalTank { capacity, .. } => tanks::write_chemicals(&mut nbt, &[ChemicalTank::new(capacity)]),
-            Kind::Pipe { capacity, .. } | Kind::FluidTank { capacity, .. } => tanks::write_fluids(&mut nbt, &[FluidTank::new(capacity)]),
+            Kind::Tube(_) | Kind::ChemicalTank(_) => tanks::write_chemicals(&mut nbt, &[ChemicalTank::default()]),
+            Kind::Pipe(_) | Kind::FluidTank(_) => tanks::write_fluids(&mut nbt, &[FluidTank::default()]),
         }
         Some(nbt)
     }
@@ -160,7 +186,7 @@ impl mod_api::BlockEntityPart for Holder {
 
     fn block_entity_update_tag(&self, event: &mut mod_api::BlockEntityUpdateTagEvent<'_>) -> Option<Compound> {
         let tag = match self.0 {
-            Kind::FluidTank { .. } => Some(crate::visuals::tank_update_tag(&event.entity.nbt)),
+            Kind::FluidTank(_) => Some(crate::visuals::tank_update_tag(&event.entity.nbt)),
             kind => client_tag(kind, &event.entity.nbt),
         };
         crate::security_tab::with_security(&event.entity.nbt, tag)
@@ -168,12 +194,13 @@ impl mod_api::BlockEntityPart for Holder {
 
     fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
         match self.0 {
-            Kind::Tube { .. } | Kind::Pipe { .. } => crate::transmitter_model::submit_with_contents(host, event),
-            Kind::FluidTank { capacity, .. } => {
+            Kind::Tube(_) | Kind::Pipe(_) => crate::transmitter_model::submit_with_contents(host, event),
+            Kind::FluidTank(tier) => {
+                let capacity = fluid_tank(tier).0;
                 note_light(host.dimension(), event.pos, tank_light(host, &event.entity.nbt, capacity));
                 crate::visuals::tank_submit(host, event, capacity);
             }
-            Kind::ChemicalTank { .. } => {}
+            Kind::ChemicalTank(_) => {}
         }
     }
 
@@ -183,22 +210,26 @@ impl mod_api::BlockEntityPart for Holder {
         let before = event.entity.nbt.clone();
         let mut nbt = before.clone();
         match self.0 {
-            Kind::Tube { capacity } => {
+            Kind::Tube(tier) => {
+                let capacity = tube_capacity(tier);
                 let o = networks::tick(host, level, pos, Medium::Chemical, &nbt, capacity);
                 Medium::Chemical.write(&mut nbt, o.resource.as_deref(), o.amount, capacity);
                 crate::net_fill::save_smoothed(&mut nbt, o.fill, o.moved, o.id.as_deref());
             }
-            Kind::ChemicalTank { capacity, rate, creative } => {
-                chemical_tank_tick(host, level, event, capacity, rate, creative);
+            Kind::ChemicalTank(tier) => {
+                let (capacity, rate) = chemical_tank(tier);
+                chemical_tank_tick(host, level, event, capacity, rate, tier == CREATIVE);
                 return;
             }
-            Kind::Pipe { capacity } => {
-                let o = networks::tick(host, level, pos, Medium::Fluid, &nbt, u64::from(capacity));
-                Medium::Fluid.write(&mut nbt, o.resource.as_deref(), o.amount, u64::from(capacity));
+            Kind::Pipe(tier) => {
+                let capacity = u64::from(pipe(tier).0);
+                let o = networks::tick(host, level, pos, Medium::Fluid, &nbt, capacity);
+                Medium::Fluid.write(&mut nbt, o.resource.as_deref(), o.amount, capacity);
                 crate::net_fill::save_smoothed(&mut nbt, o.fill, o.moved, o.id.as_deref());
             }
-            Kind::FluidTank { capacity, rate, creative } => {
-                let mut tank = tanks::read_fluids(&nbt, &[capacity]).remove(0);
+            Kind::FluidTank(tier) => {
+                let ((capacity, rate), creative) = (fluid_tank(tier), tier == CREATIVE);
+                let mut tank = tanks::held_fluids(&nbt, &[capacity]).remove(0);
                 let held = tank.clone();
                 crate::tank_valve::tick(level, pos, &mut nbt, held.amount);
                 // `inputSlot.handleTank(outputSlot, editMode)`: the input slot's container fills
@@ -210,8 +241,8 @@ impl mod_api::BlockEntityPart for Holder {
                     let mut c = crate::dynamic_tank::Contents { fluid: tank.fluid.clone().filter(|_| tank.amount > 0), chemical: None, amount: u64::from(tank.amount) };
                     if crate::dynamic_tank::handle_container(host, &mut items, &mut c, u64::from(capacity), mode) {
                         tank = FluidTank::new(capacity);
-                        if let Some(f) = c.fluid.filter(|_| c.amount > 0) {
-                            tank.insert(&f, c.amount.min(u64::from(capacity)) as u32, false);
+                        if c.amount > 0 && c.fluid.is_some() {
+                            (tank.fluid, tank.amount) = (c.fluid, c.amount.min(u64::from(u32::MAX)) as u32);
                         }
                         event.entity.items = items;
                         *event.reply = mod_api::BlockEntityTickReply::Changed;
@@ -290,7 +321,7 @@ impl mod_api::BlockEntityPart for Holder {
     /// The chemical tank's dump button (`GuiGasMode`, 50) and side configuration.
     fn menu_button(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
         let mut fields = (*event.entity).clone();
-        if matches!(self.0, Kind::FluidTank { .. }) {
+        if matches!(self.0, Kind::FluidTank(_)) {
             // 0: next edit mode, 1: previous (`GuiContainerEditModeTab`).
             let step = match event.context.id {
                 0 => 1,
@@ -315,7 +346,7 @@ impl mod_api::BlockEntityPart for Holder {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut mod_api::ScreenEvent<'_>) -> Option<mod_api::Screen> {
-        if matches!(self.0, Kind::FluidTank { .. }) {
+        if matches!(self.0, Kind::FluidTank(_)) {
             return Some(mod_api::Screen {
                 width: 176.0,
                 height: 166.0,
@@ -327,7 +358,7 @@ impl mod_api::BlockEntityPart for Holder {
                 ..Default::default()
             });
         }
-        matches!(self.0, Kind::ChemicalTank { .. }).then(|| {
+        matches!(self.0, Kind::ChemicalTank(_)).then(|| {
             mod_api::Screen {
                 width: 176.0,
                 height: 166.0,
@@ -342,7 +373,7 @@ impl mod_api::BlockEntityPart for Holder {
     }
 
     fn screen_click(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        if matches!(self.0, Kind::FluidTank { .. }) {
+        if matches!(self.0, Kind::FluidTank(_)) {
             return crate::mb_screen::inside(event.at, crate::dynamic_tank::MODE_TAB).then_some(if event.right { 1 } else { 0 });
         }
         if let Some(b) = crate::side_screen::screen_click(host, event, TANK_SIDE_DATA, 176.0) {
@@ -355,7 +386,7 @@ impl mod_api::BlockEntityPart for Holder {
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
-        if matches!(self.0, Kind::FluidTank { .. }) {
+        if matches!(self.0, Kind::FluidTank(_)) {
             fluid_tank_tooltip(host, event);
             return;
         }
@@ -370,10 +401,10 @@ impl mod_api::BlockEntityPart for Holder {
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {
-        if matches!(self.0, Kind::FluidTank { .. } | Kind::ChemicalTank { .. }) {
+        if matches!(self.0, Kind::FluidTank(_) | Kind::ChemicalTank(_)) {
             crate::gui::ARMOR_TANK.draw(&mut *event.draw, event.origin);
         }
-        if matches!(self.0, Kind::FluidTank { .. }) {
+        if matches!(self.0, Kind::FluidTank(_)) {
             fluid_tank_draw(host, event);
             return;
         }
@@ -542,7 +573,7 @@ fn chemical_tank_tick(host: &mut dyn ServerHost, level: LevelRef, event: &mut Bl
     let mut fields = before.clone();
     fields.items.resize(fields.items.len().max(tank_slot::COUNT), None);
     fields.data.resize(fields.data.len().max(TANK_DATA), 0);
-    let mut tank = tanks::read_chemicals(&fields.nbt, &[capacity]).remove(0);
+    let mut tank = tanks::held_chemicals(&fields.nbt, &[capacity]).remove(0);
     let held = tank.clone();
     if let Some(stack) = fields.items[tank_slot::DRAIN].clone()
         && let Some(chemical) = tank.chemical.clone().filter(|_| tank.amount > 0)
@@ -553,7 +584,7 @@ fn chemical_tank_tick(host: &mut dyn ServerHost, level: LevelRef, event: &mut Bl
     }
     if let Some(stack) = fields.items[tank_slot::FILL].clone() {
         let want = tank.chemical.clone().filter(|_| tank.amount > 0);
-        let room = (tank.capacity - tank.amount).min(rate);
+        let room = tank.room().min(rate);
         if let Some((id, took, emptied)) = crate::item_chemicals::empty(host, &stack, room, |id| want.as_deref().is_none_or(|w| w == id)) {
             fields.items[tank_slot::FILL] = Some(emptied);
             tank.insert(&id, took, false);
@@ -608,13 +639,14 @@ fn chemical_tank_tick(host: &mut dyn ServerHost, level: LevelRef, event: &mut Bl
 /// The room left in the Mekanism fluid tank at `at`, if one is there (`getNeededAsInt`).
 fn room_in_fluid_tank(host: &mut dyn ServerHost, level: LevelRef, at: [i32; 3]) -> Option<u32> {
     let block = level.block(&*host, at)?;
-    let &(_, capacity) = FLUID_TANK_BLOCKS.get()?.iter().find(|(b, _)| *b == block)?;
+    let capacity = fluid_tank(FLUID_TANK_BLOCKS.get()?.iter().position(|b| *b == block)?).0;
     let data = host.block_entity(level, at).and_then(|e| e.data(&*host))?;
     let tank = tanks::read_fluids(&data, &[capacity]).remove(0);
     Some(tank.capacity.saturating_sub(tank.amount))
 }
 
-static FLUID_TANK_BLOCKS: OnceLock<Vec<(BlockKey, u32)>> = OnceLock::new();
+/// The fluid tanks, by tier.
+static FLUID_TANK_BLOCKS: OnceLock<Vec<BlockKey>> = OnceLock::new();
 
 /// A fluid tank's clicks (`BlockFluidTank.useItemOn`, `TileEntityFluidTank.onSneakRightClick`):
 /// a fluid container fills from or empties into it; sneaking with an empty hand turns its
@@ -672,41 +704,37 @@ pub(crate) fn arm_core(block: BlockKey) -> Option<f64> {
     }
 }
 
-fn any_chemical(_: usize, _: &str) -> bool {
-    true
-}
-
 pub fn register(r: &mut dyn Registrar) {
     let mut tubes = Vec::new();
     let mut pipes = Vec::new();
     let mut holders: Vec<(String, Kind)> = Vec::new();
-    for ((tier, capacity), pull) in self::tubes().into_iter().zip(tube_pull()) {
-        let id = format!("mekanism:{tier}_pressurized_tube");
+    for (tier, name) in TIERS.into_iter().enumerate().take(CREATIVE) {
+        let id = format!("mekanism:{name}_pressurized_tube");
         let block = r.block_key(&id);
         tubes.push(block);
-        networks::add_member(Medium::Chemical, block, networks::Spec { capacity, pull });
-        holders.push((id, Kind::Tube { capacity }));
+        networks::add_member(Medium::Chemical, block, tier);
+        holders.push((id, Kind::Tube(tier)));
     }
-    for (tier, capacity, rate) in self::pipes() {
-        let id = format!("mekanism:{tier}_mechanical_pipe");
+    for (tier, name) in TIERS.into_iter().enumerate().take(CREATIVE) {
+        let id = format!("mekanism:{name}_mechanical_pipe");
         let block = r.block_key(&id);
         pipes.push(block);
-        networks::add_member(Medium::Fluid, block, networks::Spec { capacity: u64::from(capacity), pull: u64::from(rate) });
-        holders.push((id, Kind::Pipe { capacity }));
+        networks::add_member(Medium::Fluid, block, tier);
+        holders.push((id, Kind::Pipe(tier)));
     }
-    for (tier, capacity, rate) in chemical_tanks() {
-        let id = format!("mekanism:{tier}_chemical_tank");
+    for (tier, name) in TIERS.into_iter().enumerate() {
+        let id = format!("mekanism:{name}_chemical_tank");
         // The tank as an item fills and empties in chemical slots (`ItemBlockChemicalTank`).
-        crate::chem_items::add_tank(r, &id, capacity, rate, tier == "creative");
-        holders.push((id, Kind::ChemicalTank { capacity, rate, creative: tier == "creative" }));
+        crate::chem_items::add_tank(r, &id, tier);
+        holders.push((id, Kind::ChemicalTank(tier)));
     }
     let mut fluid_tanks = Vec::new();
-    for (tier, capacity, rate) in self::fluid_tanks() {
-        let id = format!("mekanism:{tier}_fluid_tank");
+    for (tier, name) in TIERS.into_iter().enumerate() {
+        let id = format!("mekanism:{name}_fluid_tank");
         let block = r.block_key(&id);
-        fluid_tanks.push((block, capacity));
+        fluid_tanks.push(block);
         r.block_part(block, FluidTankBlock);
-        holders.push((id, Kind::FluidTank { capacity, rate, creative: tier == "creative" }));
+        holders.push((id, Kind::FluidTank(tier)));
     }
     let _ = FLUID_TANK_BLOCKS.set(fluid_tanks);
     let _ = TUBE_BLOCKS.set(tubes);
@@ -716,12 +744,12 @@ pub fn register(r: &mut dyn Registrar) {
         let name = id.split(':').nth(1).unwrap_or(&id).to_owned();
         let be = r.block_entity_type(&crate::mek_id(&name)).blocks(&[id.as_str()]).build();
         match kind {
-            Kind::Tube { capacity } => {
-                transfer::provide_tube(r, &be, ChemicalPorts { capacities: vec![capacity], inputs: vec![0], outputs: vec![0], accepts: Box::new(any_chemical) });
+            Kind::Tube(tier) => {
+                transfer::provide_tube(r, &be, (tube_capacity, tier));
             }
-            Kind::ChemicalTank { capacity, .. } => {
+            Kind::ChemicalTank(tier) => {
                 let sides = crate::sides::chem_config(&id).expect("chemical tank side configuration");
-                transfer::provide_sided(r, block, &be, ChemicalPorts { capacities: vec![capacity], inputs: vec![0], outputs: vec![0], accepts: Box::new(any_chemical) }, sides);
+                transfer::provide_tank(r, block, &be, (chemical_tank_capacity, tier), sides);
                 r.block_container(
                     &block,
                     mod_api::ModContainer {
@@ -742,8 +770,8 @@ pub fn register(r: &mut dyn Registrar) {
                 r.menu_part(&id, TankSlots);
                 crate::gui::ARMOR_TANK.declare(r, &id);
             }
-            Kind::Pipe { capacity, .. } | Kind::FluidTank { capacity, .. } => {
-                if matches!(kind, Kind::FluidTank { .. }) {
+            Kind::Pipe(tier) | Kind::FluidTank(tier) => {
+                if matches!(kind, Kind::FluidTank(_)) {
                     crate::gui::ARMOR_TANK.declare(r, &id);
                     // The container slots and screen (`FluidInventorySlot.input`, `OutputInventorySlot`).
                     r.block_container(
@@ -760,14 +788,16 @@ pub fn register(r: &mut dyn Registrar) {
                     crate::use_prediction::open_menu(r, block);
                     crate::security_tab::secured(&be);
                 }
-                if matches!(kind, Kind::Pipe { .. }) {
-                    networks::provide_sided(r, Medium::Fluid, &be);
+                if matches!(kind, Kind::Pipe(_)) {
+                    networks::provide_sided(r, Medium::Fluid, &be, tier);
                 }
-                if matches!(kind, Kind::FluidTank { .. }) {
-                    crate::tank_valve::provide(r, &be);
+                if matches!(kind, Kind::FluidTank(_)) {
+                    crate::tank_valve::provide(r, &be, tier);
                 }
+                // The game's tank is declared once, so as large as it takes (it stops at
+                // 1,000,000 mB); the two views above hold it to the tier's capacity.
                 let mut fluids = ModFluidTanks::default();
-                fluids.tanks = vec![capacity.min(i32::MAX as u32) as i32];
+                fluids.tanks = vec![i32::MAX];
                 fluids.faces = std::array::from_fn(|_| vec![0]);
                 fluids.inputs = vec![0];
                 fluids.outputs = vec![0];
@@ -781,6 +811,23 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The advanced tier only: other tests read the others' defaults.
+    #[test]
+    fn a_changed_setting_changes_what_a_tank_holds() {
+        for (setting, of) in [
+            (&tiers::FLUID_TANK_CAPACITY[1], (|| u64::from(fluid_tank(1).0)) as fn() -> u64),
+            (&tiers::FLUID_TANK_OUTPUT[1], || u64::from(fluid_tank(1).1)),
+            (&tiers::CHEMICAL_TANK_CAPACITY[1], || chemical_tank(1).0),
+            (&tiers::CHEMICAL_TANK_OUTPUT[1], || chemical_tank(1).1),
+        ] {
+            let before = of();
+            setting.0.read(Some("4321"));
+            let now = of();
+            setting.0.read(None);
+            assert_eq!((now, of()), (4_321, before), "{}", setting.0.path);
+        }
+    }
 
     #[test]
     fn tiers_name_mekanism_blocks() {

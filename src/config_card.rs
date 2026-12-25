@@ -29,6 +29,9 @@ pub const COMPONENT: &str = "mekanism:configuration_data";
 /// The block entity data keys a card carries.
 pub const KEYS: [&str; 3] = ["side_config", "redstone_control", FREQUENCY];
 const FREQUENCY: &str = "frequency";
+/// The block's custom name (`SerializationConstants.CUSTOM_NAME`), a text component as the block
+/// entity saves it. Cards from before that hold plain text, which is one too.
+const CUSTOM_NAME: &str = "CustomName";
 /// The digital miner's settings a card carries besides [`KEYS`].
 const MINER_KEYS: [&str; 10] = ["radius", "min_y", "max_y", "eject", "pull", "silk_touch", "inverse", "inverse_replace", "inverse_requires", crate::miner_config::KEY];
 
@@ -85,6 +88,8 @@ fn sustained(id: &str) -> &'static [&'static str] {
         "mekanism:qio_exporter" => &["without_filter", "round_robin", crate::sorter_filters::KEY],
         "mekanism:qio_redstone_adapter" => &["inverse", "fuzzy", "amount", crate::qio::RA_ITEM],
         "mekanism:qio_dashboard" => &[crate::qio::INTO_WINDOW],
+        // `TileEntityResistiveHeater.writeConfigurationData`.
+        "mekanism:resistive_heater" => &["usage"],
         crate::fission::ADAPTER => &["logic"],
         crate::fusion::ADAPTER => &["logic", "active_cooled"],
         _ if id.ends_with("_factory") => &[crate::factory_sort::KEY],
@@ -113,12 +118,13 @@ pub fn compatible(id: &str, from: &str) -> bool {
 }
 
 /// The block data a card pastes onto `data` of block `id` by `player`: the copied keys, the
-/// defaults of those the card has none of, and a frequency only if `player` may use it.
+/// defaults of those the card has none of (no name among them), and a frequency only if `player`
+/// may use it.
 pub fn paste(id: &str, data: &Compound, config: &Compound, player: u128) -> Compound {
     let mut out = data.clone();
     // `readSustainedData`: an absent setting is its default. A card's filters from before the
     // ghost items make new ones from their ids.
-    for &k in KEYS.iter().filter(|k| **k != FREQUENCY).chain(sustained(id)) {
+    for &k in KEYS.iter().filter(|k| **k != FREQUENCY).chain(sustained(id)).chain(&[CUSTOM_NAME]) {
         if !config.contains_key(&k.into()) {
             out.remove(&k.into());
         }
@@ -152,6 +158,18 @@ pub fn paste(id: &str, data: &Compound, config: &Compound, player: u128) -> Comp
         crate::sorter_filters::write(&mut out, &[]);
     }
     out
+}
+
+/// `TileEntityDigitalMiner.readSustainedData`: a miner's radius at most `radius`, its heights
+/// inside `range`, the level's lowest and highest block.
+fn fit_miner(data: &mut Compound, range: Option<(i32, i32)>, radius: i32) {
+    let mut s = crate::miner::State::read(data);
+    s.radius = s.radius.min(radius);
+    if let Some((bottom, top)) = range {
+        s.min_y = s.min_y.max(bottom);
+        s.max_y = s.max_y.min(top);
+    }
+    s.write(data);
 }
 
 struct Raw;
@@ -210,10 +228,11 @@ pub fn name_key(block: &str) -> String {
     format!("block.{ns}.{path}")
 }
 
-/// The keys of `data` of block `id` a card copies.
+/// The keys of `data` of block `id` a card copies (`getConfigurationData`), its name with its
+/// formatting among them.
 pub fn copy(id: &str, data: &Compound) -> Compound {
     let mut out = Compound::new();
-    for &k in KEYS.iter().chain(sustained(id)) {
+    for &k in KEYS.iter().chain(sustained(id)).chain(&[CUSTOM_NAME]) {
         if let Some(v) = data.get(&k.into()) {
             out.insert(k.into(), v.clone());
         }
@@ -237,8 +256,15 @@ fn set_hand(host: &mut dyn ServerHost, player: mod_api::PlayerRef, hand: Hand, s
     }
 }
 
-fn text_with(key: &str, color: &str, with: &str) -> String {
-    format!("{{\"translate\":\"{key}\",\"color\":\"gray\",\"with\":[{{\"translate\":\"{with}\",\"color\":\"{color}\"}}]}}")
+/// `ILangEntry.translate(EnumColor.INDIGO, name)`: white, the block's name in indigo.
+fn text_with(key: &str, name: &str) -> String {
+    format!("{{\"translate\":\"{key}\",\"with\":[{{\"translate\":\"{name}\",\"color\":\"#559EFF\"}}]}}")
+}
+
+/// The block a click at `pos` is for: a bounding block's machine (`BlockBounding` answers with
+/// its machine's `CONFIG_CARD`), else the block itself.
+pub(crate) fn target(host: &dyn Host, level: mod_api::LevelRef, pos: [i32; 3]) -> [i32; 3] {
+    crate::bounding::broken_main(host, level, pos).unwrap_or(pos)
 }
 
 struct ConfigurationCard;
@@ -264,44 +290,50 @@ impl mod_api::ItemPart for ConfigurationCard {
                 // clears it.
                 let host: &dyn Host = &*host;
                 let player = host.player(event.player)?;
-                let block = player.level(host)?.block(host, event.pos)?;
+                let level = player.level(host)?;
+                let block = level.block(host, target(host, level, event.pos))?;
                 let used = player.entity().is_shift_key_down(host) == Some(true) || Card::of(event.stack).is_some();
                 return (used && takes_card(block, &block.id(host))).then_some(InteractionResult::SuccessServer);
             }
         };
         let player = host.player(event.player)?;
         let level = player.level(&*host)?;
-        let block = level.block(&*host, event.pos)?;
+        let pos = target(&*host, level, event.pos);
+        let block = level.block(&*host, pos)?;
         let id = block.id(&*host);
         if !takes_card(block, &id) {
             return None;
         }
         // `ItemConfigurationCard.useOn`: only on blocks the player may access.
-        if !crate::security_tab::may_use(host, level, event.pos, event.player) {
+        if !crate::security_tab::may_use(host, level, pos, event.player) {
             return Some(InteractionResult::Fail);
         }
-        let entity = host.block_entity(level, event.pos)?;
+        let entity = host.block_entity(level, pos)?;
         let data = entity.data(&*host)?;
         if player.entity().is_shift_key_down(&*host) == Some(true) {
             let card = Card { block: id.clone(), config: copy(&id, &data) };
             let mut stack = event.stack.clone();
             stack.set(&Raw, card.to_tag()).ok()?;
             set_hand(host, player, event.hand, stack);
-            crate::configurator::actionbar(host, player, &text_with("configuration_card.mekanism.got", "dark_purple", &name_key(&id)));
+            crate::configurator::actionbar(host, player, &text_with("configuration_card.mekanism.got", &name_key(&id)));
             fire(host, player, true);
             return Some(InteractionResult::SuccessServer);
         }
         let card = Card::of(event.stack)?;
         if !compatible(&id, &card.block) {
-            crate::configurator::actionbar(host, player, "{\"translate\":\"configuration_card.mekanism.unequal\",\"color\":\"red\"}");
+            crate::configurator::actionbar(host, player, "{\"translate\":\"configuration_card.mekanism.unequal\",\"color\":\"#FF383C\"}");
             return Some(InteractionResult::SuccessServer);
         }
         let uuid = event.player;
-        let pasted = paste(&id, &data, &card.config, uuid);
+        let mut pasted = paste(&id, &data, &card.config, uuid);
+        if id == crate::miner::ID {
+            let range = level.height(&*host).map(|(min, height)| (min, min + height - 1));
+            fit_miner(&mut pasted, range, crate::miner::max_radius());
+        }
         if pasted != data {
             let _ = entity.replace_data(host, pasted);
         }
-        crate::configurator::actionbar(host, player, &text_with("configuration_card.mekanism.set", "dark_purple", &name_key(&card.block)));
+        crate::configurator::actionbar(host, player, &text_with("configuration_card.mekanism.set", &name_key(&card.block)));
         fire(host, player, false);
         Some(InteractionResult::SuccessServer)
     }
@@ -321,7 +353,7 @@ impl mod_api::ItemPart for ConfigurationCard {
         let mut stack = event.stack.clone();
         stack.remove(&Raw);
         set_hand(host, player, event.hand, stack);
-        crate::configurator::actionbar(host, player, "{\"translate\":\"configuration_card.mekanism.cleared\",\"color\":\"gray\"}");
+        crate::configurator::actionbar(host, player, "{\"translate\":\"configuration_card.mekanism.cleared\"}");
         Some(InteractionResult::SuccessServer)
     }
 }
@@ -334,6 +366,32 @@ pub fn register(r: &mut dyn mod_api::Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_card_carries_the_name_and_a_heaters_usage() {
+        let id = "mekanism:resistive_heater";
+        let mut styled = Compound::new();
+        styled.insert("text".into(), Tag::String("Boiler".into()));
+        styled.insert("color".into(), Tag::String("gold".into()));
+        let mut data = Compound::new();
+        data.insert("usage".into(), Tag::Int(700));
+        // Formatted, and plain as in a card from before.
+        for name in [Tag::Compound(styled), Tag::String("Boiler".into())] {
+            data.insert(CUSTOM_NAME.into(), name.clone());
+            let pasted = paste(id, &Compound::new(), &copy(id, &data), 1);
+            assert_eq!(crate::heat::usage(&pasted), 700);
+            assert_eq!(pasted.get(&CUSTOM_NAME.into()), Some(&name));
+        }
+        // A nameless block's card takes the name away.
+        assert!(!paste(id, &data, &copy(id, &Compound::new()), 1).contains_key(&CUSTOM_NAME.into()));
+    }
+
+    #[test]
+    fn the_messages_are_white_with_the_name_in_indigo() {
+        let json: mod_api::serde_json::Value = mod_api::serde_json::from_str(&text_with("a.b", "block.c")).unwrap();
+        assert!(json["color"].is_null());
+        assert_eq!((json["with"][0]["translate"].as_str(), json["with"][0]["color"].as_str()), (Some("block.c"), Some("#559EFF")));
+    }
 
     #[test]
     fn a_card_carries_filters_and_the_fluid_tanks_mode() {
@@ -395,6 +453,18 @@ mod tests {
         assert_eq!((target.radius, target.min_y, target.inverse, target.silk, target.inverse_replace.as_str()), (4, -20, true, true, "minecraft:stone"));
         assert_eq!((target.running, target.search, target.to_mine), (true, crate::miner::Search::Searching, 0), "a running miner searches again");
         assert_eq!(crate::miner_config::read(&pasted), vec![f]);
+    }
+
+    #[test]
+    fn a_pasted_miner_stays_in_the_level_and_its_radius() {
+        let mut data = Compound::new();
+        crate::miner::State { radius: 40, min_y: -64, max_y: 319, silk: true, ..Default::default() }.write(&mut data);
+        fit_miner(&mut data, Some((0, 255)), 32);
+        let s = crate::miner::State::read(&data);
+        assert_eq!((s.radius, s.min_y, s.max_y, s.silk), (32, 0, 255, true));
+        fit_miner(&mut data, Some((-64, 319)), 64);
+        let s = crate::miner::State::read(&data);
+        assert_eq!((s.radius, s.min_y, s.max_y), (32, 0, 255), "nothing grows");
     }
 
     #[test]

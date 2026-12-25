@@ -154,8 +154,23 @@ pub struct CubeTier {
 }
 
 pub fn energy_cubes() -> [CubeTier; 5] {
+    std::array::from_fn(energy_cube)
+}
+
+/// One energy cube tier as the settings have it now (`EnergyCubeTier.getCapacity`, `getOutput`).
+pub fn energy_cube(tier: usize) -> CubeTier {
     use crate::config::{TIERS, tiers};
-    std::array::from_fn(|i| CubeTier { name: TIERS[i], capacity: tiers::ENERGY_CUBE_CAPACITY[i].get(), output: tiers::ENERGY_CUBE_OUTPUT[i].get() })
+    CubeTier { name: TIERS[tier], capacity: tiers::ENERGY_CUBE_CAPACITY[tier].get(), output: tiers::ENERGY_CUBE_OUTPUT[tier].get() }
+}
+
+/// What a cube block of `tier` holds now. Adapted: at most `i32::MAX`, as the game's buffer.
+pub fn cube_buffer(tier: usize) -> i64 {
+    i64::from(clamp_i32(energy_cube(tier).capacity))
+}
+
+/// What a cable block of `tier` holds now (`CableTier.getCableCapacity`), at most `i32::MAX`.
+pub fn cable_buffer(tier: usize) -> i64 {
+    i64::from(clamp_i32(crate::config::tiers::CABLE_CAPACITY[tier].get()))
 }
 
 /// Universal cable tiers (`CableTier`): joules a cable carries each tick.

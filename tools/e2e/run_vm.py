@@ -79,11 +79,24 @@ def start(repo, sha, game_tests):
     if not m:
         sys.exit(f"could not start the VM job: {out}")
     st = {"sha": sha, "job": int(m.group(1)), "vm_dir": vm_dir, "game_tests": game_tests, "started": time.time()}
+    st["tests"] = declared_tests(repo) if game_tests else []
     os.makedirs(OUT_ROOT, exist_ok=True)
     with open(state_path(sha), "w") as f:
         json.dump(st, f)
     print(f"VM job {st['job']} started", flush=True)
     return st
+
+
+def declared_tests(repo):
+    """The ids of the game tests in src/game_tests.rs."""
+    with open(os.path.join(repo, "src/game_tests.rs")) as f:
+        return sorted(set(re.findall(r'\bid: "([a-z0-9_]+(?:/[a-z0-9_]+)+)"', f.read())))
+
+
+def not_run(declared, result):
+    """The declared tests the VM didn't run: with any, the game ran another build of the mod."""
+    ran = {t.get("id", "").removeprefix("mekanism:") for t in result.get("tests") or []}
+    return [t for t in declared if t not in ran]
 
 
 def wait(st, minutes):
@@ -109,6 +122,10 @@ def wait(st, minutes):
             result = json.load(f)
     except Exception as e:
         result = {"ok": False, "failures": [f"no result.json from the VM ({e}); job said: {status[-500:]}"], "tests": [], "steps": {}}
+    missing = not_run(st.get("tests") or [], result)
+    if missing and result.get("ok"):
+        result["ok"] = False
+        result["failures"] = [f"gametests: declared but not run, so another build of the mod was loaded: {', '.join(missing[:8])}"]
     report = os.path.join(OUT_ROOT, f"e2e-{sha}.md")
     with open(report, "w") as f:
         f.write(render(sha, result))

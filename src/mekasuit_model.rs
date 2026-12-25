@@ -19,8 +19,8 @@
 //! Each piece is tinted with its colour modulation unit's colour (lit parts aren't),
 //! shows the armour glint when enchanted, and the chest's arm is drawn in first person.
 //!
-//! Adapted: armour stands don't show it (Horizon refuses layers on them); the bolts are opaque
-//! (Mekanism: 80%), and the tank shows no glint.
+//! Adapted: armour stands don't show it (Horizon refuses layers on them); the bolts' sections
+//! are straight strips, and the tank shows no glint.
 
 use mod_api::{EquipmentSlot, HumanoidPart, ModelPart, ModelPolygon, ModelRef, ModelVertex, PartPose, Tag};
 use std::collections::{HashMap, VecDeque};
@@ -44,6 +44,8 @@ const MODULES: &str = "mekanism:mekasuit_modules";
 const COLOURS: &str = "mekanism:mekasuit_colours";
 const FOIL: &str = "mekanism:mekasuit_foil";
 const WINGS: &str = "mekanism:mekasuit_wings";
+/// The hands a preview leaves empty: bit 0 the main hand, bit 1 the off hand.
+const EMPTY_HANDS: &str = "mekanism:mekasuit_empty_hands";
 
 /// The humanoid mobs whose renderers have vanilla's armour layer.
 pub(crate) const MOBS: [&str; 14] = [
@@ -303,14 +305,20 @@ fn built(worn: u8, modules: u8) -> Built {
 /// frame, so that it draws translucent.
 const GLASS: &str = "mekanism:entity/mekasuit_glass_tank";
 static GLASS_MODEL: Mutex<Option<ModelRef>> = Mutex::new(None);
+/// A white cube a block wide: what a bolt's sections are drawn with.
+const WHITE: &str = "minecraft:block/snow_block";
+static WHITE_MODEL: Mutex<Option<ModelRef>> = Mutex::new(None);
 
 pub fn standalone_models(event: &mut mod_api::StandaloneModelsEvent<'_>) {
     event.models.push(GLASS.to_owned());
+    event.models.push(WHITE.to_owned());
 }
 
 pub fn resolve(host: &dyn mod_api::ClientHost) {
-    let model = mod_api::Identifier::parse(GLASS).ok().and_then(|id| host.render_assets().model(&id).ok());
-    *GLASS_MODEL.lock().unwrap() = model;
+    for (name, slot) in [(GLASS, &GLASS_MODEL), (WHITE, &WHITE_MODEL)] {
+        let model = mod_api::Identifier::parse(name).ok().and_then(|id| host.render_assets().model(&id).ok());
+        *slot.lock().unwrap() = model;
+    }
 }
 
 /// What a wearer shows: worn pieces, module bits, each piece's colour (0xRRGGBB) and the
@@ -360,7 +368,7 @@ pub(crate) fn colour_of(stack: &mod_api::ItemStack) -> u32 {
     }
 }
 
-/// A suit piece whose colour is being picked in the module tweaker, worn or not.
+/// A suit piece the module tweaker's preview shows, worn or not.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Preview {
     /// Index in `PIECES`.
@@ -378,16 +386,34 @@ impl Preview {
         let colour = if argb >> 24 == 0 { 0xFF_FF_FF } else { argb & 0xFF_FF_FF };
         Some(Self { piece, colour, modules: module_bits(stack, piece), foil: has_foil(stack) })
     }
+
+    /// `MekanismItems.MEKASUIT_*.asStack()`: piece `piece` as crafted, white and without modules.
+    const fn plain(piece: usize) -> Self {
+        Self { piece, colour: 0xFF_FF_FF, modules: 0, foil: false }
+    }
 }
 
-static PREVIEW: Mutex<Option<Preview>> = Mutex::new(None);
+/// What the preview puts on the player, a piece per armour slot from the head down; `None`
+/// leaves the slot as worn.
+type Outfit = [Option<Preview>; 4];
 
-/// `ArmorPreview.updatePreviewNoCopy`: shows the local player in this piece, in place of what
-/// they wear there, until `None`.
+/// The outfit of the preview being drawn right now, `None` outside of it.
+static PREVIEW: Mutex<Option<Outfit>> = Mutex::new(None);
+
+/// `ArmorPreview`: the `edited` piece on its slot, and a plain MekaSuit piece on each other slot
+/// that is `empty` (from the head down).
+fn outfit(edited: Option<Preview>, empty: [bool; 4]) -> Outfit {
+    std::array::from_fn(|i| edited.filter(|p| p.piece == i).or_else(|| empty[i].then(|| Preview::plain(i))))
+}
+
+/// Runs `draw`, which draws the local player for the module tweaker, with them in the
+/// `ArmorPreview`'s outfit: only what `draw` draws shows it, never the player in the world.
 /// Adapted: Mekanism dresses an armour stand; here the local player, on their screen only, as
 /// the suit's model hangs on players.
-pub(crate) fn preview(piece: Option<Preview>) {
-    *PREVIEW.lock().unwrap() = piece;
+pub(crate) fn previewing(edited: Option<Preview>, empty: [bool; 4], draw: impl FnOnce()) {
+    *PREVIEW.lock().unwrap() = Some(outfit(edited, empty));
+    draw();
+    *PREVIEW.lock().unwrap() = None;
 }
 
 /// The bits of the enabled modules (`hasEnabled`) in `stack`, piece `i`, that have parts of their own.
@@ -415,14 +441,34 @@ pub(crate) fn has_foil(stack: &mod_api::ItemStack) -> bool {
     }
 }
 
-/// What `entity` shows; with `previewed`, the local player shows the piece of [`preview`].
-fn look(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef, previewed: bool) -> Option<Look> {
-    let living = host.living(entity)?;
+/// The outfit `entity` is drawn in right now: the local player's, inside [`previewing`].
+fn previewed(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef) -> Option<Outfit> {
     let shown = *PREVIEW.lock().unwrap();
-    let shown = shown.filter(|_| previewed && host.local_player().is_some_and(|p| p.entity() == entity));
+    shown.filter(|_| host.local_player().is_some_and(|p| p.entity() == entity))
+}
+
+/// Whether `stack` is a held module container (`MODULE_CONTAINERS_HELD`).
+fn held_container(stack: &mod_api::ItemStack) -> bool {
+    crate::modules::kind_of(stack) == Some(crate::modules::Kind::Tool)
+}
+
+/// `ArmorPreview`: the hands ([`EMPTY_HANDS`]) a previewed player holds nothing in, those without
+/// a module container.
+fn empty_hands(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef) -> i8 {
+    if previewed(host, entity).is_none() {
+        return 0;
+    }
+    let held = |slot| host.living(entity).and_then(|l| l.equipment(host, slot)).is_some_and(|s| held_container(&s));
+    i8::from(!held(EquipmentSlot::MainHand)) | i8::from(!held(EquipmentSlot::OffHand)) << 1
+}
+
+/// What `entity` shows; the local player shows the outfit of [`previewing`].
+fn look(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef) -> Option<Look> {
+    let living = host.living(entity)?;
+    let shown = previewed(host, entity).unwrap_or_default();
     let mut l = Look::default();
     for (i, slot) in SLOTS.iter().enumerate() {
-        let foil = if let Some(p) = shown.filter(|p| p.piece == i) {
+        let foil = if let Some(p) = shown[i] {
             l.colours[i] = p.colour;
             l.modules |= p.modules;
             p.foil
@@ -442,7 +488,7 @@ fn look(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef, previewed: b
             }
             let left_handed = entity.main_arm(host) == Some(mod_api::MainHand::Left);
             for (slot, left) in [(EquipmentSlot::MainHand, left_handed), (EquipmentSlot::OffHand, !left_handed)] {
-                if living.equipment(host, slot).is_some_and(|s| crate::modules::kind_of(&s) == Some(crate::modules::Kind::Tool)) {
+                if living.equipment(host, slot).is_some_and(|s| held_container(&s)) {
                     l.modules |= if left { TOOL_LEFT } else { TOOL_RIGHT };
                 }
             }
@@ -545,7 +591,7 @@ fn draw_piece(draw: &mut dyn mod_api::BlockEntityDrawContext, p: &Piece, l: &Loo
 /// when it took the place of vanilla's.
 pub fn render_arm(host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderArmEvent<'_>) -> bool {
     let Some(entity) = host.entity(event.player_entity_id as u32) else { return false };
-    let Some(l) = look(host, entity, false) else { return false };
+    let Some(l) = look(host, entity) else { return false };
     if l.worn & 2 == 0 {
         return false;
     }
@@ -590,8 +636,11 @@ const BOLTS: [(Point, Point); 2] = [([-0.01, 0.35, 0.37], [-0.01, 0.15, 0.37]), 
 const BOLT_SEGMENTS: f32 = 10.0;
 const BOLT_SIZE: f32 = 0.012;
 const BOLT_LIFE: f64 = 6.0;
-const BOLT_SPRITE: &str = "minecraft:block/white_concrete";
-const BOLT_RGB: u32 = 0x8A_E8_FF;
+/// `BoltRenderInfo.ELECTRICITY`'s colour, 80% opaque.
+const BOLT_ARGB: u32 = 0xCC_8A_E8_FF;
+/// How thick a bolt's strips are, in blocks: next to nothing, but not flat, so that each side is
+/// a face of its own.
+const BOLT_THICKNESS: f32 = 1e-4;
 
 /// The three edges of a bolt's segment at one of its ends (`QuadCache`).
 type Edge = [Point; 3];
@@ -708,6 +757,53 @@ impl Arcs {
 
 static ARCS: Mutex<Option<HashMap<u32, Arcs>>> = Mutex::new(None);
 
+/// Where the white cube goes to be one strip of a bolt.
+struct Strip {
+    origin: Point,
+    axis: Point,
+    degrees: f32,
+    scale: Point,
+}
+
+/// The strip between the edges `a` and `b` (`BoltEffect.createQuads`): a box from one's middle
+/// to the other's, as wide as they are on average. None for one of no length or width.
+fn strip(a: [Point; 2], b: [Point; 2]) -> Option<Strip> {
+    let middle = |e: [Point; 2]| mul(add(e[0], e[1]), 0.5);
+    let (from, to) = (middle(a), middle(b));
+    let long = length(sub(to, from));
+    let x = normal(sub(to, from));
+    let across = mul(add(sub(a[1], a[0]), sub(b[1], b[0])), 0.5);
+    let along = x[0] * across[0] + x[1] * across[1] + x[2] * across[2];
+    let across = sub(across, mul(x, along));
+    let wide = length(across);
+    if long < 1e-6 || wide < 1e-6 {
+        return None;
+    }
+    let y = normal(across);
+    let z = cross(x, y);
+    let (axis, degrees) = turn(x, y, z);
+    let origin = sub(sub(from, mul(y, wide / 2.0)), mul(z, BOLT_THICKNESS / 2.0));
+    Some(Strip { origin, axis, degrees, scale: [long, wide, BOLT_THICKNESS] })
+}
+
+/// The turn, as an axis and degrees, that takes the x, y and z axes to `x`, `y` and `z`.
+fn turn(x: Point, y: Point, z: Point) -> (Point, f32) {
+    // The quaternion's parts squared, times four; the largest divides the rest.
+    let four = [1.0 + x[0] - y[1] - z[2], 1.0 - x[0] + y[1] - z[2], 1.0 - x[0] - y[1] + z[2], 1.0 + x[0] + y[1] + z[2]];
+    let most = (0..4).max_by(|a, b| four[*a].total_cmp(&four[*b])).unwrap_or(3);
+    let (xy, yz, zx) = (x[1] + y[0], y[2] + z[1], z[0] + x[2]);
+    let w = [y[2] - z[1], z[0] - x[2], x[1] - y[0]];
+    let q = match most {
+        0 => [four[0], xy, zx, w[0]],
+        1 => [xy, four[1], yz, w[1]],
+        2 => [zx, yz, four[2], w[2]],
+        _ => [w[0], w[1], w[2], four[3]],
+    };
+    let axis = [q[0], q[1], q[2]];
+    let sine = length(axis);
+    if sine < 1e-9 { ([1.0, 0.0, 0.0], 0.0) } else { (mul(axis, 1.0 / sine), (2.0 * sine.atan2(q[3])).to_degrees()) }
+}
+
 /// Draws a wearer's bolts, under the body's pose.
 fn draw_bolts(draw: &mut dyn mod_api::BlockEntityDrawContext, id: u32, on: bool) {
     let now = draw.game_time() as f64 + f64::from(draw.partial());
@@ -723,17 +819,24 @@ fn draw_bolts(draw: &mut dyn mod_api::BlockEntityDrawContext, id: u32, on: bool)
         }
         arcs.entry(id).or_insert_with(|| Arcs::new(u64::from(id) ^ now.to_bits())).frame(now, on)
     };
-    if segments.is_empty() {
-        return;
-    }
-    draw.unlit(true);
+    let white = *WHITE_MODEL.lock().unwrap();
+    let Some(white) = white.filter(|_| !segments.is_empty()) else { return };
+    // `unlit` leaves terrain models as they are.
+    let light = draw.light();
+    draw.set_light(0xF0F0);
+    let options = mod_api::TerrainModelOptions::default().with_shade(mod_api::TerrainShade::Off);
     for (a, b) in segments {
-        for q in [[a[0], b[0], b[1], a[1]], [a[1], b[1], b[2], a[2]]] {
-            draw.quad(BOLT_SPRITE, q, [0.0, 0.0, 16.0, 16.0], BOLT_RGB);
-            draw.quad(BOLT_SPRITE, [q[3], q[2], q[1], q[0]], [0.0, 0.0, 16.0, 16.0], BOLT_RGB);
+        for s in [strip([a[0], a[1]], [b[0], b[1]]), strip([a[1], a[2]], [b[1], b[2]])].into_iter().flatten() {
+            draw.push();
+            draw.translate(s.origin);
+            draw.rotate_about(s.axis, s.degrees, [0.0; 3]);
+            draw.scale(s.scale);
+            // An alpha under 255 sends the model to the translucent pass.
+            let _ = draw.terrain_model_colored(white, options, BOLT_ARGB);
+            draw.pop();
         }
     }
-    draw.unlit(false);
+    draw.set_light(light);
 }
 
 /// Notes on each wearer's frame which MekaSuit pieces it wears; whether it is a player's.
@@ -741,7 +844,17 @@ struct Worn(bool);
 
 impl mod_api::EntityRenderStateModifier for Worn {
     fn modify(&self, host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef, values: &mut mod_api::EntityRenderStateValues) -> Result<(), String> {
-        match look(host, entity, true) {
+        if self.0 {
+            match empty_hands(host, entity) {
+                0 => {
+                    values.remove(EMPTY_HANDS);
+                }
+                empty => {
+                    values.set(EMPTY_HANDS, Tag::Byte(empty));
+                }
+            }
+        }
+        match look(host, entity) {
             None => {
                 values.remove(WORN);
             }
@@ -808,7 +921,9 @@ impl mod_api::EntityRenderLayer for Layer {
                 // From the OBJ's frame, as `to_model`.
                 draw.translate([0.0, 1.5, 0.0]);
                 draw.scale([-1.0, -1.0, 1.0]);
-                // An alpha under 255 sends the model to the translucent pass.
+                // An alpha under 255 sends the model to the translucent pass. An enchanted suit's
+                // has no glint (`ARMOR_TRANSLUCENT_GLINT`): Horizon gives terrain models none, and
+                // `model` with `set_glint` draws in the opaque pass.
                 let _ = draw.terrain_model_colored(glass, mod_api::TerrainModelOptions::default(), 0xFE_FF_FF_FF);
                 draw.pop();
             }
@@ -817,8 +932,43 @@ impl mod_api::EntityRenderLayer for Layer {
     }
 }
 
+/// `ItemInHandLayer` for players, in place of the game's own: a preview's hands hold module
+/// containers only.
+struct Hands;
+
+impl mod_api::StockEntityRenderLayer for Hands {
+    fn submit(
+        &self,
+        entity: &mod_api::EntityRenderState,
+        _: Option<&mod_api::PosedParts>,
+        _: &mut dyn mod_api::BlockEntityDrawContext,
+        stock: &mut dyn mod_api::StockLayerDraw,
+    ) -> Result<(), String> {
+        for hand in held_hands(entity.values.get(EMPTY_HANDS)) {
+            // Refused only where the game still draws the hand itself.
+            let _ = stock.draw_stock_layer(mod_api::StockLayer::HeldItem(hand));
+        }
+        Ok(())
+    }
+}
+
+/// The hands to draw, by the [`EMPTY_HANDS`] value.
+fn held_hands(empty: Option<&Tag>) -> impl Iterator<Item = mod_api::Hand> {
+    let empty = match empty {
+        Some(Tag::Byte(b)) => *b,
+        _ => 0,
+    };
+    [(mod_api::Hand::Main, 1), (mod_api::Hand::Off, 2)].into_iter().filter(move |(_, bit)| empty & bit == 0).map(|(hand, _)| hand)
+}
+
 pub fn register_layers(event: &mut mod_api::RegisterEntityLayersEvent<'_>) {
     for model in [mod_api::PlayerModel::Wide, mod_api::PlayerModel::Slim] {
+        // Only once the layer that draws the hands is in may the game's own go.
+        if event.layers.add_with_stock(mod_api::LayerTarget::Player(model), Arc::new(Hands)).is_ok() {
+            for hand in [mod_api::Hand::Main, mod_api::Hand::Off] {
+                let _ = event.layers.hide(mod_api::LayerTarget::Player(model), mod_api::StockLayer::HeldItem(hand));
+            }
+        }
         let _ = event.layers.add(mod_api::LayerTarget::Player(model), Arc::new(Layer));
     }
     let mut dressed = 0;
@@ -846,6 +996,19 @@ pub fn register_modifiers(event: &mut mod_api::RegisterEntityRenderStateModifier
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_preview_fills_the_empty_slots_and_wears_the_edited_piece() {
+        let edited = Preview { piece: 1, colour: 0x12_34_56, modules: 1, foil: true };
+        let shown = |o: Outfit| o.map(|p| p.map(|p| (p.piece, p.colour, p.modules, p.foil)));
+        // Boots of another kind worn, the edited chest piece in the hotbar.
+        let all = shown(outfit(Some(edited), [true, true, true, false]));
+        assert_eq!(all, [Some((0, 0xFF_FF_FF, 0, false)), Some((1, 0x12_34_56, 1, true)), Some((2, 0xFF_FF_FF, 0, false)), None]);
+        // Worn itself, it still shows the picked colour.
+        assert_eq!(shown(outfit(Some(edited), [false; 4])), [None, Some((1, 0x12_34_56, 1, true)), None, None]);
+        previewing(Some(edited), [true; 4], || assert!(PREVIEW.lock().unwrap().is_some_and(|o| o.iter().all(Option::is_some))));
+        assert!(PREVIEW.lock().unwrap().is_none());
+    }
 
     fn bounds(o: &Object, pivot: [f32; 3]) -> ([f32; 3], [f32; 3]) {
         let mut lo = [f32::MAX; 3];
@@ -954,6 +1117,49 @@ mod tests {
         assert!((eased(u32::MAX, 1.0) - 0.0199).abs() < 1e-6);
         assert_eq!(baby_offset(0), [0.0; 3]);
         assert_eq!(baby_offset(6), baby_offset(2));
+    }
+
+    #[test]
+    fn a_previewed_hand_without_a_container_is_empty() {
+        use mod_api::Hand;
+        let hands = |t: Option<Tag>| held_hands(t.as_ref()).collect::<Vec<_>>();
+        assert_eq!(hands(None), [Hand::Main, Hand::Off], "outside a preview");
+        assert_eq!(hands(Some(Tag::Byte(1))), [Hand::Off]);
+        assert_eq!(hands(Some(Tag::Byte(2))), [Hand::Main]);
+        assert!(hands(Some(Tag::Byte(3))).is_empty());
+    }
+
+    /// `p` of the unit cube, where `s` puts it.
+    fn placed(s: &Strip, p: Point) -> Point {
+        let p: Point = std::array::from_fn(|i| p[i] * s.scale[i]);
+        let (sin, cos) = s.degrees.to_radians().sin_cos();
+        let dot = (0..3).map(|i| s.axis[i] * p[i]).sum::<f32>();
+        let turned = add(add(mul(p, cos), mul(cross(s.axis, p), sin)), mul(s.axis, dot * (1.0 - cos)));
+        add(s.origin, turned)
+    }
+
+    #[test]
+    fn a_bolts_strip_spans_its_edges() {
+        let near = |a: Point, b: Point| length(sub(a, b)) < 2e-4;
+        // Along each axis both ways (half turns among them) and askew, with even edges.
+        for along in [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.2, 0.0], [0.0, -0.2, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [0.3, -0.2, 0.1]] {
+            let wide = mul(normal(cross(along, [0.5, 0.4, 0.3])), 0.012);
+            for wide in [wide, mul(wide, -1.0)] {
+                let a = [0.1, 0.35, 0.37];
+                let b = add(a, along);
+                let s = strip([a, add(a, wide)], [b, add(b, wide)]).unwrap();
+                for (corner, at) in [([0.0, 0.0, 0.5], a), ([0.0, 1.0, 0.5], add(a, wide)), ([1.0, 0.0, 0.5], b), ([1.0, 1.0, 0.5], add(b, wide))] {
+                    assert!(near(placed(&s, corner), at), "{along:?}: {:?} {at:?}", placed(&s, corner));
+                }
+            }
+        }
+        assert!(strip([[0.0; 3], [0.0, 1.0, 0.0]], [[0.0; 3], [0.0, 1.0, 0.0]]).is_none(), "no length");
+        // A real bolt's strips are finite and join the sections' middles.
+        for (a, b) in generate(BOLTS[0].0, BOLTS[0].1, &mut crate::sps_render::Rng::new(7)) {
+            let Some(s) = strip([a[0], a[1]], [b[0], b[1]]) else { continue };
+            assert!(near(placed(&s, [0.0, 0.5, 0.5]), mul(add(a[0], a[1]), 0.5)));
+            assert!(near(placed(&s, [1.0, 0.5, 0.5]), mul(add(b[0], b[1]), 0.5)));
+        }
     }
 
     #[test]

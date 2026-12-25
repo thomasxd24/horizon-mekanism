@@ -27,9 +27,17 @@ fn string(c: &Compound, key: &str) -> Option<String> {
     }
 }
 
-/// The chemical tanks in `nbt`, with the capacities given (a save with fewer tanks reads the
-/// rest as empty; one with more keeps only those that still exist).
+/// [`held_chemicals`], each tank cut to its capacity.
 pub fn read_chemicals(nbt: &Compound, capacities: &[u64]) -> Vec<ChemicalTank> {
+    let mut tanks = held_chemicals(nbt, capacities);
+    tanks.iter_mut().for_each(|t| t.amount = t.amount.min(t.capacity));
+    tanks
+}
+
+/// The chemical tanks in `nbt`, with the capacities given (a save with fewer tanks reads the
+/// rest as empty; one with more keeps only those that still exist). A tank holding more than a
+/// lowered capacity keeps it and takes no more (`IResourceContainer.deserialize`).
+pub fn held_chemicals(nbt: &Compound, capacities: &[u64]) -> Vec<ChemicalTank> {
     let mut tanks: Vec<ChemicalTank> = capacities.iter().map(|&c| ChemicalTank::new(c)).collect();
     if let Some(Tag::List(list)) = nbt.get(&"chemicals".into()) {
         for (tank, tag) in tanks.iter_mut().zip(list.iter()) {
@@ -40,8 +48,7 @@ pub fn read_chemicals(nbt: &Compound, capacities: &[u64]) -> Vec<ChemicalTank> {
                 && amount > 0
             {
                 tank.chemical = Some(id);
-                // A save from a bigger tank (a config or tier change) is cut to fit.
-                tank.amount = amount.min(tank.capacity);
+                tank.amount = amount;
             }
         }
     }
@@ -109,8 +116,16 @@ impl FluidTank {
     }
 }
 
-/// The fluid tanks in `nbt`, in Horizon's `ModFluidTanks` save format.
+/// [`held_fluids`], each tank cut to its capacity.
 pub fn read_fluids(nbt: &Compound, capacities: &[u32]) -> Vec<FluidTank> {
+    let mut tanks = held_fluids(nbt, capacities);
+    tanks.iter_mut().for_each(|t| t.amount = t.amount.min(t.capacity));
+    tanks
+}
+
+/// The fluid tanks in `nbt`, in Horizon's `ModFluidTanks` save format, keeping what is over a
+/// lowered capacity ([`held_chemicals`]).
+pub fn held_fluids(nbt: &Compound, capacities: &[u32]) -> Vec<FluidTank> {
     let mut tanks: Vec<FluidTank> = capacities.iter().map(|&c| FluidTank::new(c)).collect();
     if let Some(Tag::List(list)) = nbt.get(&"fluids".into()) {
         for (tank, tag) in tanks.iter_mut().zip(list.iter()) {
@@ -121,7 +136,7 @@ pub fn read_fluids(nbt: &Compound, capacities: &[u32]) -> Vec<FluidTank> {
                 && amount > 0
             {
                 tank.fluid = Some(fluid);
-                tank.amount = amount.min(tank.capacity);
+                tank.amount = amount;
             }
         }
     }
@@ -165,6 +180,11 @@ mod tests {
         let mut nbt = Compound::new();
         write_chemicals(&mut nbt, &tanks);
         assert_eq!(read_chemicals(&nbt, &[500])[0].amount, 500);
+        // Held, it stays, but takes no more until it is under the capacity again.
+        let mut kept = held_chemicals(&nbt, &[500]).remove(0);
+        assert_eq!((kept.amount, kept.room(), kept.insert("mekanism:hydrogen", 10, false)), (900, 0, 0));
+        kept.extract(450, false);
+        assert_eq!(kept.insert("mekanism:hydrogen", 100, false), 50);
         // Missing tanks read empty.
         assert_eq!(read_chemicals(&nbt, &[500, 10])[1], ChemicalTank::new(10));
     }

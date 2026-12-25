@@ -7,6 +7,10 @@
 //! potion, mob effect or attribute tags, so the server reads those tag files as data packs load
 //! and sends them with the screen.
 //!
+//! What another mod's container holds only the server can ask ([`Ask`], [`Held`]): its fluid and
+//! chemical tags come a moment after the target. A mod potion's effects are read from the lines of
+//! its tooltip, as the API has no other way to them.
+//!
 //! Adapted: only stacks can be a target, not a fluid or chemical dragged from a recipe viewer.
 
 use crate::machine::Stack;
@@ -14,7 +18,7 @@ use crate::widgets::{self, inside, tr};
 use mod_api::serde_json;
 use mod_api::{
     ClientHost, EquipmentSlot, FileToIdConverter, Flow, Hand, Host, Identifier, ItemStack, MenuReplace, PayloadCodec, PayloadId, PlayerRef, Registrar, ReloadApply, ReloadResourceError,
-    ServerHost, ServerReloadContext, ServerReloadListener, Tag, Text, ToClient,
+    ServerHost, ServerReloadContext, ServerReloadListener, Tag, Text, ToClient, ToServer,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -172,6 +176,51 @@ fn tagged(table: Option<&Table>, ids: &BTreeSet<String>) -> Vec<String> {
 }
 
 static INFO_TOKEN: OnceLock<ToClient<Info>> = OnceLock::new();
+
+/// The client's target, for what the client can't read of it.
+#[derive(PayloadCodec)]
+pub struct Ask {
+    /// Which target it is, to tell a late answer.
+    target: i32,
+    /// The stack as SNBT.
+    item: String,
+}
+
+/// The fluids and chemicals in the target's tanks (`GuiDictionaryTarget.collectTags`), none
+/// without a handler.
+#[derive(PayloadCodec, Clone, Debug, PartialEq)]
+pub struct Held {
+    target: i32,
+    fluids: Option<Vec<String>>,
+    chemicals: Option<Vec<String>>,
+}
+
+/// The longest stack a client may send.
+const MAX_ITEM: usize = 32_000;
+static ASK_TOKEN: OnceLock<ToServer<Ask>> = OnceLock::new();
+static HELD_TOKEN: OnceLock<ToClient<Held>> = OnceLock::new();
+/// The server's answer, until the screen takes it.
+static ANSWER: Mutex<Option<Held>> = Mutex::new(None);
+
+/// Answers [`Ask`] with what the stack's own capabilities say.
+fn asked(host: &mut dyn ServerHost, uuid: u128, ask: &Ask) -> Option<()> {
+    if ask.item.len() > MAX_ITEM || !OPEN.lock().unwrap().contains_key(&uuid) {
+        return None;
+    }
+    let stack = host.item_from_snbt(&ask.item)?;
+    let fluids = crate::mb_screen::with_item(host, &stack, |h, _, cap| {
+        let keys: Vec<_> = (0..cap.size(h)).filter_map(|i| cap.resource(h, i)?.fluid().key()).collect();
+        keys.into_iter().map(|k| k.id(&*h)).collect()
+    });
+    let chemicals = crate::mb_screen::with_item_cap(host, &stack, &crate::item_chemicals::ITEM_CHEMICAL, |h, _, cap| (0..cap.tanks(h)).filter_map(|i| Some(cap.contents(h, i)?.id)).collect());
+    if fluids.is_none() && chemicals.is_none() {
+        return None;
+    }
+    let player = host.player(uuid)?;
+    let held = Held { target: ask.target, fluids: fluids.map(|(f, _)| f), chemicals: chemicals.map(|(c, _)| c) };
+    let _ = HELD_TOKEN.get()?.send(host, player, &held);
+    Some(())
+}
 static MENU_KEY: OnceLock<mod_api::MenuKey> = OnceLock::new();
 /// The players with the screen open: its window and the hand the item is in.
 static OPEN: Mutex<BTreeMap<u128, (i32, Hand)>> = Mutex::new(BTreeMap::new());
@@ -246,8 +295,9 @@ fn id_in(tag: &Tag, key: &str) -> Option<String> {
 }
 
 /// `Potion.getEffects` of vanilla's potions (the API lists none): most are named after theirs.
-fn potion_effects(potion: &str) -> Vec<String> {
-    let Some(name) = potion.strip_prefix("minecraft:") else { return Vec::new() };
+/// None for another mod's.
+fn potion_effects(potion: &str) -> Option<Vec<String>> {
+    let name = potion.strip_prefix("minecraft:")?;
     let name = name.strip_prefix("long_").or_else(|| name.strip_prefix("strong_")).unwrap_or(name);
     let effects: &[&str] = match name {
         "water" | "mundane" | "thick" | "awkward" => &[],
@@ -256,18 +306,62 @@ fn potion_effects(potion: &str) -> Vec<String> {
         "turtle_master" => &["slowness", "resistance"],
         "healing" => &["instant_health"],
         "harming" => &["instant_damage"],
-        other => return vec![full(other)],
+        other => return Some(vec![full(other)]),
     };
-    effects.iter().map(|e| full(e)).collect()
+    Some(effects.iter().map(|e| full(e)).collect())
 }
 
-/// A `minecraft:potion_contents`' potion and effects (`PotionContents.getAllEffects`).
-fn potion_of(contents: &Tag) -> (Option<String>, BTreeSet<String>) {
+/// `Potion.getEffects` of another mod's potion, from the tooltip of a bottle of it: the game
+/// lists each effect there by name.
+fn mod_potion_effects(host: &dyn ClientHost, potion: &str) -> Vec<String> {
+    if Identifier::parse(potion).is_err() {
+        return Vec::new();
+    }
+    let bottle = format!("{{id:\"minecraft:potion\",count:1,components:{{\"minecraft:potion_contents\":{{potion:\"{potion}\"}}}}}}");
+    let Some(stack) = host.item_from_snbt(&bottle) else { return Vec::new() };
+    let lines: Vec<String> = mod_api::ItemResource::of(&stack)
+        .tooltip(host, false, false)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|e| match e {
+            mod_api::TooltipElement::Text(text, _) => Some(text.plain()),
+            _ => None,
+        })
+        .collect();
+    let effects: Vec<(String, String)> = host
+        .registry_entries("minecraft:mob_effect")
+        .unwrap_or_default()
+        .into_iter()
+        .map(|id| {
+            let id = id.to_string();
+            let name = host.translate(&format!("effect.{}", id.replacen(':', ".", 1))).unwrap_or_else(|| id.clone());
+            (id, name)
+        })
+        .collect();
+    effects_in(&lines, &effects)
+}
+
+/// The effects a potion's tooltip `lines` name, of `effects` (id and name): "Name", "Name II" or
+/// "Name (3:00)", between the potion's name and the blank line before "When Applied:".
+fn effects_in(lines: &[String], effects: &[(String, String)]) -> Vec<String> {
+    let names = |line: &str, name: &str| !name.is_empty() && line.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
+    lines
+        .iter()
+        .skip(1)
+        .take_while(|l| !l.is_empty())
+        .filter_map(|line| effects.iter().filter(|(_, name)| names(line, name)).max_by_key(|(_, name)| name.len()))
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+/// A `minecraft:potion_contents`' potion and effects (`PotionContents.getAllEffects`); `others`
+/// gives those of another mod's potion.
+fn potion_of(contents: &Tag, others: impl Fn(&str) -> Vec<String>) -> (Option<String>, BTreeSet<String>) {
     let potion = match contents {
         Tag::String(s) => Some(full(&s.to_string_lossy())),
         other => id_in(other, "potion"),
     };
-    let mut effects: BTreeSet<String> = potion.as_deref().map(potion_effects).unwrap_or_default().into_iter().collect();
+    let mut effects: BTreeSet<String> = potion.as_deref().map(|p| potion_effects(p).unwrap_or_else(|| others(p))).unwrap_or_default().into_iter().collect();
     if let Tag::Compound(c) = contents
         && let Some(Tag::List(custom)) = c.get(&"custom_effects".into())
     {
@@ -289,12 +383,23 @@ fn fluid_in(host: &dyn Host, stack: &ItemStack) -> Option<Option<String>> {
         let Some(Tag::Compound(saved)) = component(host, stack, crate::keep::COMPONENT) else { return Some(None) };
         return Some(crate::fluid_tank_item::saved_fluid(&saved).map(|(f, _)| f));
     }
+    if holds_paste(&id, || crate::modules::Container::of(stack).get(INJECTION_UNIT).is_some()) {
+        return Some((crate::liquifier::paste_in(stack) > 0).then(|| crate::liquifier::PASTE.to_owned()));
+    }
     (id == "minecraft:bucket").then_some(None)
+}
+
+const INJECTION_UNIT: &str = "mekanism:nutritional_injection_unit";
+
+/// Whether the item has a nutritional paste tank: the canteen, and a MekaSuit helmet with the
+/// injection unit in (`injection`).
+fn holds_paste(id: &str, injection: impl Fn() -> bool) -> bool {
+    id == crate::liquifier::CANTEEN || (id == "mekanism:mekasuit_helmet" && injection())
 }
 
 /// `GuiDictionaryTarget.setTargetSlot`: the target's tags by kind, one entry for each kind the
 /// target has (empty when nothing of it is tagged).
-fn tags_of(host: &dyn Host, stack: &ItemStack) -> BTreeMap<Kind, Vec<String>> {
+fn tags_of(host: &dyn ClientHost, stack: &ItemStack) -> BTreeMap<Kind, Vec<String>> {
     let sent = SENT.read().unwrap();
     let read = |kind: Kind, ids: &BTreeSet<String>| tagged(sent.get(kind.name()), ids);
     let mut out = BTreeMap::new();
@@ -315,7 +420,7 @@ fn tags_of(host: &dyn Host, stack: &ItemStack) -> BTreeMap<Kind, Vec<String>> {
         out.insert(Kind::Enchantment, read(Kind::Enchantment, &enchantments));
     }
     if let Some(contents) = component(host, stack, "minecraft:potion_contents") {
-        let (potion, effects) = potion_of(&contents);
+        let (potion, effects) = potion_of(&contents, |p| mod_potion_effects(host, p));
         if let Some(potion) = potion {
             out.insert(Kind::Potion, read(Kind::Potion, &BTreeSet::from([potion])));
         }
@@ -334,16 +439,57 @@ fn tags_of(host: &dyn Host, stack: &ItemStack) -> BTreeMap<Kind, Vec<String>> {
     }
     let chemical = crate::chem_items::contents(stack).map(|(id, _)| id);
     if chemical.is_some() || crate::chem_items::holds(stack).is_some() {
-        let tags = crate::chemical::tags().iter().filter(|(_, ids)| chemical.as_ref().is_some_and(|c| ids.contains(c)));
-        out.insert(Kind::Chemical, tags.map(|(tag, _)| tag.clone()).collect());
+        out.insert(Kind::Chemical, chemical_tags(chemical.as_slice()));
     }
     out
+}
+
+/// The tags any of the chemicals `ids` is in.
+fn chemical_tags(ids: &[String]) -> Vec<String> {
+    crate::chemical::tags().iter().filter(|(_, members)| ids.iter().any(|c| members.contains(c))).map(|(tag, _)| tag.clone()).collect()
+}
+
+/// Asks the server for the kinds only it can read, when `tags` lacks one of them.
+fn ask(host: &dyn ClientHost, stack: &ItemStack, tags: &BTreeMap<Kind, Vec<String>>, target: i32) {
+    if tags.contains_key(&Kind::Fluid) && tags.contains_key(&Kind::Chemical) {
+        return;
+    }
+    if let Some(item) = host.item_to_snbt(stack).filter(|i| i.len() <= MAX_ITEM) {
+        *ASKING.lock().unwrap() = Some(Ask { target, item });
+    }
+}
+
+/// The question to send at the next client tick: a click has no host to send with.
+static ASKING: Mutex<Option<Ask>> = Mutex::new(None);
+
+pub fn client_tick(host: &mut dyn ClientHost) {
+    let asking = ASKING.lock().unwrap().take();
+    if let (Some(ask), Some(token)) = (asking, ASK_TOKEN.get()) {
+        let _ = token.send(host, &ask);
+    }
+}
+
+/// Adds what the server answered to the target it was asked for.
+fn take_answer(host: &dyn ClientHost) {
+    let Some(held) = ANSWER.lock().unwrap().take() else { return };
+    let mut fluids: Vec<String> = Vec::new();
+    for tag in held.fluids.iter().flatten().flat_map(|f| crate::readers::tags_of_fluid(host, f)) {
+        if !fluids.contains(&tag) {
+            fluids.push(tag);
+        }
+    }
+    let found = [(Kind::Fluid, held.fluids.is_some().then_some(fluids)), (Kind::Chemical, held.chemicals.as_deref().map(chemical_tags))];
+    STATE.with_borrow_mut(|s| s.add_tags(held.target, found.into_iter().filter_map(|(k, t)| Some((k, t?)))));
 }
 
 /// What the open screen shows.
 #[derive(Default)]
 struct State {
     target: Option<ItemStack>,
+    /// Counts the targets, so that an answer for an earlier one is told.
+    count: i32,
+    /// The kind shown before the target, which lacked it: an answer may still bring it.
+    wanted: Option<Kind>,
     tags: BTreeMap<Kind, Vec<String>>,
     kind: Kind,
     selected: Option<usize>,
@@ -381,12 +527,31 @@ impl State {
     /// gives way to its first.
     fn set_target(&mut self, target: Option<ItemStack>, tags: BTreeMap<Kind, Vec<String>>) {
         self.target = target;
+        self.count = self.count.wrapping_add(1);
+        self.wanted = None;
         if !tags.contains_key(&self.kind)
             && let Some(first) = tags.keys().next()
         {
+            self.wanted = Some(self.kind);
             self.kind = *first;
         }
         self.tags = tags;
+        self.set_text();
+    }
+
+    /// The tags the server found for target number `count`; the kind shown before it comes back
+    /// when it is among them.
+    fn add_tags(&mut self, count: i32, found: impl Iterator<Item = (Kind, Vec<String>)>) {
+        if count != self.count {
+            return;
+        }
+        for (kind, tags) in found {
+            self.tags.entry(kind).or_insert(tags);
+        }
+        if let Some(kind) = self.wanted.filter(|k| self.tags.contains_key(k)) {
+            self.kind = kind;
+            self.wanted = None;
+        }
         self.set_text();
     }
 
@@ -433,7 +598,13 @@ fn option_at(at: [f32; 2]) -> Option<usize> {
 fn set_target(host: &dyn ClientHost, stack: Option<ItemStack>) {
     let stack = stack.map(|s| s.with_count(1));
     let tags = stack.as_ref().map(|s| tags_of(host, s)).unwrap_or_default();
-    STATE.with_borrow_mut(|s| s.set_target(stack, tags));
+    let count = STATE.with_borrow_mut(|s| {
+        s.set_target(stack.clone(), tags.clone());
+        s.count
+    });
+    if let Some(stack) = &stack {
+        ask(host, stack, &tags, count);
+    }
     let _ = host.play_local_sound(&mod_api::SoundPlay::ui("minecraft:ui.button.click").with_volume(0.25), 0);
 }
 
@@ -467,6 +638,7 @@ pub fn clicked(host: &dyn ClientHost, event: &mut mod_api::ScreenMouseButtonPres
             s.open = !open;
             if let Some(i) = picked {
                 s.kind = Kind::ALL[i];
+                s.wanted = None;
                 s.set_text();
             }
         });
@@ -513,7 +685,8 @@ pub fn scrolled(event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> Flow {
 
 /// The screen closed: the next one opens empty.
 pub fn closed() {
-    STATE.with_borrow_mut(|s| *s = State::default());
+    // The count goes on, so an answer still on its way stays a past target's.
+    STATE.with_borrow_mut(|s| *s = State { count: s.count, ..State::default() });
 }
 
 /// `GuiDropdown.drawOptionName`, `y` down the screen.
@@ -526,6 +699,7 @@ fn option_name(host: &dyn ClientHost, draw: &mut dyn mod_api::DrawContext, origi
 /// of the target and of the option under the mouse.
 pub fn render(host: &dyn ClientHost, event: &mut mod_api::ScreenRenderPostEvent<'_>) {
     let Some(at) = mouse_in(event.screen) else { return };
+    take_answer(host);
     let mouse = event.screen.mouse;
     let origin = [event.screen.rect[0], event.screen.rect[1]];
     let [ox, oy] = origin;
@@ -627,11 +801,30 @@ pub fn register(r: &mut dyn Registrar) {
         Ok(())
     });
     let _ = INFO_TOKEN.set(info);
+    let held = r.payload_handlers().registrar("1").play_to_client_typed::<Held>(PayloadId("mekanism:dictionary_held".into()), |held, _| {
+        *ANSWER.lock().unwrap() = Some(held);
+        Ok(())
+    });
+    let _ = HELD_TOKEN.set(held);
+    let ask = r.payload_handlers().registrar("1").play_to_server_typed::<Ask>(PayloadId("mekanism:dictionary_ask".into()), |value, cx| {
+        let uuid = cx.player().map_err(|e| format!("{e:?}"))?.uuid();
+        let host = cx.server_host().map_err(|e| format!("{e:?}"))?;
+        let _ = asked(host, uuid, &value);
+        Ok(())
+    });
+    let _ = ASK_TOKEN.set(ask);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_canteen_and_a_feeding_helmet_have_a_paste_tank() {
+        assert!(holds_paste("mekanism:canteen", || false));
+        assert!(holds_paste("mekanism:mekasuit_helmet", || true) && !holds_paste("mekanism:mekasuit_helmet", || false));
+        assert!(!holds_paste("mekanism:mekasuit_boots", || true));
+    }
 
     fn set(ids: &[&str]) -> BTreeSet<String> {
         ids.iter().map(|i| (*i).to_owned()).collect()
@@ -688,12 +881,36 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_joins_only_the_target_it_is_for() {
+        let mut s = State { kind: Kind::Fluid, ..Default::default() };
+        s.set_target(None, BTreeMap::from([(Kind::Item, vec![])]));
+        assert_eq!(s.kind, Kind::Item);
+        let answer = || [(Kind::Fluid, vec!["c:oils".to_owned()])].into_iter();
+        s.add_tags(s.count - 1, answer());
+        assert!(!s.tags.contains_key(&Kind::Fluid));
+        s.add_tags(s.count, answer());
+        assert_eq!((s.kind, s.lines()), (Kind::Fluid, &["c:oils".to_owned()][..]), "the kind shown before is back");
+    }
+
+    #[test]
+    fn a_mod_potions_tooltip_names_its_effects() {
+        let own = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let effects: Vec<(String, String)> = [("my:rage", "Rage"), ("my:rage_quit", "Rage Quit"), ("minecraft:speed", "Speed")].iter().map(|(i, n)| ((*i).to_owned(), (*n).to_owned())).collect();
+        let lines = own(&["Potion of Speed", "Rage Quit II (3:00)", "Rage", "Speedy", "", "When Applied:", "Speed"]);
+        assert_eq!(effects_in(&lines, &effects), ["my:rage_quit", "my:rage"]);
+        assert!(effects_in(&own(&["Potion", "No Effects"]), &effects).is_empty());
+    }
+
+    #[test]
     fn potions_name_their_effects() {
-        assert_eq!(potion_effects("minecraft:long_swiftness"), ["minecraft:speed"]);
-        assert_eq!(potion_effects("minecraft:strong_poison"), ["minecraft:poison"]);
-        assert_eq!(potion_effects("minecraft:turtle_master").len(), 2);
-        assert!(potion_effects("minecraft:awkward").is_empty());
-        let (potion, effects) = potion_of(&Tag::String("minecraft:healing".into()));
+        let of = |p: &str| potion_effects(p).unwrap();
+        assert_eq!(of("minecraft:long_swiftness"), ["minecraft:speed"]);
+        assert_eq!(of("minecraft:strong_poison"), ["minecraft:poison"]);
+        assert_eq!(of("minecraft:turtle_master").len(), 2);
+        assert!(of("minecraft:awkward").is_empty());
+        let (potion, effects) = potion_of(&Tag::String("minecraft:healing".into()), |_| panic!("vanilla's"));
         assert_eq!((potion.as_deref(), effects), (Some("minecraft:healing"), set(&["minecraft:instant_health"])));
+        let (_, effects) = potion_of(&Tag::String("my:fury".into()), |p| vec![p.replace("fury", "rage")]);
+        assert_eq!(effects, set(&["my:rage"]));
     }
 }

@@ -122,11 +122,12 @@ pub fn claim_or_open(host: &mut dyn ServerHost, player: PlayerRef, hand: Hand) -
     if security.owner.is_none() {
         crate::security::set_item_security(&mut stack, Some(crate::personal::Security { owner: Some(player.uuid()), mode: 0 }));
         teleporter::set_held(host, player, hand, stack);
-        let _ = player.tell(host, Text::translate("owner.mekanism.now_own", vec![]));
+        let _ = player.tell(host, crate::readers::log_format("#CFCFCF", "owner.mekanism.now_own"));
         return Some(InteractionResult::SuccessServer);
     }
     if !crate::security::can_access(host, &security, player.uuid()) {
-        crate::configurator::actionbar(host, player, "{\"translate\":\"security.mekanism.no_access\",\"color\":\"red\"}");
+        // `SecurityUtils.displayNoAccess`.
+        let _ = player.tell(host, crate::readers::log_format("#FF383C", "security.mekanism.no_access"));
         return Some(InteractionResult::Fail);
     }
     if stack.count() > 1 {
@@ -294,6 +295,28 @@ fn step(waiting: &mut Option<Waiting>) -> (bool, Option<Teleport>) {
 
 struct Screen;
 
+/// The colour of a status's text (`TeleporterStatus`): errors dark red. The ready one gives its
+/// green to `translate`, which only takes it as an argument, so it stays white.
+fn status_color(status: i32) -> Option<u32> {
+    (status != Status::Ready as i32).then_some(0xC9_07_1F)
+}
+
+/// `GuiTeleporterStatus.updateTooltip`, over the screen.
+pub fn status_tip(host: &dyn ClientHost, event: &mut mod_api::ScreenRenderForegroundEvent<'_>) {
+    let mouse = event.screen.mouse;
+    let at = [mouse[0] - event.screen.rect[0], mouse[1] - event.screen.rect[1]];
+    if event.screen.menu != Some(ID) || !crate::mb_screen::inside(at, teleporter::STATUS) {
+        return;
+    }
+    let status = SHOWN.lock().unwrap().as_ref().map_or(Status::NoFrequency as i32, |i| i.status);
+    let text = Text::literal(crate::mb_screen::tr(host, teleporter::status_key(status), &[]));
+    let text = match status_color(status) {
+        Some(rgb) => crate::tooltips::styled(text, rgb),
+        None => text,
+    };
+    let _ = event.draw.gui_tooltip(&[text], mouse);
+}
+
 #[mod_api::horizon_part]
 impl mod_api::MenuPart for Screen {
     /// The hidden slot takes nothing (a shift-click would put a stack there).
@@ -322,10 +345,10 @@ impl mod_api::MenuPart for Screen {
 
     fn menu_screen_tooltip(&self, host: &dyn ClientHost, event: &mut mod_api::MenuScreenTooltipEvent<'_>) {
         SELECTOR.tooltip(host, event.at, event.lines);
-        if crate::mb_screen::inside(event.at, teleporter::STATUS) {
-            let status = SHOWN.lock().unwrap().as_ref().map_or(Status::NoFrequency as i32, |i| i.status);
-            event.lines.push(crate::mb_screen::tr(host, teleporter::status_key(status), &[]));
-        } else if let Some(tip) = crate::gui::tip_at(event.at) {
+        // The status has its colour, which these lines can't: [`status_tip`].
+        if !crate::mb_screen::inside(event.at, teleporter::STATUS)
+            && let Some(tip) = crate::gui::tip_at(event.at)
+        {
             event.lines.extend(crate::gui::tip_lines(host, &tip));
         }
     }
@@ -379,6 +402,14 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_errors_are_coloured() {
+        assert_eq!(status_color(Status::Ready as i32), None);
+        for s in [Status::NoFrequency, Status::NoDestination, Status::NeedsEnergy] {
+            assert_eq!(status_color(s as i32), Some(0xC9_07_1F));
+        }
+    }
 
     #[test]
     fn status_checks_frequency_then_destination_then_energy() {

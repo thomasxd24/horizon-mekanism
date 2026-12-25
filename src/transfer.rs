@@ -130,13 +130,22 @@ struct SavedChemicals {
     sides: Option<Arc<ChemSides>>,
     /// A tube: its push and none sides take nothing in (`networks::side_accepts`).
     tube: bool,
+    /// The capacity of a tiered block's one tank, read when used.
+    live: Option<Live>,
 }
+
+/// A tier's capacity as the settings have it now, and the tier.
+pub type Live = (fn(usize) -> u64, usize);
 
 impl SavedChemicals {
     fn read(&self, host: &mut dyn ServerHost) -> Option<(mod_api::BlockEntityRef, Vec<ChemicalTank>)> {
         let entity = host.block_entity(self.at.level, self.at.pos)?;
         let data = entity.data(&*host)?;
-        Some((entity, tanks::read_chemicals(&data, &self.ports.capacities)))
+        let list = match self.live {
+            Some((capacity, tier)) => tanks::held_chemicals(&data, &[capacity(tier)]),
+            None => tanks::read_chemicals(&data, &self.ports.capacities),
+        };
+        Some((entity, list))
     }
 
     /// The tanks the face asked through reaches, to fill and to drain (`ChemicalSlotInfo`):
@@ -213,12 +222,24 @@ impl ChemicalHandler for SavedChemicals {
 
 /// Answers [`CHEMICAL`] for block entities of `kind` with `ports`.
 pub fn provide(r: &mut dyn Registrar, kind: &mod_api::BlockEntityTypeKey, ports: ChemicalPorts) {
-    provide_with(r, kind, ports, None, false);
+    provide_with(r, kind, ports, None, false, None);
+}
+
+/// One tank any chemical goes into and out of.
+fn open_tank((capacity, tier): Live) -> ChemicalPorts {
+    ChemicalPorts { capacities: vec![capacity(tier)], inputs: vec![0], outputs: vec![0], accepts: Box::new(|_, _| true) }
 }
 
 /// [`provide`] for a pressurized tube, whose push and none sides refuse inserts.
-pub fn provide_tube(r: &mut dyn Registrar, kind: &mod_api::BlockEntityTypeKey, ports: ChemicalPorts) {
-    provide_with(r, kind, ports, None, true);
+pub fn provide_tube(r: &mut dyn Registrar, kind: &mod_api::BlockEntityTypeKey, live: Live) {
+    provide_with(r, kind, open_tank(live), None, true, Some(live));
+}
+
+/// [`provide_sided`] for a chemical tank.
+pub fn provide_tank(r: &mut dyn Registrar, block: mod_api::BlockKey, kind: &mod_api::BlockEntityTypeKey, live: Live, sides: ChemSides) {
+    let sides = Arc::new(sides);
+    crate::sides::register_chemicals(block, sides.clone());
+    provide_with(r, kind, open_tank(live), Some(sides), false, Some(live));
 }
 
 /// [`provide`], each face narrowed by `sides` (Mekanism's chemical side configuration), which
@@ -226,15 +247,15 @@ pub fn provide_tube(r: &mut dyn Registrar, kind: &mod_api::BlockEntityTypeKey, p
 pub fn provide_sided(r: &mut dyn Registrar, block: mod_api::BlockKey, kind: &mod_api::BlockEntityTypeKey, ports: ChemicalPorts, sides: ChemSides) {
     let sides = Arc::new(sides);
     crate::sides::register_chemicals(block, sides.clone());
-    provide_with(r, kind, ports, Some(sides), false);
+    provide_with(r, kind, ports, Some(sides), false, None);
 }
 
-fn provide_with(r: &mut dyn Registrar, kind: &mod_api::BlockEntityTypeKey, ports: ChemicalPorts, sides: Option<Arc<ChemSides>>, tube: bool) {
+fn provide_with(r: &mut dyn Registrar, kind: &mod_api::BlockEntityTypeKey, ports: ChemicalPorts, sides: Option<Arc<ChemSides>>, tube: bool, live: Option<Live>) {
     let ports = Arc::new(ports);
     r.block_entity_capability_offer(
         &CHEMICAL,
         kind,
-        always(move |at| Box::new(SavedChemicals { at, ports: ports.clone(), sides: sides.clone(), tube }) as Box<dyn ChemicalHandler>),
+        always(move |at| Box::new(SavedChemicals { at, ports: ports.clone(), sides: sides.clone(), tube, live }) as Box<dyn ChemicalHandler>),
     );
 }
 
@@ -382,7 +403,7 @@ mod host_tests {
         host.level.set_block(POS, "mekanism:basic_chemical_tank");
         host.level.block_entity(POS);
         let ports = ChemicalPorts { capacities: vec![64_000], inputs: vec![0], outputs: vec![0], accepts: Box::new(|_, _| true) };
-        SavedChemicals { at: BlockSide { level: host.level.level(), pos: POS, side: None }, ports: Arc::new(ports), sides: None, tube: false }
+        SavedChemicals { at: BlockSide { level: host.level.level(), pos: POS, side: None }, ports: Arc::new(ports), sides: None, tube: false, live: None }
     }
 
     /// A fill writes the `chemicals` list into the block entity's data, and a drain reads it back.

@@ -58,7 +58,10 @@ pub(crate) fn use_item_on_block(host: HostSide<'_>, event: &mut UseItemOnBlockEv
     }
     let click = event.click;
     let carded = |host: &dyn Host| {
-        let block = || host.player(click.player)?.level(host)?.block(host, click.pos);
+        let block = || {
+            let level = host.player(click.player)?.level(host)?;
+            level.block(host, crate::config_card::target(host, level, click.pos))
+        };
         click.hand == Hand::Main && click.stack.is_some_and(|s| block().is_some_and(|b| crate::config_card::skips_screen(host, b, s)))
     };
     let host: &dyn Host = match host {

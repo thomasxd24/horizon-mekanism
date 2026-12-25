@@ -26,6 +26,7 @@ pub fn layers() -> Vec<GuiLayer> {
     vec![
         GuiLayer { id: ENERGY_LAYER.into(), placement: GuiLayerPlacement::Above("minecraft:player_health".into()) },
         GuiLayer { id: HUD_LAYER.into(), placement: GuiLayerPlacement::Above("minecraft:subtitle_overlay".into()) },
+        GuiLayer { id: crate::status_overlay::LAYER.into(), placement: GuiLayerPlacement::Above("minecraft:selected_item_name".into()) },
     ]
 }
 
@@ -162,6 +163,7 @@ pub fn draw(host: &dyn ClientHost, layer: &str, draw: &mut dyn DrawContext) {
     match layer {
         ENERGY_LAYER => energy_level(host, draw),
         HUD_LAYER if crate::settings::client_bool(host, crate::settings::HUD, true) => hud(host, draw),
+        crate::status_overlay::LAYER => crate::status_overlay::draw(host, draw),
         _ => {}
     }
 }
@@ -252,6 +254,6 @@ mod tests {
         // Two groups of 2 and 1 lines on a 240 high GUI: 400 − (4 + 27).
         assert_eq!(first_line(240.0, &[2, 1], SCALE), 369.0);
         assert_eq!(percent(12_000, 24_000), "50");
-        assert_eq!(layers().len(), 2);
+        assert_eq!(layers().len(), 3);
     }
 }

@@ -16,7 +16,7 @@ use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, Compound, Host, ItemStack, LevelSide, MenuButtonEvent, ModContainer, ModEnergyBuffer, Registrar, Screen, ScreenClickEvent, ScreenDrawEvent,
     ScreenEvent, ServerHost, Tag,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 pub const ID: &str = "mekanism:modification_station";
 /// `BASE_TICKS_REQUIRED` and `UsageConfig.modificationStation`; the buffer holds one operation
@@ -70,8 +70,40 @@ thread_local! {
     static HOLD: Cell<Option<i32>> = const { Cell::new(None) };
     static MOUSE: Cell<[f32; 2]> = const { Cell::new([-1.0, -1.0]) };
     static SHIFT: Cell<bool> = const { Cell::new(false) };
-    /// How many modules the last drawn list had.
-    static LISTED: Cell<usize> = const { Cell::new(0) };
+    /// The modules the last drawn list had.
+    static LISTED: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+    /// Which of the last drawn [`stops`] has the keyboard's focus.
+    static FOCUSED: Cell<Option<usize>> = const { Cell::new(None) };
+    /// What Tab went through on the last frame.
+    static STOPS: RefCell<Vec<Stop>> = const { RefCell::new(Vec::new()) };
+    /// The button to press at the next client tick, which may send.
+    static PENDING: Cell<Option<i32>> = const { Cell::new(None) };
+}
+
+/// What the Tab key can reach (`isValidLeaf`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stop {
+    Redstone,
+    Security,
+    Remove,
+}
+
+/// The controls Tab goes through, in the order `GuiMekanismTile.addGenericTabs` and
+/// `GuiModificationStation.addGuiElements` add them: the tabs, then Remove while it is active.
+fn stops(security: bool, remove: bool) -> Vec<Stop> {
+    [(Stop::Redstone, true), (Stop::Security, security), (Stop::Remove, remove)].into_iter().filter(|(_, on)| *on).map(|(s, _)| s).collect()
+}
+
+/// The control with the keyboard's focus.
+fn focused() -> Option<Stop> {
+    STOPS.with_borrow(|s| s.get(FOCUSED.get()?).copied())
+}
+
+/// Notes what Tab goes through now; the focus stays on its control, or goes with it.
+fn set_stops(now: Vec<Stop>) {
+    let on = focused();
+    FOCUSED.set(on.and_then(|on| now.iter().position(|s| *s == on)));
+    STOPS.set(now);
 }
 
 /// One installed module as four menu data values: its table index plus one, the count, whether
@@ -98,18 +130,124 @@ fn selected(items: &[ListItem]) -> Option<usize> {
 }
 
 /// `TileEntityModificationStation.removeModule`: what a button takes out of the item in the
-/// container slot, and how many.
-pub fn press(c: &mut Container, id: i32) -> Option<(&'static str, u8)> {
+/// container slot, and how many: at most what `room` says the player can hold.
+pub fn press(c: &mut Container, id: i32, room: impl FnOnce(&'static str) -> u32) -> Option<(&'static str, u8)> {
     let (index, all) = if id >= button::REMOVE_ALL { (id - button::REMOVE_ALL, true) } else { (id - button::REMOVE, false) };
     let def = MODULES.get(usize::try_from(index).ok()?)?;
-    let taken = c.remove(def.id, if all { c.count(def.id) } else { 1 });
+    let wanted = if all { c.count(def.id) } else { 1 };
+    let taken = c.remove(def.id, wanted.min(room(def.id).min(255) as u8));
     (taken > 0).then_some((def.id, taken))
 }
 
-/// Notes whether Shift is held (Remove takes all).
-pub fn pressed(event: &mod_api::ScreenMouseButtonPressedPreEvent<'_>) {
-    if event.screen.menu == Some(ID) {
-        SHIFT.with(|s| s.set(event.modifiers & 1 != 0));
+/// How many more of an item the main inventory (slots 0 to 35) holds, `max` to a slot: `held`
+/// has each filled slot and, where it is the same item, its count (`PlayerInventoryWrapper.insert`).
+pub fn room(held: impl IntoIterator<Item = (u32, Option<u32>)>, max: u32) -> u32 {
+    let mut free = 36 * max;
+    for (_, same) in held.into_iter().filter(|(slot, _)| *slot < 36) {
+        free -= same.map_or(max, |n| n.min(max));
+    }
+    free
+}
+
+/// Notes whether Shift is held (Remove takes all), and takes a left press on the list, which
+/// makes no sound (`MekanismWidget.playDownSound`).
+pub fn pressed(event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) {
+    if event.screen.menu != Some(ID) {
+        return;
+    }
+    SHIFT.with(|s| s.set(event.modifiers & 1 != 0));
+    FOCUSED.set(None);
+    let at = [event.screen.mouse[0] - event.screen.rect[0], event.screen.mouse[1] - event.screen.rect[1]];
+    if event.button == 0 && LISTED.with_borrow(|ids| list_click(ids, at)) {
+        event.cancelled = true;
+    }
+}
+
+/// A press on the list of `ids`; whether it was on it.
+fn list_click(ids: &[&'static str], at: [f32; 2]) -> bool {
+    match widgets::list_press(LIST, ids.len(), SCROLL.with(Cell::get), at) {
+        Some(ListPress::Select(row)) => SELECTED.with(|s| s.set(row.map(|i| ids[i]))),
+        Some(ListPress::Scroll(offset)) => HOLD.with(|h| h.set(Some(offset))),
+        None => return false,
+    }
+    true
+}
+
+/// The server button Remove presses for module `id`.
+fn remove_button(id: &str, all: bool) -> Option<i32> {
+    Some(modules::index_of(id)? as i32 + if all { button::REMOVE_ALL } else { button::REMOVE })
+}
+
+/// Tab moves the keyboard's focus, back with Shift. Enter presses Remove, for all of the module
+/// with Shift held (`event.hasShiftDown`); the tabs don't take it (`GuiInsetElement` is no
+/// `AbstractButton`).
+pub fn key_pressed(event: &mod_api::ScreenKeyPressedPreEvent<'_>) -> mod_api::Flow {
+    if event.screen.menu != Some(ID) {
+        return mod_api::Flow::Continue;
+    }
+    let shift = event.modifiers & 1 != 0;
+    if event.key == "key.keyboard.tab" {
+        FOCUSED.set(crate::gui::next_focus(STOPS.with_borrow(Vec::len), FOCUSED.get(), shift));
+        return mod_api::Flow::Cancel;
+    }
+    if crate::gui::is_selection(event.key)
+        && focused() == Some(Stop::Remove)
+        && let Some(id) = SELECTED.get().filter(|id| LISTED.with_borrow(|ids| ids.contains(id)))
+    {
+        PENDING.set(remove_button(id, shift));
+        return mod_api::Flow::Cancel;
+    }
+    mod_api::Flow::Continue
+}
+
+/// The station's owner and security mode as its block tells this client, which is what the
+/// security tab shows; `None` without an owner, when there is no tab.
+fn security(host: &dyn mod_api::ClientHost) -> Option<(u128, usize)> {
+    let level = host.local_player()?.entity().level(host)?;
+    let nbt = host.block_entity(level, crate::security_tab::shown_pos()?)?.data(host)?;
+    let s = crate::personal::Security::read(&nbt);
+    Some((s.owner?, s.mode.min(2)))
+}
+
+/// `OwnerDisplay.getOwnerName`: the player's name, or `<uuid>` when this client doesn't know it.
+fn owner_name(host: &dyn mod_api::ClientHost, owner: u128) -> String {
+    let known = host.client_session().client_tab_list().and_then(|l| l.entries.into_iter().find(|e| e.uuid == owner));
+    known.map_or_else(
+        || {
+            let h = format!("{owner:032x}");
+            format!("<{}-{}-{}-{}-{}>", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
+        },
+        |e| e.name,
+    )
+}
+
+/// The tooltip of the focused tab and the tab it hangs under (`MekanismWidget.canDisplayTooltip`:
+/// hovered or focused), the lines those the tab shows under the mouse.
+fn focus_tooltip(host: &dyn mod_api::ClientHost, mode: usize, security: Option<(u128, usize)>) -> Option<([f32; 4], Vec<String>)> {
+    match focused()? {
+        Stop::Redstone => {
+            let tab = crate::redstone::tab(SCREEN_W);
+            Some((tab, vec![crate::redstone::tooltip(host, SCREEN_W, [tab[0], tab[1]], mode)?]))
+        }
+        Stop::Security => {
+            let (owner, mode) = security?;
+            let [x, _, w, h] = crate::security_tab::TAB;
+            let lines = vec![
+                tr(host, &format!("security.mekanism.{}.mode", crate::personal::MODES[mode])),
+                crate::mb_screen::tr(host, "robit.mekanism.owner", &[&owner_name(host, owner)]),
+            ];
+            Some(([SCREEN_W + x, crate::security_tab::TAB[1], w, h], lines))
+        }
+        Stop::Remove => Some((REMOVE, vec![tr(host, "gui.mekanism.modification.remove.tooltip")])),
+    }
+}
+
+/// Client tick: the button pressed with the keyboard.
+pub fn client_tick(host: &mut dyn mod_api::ClientHost) {
+    let Some(button) = PENDING.take() else { return };
+    if let Some(menu) = host.screen_menu() {
+        crate::gui::click_sound(host);
+        menu.click_button(host, button);
     }
 }
 
@@ -130,7 +268,7 @@ pub fn scrolled(event: &mod_api::ScreenMouseScrolledPreEvent<'_>) -> mod_api::Fl
     if event.screen.menu != Some(ID) || !inside(at, LIST) {
         return mod_api::Flow::Continue;
     }
-    SCROLL.with(|s| s.set(widgets::list_step(LIST[3], LISTED.with(Cell::get), s.get(), event.scroll[1])));
+    SCROLL.with(|s| s.set(widgets::list_step(LIST[3], LISTED.with_borrow(Vec::len), s.get(), event.scroll[1])));
     mod_api::Flow::Cancel
 }
 
@@ -144,6 +282,10 @@ pub fn frame(screen: &mod_api::ScreenView<'_>) {
 pub fn closed() {
     SELECTED.with(|s| s.set(None));
     SCROLL.with(|s| s.set(0.0));
+    FOCUSED.set(None);
+    STOPS.with_borrow_mut(Vec::clear);
+    PENDING.set(None);
+    LISTED.with_borrow_mut(Vec::clear);
     released();
 }
 
@@ -254,11 +396,24 @@ impl mod_api::BlockEntityPart for Station {
         fields.items.resize(fields.items.len().max(slot::COUNT), None);
         let Some(holder) = fields.items[slot::CONTAINER].clone() else { return };
         let mut c = Container::of(&holder);
-        let Some((id, n)) = press(&mut c, event.context.id) else { return };
         let Some(player) = host.player(event.context.player) else { return };
-        let Some(stack) = modules::module_stack(id, u32::from(n)) else { return };
-        if player.give_stack(host, stack).is_err() {
-            return;
+        let Some(held) = player.inventory_slots(&*host) else { return };
+        let mut max = 1;
+        let fits = |id: &'static str| {
+            let Some(one) = modules::module_stack(id, 1) else { return 0 };
+            max = host.max_stack_size(one.item()).unwrap_or(1).max(1);
+            room(held.iter().map(|(slot, s)| (*slot, s.is_stackable_with(&one).then(|| s.count()))), max)
+        };
+        let Some((id, n)) = press(&mut c, event.context.id, fits) else { return };
+        // A slot's worth at a time.
+        let mut giving = u32::from(n);
+        while giving > 0 {
+            let some = giving.min(max);
+            let Some(stack) = modules::module_stack(id, some) else { return };
+            if player.give_stack(host, stack).is_err() {
+                return;
+            }
+            giving -= some;
         }
         let mut left = modules::rewrite(&holder, &c);
         // `ModuleJetpackUnit.onRemoved`: hydrogen the units left can't hold is vented.
@@ -294,14 +449,11 @@ impl mod_api::BlockEntityPart for Station {
         }
         let items = listed(event.data);
         if inside(event.at, REMOVE) {
-            let index = modules::index_of(items[selected(&items)?].def.id)? as i32;
-            return Some(index + if SHIFT.with(Cell::get) { button::REMOVE_ALL } else { button::REMOVE });
+            return remove_button(items[selected(&items)?].def.id, SHIFT.with(Cell::get));
         }
-        match widgets::list_press(LIST, items.len(), SCROLL.with(Cell::get), event.at)? {
-            ListPress::Select(row) => SELECTED.with(|s| s.set(row.map(|i| items[i].def.id))),
-            ListPress::Scroll(offset) => HOLD.with(|h| h.set(Some(offset))),
-        }
-        Some(crate::sides::button::NOTHING)
+        // A controller's press; the mouse's was taken in `pressed`.
+        list_click(&items.iter().map(|m| m.def.id).collect::<Vec<_>>(), event.at);
+        None
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
@@ -319,6 +471,7 @@ impl mod_api::BlockEntityPart for Station {
                     event.lines.push(crate::mb_screen::tr(host, key, &[&crate::mb_screen::joules(amount.max(0) as u64)]));
                 }
             }
+            event.lines.extend(crate::gui::warning_tooltip(host, event.at, SCREEN_W, &warnings(event.data)));
         }
         crate::gui::screen_tooltip(host, event);
     }
@@ -340,15 +493,39 @@ impl mod_api::BlockEntityPart for Station {
         let p = (d[data::PROGRESS] as f32 / TICKS as f32).clamp(0.0, 1.0);
         crate::gui::progress_of(draw, "large_right", [ox + 65.0, oy + 123.0], p);
         let energy = crate::machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]) as f32;
-        crate::gui::power_bar(draw, [ox + 156.0, oy + 40.0, 6.0, 54.0], energy / capacity() as f32);
+        let bar = [ox + 156.0, oy + 40.0, 6.0, 54.0];
+        crate::gui::power_bar(draw, bar, energy / capacity() as f32);
+        let warnings = warnings(d);
+        if !warnings.is_empty() {
+            crate::gui::bar_warning(draw, bar, energy / capacity() as f32);
+        }
+        crate::gui::warning_tab(draw, event.origin, SCREEN_W, &warnings);
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
         crate::gui::energy_tab(draw, at(crate::machine_screen::ENERGY_TAB));
         let items = listed(d);
-        LISTED.with(|n| n.set(items.len()));
+        LISTED.with_borrow_mut(|ids| {
+            ids.clear();
+            ids.extend(items.iter().map(|m| m.def.id));
+        });
         let row = selected(&items);
-        widgets::module_list(host, draw, at(LIST), &items, row, SCROLL.with(Cell::get), MOUSE.with(Cell::get));
-        crate::miner_config::text_button(draw, at(REMOVE), &tr(host, "button.mekanism.remove"), row.is_some());
+        let mouse = MOUSE.with(Cell::get);
+        widgets::module_list(host, draw, at(LIST), &items, row, SCROLL.with(Cell::get), mouse);
+        let security = security(host);
+        set_stops(stops(security.is_some(), row.is_some()));
+        let lit = focused() == Some(Stop::Remove) || inside(mouse, at(REMOVE));
+        crate::gui::text_button(draw, at(REMOVE), &tr(host, "button.mekanism.remove"), row.is_some(), lit);
+        if let Some((tab, lines)) = focus_tooltip(host, crate::redstone::shown(d[data::REDSTONE]), security)
+            && !inside(mouse, at(tab))
+        {
+            let lines: Vec<_> = lines.into_iter().map(mod_api::Text::literal).collect();
+            let _ = draw.gui_tooltip(&lines, [ox + tab[0], oy + tab[1] + tab[3]]);
+        }
     }
+}
+
+/// `NOT_ENOUGH_ENERGY` on the power bar: less stored than a tick takes.
+fn warnings(d: &[i32]) -> Vec<&'static str> {
+    if crate::machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]) < usage() { vec!["no_energy"] } else { Vec::new() }
 }
 
 pub fn register(r: &mut dyn Registrar) {
@@ -390,6 +567,22 @@ mod tests {
     use modules::Kind;
 
     #[test]
+    fn tab_goes_through_the_tabs_then_remove() {
+        let step = |back| FOCUSED.set(crate::gui::next_focus(STOPS.with_borrow(Vec::len), FOCUSED.get(), back));
+        set_stops(stops(true, true));
+        assert_eq!(focused(), None);
+        let round: Vec<_> = (0..4).map(|_| (step(false), focused()).1.unwrap()).collect();
+        assert_eq!(round, [Stop::Redstone, Stop::Security, Stop::Remove, Stop::Redstone]);
+        step(true);
+        assert_eq!(focused(), Some(Stop::Remove));
+        // It loses the focus with its module, and keeps it when the tab before it goes.
+        set_stops(stops(false, true));
+        assert_eq!((focused(), FOCUSED.get()), (Some(Stop::Remove), Some(1)));
+        set_stops(stops(true, false));
+        assert_eq!(focused(), None);
+    }
+
+    #[test]
     fn rows_pack_and_unpack() {
         let mut c = Container::default();
         c.install(Kind::Chest, "mekanism:jetpack_unit", 3);
@@ -407,10 +600,32 @@ mod tests {
         c.install(Kind::Tool, "mekanism:excavation_escalation_unit", 1);
         let at = |id: &str| modules::index_of(id).unwrap() as i32;
         let (energy, dig) = (at("mekanism:energy_unit"), at("mekanism:excavation_escalation_unit"));
-        assert_eq!(press(&mut c, 1), None);
-        assert_eq!(press(&mut c, button::REMOVE + dig), Some(("mekanism:excavation_escalation_unit", 1)));
-        assert_eq!(press(&mut c, button::REMOVE + dig), None);
-        assert_eq!(press(&mut c, button::REMOVE_ALL + energy), Some(("mekanism:energy_unit", 2)));
+        assert_eq!(press(&mut c, 1, |_| 64), None);
+        assert_eq!(press(&mut c, button::REMOVE + dig, |_| 0), None);
+        assert_eq!(press(&mut c, button::REMOVE + dig, |_| 64), Some(("mekanism:excavation_escalation_unit", 1)));
+        assert_eq!(press(&mut c, button::REMOVE + dig, |_| 64), None);
+        // Only what fits comes out, the rest stays installed.
+        assert_eq!(press(&mut c, button::REMOVE_ALL + energy, |_| 1), Some(("mekanism:energy_unit", 1)));
+        assert_eq!(c.count("mekanism:energy_unit"), 1);
+        assert_eq!(press(&mut c, button::REMOVE_ALL + energy, |_| 64), Some(("mekanism:energy_unit", 1)));
         assert!(c.modules.is_empty());
+    }
+
+    #[test]
+    fn the_inventorys_room_counts_free_and_part_filled_slots() {
+        assert_eq!(room([], 1), 36);
+        assert_eq!(room((0..36).map(|i| (i, None)), 64), 0);
+        // The armour and the off hand don't count.
+        assert_eq!(room((1..41).map(|i| (i, None)), 1), 1);
+        assert_eq!(room((0..36).map(|i| (i, (i == 3).then_some(60))), 64), 4);
+        assert_eq!(room((0..36).map(|i| (i, Some(2))), 1), 0);
+    }
+
+    #[test]
+    fn the_warning_is_for_less_than_a_ticks_energy() {
+        let mut d = [0; data::COUNT];
+        assert_eq!(warnings(&d), ["no_energy"]);
+        d[..2].copy_from_slice(&crate::machine::split_data(usage()));
+        assert!(warnings(&d).is_empty());
     }
 }

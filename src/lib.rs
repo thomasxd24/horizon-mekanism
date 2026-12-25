@@ -141,6 +141,7 @@ mod security;
 mod sorter;
 mod sorter_filters;
 mod walkie;
+mod status_overlay;
 mod mob_gear;
 mod fluid_tank_item;
 mod machine_sound;
@@ -294,6 +295,7 @@ impl Hooks for Mekanism {
         balloons::register(r);
         flame::register(r);
         walkie::register(r);
+        status_overlay::register(r);
         oredictionificator::register(r);
         plastic_road::register(r);
         tweaker::register(r);
@@ -328,7 +330,7 @@ impl Hooks for Mekanism {
         tooltips::register(r);
         settings::register(r);
         server_config::register(r);
-        baby_mobs::register(r);
+        baby_mobs::register(r, ctx);
         obsidian_tnt::register(r);
         // Last: after every block entity type's own Parts (the first update tag wins).
         security_tab::attach_tags(r);
@@ -342,12 +344,35 @@ impl Hooks for Mekanism {
         mekasuit::data_map_types(event);
     }
 
+    fn data_maps_updated(&self, host: HostSide<'_>, event: &mut mod_api::DataMapsUpdatedEvent<'_>) {
+        mekasuit::data_maps_updated(host, event);
+    }
+
+    fn living_equipment_change(&self, host: &mut dyn ServerHost, event: &mut mod_api::LivingEquipmentChangeEvent<'_>) {
+        mekasuit::equipment_change(host, event);
+    }
+
+    fn entity_tick_listened(&self, _: &mut dyn ServerHost, event: &mut mod_api::EntityTickListenedEvent) {
+        event.listened |= mekasuit::entity_ticks_wanted() || baby_mobs::ticks_wanted();
+    }
+
+    fn entity_tick_post(&self, host: &mut dyn ServerHost, event: &mut mod_api::EntityTickPostEvent<'_>) {
+        mekasuit::entity_tick(host, event.entity);
+        baby_mobs::ticked(host, event);
+    }
+
+    fn entity_leave_level(&self, _: &mut dyn ServerHost, event: &mut mod_api::EntityLeaveLevelEvent<'_>) {
+        mekasuit::entity_left(event.entity);
+        baby_mobs::left(event.entity);
+    }
+
     fn item_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ItemTooltipEvent<'_>) {
         tooltips::item_tooltip(host, event);
     }
 
     fn item_attribute_modifier(&self, event: &mut mod_api::ItemAttributeModifierEvent<'_>) {
         armor::attributes(event);
+        disassembler::attributes(event);
     }
 
     fn living_entity_use_item_finish(&self, host: HostSide<'_>, event: &mut mod_api::LivingEntityUseItemFinishEvent<'_>) {
@@ -465,7 +490,6 @@ impl Hooks for Mekanism {
             heat::tick_networks(host, event.level);
             active::tick(host, event.level);
             mek_command::tick(host, event.level);
-            baby_mobs::tick(host, event.level);
             flame::tick_resets(host, event.level);
         }
     }
@@ -507,7 +531,7 @@ impl Hooks for Mekanism {
     }
 
     fn component_types(&self, _: &RegistrationContext, event: &mut ComponentTypesEvent<'_>) {
-        for id in generated::COMPONENT_TYPES.iter().chain(&[energy_items::COMPONENT, bins::CONTENTS, fusion::COMPONENT, keep::COMPONENT, gear::JETPACK_MODE, gear::FREE_RUNNER_MODE, gear::SCUBA_TANK_MODE, disassembler::MODE, qio::CONTENTS, teleporter::LINK, modules::CONTAINER, modules::MODULE_TYPE, config_card::COMPONENT, cardboard::COMPONENT, liquifier::COMPONENT, assemblicator::COMPONENT, portable_qio::LINK, portable_qio::GRIDS, weapons::BOW_MODE, weapons::FLAMETHROWER_MODE, dropper::FLUID, fluid_tank_item::BUCKET_MODE]) {
+        for id in generated::COMPONENT_TYPES.iter().chain(&["mekanism:robit_name", energy_items::COMPONENT, bins::CONTENTS, fusion::COMPONENT, keep::COMPONENT, gear::JETPACK_MODE, gear::FREE_RUNNER_MODE, gear::SCUBA_TANK_MODE, disassembler::MODE, qio::CONTENTS, teleporter::LINK, modules::CONTAINER, modules::MODULE_TYPE, config_card::COMPONENT, cardboard::COMPONENT, liquifier::COMPONENT, assemblicator::COMPONENT, portable_qio::LINK, portable_qio::GRIDS, weapons::BOW_MODE, weapons::FLAMETHROWER_MODE, dropper::FLUID, fluid_tank_item::BUCKET_MODE]) {
             if !event.types.iter().any(|t| t == id) {
                 event.types.push(id.to_string());
             }
@@ -515,6 +539,7 @@ impl Hooks for Mekanism {
     }
 
     fn explosion_detonate(&self, host: &mut dyn ServerHost, event: &mut ExplosionDetonateEvent<'_>) {
+        balloons::blown(host, event);
         // Bins blown up keep their contents in their drop, as broken ones do.
         for pos in event.blocks.iter() {
             obsidian_tnt::exploded(host, *pos);
@@ -572,9 +597,13 @@ impl Hooks for Mekanism {
         baby_mobs::launched(host, event);
     }
 
-    fn potential_spawns(&self, _: &dyn mod_api::Host, event: &mut mod_api::PotentialSpawnsEvent<'_>) -> Flow {
-        baby_mobs::add_spawns(event.category, event.entries);
+    fn potential_spawns(&self, host: &dyn mod_api::Host, event: &mut mod_api::PotentialSpawnsEvent<'_>) -> Flow {
+        baby_mobs::potential_spawns(host, event);
         Flow::Continue
+    }
+
+    fn living_conversion_pre(&self, host: &mut dyn ServerHost, event: &mut mod_api::LivingConversionPreEvent<'_>) -> Flow {
+        if baby_mobs::converting(host, event) { Flow::Cancel } else { Flow::Continue }
     }
 
     fn explosion_start(&self, host: &mut dyn ServerHost, event: &mut mod_api::ExplosionStartEvent<'_>) -> Flow {
@@ -584,6 +613,7 @@ impl Hooks for Mekanism {
         if obsidian_tnt::explosion(event.explosion.source, event.explosion.center) {
             return Flow::Cancel;
         }
+        balloons::blast(host, event.explosion);
         Flow::Continue
     }
 
@@ -616,6 +646,7 @@ impl Hooks for Mekanism {
     fn player_logged_in(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedInEvent<'_>) {
         holiday::alpha_warning(host, event.player);
         advancements::fire(host, event.player, "mekanism:logged_in");
+        mekasuit::logged_in(&*host, event.player);
         holiday::logged_in(host, event.player);
         security_tab::send_frequencies(host, Some(event.player));
     }
@@ -623,6 +654,9 @@ impl Hooks for Mekanism {
     fn break_block(&self, host: &mut dyn ServerHost, event: &mut BreakBlockEvent<'_>) -> Flow {
         if !security_tab::may_break(host, event.pos) {
             return Flow::Cancel;
+        }
+        if cardboard::asking() {
+            return Flow::Continue;
         }
         mekatool::breaking(host, event.pos);
         cardboard::break_block(host, event.pos);
@@ -667,6 +701,7 @@ impl Hooks for Mekanism {
 
     fn register_render_pipelines(&self, _: &mod_api::RegistrationContext, event: &mut mod_api::RegisterRenderPipelinesEvent<'_>) {
         bolts::register_pipelines(event);
+        laser::register_pipelines(event);
     }
 
     fn render_level_stage(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderLevelStageEvent<'_>) {
@@ -679,6 +714,7 @@ impl Hooks for Mekanism {
         flame::draw(host, event);
         sps_render::draw(host, event);
         lightning::draw(host, event);
+        laser::draw(host, event);
     }
 
     fn mouse_scrolling(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::MouseScrollingEvent) -> Flow {
@@ -687,6 +723,7 @@ impl Hooks for Mekanism {
 
     fn client_tick_post(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::ClientTickPostEvent) {
         configurator::client_tick(host, event);
+        status_overlay::client_tick();
         qio::client_tick(&*host);
         settings::client_tick(host);
         units::client_tick(&*host);
@@ -705,6 +742,7 @@ impl Hooks for Mekanism {
         looks::client_tick(&*host);
         radiation::client_tick(host);
         config::refresh_client(&*host);
+        baby_models::client_tick(host);
     }
 
     fn register_particle_providers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterParticleProvidersEvent<'_>) {

@@ -4,7 +4,7 @@
 //! (`voice.enabled`, default false); Horizon has none, so the tooltip always says it is disabled,
 //! as Mekanism's does by default.
 
-use mod_api::{Compound, Hand, HostSide, InteractionResult, ItemStack, PlayerRef, Registrar, ServerHost, Tag, Text};
+use mod_api::{Compound, HostSide, InteractionResult, ItemStack, PlayerRef, Registrar, ServerHost, Tag, Text};
 
 pub const ID: &str = "mekanismadditions:walkie_talkie";
 pub const COMPONENT: &str = "mekanismadditions:walkie_data";
@@ -43,11 +43,11 @@ pub fn next_channel(channel: i32, shift: i32) -> i32 {
     (channel + shift - 1).rem_euclid(MAX_CHANNEL - 1) + 1
 }
 
-/// The mode key with the walkie-talkie in the main hand: the next channel while it's on. True
+/// The mode key with the walkie-talkie in a hand: the next channel while it's on. True
 /// when it was there.
-pub fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, back: bool) -> bool {
+pub fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, step: crate::status_overlay::Step) -> bool {
     let Some(living) = host.living(player.entity()) else { return false };
-    let Some(mut stack) = living.hand_item(&*host, Hand::Main) else { return false };
+    let Some(mut stack) = living.hand_item(&*host, step.hand) else { return false };
     if stack.item().id(&*host) != ID {
         return false;
     }
@@ -55,10 +55,10 @@ pub fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, back: bool) -> 
     if !running {
         return true;
     }
-    let next = next_channel(channel, if back { -1 } else { 1 });
+    let next = next_channel(channel, step.shift());
     if stack.set(&Data, (next, true)).is_ok() {
-        let _ = living.set_hand_item(host, Hand::Main, Some(stack));
-        crate::configurator::actionbar(host, player, &format!("{{\"translate\":\"walkie.mekanismadditions.channel.change\",\"with\":[\"{next}\"]}}"));
+        let _ = living.set_hand_item(host, step.hand, Some(stack));
+        crate::status_overlay::changed(host, player, step, &format!("{{\"translate\":\"walkie.mekanismadditions.channel.change\",\"with\":[\"{next}\"]}}"));
     }
     true
 }

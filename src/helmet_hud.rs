@@ -123,6 +123,7 @@ fn elements(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Element> {
         tr("generic.mekanism.with_parenthesis", &[&text, &time])
     };
     let mut out = Vec::new();
+    let timers = crate::settings::client_bool(host, crate::settings::DECAY_TIMERS, true);
     for m in Container::of(stack).modules.iter().filter(|m| m.hud) {
         match m.id.as_str() {
             "mekanism:vision_enhancement_unit" => out.push(on_off("vision_enhancement_unit", m.enabled)),
@@ -139,7 +140,7 @@ fn elements(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Element> {
             "mekanism:dosimeter_unit" if m.enabled => {
                 let dose = exposure().dose;
                 let mut text = crate::radiation::display_places(dose, "Sv", 2);
-                if dose > crate::radiation::MIN_MAGNITUDE {
+                if timers && dose > crate::radiation::MIN_MAGNITUDE {
                     text = decay(text, crate::radiation::decay_ticks(dose));
                 }
                 out.push(Element { icon: "dosimeter", text, color: dose_color(dose) });
@@ -147,7 +148,7 @@ fn elements(host: &dyn ClientHost, stack: &ItemStack) -> Vec<Element> {
             "mekanism:geiger_unit" if m.enabled => {
                 let e = exposure();
                 let mut text = crate::radiation::display_places(e.rate, "Sv/h", 2);
-                if e.rate > crate::radiation::BASELINE {
+                if timers && e.rate > crate::radiation::BASELINE {
                     text = decay(text, crate::radiation::decay_ticks(e.max));
                 }
                 out.push(Element { icon: "geiger_counter", text, color: rate_color(e.rate) });

@@ -17,14 +17,13 @@ use std::sync::OnceLock;
 
 /// Block id and capacity in items; `None` is the creative bin.
 pub fn bins() -> [(&'static str, Option<u64>); 5] {
-    let of = |i: usize| Some(crate::config::tiers::BIN_CAPACITY[i].get() as u64);
-    [
-        ("mekanism:basic_bin", of(0)),
-        ("mekanism:advanced_bin", of(1)),
-        ("mekanism:elite_bin", of(2)),
-        ("mekanism:ultimate_bin", of(3)),
-        ("mekanism:creative_bin", None),
-    ]
+    let ids = ["mekanism:basic_bin", "mekanism:advanced_bin", "mekanism:elite_bin", "mekanism:ultimate_bin", "mekanism:creative_bin"];
+    std::array::from_fn(|tier| (ids[tier], capacity(tier)))
+}
+
+/// What a bin of `tier` holds as the settings have it now (`BinTier.getCapacity`).
+pub fn capacity(tier: usize) -> Option<u64> {
+    (tier != crate::config::CREATIVE).then(|| crate::config::tiers::BIN_CAPACITY[tier].get() as u64)
 }
 
 const INPUT: usize = 0;
@@ -36,12 +35,13 @@ const OFFHAND_SLOT: u32 = 40;
 
 /// Bin items: a bin can't hold bins (`BinInventorySlot`).
 static BIN_ITEMS: OnceLock<Vec<mod_api::ItemKey>> = OnceLock::new();
-static KEYS: OnceLock<Vec<(BlockKey, Option<u64>)>> = OnceLock::new();
+/// The bin blocks, by tier.
+static KEYS: OnceLock<Vec<BlockKey>> = OnceLock::new();
 
 fn capacity_of(host: &dyn Host, pos: [i32; 3]) -> Option<Option<u64>> {
     let level = host.level(host.dimension())?;
     let block = level.block(host, pos)?;
-    KEYS.get()?.iter().find(|(k, _)| *k == block).map(|(_, c)| *c)
+    KEYS.get()?.iter().position(|k| *k == block).map(capacity)
 }
 
 /// One tick of a bin's bookkeeping, on its three slots and its stored count. `max_stack` is the
@@ -120,7 +120,8 @@ fn locked_of(nbt: &Compound) -> bool {
     matches!(nbt.get(&"locked".into()), Some(Tag::Byte(1)))
 }
 
-struct Bin(Option<u64>);
+/// A bin of this tier.
+struct Bin(usize);
 
 /// `EnumColor.AQUA`, a locked bin's count.
 const AQUA: u32 = 0x30_FF_F9;
@@ -232,10 +233,10 @@ impl mod_api::BlockPart for Bin {
         }
         let player = host.player(click.player)?;
         if add_ticks_of(&*host, click.pos) > 0 {
-            insert_all(host, click.pos, self.0, click.player);
+            insert_all(host, click.pos, capacity(self.0), click.player);
             return Some(InteractionResult::Success);
         }
-        let went = insert(host, click.pos, self.0, &stack);
+        let went = insert(host, click.pos, capacity(self.0), &stack);
         set_add_ticks(host, click.pos);
         if went == 0 {
             return Some(InteractionResult::Fail);
@@ -263,7 +264,7 @@ impl mod_api::BlockPart for Bin {
         let holds = entity.item_slot(&*host, TEMPLATE as u32).ok().flatten().is_some();
         if player.entity().is_crouching(&*host) != Some(true) {
             if add_ticks_of(&*host, click.pos) > 0 {
-                insert_all(host, click.pos, self.0, click.player);
+                insert_all(host, click.pos, capacity(self.0), click.player);
             } else if holds {
                 set_add_ticks(host, click.pos);
             }
@@ -271,7 +272,7 @@ impl mod_api::BlockPart for Bin {
         }
         let locked = locked_of(&nbt);
         // Only a bin holding something locks, and never the creative bin.
-        if !locked && (!holds || self.0.is_none()) {
+        if !locked && (!holds || self.0 == crate::config::CREATIVE) {
             return Some(InteractionResult::Fail);
         }
         let mut data = Compound::new();
@@ -323,7 +324,7 @@ impl mod_api::BlockEntityPart for Bin {
             .as_ref()
             .or(fields.items[INPUT].as_ref())
             .map_or(64, |s| host.max_stack_size(s.item()).unwrap_or(64));
-        settle(&mut fields.items, &mut stored, locked, self.0, max_stack);
+        settle(&mut fields.items, &mut stored, locked, capacity(self.0), max_stack);
         if let Some(Tag::Int(t)) = fields.nbt.get(&"add_ticks".into()).cloned()
             && t > 0
         {
@@ -341,7 +342,7 @@ impl mod_api::BlockEntityPart for Bin {
         }
         // The bin's one slot against its tier's storage (`BinInventorySlot`; creative: `Integer.MAX_VALUE`).
         if let Some(level) = host.level(host.dimension()) {
-            let capacity = self.0.unwrap_or(i32::MAX as u64);
+            let capacity = capacity(self.0).unwrap_or(i32::MAX as u64);
             let signal = crate::comparator::from_contents(u128::from(total(&fields.items, stored)), u128::from(capacity));
             crate::comparator::report(host, level, event.pos, signal);
         }
@@ -422,7 +423,7 @@ impl mod_api::BlockEntityPart for Bin {
             return Some(false);
         }
         let count = stored_of(&e.nbt) + [OUTPUT, TEMPLATE].iter().map(|&i| at(i).map_or(0, |s| u64::from(s.count()))).sum::<u64>();
-        Some(accepts(at(TEMPLATE), count, self.0, event.stack))
+        Some(accepts(at(TEMPLATE), count, capacity(self.0), event.stack))
     }
 }
 
@@ -574,7 +575,7 @@ pub fn level_drops(level: &dyn mod_api::LevelHost, event: &mut mod_api::BlockDro
 /// A bin item's capacity (`None` inside: the creative bin), or `None` for an item that is no bin.
 pub fn item_capacity(item: mod_api::ItemKey) -> Option<Option<u64>> {
     let i = BIN_ITEMS.get()?.iter().position(|k| *k == item)?;
-    Some(bins()[i].1)
+    Some(capacity(i))
 }
 
 /// Placing a bin item that carries contents puts them back in the new bin.
@@ -605,9 +606,9 @@ impl mod_api::ItemPart for BinItem {
 
 pub fn register(r: &mut dyn Registrar) {
     let mut keys = Vec::new();
-    for (id, capacity) in bins() {
+    for (tier, (id, _)) in bins().into_iter().enumerate() {
         let block = r.block_key(id);
-        keys.push((block, capacity));
+        keys.push(block);
         crate::use_prediction::bin(block);
         r.block_container(
             &block,
@@ -624,7 +625,7 @@ pub fn register(r: &mut dyn Registrar) {
         r.block_container_keeps_contents(&block);
         let name = id.split(':').nth(1).unwrap_or(id);
         let kind = r.block_entity_type(&crate::mek_id(name)).blocks(&[id]).build();
-        r.block_entity_part(&kind, Bin(capacity)).expect("mekanism bin type");
+        r.block_entity_part(&kind, Bin(tier)).expect("mekanism bin type");
         crate::config::ber_range(r, &kind);
     }
     let _ = KEYS.set(keys);
@@ -688,6 +689,20 @@ mod tests {
     fn capacities_follow_the_wiki() {
         let caps: Vec<Option<u64>> = bins().iter().map(|b| b.1).collect();
         assert_eq!(caps, [Some(4_096), Some(8_192), Some(32_768), Some(262_144), None]);
+        // A changed setting shows at once.
+        let setting = &crate::config::tiers::BIN_CAPACITY[1].0;
+        setting.read(Some("100"));
+        let now = capacity(1);
+        setting.read(None);
+        assert_eq!((now, capacity(1)), (Some(100), Some(8_192)));
+    }
+
+    #[test]
+    fn a_bin_over_a_lowered_capacity_keeps_its_items_and_takes_no_more() {
+        let mut items = vec![Some(S("dirt", 10)), Some(S("dirt", 64)), Some(S("dirt", 1))];
+        let mut stored = 500;
+        settle(&mut items, &mut stored, false, Some(100), 64);
+        assert_eq!((items[0].clone(), stored), (Some(S("dirt", 10)), 500));
     }
 
     #[test]

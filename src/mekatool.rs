@@ -22,8 +22,8 @@
 //!
 //! Adapted: farming uses the game's own tool transformations, so blocks a hoe, shovel or axe turn
 //! the same way; a bee with
-//! nectar let out by a dispenser leaves it in the hive; the blast's outlines follow
-//! neither the high contrast option nor a shape's surroundings.
+//! nectar let out by a dispenser leaves it in the hive; the blast's outlines don't follow the
+//! high contrast option.
 
 use crate::modules::{self, Container, Kind, EFFICIENCY};
 use mod_api::{
@@ -267,7 +267,23 @@ pub fn break_speed(host: HostSide<'_>, event: &mut PlayerBreakSpeedEvent) {
         .and_then(|l| l.block_state(host, event.pos))
         .and_then(|s| mod_api::HostBlockStates::block_states(host).destroy_speed(s))
         .unwrap_or(1.0);
-    event.new_speed = event.original_speed * destroy_speed(&Container::of(&stack), energy(&stack), hardness);
+    let c = Container::of(&stack);
+    event.new_speed = event.original_speed * destroy_speed(&c, energy(&stack), hardness) * blast_slowdown(host, entity, &c, event.pos, hardness);
+}
+
+/// `CommonPlayerTickHandler.getBreakSpeed`: a blast is mined as slowly as its hardest block.
+fn blast_slowdown(host: &dyn mod_api::Host, entity: EntityRef, c: &Container, pos: [i32; 3], hardness: f32) -> f32 {
+    let blocks = entity.level(host).and_then(|level| {
+        let blocks = blast(host, entity, c, pos, level.block_state(host, pos)?)?;
+        Some(blocks.into_iter().filter_map(|p| mod_api::HostBlockStates::block_states(host).destroy_speed(level.block_state(host, p)?)).collect::<Vec<f32>>())
+    });
+    hardest_scale(hardness, &blocks.unwrap_or_default())
+}
+
+/// The mined block's hardness over the hardest one's.
+pub fn hardest_scale(mined: f32, blasted: &[f32]) -> f32 {
+    let most = blasted.iter().copied().fold(mined, f32::max);
+    if most > 0.0 { mined / most } else { 1.0 }
 }
 
 /// Whether a cost asked only some of the time is due (`Level.getRandom().nextDouble() < odds`).
@@ -446,12 +462,32 @@ pub fn outline_area(host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderL
             shapes.push((state, shape_edges(&host.state_outline(state).unwrap_or_default())));
             shapes.len() - 1
         });
-        let at = |v: [f64; 3]| std::array::from_fn(|a| f64::from(p[a]) + v[a]);
+        let offset = state_offset(&state.block().id(host).to_string(), *p);
+        let at = |v: [f64; 3]| std::array::from_fn(|a| f64::from(p[a]) + offset[a] + v[a]);
         lines.extend(shapes[i].1.iter().map(|(a, b)| mod_api::WorldLine::new(at(*a), at(*b), 0x66_00_00_00, width, mod_api::WorldDepth::Tested)));
     }
     if !lines.is_empty() {
         let _ = event.draw.lines(&lines);
     }
+}
+
+/// How far off its place a block's shape stands there (`BlockState.getOffset` of the blocks whose
+/// shape follows it): bamboo and small flowers up to a quarter, dripstone up to an eighth.
+fn state_offset(block: &str, pos: [i32; 3]) -> [f64; 3] {
+    const FLOWERS: [&str; 19] = [
+        "dandelion", "golden_dandelion", "open_eyeblossom", "closed_eyeblossom", "poppy", "blue_orchid", "allium", "azure_bluet", "red_tulip", "orange_tulip",
+        "white_tulip", "pink_tulip", "oxeye_daisy", "cornflower", "lily_of_the_valley", "wither_rose", "torchflower", "bamboo_sapling", "mangrove_propagule",
+    ];
+    let most = match block.strip_prefix("minecraft:") {
+        Some("pointed_dripstone" | "sulfur_spike") => 0.125,
+        Some(b) if b == "bamboo" || FLOWERS.contains(&b) => 0.25,
+        _ => return [0.0; 3],
+    };
+    // `Mth.getSeed(x, 0, z)`.
+    let seed = i64::from(pos[0].wrapping_mul(3_129_871)) ^ i64::from(pos[2]).wrapping_mul(116_129_781);
+    let seed = seed.wrapping_mul(seed).wrapping_mul(42_317_861).wrapping_add(seed.wrapping_mul(11)) >> 16;
+    let part = |bits: i64| (f64::from((bits & 15) as f32 / 15.0) - 0.5) * 0.5;
+    [part(seed).clamp(-most, most), 0.0, part(seed >> 8).clamp(-most, most)]
 }
 
 /// The extra blocks of a blast or vein: breaks what the energy pays for, returns what is left.
@@ -667,6 +703,54 @@ fn farm(host: &mut dyn ServerHost, event: &mod_api::UseOnEvent<'_>, c: &Containe
 const BLOCK_CHANGE: &str = "minecraft:block_change";
 const SHEAR: &str = "minecraft:shear";
 
+/// The tick each player (by UUID) last farmed or trimmed: Java's client knows the click is spent
+/// and never asks for the item's own use, Horizon's may.
+static WORKED: std::sync::Mutex<BTreeMap<u128, i64>> = std::sync::Mutex::new(BTreeMap::new());
+
+/// Whether a use at `now` is the same click as the work at `worked`: a held button clicks every
+/// four ticks, and the second packet may come a tick late.
+pub fn same_click(worked: Option<i64>, now: i64) -> bool {
+    worked.is_some_and(|t| (0..=1).contains(&(now - t)))
+}
+
+fn game_time(host: &dyn mod_api::Host, player: PlayerRef) -> i64 {
+    player.level(host).and_then(|l| l.game_time(host)).unwrap_or(0)
+}
+
+/// The client's guess whether [`farm`] or [`trim`] will take a click on `block`, by the blocks
+/// the vanilla tools change: `covered` when something is on top, `below` for a click on its
+/// underside, `log` for one in `#minecraft:logs`.
+pub fn worked_block(block: &str, farming: bool, shearing: bool, log: bool, covered: bool, below: bool) -> bool {
+    let name = block.strip_prefix("minecraft:").unwrap_or(block);
+    let path = block.rsplit(':').next().unwrap_or(block);
+    let axe = log && !path.starts_with("stripped_")
+        || matches!(name, "bamboo_block")
+        || block.starts_with("minecraft:") && ["waxed_", "exposed_", "weathered_", "oxidized_"].iter().any(|p| name.starts_with(p));
+    let soil = matches!(name, "grass_block" | "dirt" | "podzol" | "coarse_dirt" | "mycelium" | "dirt_path");
+    // `block_transformer/hoe.json`: rooted dirt on any side and under anything.
+    farming && (axe || name == "rooted_dirt" || soil && !covered && !below) || shearing && matches!(name, "kelp" | "cave_vines" | "twisting_vines" | "weeping_vines")
+}
+
+/// [`worked_block`] of the clicked block, with the module on and the energy for it.
+fn client_works(host: &dyn mod_api::Host, event: &mod_api::UseOnEvent<'_>, c: &Container) -> Option<InteractionResult> {
+    let player = host.player(event.player)?;
+    let level = player.level(host)?;
+    let block = level.block(host, event.pos)?;
+    let creative = player.is_creative(host).unwrap_or(false);
+    let held = energy(event.stack);
+    let farming = c.enabled("mekanism:farming_unit").is_some_and(|m| modules::FARMING[m.choice("farming_radius")] > 0)
+        && (creative || FARM_TOOLS.iter().all(|t| held >= farm_usage(t)));
+    let shearing = c.enabled("mekanism:shearing_unit").is_some() && shear_cost(creative, held, shear_trim_usage()).is_some();
+    // A shield in the off hand is raised instead (`playerHasBlockingItemUseIntent`).
+    let shield = event.hand == Hand::Main
+        && !player.entity().is_shift_key_down(host).unwrap_or(false)
+        && host.living(player.entity()).and_then(|l| l.hand_item(host, Hand::Off)).is_some_and(|s| s.item().id(host) == "minecraft:shield");
+    let above = [event.pos[0], event.pos[1] + 1, event.pos[2]];
+    let covered = level.block_state(host, above).and_then(|s| mod_api::HostBlockStates::block_states(host).is_air(s)) != Some(true);
+    let log = host.block_in_tag(block, "minecraft:logs") == Some(true);
+    (!shield && worked_block(&block.id(host).to_string(), farming, shearing, log, covered, event.face == [0, -1, 0])).then_some(InteractionResult::Success)
+}
+
 /// Who farms, where, with what, and the face they clicked.
 struct Farming<'a> {
     player: PlayerRef,
@@ -794,6 +878,9 @@ fn write_hand(host: &mut dyn ServerHost, player: PlayerRef, hand: Hand, stack: I
 fn teleport(host: &mut dyn ServerHost, event: &mod_api::UseItemEvent<'_>, c: &Container) -> Option<InteractionResult> {
     let m = c.enabled("mekanism:teleportation_unit")?;
     let player = host.player(event.player)?;
+    if same_click(WORKED.lock().unwrap().get(&player.uuid()).copied(), game_time(&*host, player)) {
+        return None;
+    }
     let level = player.level(&*host)?;
     let entity = player.entity();
     let hit = entity.pick_with_fluids(&*host, config::MEKATOOL_MAX_TELEPORT_REACH.get() as f64, false)?;
@@ -893,9 +980,16 @@ impl mod_api::ItemPart for MekaTool {
     }
 
     fn use_on(&self, host: HostSide<'_>, event: &mut mod_api::UseOnEvent<'_>) -> Option<InteractionResult> {
-        let HostSide::Server(host) = host else { return None };
         let c = Container::of(event.stack);
-        farm(host, event, &c).or_else(|| trim(host, event, &c))
+        let host = match host {
+            HostSide::Server(host) => host,
+            HostSide::Client(host) => return client_works(&*host, event, &c),
+        };
+        let done = farm(host, event, &c).or_else(|| trim(host, event, &c))?;
+        if let Some(player) = host.player(event.player) {
+            WORKED.lock().unwrap().insert(player.uuid(), game_time(&*host, player));
+        }
+        Some(done)
     }
 
     /// `ModuleDispenseBehavior` with the shearing unit (`onDispense`): shears a full hive in front
@@ -941,20 +1035,21 @@ impl mod_api::ItemPart for MekaTool {
     }
 }
 
-/// The mode key with the tool in the main hand (`changeMode`). True when the tool was there.
-pub fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, back: bool) -> bool {
+/// The mode key with the tool in a hand (`changeMode`). True when the tool was there. Its
+/// modules always tell on the action bar (`Module.displayModeChange`).
+pub fn change_mode(host: &mut dyn ServerHost, player: PlayerRef, step: crate::status_overlay::Step) -> bool {
     let Some(living) = host.living(player.entity()) else { return false };
-    let Some(stack) = living.hand_item(&*host, Hand::Main) else { return false };
+    let Some(stack) = living.hand_item(&*host, step.hand) else { return false };
     if !is_tool(&stack) {
         return false;
     }
     let mut c = Container::of(&stack);
-    let msgs = modules::change_mode(&mut c, if back { -1 } else { 1 });
+    let msgs = modules::change_mode(&mut c, step.shift());
     if msgs.is_empty() {
         return true;
     }
-    let _ = living.set_hand_item(host, Hand::Main, Some(modules::rewrite(&stack, &c)));
-    for json in msgs {
+    let _ = living.set_hand_item(host, step.hand, Some(modules::rewrite(&stack, &c)));
+    for json in msgs.into_iter().filter(|_| !step.quiet) {
         crate::configurator::actionbar(host, player, &json);
     }
     true
@@ -1107,6 +1202,34 @@ mod tests {
     }
 
     #[test]
+    fn a_blast_goes_at_the_hardest_blocks_speed() {
+        assert_eq!(hardest_scale(1.5, &[1.5, 3.0, 0.5]), 0.5);
+        assert_eq!(hardest_scale(3.0, &[1.5, 0.5]), 1.0);
+        assert_eq!(hardest_scale(0.0, &[]), 1.0);
+    }
+
+    #[test]
+    fn a_click_that_worked_does_not_teleport() {
+        assert!(same_click(Some(100), 100) && same_click(Some(100), 101));
+        assert!(!same_click(Some(100), 104) && !same_click(None, 0) && !same_click(Some(100), 5));
+    }
+
+    #[test]
+    fn the_client_guesses_what_the_tool_works() {
+        let farms = |b: &str, log, covered, below| worked_block(b, true, false, log, covered, below);
+        assert!(farms("minecraft:oak_log", true, true, true));
+        assert!(!farms("minecraft:stripped_oak_log", true, false, false));
+        assert!(farms("other:fig_log", true, false, false) && !farms("other:stripped_fig_log", true, false, false));
+        assert!(farms("minecraft:rooted_dirt", false, true, true));
+        assert!(farms("minecraft:grass_block", false, false, false));
+        assert!(!farms("minecraft:grass_block", false, true, false) && !farms("minecraft:dirt", false, false, true));
+        assert!(farms("minecraft:waxed_copper_block", false, false, false));
+        assert!(!farms("minecraft:stone", false, false, false));
+        assert!(!worked_block("minecraft:oak_log", false, true, true, false, false));
+        assert!(worked_block("minecraft:kelp", false, true, false, false, false));
+    }
+
+    #[test]
     fn a_sheared_hives_bees_have_done_their_time() {
         let bee = |least: i32| Tag::Compound([("ticks_in_hive".into(), Tag::Int(3)), ("min_ticks_in_hive".into(), Tag::Int(least))].into_iter().collect());
         let mut data: mod_api::Compound = [("bees".into(), Tag::List(vec![bee(600), bee(2400)]))].into_iter().collect();
@@ -1134,6 +1257,18 @@ mod tests {
         let silk = tool(&[("mekanism:silk_touch_unit", 1)]);
         assert_eq!(destroy_speed(&silk, 9, 1.5), 0.0, "silk touch needs 10 J first");
         assert_eq!(destroy_speed(&silk, 11, 1.5), 4.0);
+    }
+
+    #[test]
+    fn bamboo_and_flowers_stand_off_their_place() {
+        assert_eq!(state_offset("minecraft:stone", [5, 60, 9]), [0.0; 3]);
+        assert_eq!(state_offset("minecraft:bamboo", [0, 60, 0]), [-0.25, 0.0, -0.25]);
+        for x in 0..50 {
+            let [a, y, b] = state_offset("minecraft:pointed_dripstone", [x, 1, 7 - x]);
+            assert!(a.abs() <= 0.125 && y == 0.0 && b.abs() <= 0.125);
+            assert_eq!(state_offset("minecraft:poppy", [x, 1, 3]), state_offset("minecraft:poppy", [x, 90, 3]));
+        }
+        assert!((0..50).any(|x| state_offset("minecraft:bamboo", [x, 0, 0]) != [-0.25, 0.0, -0.25]));
     }
 
     #[test]

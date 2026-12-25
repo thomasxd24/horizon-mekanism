@@ -79,14 +79,32 @@ pub fn slot_map(from: &Plan, to: &Plan) -> Vec<Option<usize>> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     Input,
+    /// The combiner's second input, or a machine's chemical slot (`addChemicalFillOrConvertSlot`).
     Extra,
     Output,
     Energy,
     Upgrade,
+    /// Empties its item into this chemical tank; `convert`: or uses an item up for its chemical.
+    ChemicalFill { tank: usize, convert: bool },
+    /// Fills its item from this chemical tank.
+    ChemicalDrain(usize),
+    FluidFill,
+    FluidDrain,
+    /// A QIO drive (`addQIODriveSlots`).
+    Drive,
 }
 
-/// Each slot's role of the machine or factory `block` (by id).
+/// Each slot's role of the machine, factory or QIO drive array `block` (by id).
 pub fn roles(block: &str) -> Option<Vec<Role>> {
+    match block {
+        crate::pump::ID => return Some(vec![Role::FluidDrain, Role::Output, Role::Energy, Role::Upgrade, Role::Upgrade]),
+        crate::plenisher::ID => return Some(vec![Role::FluidFill, Role::Output, Role::Energy, Role::Upgrade, Role::Upgrade]),
+        "mekanism:qio_drive_array" => return Some(vec![Role::Drive; crate::qio::DRIVE_SLOTS]),
+        _ => {}
+    }
+    if let Some(def) = crate::chem_machines::CHEM_MACHINES.iter().find(|d| d.id == block) {
+        return Some(chem_roles(def));
+    }
     let plan = layout_of(block)?;
     let mut out = vec![Role::Input; plan.count];
     let mut set = |slot: Option<usize>, role: Role| {
@@ -107,6 +125,46 @@ pub fn roles(block: &str) -> Option<Vec<Role>> {
         set(Some(u), Role::Upgrade);
     }
     Some(out)
+}
+
+/// [`roles`] of a chemical machine.
+fn chem_roles(def: &crate::chem_engine::ChemDef) -> Vec<Role> {
+    use crate::chem_machines::ChemSlot;
+    let l = &def.layout;
+    let mut out = vec![Role::Output; crate::chem_machines::total_slots(def)];
+    if let Some(s) = l.item_in {
+        out[s] = Role::Input;
+    }
+    if let Some(s) = l.energy {
+        out[s] = Role::Energy;
+    }
+    for s in l.upgrades {
+        out[s] = Role::Upgrade;
+    }
+    let convert = ["mekanism:chemical_dissolution_chamber", "mekanism:antiprotonic_nucleosynthesizer"].contains(&def.id);
+    for (slot, tank, kind) in crate::chem_machines::chem_slots(def) {
+        out[slot] = match kind {
+            // A new condensentrator turns chemicals into fluids.
+            ChemSlot::Fill | ChemSlot::Rotary => Role::ChemicalFill { tank, convert },
+            ChemSlot::Drain => Role::ChemicalDrain(tank),
+        };
+    }
+    if let Some(f) = crate::chem_machines::fluid_slots(def) {
+        out[f.input] = if def.id == "mekanism:rotary_condensentrator" { Role::FluidDrain } else { Role::FluidFill };
+    }
+    out
+}
+
+/// The recipe types whose inputs `block`'s input slots take.
+pub fn recipe_types(block: &str) -> &'static [&'static str] {
+    if let Some(def) = crate::chem_machines::CHEM_MACHINES.iter().find(|d| d.id == block) {
+        return def.recipe_types;
+    }
+    let Some(name) = block.strip_prefix("mekanism:") else { return &[] };
+    if let Some(m) = MACHINES.iter().find(|m| m.id == name) {
+        return m.recipe_types;
+    }
+    factories::all().into_iter().find(|f| f.id == name).map_or(&[], |f| f.machine.recipe_types)
 }
 
 /// A machine's or factory's slots.

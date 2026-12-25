@@ -38,24 +38,28 @@ impl Holds {
 /// An item's transfer rate (an option, read when used).
 type Rate = Box<dyn Fn() -> u64 + Send>;
 
-static ITEMS: Mutex<Vec<(ItemKey, Holds, Rate)>> = Mutex::new(Vec::new());
+/// An item, what it holds, a chemical tank's capacity as the settings have it now, its rate.
+type Entry = (ItemKey, Holds, Option<crate::transfer::Live>, Rate);
+
+static ITEMS: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 
 /// Registers item `id` as holding `chemical` (none: any) up to `capacity`, with the option that says
 /// how fast slots fill and empty it.
 pub fn add(r: &mut dyn mod_api::Registrar, id: &str, chemical: Option<&'static str>, capacity: u64, rate: &'static crate::config::Int) {
     let item = r.item_key(id);
     crate::item_chemicals::provide(r, id);
-    ITEMS.lock().unwrap().push((item, Holds { chemical, capacity, store: Store::Component }, Box::new(|| rate.get() as u64)));
+    ITEMS.lock().unwrap().push((item, Holds { chemical, capacity, store: Store::Component }, None, Box::new(|| rate.get() as u64)));
 }
 
-/// Registers a chemical tank's item `id`, holding any chemical up to `capacity` in its saved tank and
-/// moving up to `rate` a tick (`ComponentBackedChemicalTankTank`: its tier's output).
-pub fn add_tank(r: &mut dyn mod_api::Registrar, id: &str, capacity: u64, rate: u64, creative: bool) {
+/// Registers a chemical tank's item `id`, holding any chemical up to its tier's capacity in its
+/// saved tank and moving up to its output a tick (`ComponentBackedChemicalTankTank`).
+pub fn add_tank(r: &mut dyn mod_api::Registrar, id: &str, tier: usize) {
     let item = r.item_key(id);
     crate::item_chemicals::provide(r, id);
-    let store = if creative { Store::Creative } else { Store::SavedTank };
+    let store = if tier == crate::config::CREATIVE { Store::Creative } else { Store::SavedTank };
     r.item_part(item, TankBar);
-    ITEMS.lock().unwrap().push((item, Holds { chemical: None, capacity, store }, Box::new(move || rate)));
+    let live: crate::transfer::Live = (crate::logistics::chemical_tank_capacity, tier);
+    ITEMS.lock().unwrap().push((item, Holds { chemical: None, capacity: 0, store }, Some(live), Box::new(move || crate::logistics::chemical_tank(tier).1)));
 }
 
 /// The vertical bar of a chemical tank's item in its chemical's colour, hidden while empty
@@ -76,11 +80,11 @@ impl mod_api::ItemPart for TankBar {
 /// Stands in for [`add_tank`] where no registrar runs.
 #[cfg(all(test, host_tests))]
 pub fn add_test_tank(item: ItemKey, capacity: u64, rate: u64) {
-    ITEMS.lock().unwrap().push((item, Holds { chemical: None, capacity, store: Store::SavedTank }, Box::new(move || rate)));
+    ITEMS.lock().unwrap().push((item, Holds { chemical: None, capacity, store: Store::SavedTank }, None, Box::new(move || rate)));
 }
 
 pub fn holds(stack: &ItemStack) -> Option<Holds> {
-    let holds = ITEMS.lock().unwrap().iter().find(|(k, ..)| *k == stack.item()).map(|(_, h, _)| *h)?;
+    let holds = ITEMS.lock().unwrap().iter().find(|(k, ..)| *k == stack.item()).map(|(_, h, live, _)| Holds { capacity: live.map_or(h.capacity, |(of, tier)| of(tier)), ..*h })?;
     // A MekaSuit bodyarmor's tank grows with its jetpack units (`ItemMekaSuitArmor.java:122`).
     match crate::modules::kind_of(stack) {
         Some(_) => match crate::gear::suit_hydrogen_capacity(stack) {

@@ -7,17 +7,24 @@
 //! - Sneak-using it on a living entity ties it to that entity (`interactLivingEntity`): it rides
 //!   0.8 blocks over the entity's head and pulls it up to float one block over the ground below
 //!   it, or lets it down when higher (`getTargetElevation`), never for a player flying.
-//! - Hitting it, or leaving the world's height, pops it (`pop`).
+//! - Hitting it, a projectile, a blast, lava, fire or a cactus (`hurtServer`), or leaving the
+//!   world's height, pops it (`pop`).
 //!
-//! The balloon is a general entity type of the port's (`mekanismadditions:balloon`, 0.4 by 0.45
-//! blocks); its colour and what it is tied to are its attachment, synced so clients draw
+//! The balloon is a general entity type of the port's (`mekanismadditions:balloon`, 0.4 by 0.725
+//! blocks: `makeBoundingBox` lifts its 0.45 high box by 0.275, and a declared box starts at the
+//! feet); its colour and what it is tied to are its attachment, synced so clients draw
 //! Mekanism's free or latched balloon model in its colour.
 //!
 //! Horizon never moves an entity of a mod's type: `teleport_to` answers true and `move_self` false,
 //! both leaving it in place. So a balloon that has to be elsewhere is replaced by its copy over
-//! there ([`relocate`]), and a free one only once a second: in between, its attachment says when it
-//! began to rise and [`draw`] shows it that much higher. Clients of a server aren't asked to draw
-//! such entities either, so [`draw`] does it for every client.
+//! there ([`relocate`]), and a free one only once a second, or four times with a player near enough
+//! to hit it: in between, its attachment says when it began to rise and [`draw`] shows it that much
+//! higher. Clients of a server aren't asked to draw such entities either, so [`draw`] does it for
+//! every client.
+//!
+//! Horizon's projectiles fly through a mod's entities and its blasts leave them alone, so a
+//! balloon looks for the projectiles that crossed it ([`struck`]) and for the blasts around it
+//! ([`blown`]).
 //!
 //! Adapted: its ground under a tied entity is found as the first non-air block below, taken as a
 //! full block.
@@ -42,8 +49,17 @@ pub const ABOVE_HEAD: f64 = 0.8;
 const LEFT_BEHIND: f64 = 0.5;
 /// How many ticks a free balloon rises between two copies of it.
 const CLIMB: i64 = 20;
-/// A balloon's height (`EntityBalloon`'s box).
-const HEIGHT: f64 = 0.45;
+/// The same with a player within [`NEAR`] blocks, so that its box is where it is drawn.
+const CLIMB_NEAR: i64 = 5;
+const NEAR: f64 = 8.0;
+/// A balloon's box: its width, and its bottom and top over its feet (`makeBoundingBox`, `OFFSET`).
+const WIDTH: f64 = 0.4;
+const BOTTOM: f64 = 0.275;
+const TOP: f64 = 0.725;
+/// How far a projectile may have flown in a tick to be found.
+const SWEEP: f64 = 4.0;
+/// `ProjectileUtil`'s margin round what a projectile may hit.
+const MARGIN: f64 = 0.3;
 /// `minecraft:dust`, the specks of a popped balloon.
 static DUST: std::sync::OnceLock<mod_api::ParticleKey> = std::sync::OnceLock::new();
 
@@ -183,7 +199,8 @@ fn risen(since: i64, now: i64, partial: f64) -> f64 {
 }
 
 fn pop(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef) {
-    if let Some(at) = e.position(&*host) {
+    let shown = place(host, level, e);
+    if let Some(at) = shown {
         let _ = level.play_sound(host, POP_SOUND, at, mod_api::SoundSource::Neutral, 1.0, 1.0);
         // Ten specks of the balloon's colour around its middle.
         let holder = Holder::Entity(e.id());
@@ -191,17 +208,163 @@ fn pop(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef) {
             let (colour, _) = read(&saved);
             let rgb = [16, 8, 0].map(|s| ((colour >> s) & 0xFF) as f32 / 255.0);
             let options = mod_api::ParticleOptions::dust(*dust, rgb, 1.0);
-            let half = e.dimensions(&*host).map_or(0.0, |d| d[1] / 2.0);
             for _ in 0..10 {
-                let speck = [at[0] + spread(), at[1] + half + spread(), at[2] + spread()];
+                let speck = [at[0] + spread(), at[1] + (BOTTOM + TOP) / 2.0 + spread(), at[2] + spread()];
                 let _ = level.send_particles(host, &options, None, speck, [0.0; 3], 0.0, 1);
             }
         }
     }
-    if let Some(at) = e.position(&*host) {
+    if let Some(at) = shown {
         level.game_event(host, "minecraft:entity_damage", at, mod_api::GameEventContext { source_entity: Some(e), affected_state: None });
     }
     let _ = e.discard(host);
+}
+
+/// Where a balloon is drawn: over the entity it is tied to, else as high as it has risen.
+fn place(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef) -> Option<[f64; 3]> {
+    let saved = STATE.get_existing(host.attachments(), Holder::Entity(e.id())).ok().flatten().unwrap_or_default();
+    let host = &*host;
+    let [x, y, z] = e.position(host)?;
+    if let Tie::Entity(uuid) = read(&saved).1
+        && let Some(over) = level.entity_by_uuid(host, mod_api::EntityUuid(uuid)).and_then(|t| over(host, t))
+    {
+        return Some(over);
+    }
+    let up = rising_since(&saved).zip(level.game_time(host)).map_or(0.0, |(since, now)| risen(since, now, 0.0));
+    Some([x, y + up, z])
+}
+
+/// Where a balloon tied to `target` floats (`getAddedHeight`).
+fn over(host: &dyn ServerHost, target: EntityRef) -> Option<[f64; 3]> {
+    let [x, y, z] = target.position(host)?;
+    Some([x, y + target.dimensions(host).map_or(1.8, |d| d[1]) + ABOVE_HEAD, z])
+}
+
+/// Whether the way `from` one point `to` another meets the box of a balloon at `at`, grown by
+/// `margin`.
+fn crosses(from: [f64; 3], to: [f64; 3], at: [f64; 3], margin: f64) -> bool {
+    let half = WIDTH / 2.0 + margin;
+    let min = [at[0] - half, at[1] + BOTTOM - margin, at[2] - half];
+    let max = [at[0] + half, at[1] + TOP + margin, at[2] + half];
+    let (mut enter, mut leave) = (0.0_f64, 1.0_f64);
+    for i in 0..3 {
+        let step = to[i] - from[i];
+        if step.abs() < 1e-9 {
+            if from[i] < min[i] || from[i] > max[i] {
+                return false;
+            }
+            continue;
+        }
+        let (a, b) = ((min[i] - from[i]) / step, (max[i] - from[i]) / step);
+        enter = enter.max(a.min(b));
+        leave = leave.min(a.max(b));
+    }
+    enter <= leave
+}
+
+/// Projectiles whose hit hurts nothing but the living, or nothing at all.
+fn harmless(kind: &str) -> bool {
+    matches!(
+        kind,
+        "minecraft:fishing_bobber" | "minecraft:firework_rocket" | "minecraft:splash_potion" | "minecraft:lingering_potion" | "minecraft:experience_bottle" | "minecraft:eye_of_ender"
+    )
+}
+
+/// Whether a balloon looks at an entity as a projectile. A trident counts by its kind: where the
+/// game has no projectile handle for one, only its owner is unknown.
+fn strikes(kind: &str, projectile: bool) -> bool {
+    (projectile || kind == "minecraft:trident") && !harmless(kind)
+}
+
+/// `hurtServer` by a projectile: one that crossed the balloon this tick, with who shot it.
+fn struck(host: &dyn ServerHost, level: LevelRef, at: [f64; 3]) -> Option<(EntityRef, Option<EntityRef>)> {
+    let around = level.entities_in(host, at.map(|v| v - SWEEP), at.map(|v| v + SWEEP))?;
+    around.into_iter().find_map(|e| {
+        let projectile = host.projectile(e);
+        let (from, to) = (e.previous_position(host)?, e.position(host)?);
+        // One stuck in a block hits nothing.
+        let still = (0..3).all(|i| (to[i] - from[i]).abs() < 1e-4);
+        if still || !crosses(from, to, at, MARGIN) || !strikes(&e.kind(host)?.id(host), projectile.is_some()) {
+            return None;
+        }
+        Some((e, projectile.and_then(|p| p.owner(host))))
+    })
+}
+
+/// What a projectile that popped a balloon does next: an arrow is gone unless it pierces, so is
+/// what breaks on a hit; the rest fly on.
+fn spent(host: &mut dyn ServerHost, e: EntityRef) {
+    let kind = e.kind(&*host).map(|k| k.id(&*host)).unwrap_or_default();
+    let gone = match kind.as_str() {
+        "minecraft:arrow" | "minecraft:spectral_arrow" => host.projectile(e).is_some_and(|p| p.pierce_level(&*host).is_ok_and(|n| n <= 0)),
+        "minecraft:snowball" | "minecraft:egg" | "minecraft:llama_spit" | "minecraft:shulker_bullet" => true,
+        _ => false,
+    };
+    if gone {
+        let _ = e.discard(host);
+    }
+}
+
+/// Blocks that hurt whatever is in them.
+fn hurts(block: &str) -> bool {
+    matches!(block, "minecraft:lava" | "minecraft:fire" | "minecraft:soul_fire" | "minecraft:cactus")
+}
+
+/// `CriteriaTriggers.PLAYER_KILLED_ENTITY`, whose one listener for a balloon is this advancement.
+fn credit(host: &mut dyn ServerHost, player: Option<mod_api::PlayerRef>) {
+    if let (Some(player), Ok(id)) = (player, Identifier::parse("mekanismadditions:pop_pop")) {
+        let _ = player.award_advancement(host, &id, Some("pop"));
+    }
+}
+
+fn player_of(host: &mut dyn ServerHost, e: Option<EntityRef>) -> Option<mod_api::PlayerRef> {
+    let uuid = e?.uuid(host)?;
+    host.player(uuid)
+}
+
+/// The blast about to go off: its centre, its radius and who caused it.
+struct Blast {
+    center: [f64; 3],
+    radius: f64,
+    owner: Option<u32>,
+}
+
+static BLAST: Mutex<Option<Blast>> = Mutex::new(None);
+
+/// `explosion_start`: keeps what [`blown`] isn't told. A wind burst hurts nothing.
+pub fn blast(host: &dyn ServerHost, explosion: &mod_api::ExplosionStart<'_>) {
+    let wind = explosion.interaction == mod_api::BlockInteraction::TriggerBlock
+        || explosion.source.and_then(|id| host.entity(id)).and_then(|e| e.kind(host)).is_some_and(|k| k.id(host).ends_with("wind_charge"));
+    *lock(&BLAST) = (!wind).then(|| Blast { center: explosion.center, radius: f64::from(explosion.radius), owner: explosion.owner });
+}
+
+/// Whether a blast of `radius` at `center` reaches `at` (`ServerExplosion.hurtEntities`).
+fn reaches(center: [f64; 3], radius: f64, at: [f64; 3]) -> bool {
+    (0..3).map(|i| (at[i] - center[i]).powi(2)).sum::<f64>().sqrt() <= radius * 2.0
+}
+
+/// `explosion_detonate`: the balloons in reach pop, through walls too, as `hurtServer` doesn't ask
+/// how much a blast hurts.
+pub fn blown(host: &mut dyn ServerHost, event: &mut mod_api::ExplosionDetonateEvent<'_>) {
+    let Some(blast) = lock(&BLAST).take().filter(|b| b.center == event.center) else { return };
+    let Some(level) = host.level(event.dimension) else { return };
+    let mut hit = Vec::new();
+    event.entities.retain(|e| {
+        let balloon = e.kind(&*host).is_some_and(|k| k.id(&*host) == ENTITY);
+        if balloon && place(host, level, *e).is_some_and(|at| reaches(blast.center, blast.radius, at)) {
+            hit.push(*e);
+        }
+        !balloon
+    });
+    if hit.is_empty() {
+        return;
+    }
+    for e in hit {
+        pop(host, level, e);
+    }
+    let owner = blast.owner.and_then(|id| host.entity(id));
+    let player = player_of(host, owner).or_else(|| event.tnt_owner.and_then(|uuid| host.player(uuid)));
+    credit(host, player);
 }
 
 /// `0.6 * random.nextFloat() - 0.3`.
@@ -244,16 +407,35 @@ fn follow(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef, want: [f64; 
     }
 }
 
+/// How many of the ticks since `since` a free balloon has climbed when its copy is due, `None`
+/// while it isn't. A time that can't be, after a `/time set`, counts as a whole climb.
+fn climbed(since: i64, now: i64, near: impl FnOnce() -> bool) -> Option<i64> {
+    match now - since {
+        t if !(0..CLIMB).contains(&t) => Some(CLIMB),
+        t if t >= CLIMB_NEAR && near() => Some(t),
+        _ => None,
+    }
+}
+
+/// Whether a player is close enough to hit something at `at`.
+fn player_near(host: &dyn ServerHost, level: LevelRef, at: [f64; 3]) -> bool {
+    level.online_players(host).unwrap_or_default().into_iter().filter_map(|p| p.entity().position(host)).any(|p| (0..3).map(|i| (p[i] - at[i]).powi(2)).sum::<f64>() < NEAR * NEAR)
+}
+
 /// A free balloon's tick: once its climb is over its copy goes on from there, unless blocks are
 /// in the way (`move`): then it waits under them.
 fn rise(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef, saved: &Compound, at: [f64; 3], now: i64) -> Option<EntityRef> {
     let (colour, _) = read(saved);
     let since = rising_since(saved);
-    if since.is_some_and(|t| (0..CLIMB).contains(&(now - t))) {
-        return Some(e);
-    }
-    let at = [at[0], at[1] + if since.is_some() { RISE * CLIMB as f64 } else { 0.0 }, at[2]];
-    let top = [at[0], at[1] + HEIGHT, at[2]];
+    let up = match since {
+        Some(t) => match climbed(t, now, || player_near(&*host, level, at)) {
+            Some(ticks) => RISE * ticks as f64,
+            None => return Some(e),
+        },
+        None => 0.0,
+    };
+    let at = [at[0], at[1] + up, at[2]];
+    let top = [at[0], at[1] + TOP, at[2]];
     let next = [top[0], top[1] + RISE * CLIMB as f64, top[2]];
     let clear = level.clip(&*host, top, next, mod_api::ClipBlock::Collider, mod_api::ClipFluid::None).is_none_or(|h| h.miss);
     let state = if clear { rising(colour, now) } else { state(colour, Tie::Free) };
@@ -281,6 +463,22 @@ pub(crate) fn follows(host: &mut dyn ServerHost, level: LevelRef, at: [f64; 3]) 
         Some(p) if (0..3).all(|i| (p[i] - want[i]).abs() < 1e-3) => Ok(()),
         p => Err(format!("the balloon is at {p:?}, expected {want:?}")),
     }
+}
+
+/// The game test `additions/balloon_popped_by_arrow`: the arrow in flight around `at` pops a
+/// balloon put in its way and is spent, and leaves one two blocks beside it.
+pub(crate) fn shot(host: &mut dyn ServerHost, level: LevelRef, at: [f64; 3]) -> Result<(), String> {
+    let around = level.entities_in(&*host, at.map(|v| v - 2.5), at.map(|v| v + 2.5)).unwrap_or_default();
+    let arrow = around.into_iter().find(|e| e.kind(&*host).is_some_and(|k| k.id(&*host) == "minecraft:arrow")).ok_or("no arrow flies here")?;
+    let [x, y, z] = arrow.position(&*host).ok_or("the arrow has no place")?;
+    let put = |z| [x, y - (BOTTOM + TOP) / 2.0, z];
+    let hit = spawn_as(host, level, put(z), state(0xFF_FF_FF, Tie::Free)).ok_or("no balloon spawned")?;
+    let missed = spawn_as(host, level, put(z + 2.0), state(0xFF_FF_FF, Tie::Free)).ok_or("no second balloon spawned")?;
+    let past = struck_at(host, level, missed, put(z + 2.0));
+    let popped = struck_at(host, level, hit, put(z));
+    let left = [hit, missed, arrow].map(|e| e.is_alive(&*host) == Some(true));
+    let _ = missed.discard(host);
+    if popped && !past && left == [false, true, false] { Ok(()) } else { Err(format!("popped {popped}, the other {past}; alive: balloon, other, arrow {left:?}")) }
 }
 
 /// `entity_interact`: sneak-using a balloon on a living entity ties one to it.
@@ -325,10 +523,8 @@ pub fn attacked(host: &mut dyn ServerHost, event: &mod_api::AttackEntityEvent<'_
     }
     if let (Some(level), Some(e)) = (host.level(event.dimension), host.entity(event.entity as u32)) {
         pop(host, level, e);
-        // `PLAYER_KILLED_ENTITY.trigger`, whose one listener for a balloon is this advancement.
-        if let (Some(player), Ok(id)) = (host.acting_player(), Identifier::parse("mekanismadditions:pop_pop")) {
-            let _ = player.award_advancement(host, &id, Some("pop"));
-        }
+        let player = host.acting_player();
+        credit(host, player);
     }
     true
 }
@@ -422,6 +618,16 @@ impl mod_api::ItemPart for Item {
 #[cfg(not(target_arch = "wasm32"))]
 struct Balloon;
 
+/// Pops the balloon `e`, seen at `shown`, when a projectile crossed it this tick.
+fn struck_at(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef, shown: [f64; 3]) -> bool {
+    let Some((projectile, owner)) = struck(&*host, level, shown) else { return false };
+    pop(host, level, e);
+    spent(host, projectile);
+    let player = player_of(host, owner);
+    credit(host, player);
+    true
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[mod_api::horizon_part]
 impl mod_api::EntityPart for Balloon {
@@ -432,6 +638,15 @@ impl mod_api::EntityPart for Balloon {
         let (min, max) = level.height(&*host).unwrap_or((-64, 320));
         if at[1] < f64::from(min) - 64.0 || at[1] >= f64::from(max) {
             return pop(host, level, e);
+        }
+        if let Some(shown) = place(host, level, e) {
+            if struck_at(host, level, e, shown) {
+                return;
+            }
+            let middle = [shown[0], shown[1] + (BOTTOM + TOP) / 2.0, shown[2]].map(|v| v.floor() as i32);
+            if level.block(&*host, middle).is_some_and(|b| hurts(&b.id(&*host))) {
+                return pop(host, level, e);
+            }
         }
         let saved = STATE.get_existing(host.attachments(), Holder::Entity(e.id())).ok().flatten().unwrap_or_default();
         let (colour, tie) = read(&saved);
@@ -447,9 +662,7 @@ impl mod_api::EntityPart for Balloon {
                     let _ = STATE.set(host.attachments(), Holder::Entity(e.id()), state(colour, Tie::Free));
                     return;
                 };
-                let Some(there) = target.position(&*host) else { return };
-                let height = target.dimensions(&*host).map_or(1.8, |d| d[1]);
-                let want = [there[0], there[1] + height + ABOVE_HEAD, there[2]];
+                let (Some(there), Some(want)) = (target.position(&*host), over(&*host, target)) else { return };
                 let player = target.uuid(host).and_then(|u| host.player(u));
                 let flying = player.and_then(|p| p.abilities(&*host)).is_some_and(|a| a.flying);
                 follow(host, level, e, want, (colour, tie));
@@ -571,7 +784,9 @@ pub fn register(r: &mut dyn Registrar) {
     let _ = DUST.set(r.particle_key("minecraft:dust"));
     // The full id: a bare path lands in the mod's own namespace (`mekanism:balloon`), which left
     // `mekanismadditions:balloon` (the renderer's and the spawner's id) with no entity type.
-    let _ = r.declare_general_entity(ENTITY, mod_api::GeneralEntityCategory::Misc, 0.4, 0.45, mod_api::GeneralSavePolicy::Save, true, 10, 1, 1, &[]);
+    let _ = r.declare_general_entity(ENTITY, mod_api::GeneralEntityCategory::Misc, WIDTH, TOP, mod_api::GeneralSavePolicy::Save, true, 10, 1, 1, &[]);
+    // `EntityBalloon.isPickable`: off by default, and then no player can hit it.
+    let _ = r.set_general_entity_pickable(ENTITY, true);
     #[cfg(not(target_arch = "wasm32"))]
     r.entity_part(ENTITY, Balloon);
     for (name, colour) in COLOURS {
@@ -583,6 +798,34 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_arrow_through_a_balloon_hits_it() {
+        let at = [0.5, 64.0, 0.5];
+        assert!(crosses([-2.0, 64.5, 0.5], [1.5, 64.5, 0.5], at, 0.0), "through it");
+        assert!(!crosses([-2.0, 64.5, 0.5], [-1.0, 64.5, 0.5], at, 0.0), "short of it");
+        assert!(!crosses([-2.0, 64.1, 0.5], [1.5, 64.1, 0.5], at, 0.0), "under its box");
+        assert!(crosses([-2.0, 64.1, 0.5], [1.5, 64.1, 0.5], at, MARGIN), "within a projectile's margin");
+        assert!(crosses([0.5, 60.0, 0.5], [0.5, 66.0, 0.5], at, 0.0), "from below");
+        assert!(!harmless("minecraft:arrow") && harmless("minecraft:splash_potion"));
+    }
+
+    #[test]
+    fn a_trident_strikes_without_a_projectile_handle() {
+        assert!(strikes("minecraft:trident", true) && strikes("minecraft:trident", false) && strikes("minecraft:arrow", true));
+        assert!(!strikes("minecraft:item", false) && !strikes("minecraft:splash_potion", true));
+    }
+
+    #[test]
+    fn a_blast_reaches_twice_its_radius() {
+        assert!(reaches([0.0; 3], 4.0, [8.0, 0.0, 0.0]) && !reaches([0.0; 3], 4.0, [8.0, 1.0, 0.0]));
+    }
+
+    #[test]
+    fn a_balloon_near_a_player_moves_more_often() {
+        assert_eq!((climbed(100, 104, || true), climbed(100, 105, || true), climbed(100, 105, || false)), (None, Some(5), None));
+        assert_eq!((climbed(100, 120, || false), climbed(100, 50, || true)), (Some(CLIMB), Some(CLIMB)));
+    }
 
     #[test]
     fn a_dispenser_lets_balloons_go_on_its_front() {

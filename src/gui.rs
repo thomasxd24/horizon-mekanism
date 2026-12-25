@@ -201,6 +201,60 @@ pub fn window(draw: &mut dyn DrawContext, rect: [f32; 4]) {
     }
 }
 
+/// `GuiWindow.extractElementRenderState`: a window's shadow, 3 pixels larger, and its panel.
+pub fn floating_window(draw: &mut dyn DrawContext, rect: [f32; 4]) {
+    let [x, y, w, h] = rect;
+    draw.gui_nine_slice("mekanism:shadow", [x - 3.0, y - 3.0, w + 6.0, h + 6.0], 0xBF_FF_FF_FF);
+    window(draw, rect);
+}
+
+/// `GuiWindow.renderBlur`: over a window that lies under another.
+pub fn window_blur(draw: &mut dyn DrawContext, rect: [f32; 4]) {
+    draw.gui_nine_slice("mekanism:blur", rect, 0x4C_FF_FF_FF);
+}
+
+/// `MekanismButton` with `label`; `lit` while the mouse is on it or it has the keyboard's focus.
+pub fn text_button(draw: &mut dyn DrawContext, rect: [f32; 4], label: &str, active: bool, lit: bool) {
+    if active && lit {
+        draw.gui_nine_slice("mekanism:button_focus", rect, 0xFF_FF_FF_FF);
+        crate::widgets::button_label(draw, rect, label, 0xFF_FF_FF_FF);
+    } else {
+        crate::miner_config::text_button(draw, rect, label, active);
+    }
+}
+
+/// `MekanismButton.closeButton` at `rect`, lit as [`text_button`].
+pub fn close_button(draw: &mut dyn DrawContext, rect: [f32; 4], lit: bool) {
+    if lit {
+        draw.gui_nine_slice("mekanism:button_focus", rect, 0xFF_FF_FF_FF);
+    }
+    if !draw.sprite("mekanism:button/close", [0.0, 0.0, 12.0, 12.0], rect, None) {
+        draw.text("x", [rect[0] + 1.0, rect[1]], TEXT, false);
+    }
+}
+
+/// `AbstractWidget.playDownSound`: a button's click.
+pub fn click_sound(host: &dyn mod_api::ClientHost) {
+    let _ = host.play_local_sound(&mod_api::SoundPlay::ui("minecraft:ui.button.click").with_volume(0.25), 0);
+}
+
+/// The next control the Tab key goes to (`ContainerEventHandler.handleTabNavigation`): the one
+/// after `now` of `count`, or before it with `back`, round the ends.
+pub fn next_focus(count: usize, now: Option<usize>, back: bool) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    Some(match (now, back) {
+        (Some(i), false) if i < last => i + 1,
+        (_, false) => 0,
+        (Some(i), true) if i > 0 => i - 1,
+        (_, true) => last,
+    })
+}
+
+/// `KeyEvent.isSelection`: the keys that press the focused button.
+pub fn is_selection(key: &str) -> bool {
+    matches!(key, "key.keyboard.enter" | "key.keyboard.keypad.enter" | "key.keyboard.space")
+}
+
 /// A slot frame (`GuiSlot`) whose item is drawn at `at` (its top left).
 pub fn slot_frame(draw: &mut dyn DrawContext, at: [f32; 2], kind: SlotKind) {
     let dst = [at[0] - 1.0, at[1] - 1.0, 18.0, 18.0];

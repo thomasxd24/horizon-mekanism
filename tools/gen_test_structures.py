@@ -508,7 +508,31 @@ TALL["solar_generator_rain"] = 24
 ENVIRONMENTS = {"rain": {"type": "minecraft:weather", "weather": "rain"}}
 
 
-def template(blocks, height=4):
+def entity(id, pos, **nbt):
+    """An entity a structure spawns at `pos` when it is placed."""
+    at = [Double(c) for c in pos]
+    return {"pos": at, "blockPos": IntList([Int(int(c)) for c in pos]), "nbt": {"id": id, "Pos": at, **nbt}}
+
+
+# What must live for some ticks before its test looks at it, which runs once.
+ENTITIES = {
+    # A slow arrow in flight, for the balloons the test spawns.
+    "additions_balloon_arrow": [
+        entity("minecraft:arrow", (0.5, 2.0, 1.5), Motion=[Double(0.05), Double(0.0), Double(0.0)], NoGravity=Byte(1)),
+    ],
+    # A baby skeleton in powder snow, nearly a stray (`ConversionTracker.readAdditionalSaveData`).
+    "additions_baby_conversion": [
+        entity("mekanismadditions:baby_skeleton", (1.5, 1.0, 1.5), FreezingTime=Int(140), StrayConversionTime=Int(10), PersistenceRequired=Byte(1)),
+    ],
+}
+STRUCTURES["additions_balloon_arrow"] = STRUCTURES["additions_entities"]
+# Walled in, or it would walk out of the snow.
+STRUCTURES["additions_baby_conversion"] = STRUCTURES["additions_entities"] + [
+    ((x, y, z), "minecraft:powder_snow" if (x, z) == (1, 1) else "minecraft:glass", {}, None) for y in (1, 2) for x in range(3) for z in range(3)
+]
+
+
+def template(blocks, height=4, entities=()):
     palette, index, out = [], {}, []
     size = [1, 1, 1]
     for pos, name, props, nbt in blocks:
@@ -538,14 +562,14 @@ def template(blocks, height=4):
                     air = len(palette)
                     palette.append({"Name": "minecraft:air"})
                 out.append({"pos": IntList([Int(x), Int(y), Int(z)]), "state": Int(air)})
-    return {"DataVersion": Int(DATA_VERSION), "size": IntList([Int(s) for s in size]), "palette": palette, "blocks": out, "entities": []}
+    return {"DataVersion": Int(DATA_VERSION), "size": IntList([Int(s) for s in size]), "palette": palette, "blocks": out, "entities": list(entities)}
 
 
 def main(out=OUT):
     """Also called by tools/convert.py, which rewrites data/."""
     os.makedirs(out, exist_ok=True)
     for name, blocks in STRUCTURES.items():
-        write_nbt(os.path.join(out, f"{name}.nbt"), template(blocks, TALL.get(name, 4)))
+        write_nbt(os.path.join(out, f"{name}.nbt"), template(blocks, TALL.get(name, 4), ENTITIES.get(name, ())))
     envs = os.path.join(out, "..", "..", "test_environment")
     os.makedirs(envs, exist_ok=True)
     for name, env in ENVIRONMENTS.items():

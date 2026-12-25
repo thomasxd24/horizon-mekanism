@@ -62,10 +62,10 @@ fn say(host: &mut dyn ServerHost, player: PlayerRef, line: Text) {
     let _ = player.tell(host, line);
 }
 
-/// `MekanismUtils.logFormat`: `[Mekanism]` in blue, then the message in grey.
-fn log_format(key: &str) -> Text {
+/// `MekanismUtils.logFormat`: `[Mekanism]` in blue, then the message in `color`.
+pub(crate) fn log_format(color: &str, key: &str) -> Text {
     let name = Text::translate("constants.mekanism.mod_name", vec![]);
-    colored(Text::translate("constants.mekanism.log_format", vec![name, colored(Text::translate(key, vec![]), GRAY)]), DARK_BLUE)
+    colored(Text::translate("constants.mekanism.log_format", vec![name, colored(Text::translate(key, vec![]), color)]), DARK_BLUE)
 }
 
 /// `sendTagsToPlayer`: the heading and one line per tag; false when there are none.
@@ -73,7 +73,7 @@ fn send_tags(host: &mut dyn ServerHost, player: PlayerRef, found: &str, tags: &[
     if tags.is_empty() {
         return false;
     }
-    say(host, player, log_format(found));
+    say(host, player, log_format(GRAY, found));
     for t in tags {
         say(host, player, colored(Text::translate("dictionary.mekanism.key", vec![Text::literal(t.as_str())]), DARK_GREEN));
     }
@@ -81,7 +81,7 @@ fn send_tags(host: &mut dyn ServerHost, player: PlayerRef, found: &str, tags: &[
 }
 
 fn no_key(host: &mut dyn ServerHost, player: PlayerRef) {
-    say(host, player, log_format("dictionary.mekanism.no_key"));
+    say(host, player, log_format(GRAY, "dictionary.mekanism.no_key"));
 }
 
 /// The tags among `all` that `is_in` says hold.
@@ -555,7 +555,10 @@ impl mod_api::ItemPart for NetworkReader {
         let player = host.player(event.player)?;
         let level = player.level(&*host)?;
         let pos = event.pos;
-        host.block_entity(level, pos)?;
+        // A bounding block has a block entity in Mekanism, so its faces are read too.
+        if host.block_entity(level, pos).is_none() {
+            crate::bounding::broken_main(&*host, level, pos)?;
+        }
         let opposite = Direction::ALL.into_iter().find(|d| d.normal() == event.face.map(|v| -v));
         if let Some(fam) = family_at(&*host, level, pos) {
             transmitter_info(host, player, level, pos, fam, opposite);

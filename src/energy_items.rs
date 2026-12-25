@@ -69,13 +69,14 @@ pub fn rate_of(capacity: i64, percent: f64) -> i64 {
 }
 
 /// Item id and what it holds.
-pub const ENERGY_ITEMS: [(&str, Holds); 11] = [
+pub const ENERGY_ITEMS: [(&str, Holds); 12] = [
     ("mekanism:electric_bow", Holds::Gear(&gear::ELECTRIC_BOW_MAX_ENERGY, &gear::ELECTRIC_BOW_CHARGE_RATE)),
     ("mekanism:portable_teleporter", Holds::Gear(&gear::PORTABLE_TELEPORTER_MAX_ENERGY, &gear::PORTABLE_TELEPORTER_CHARGE_RATE)),
     ("mekanism:atomic_disassembler", Holds::Gear(&gear::DISASSEMBLER_MAX_ENERGY, &gear::DISASSEMBLER_CHARGE_RATE)),
     ("mekanism:energy_tablet", Holds::Gear(&gear::TABLET_MAX_ENERGY, &gear::TABLET_CHARGE_RATE)),
     ("mekanism:free_runners", Holds::Gear(&gear::FREE_RUNNER_MAX_ENERGY, &gear::FREE_RUNNER_CHARGE_RATE)),
     ("mekanism:free_runners_armored", Holds::Gear(&gear::FREE_RUNNER_MAX_ENERGY, &gear::FREE_RUNNER_CHARGE_RATE)),
+    ("mekanism:robit", Holds::Gear(&gear::ROBIT_MAX_ENERGY, &gear::ROBIT_CHARGE_RATE)),
     ("mekanism:basic_energy_cube", Holds::Cube(0)),
     ("mekanism:advanced_energy_cube", Holds::Cube(1)),
     ("mekanism:elite_energy_cube", Holds::Cube(2)),
@@ -121,6 +122,25 @@ pub fn capacity_of(stack: &ItemStack) -> Option<i64> {
 
 fn holds(stack: &ItemStack) -> Option<Holds> {
     KEYS.get()?.iter().find(|(key, _)| *key == stack.item()).map(|(_, h)| *h)
+}
+
+/// The capacity of the items `Capabilities.ENERGY` answers nothing for but whose container a
+/// tooltip and a recipe see (`ContainerType.getCapOrUnexposed`).
+fn unexposed_capacity(id: &str) -> Option<i64> {
+    if let Some(tier) = id.strip_prefix("mekanism:").and_then(|n| n.strip_suffix("_induction_cell")) {
+        let tier = ["basic", "advanced", "elite", "ultimate"].iter().position(|t| *t == tier)?;
+        return Some(config::tiers::INDUCTION_CELL_CAPACITY[tier].get());
+    }
+    match id {
+        crate::laser::AMPLIFIER => Some(crate::laser::amplifier_storage()),
+        "mekanism:laser_tractor_beam" => Some(crate::laser::tractor_storage()),
+        _ => None,
+    }
+}
+
+/// How much the item with this id holds, gear or block (`ContainerType.ENERGY.getCapOrUnexposed`).
+pub fn full_capacity(stack: &ItemStack, id: &str) -> Option<i64> {
+    outside(stack).map(|o| o.capacity).or_else(|| unexposed_capacity(id))
 }
 
 /// The most joules an item takes a tick.
@@ -309,6 +329,14 @@ pub fn provide(r: &mut dyn Registrar, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_unexposed_items_have_a_capacity() {
+        assert_eq!(unexposed_capacity("mekanism:laser_amplifier"), Some(crate::laser::amplifier_storage()));
+        assert_eq!(unexposed_capacity("mekanism:elite_induction_cell"), Some(config::tiers::INDUCTION_CELL_CAPACITY[2].get()));
+        assert_eq!(unexposed_capacity("mekanism:crusher"), None);
+        assert!(ENERGY_ITEMS.iter().any(|(id, h)| *id == "mekanism:robit" && h.capacity() == 1_000));
+    }
 
     #[test]
     fn the_upright_bar_rises_from_the_icons_bottom_left() {
