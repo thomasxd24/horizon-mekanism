@@ -19,7 +19,7 @@ SHOTS = [
     ("02_viewpoint_south", "plaza", (28, 46, 32), (28, 0, 106)),
     ("03_world", "plaza", (28, 110, 150), (28, 0, 28)),
     ("04_plaza", "plaza", (6, 16, 62), (28, 8, 34)),
-    ("05_ride_door", "plaza", (108, 8, -38), (124, 4, -28)),
+    ("05_ride_door", "plaza", (117, 4, -14), (122, 5, -32)),
     ("06_ride_lanes", "plaza", (127, 6, -36), (127, 0, 20)),
     ("10_ore_door", "ore_processing", (28, 3, 66), (28, 6, 55)),
     ("11_ore_machines", "ore_processing", (25, 7, 14), (25, 1, 4)),

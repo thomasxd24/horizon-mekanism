@@ -14,7 +14,7 @@ Map (x east, z south; S = armour stand, P = plaque, # = display wall, F = item f
     z 15  F vanilla paxels facing S             F upgrades + modules facing S
     z16-19           aisle                               aisle
     z 19-24  MekaSuit pedestal (x 17..21)        modification station (36, 21) + lever
-    z 36-41  mannequins and mobs in gear behind glass (x 7..21), plaques z 34 facing N
+    z 36-41  mannequins and mobs in gear in a booth (x 7..21), plaques z 34 facing N
 """
 from showcase import Byte, Int, Long, item, standard_floor, rel_dir, DIRS
 
@@ -210,14 +210,15 @@ WEARERS = [
 
 def wearers(h):
     """Mannequins and mobs in Mekanism's gear, whose worn models are layers on their own bodies
-    (src/mekasuit_model.rs, gear_model.rs; armour stands have theirs drawn over them). A
-    glass-fronted booth under an opaque roof, as the monsters would burn under the glass one."""
+    (src/mekasuit_model.rs, gear_model.rs; armour stands have theirs drawn over them). A booth
+    under an opaque roof, as the monsters would burn under the glass one; barriers in front, as
+    glass hides half of them."""
     x0, x1, z0, z1 = 6, 22, 36, 41
     h.fill((x0, 1, z0), (x1, 1, z1), WALL)
     h.fill((x0, 2, z1), (x1, 5, z1), ACCENT)
     h.fill((x0, 6, z0), (x1, 6, z1), WALL)
     h.fill((x0, 6, z0), (x1, 6, z0), CAP)
-    h.fill((x0, 2, z0), (x1, 5, z0), "minecraft:glass")
+    h.fill((x0, 2, z0), (x1, 5, z0), "minecraft:barrier")
     for x in (x0, x1):
         h.fill((x, 2, z0), (x, 5, z1), WALL)
     for i, (kind, gear, lines) in enumerate(WEARERS):

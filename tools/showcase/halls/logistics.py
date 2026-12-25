@@ -102,20 +102,24 @@ def bytearray_tag(values):
 
 # ---- NE edge: machines that turn items into other items ----------------------------------------
 def converters(h):
-    """Each between a creative bin on top (a transporter pulls it down into the top face) and a
-    creative bin of its output (east, its right side), on a creative cube."""
+    """Each between a creative bin on top (a transporter, or a hopper, takes it down into the top
+    face) and a creative bin of its output (east, its right side), on a creative cube."""
     y, x = 1, 47
     sides = side_config(item={"default": "input", "right": "output", "bottom": "none"}, item_eject=True)
 
-    def line(z, block, source, made, items=(), **data):
+    def line(z, block, source, made, items=(), hopper=False, **data):
         h.creative_cube((x, y - 1, z), "up")
         h.mek((x, y, z), f"mekanism:{block}", {"facing": "south"}, items, side_config=sides, **data)
-        transporter(h, (x, y + 1, z), up="pull")
+        if hopper:
+            h.set((x, y + 1, z), "minecraft:hopper", {"facing": "down", "enabled": "true"}, {"id": "minecraft:hopper"})
+        else:
+            transporter(h, (x, y + 1, z), up="pull")
         h.creative_bin((x, y + 2, z), source, "south")
         transporter(h, (x + 1, y, z))
         h.creative_bin((x + 2, y, z), made, "south")
 
-    line(6, "oredictionificator", "minecraft:deepslate_iron_ore", "minecraft:iron_ore",
+    # By hopper: up to 0.6.0 a transporter feeding it could stop for good (src/transporters.rs, SENDING).
+    line(6, "oredictionificator", "minecraft:deepslate_iron_ore", "minecraft:iron_ore", hopper=True,
          filters=[{"tag": "c:ores/iron", "selected": "minecraft:iron_ore", "enabled": Byte(1)}])
     h.plaque((x, y, 8), ["Oredictionifi-", "cator: any iron", "ore becomes the", "one you pick"], "south")
     # A formula of one log, on automatic (src/assemblicator.rs).

@@ -54,8 +54,9 @@ second while you walk; plain plastic at the end stops you, and a hay wall whoeve
    generators under a skylight, heat, bio and gas-burning generators, each generator's cube
    burnt by a resistive heater; an induction matrix with every cell and provider tier, the four
    universal cable tiers carrying power, the energy cube tiers, a laser into a laser amplifier,
-   a chargepad, three Robits on chargepads of their own (right-click one for its menus; one is
-   smelting), and the four thermodynamic conductor tiers glowing with a heater's heat.
+   a chargepad, three Robits on chargepads of their own (right-click one for its menus; one has
+   smelted a stack of iron), and the four thermodynamic conductor tiers glowing with a heater's
+   heat.
 3. **Chemicals.** All fourteen chemical machines in working chains: sulfur to sulfuric acid to
    hydrofluoric acid to uranium hexafluoride to fissile fuel; water through the electrolytic
    separator into the pressurized reaction chamber (ethene and substrate); dyes through the

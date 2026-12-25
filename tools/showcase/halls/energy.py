@@ -177,7 +177,10 @@ def cable_tiers(h):
 def laser(h):
     # Creative cube -> laser (east) -> amplifier firing up into the open sky. The block between
     # is kept free of players: glass under and over it (a block in the beam would be dug).
-    h.creative_cube((35, 1, 50), "up")
+    # A laser takes energy at its back only.
+    h.set((34, 1, 50), CASING)
+    h.creative_cube((34, 2, 50), "east")
+    h.set((35, 1, 50), CASING)
     h.mek((35, 2, 50), "mekanism:laser", {"facing": "east", "active": "false"})
     h.set((36, 1, 50), "minecraft:glass")
     h.set((36, 3, 50), "minecraft:glass")

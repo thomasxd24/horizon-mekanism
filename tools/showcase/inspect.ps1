@@ -56,8 +56,9 @@ if (-not (Test-Path $sock) -or -not ((C hello) -match '"ok"|protocol')) {
     C options-set tutorialStep none | Out-Null
     C render-distance 12 | Out-Null
     C options-set bobView false | Out-Null
-    # F1: no hand, hotbar or crosshair in the pictures.
-    C key f1 tap | Out-Null
+    # No hand, hotbar or chat lines in the pictures (F1 does nothing to an offscreen client).
+    C command "gamemode spectator" | Out-Null
+    C command "gamerule send_command_feedback false" | Out-Null
 }
 
 $report = [ordered]@{}
