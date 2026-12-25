@@ -284,7 +284,9 @@ def teleporters(h):
     z = 42
     freq = "public:Showcase"
     for x in (36, 46):
-        h.mek((x, 0, z), "mekanism:teleporter", None, frequency=freq)
+        # `sends`: versions up to 0.6.0 told clients about the portal only with their upgrades, so
+        # one of the two stayed unseen after loading.
+        h.mek((x, 0, z), "mekanism:teleporter", None, frequency=freq, upgrades={"installed": {}, "ticks": Int(0), "sends": Int(1_000_000_000)})
         h.creative_cube((x, -1, z), "up")
         for k in range(4):
             h.set((x - 1, k, z), "mekanism:teleporter_frame")
