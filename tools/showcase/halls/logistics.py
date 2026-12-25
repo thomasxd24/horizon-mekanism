@@ -14,7 +14,7 @@ Layout (hall-local x east, z south; cross aisles at x = 26..29 and z = 26..29 ke
         iron ore into iron ore, a formulaic assemblicator crafting planks out of logs.
     SW (x 6..18, z 37..49, plaque z = 51 facing south): an 11 x 11 pit of stone and ores ten
         deep, ringed with orange plastic and glass, a digital miner on a platform in the middle
-        with two filters (the `c:ores` tag and coal ore, each replaced by stone from its stone
+        with two filters (the `minecraft:ores` tag and coal ore, each replaced by stone from its stone
         generator upgrade), auto-ejecting into a chest behind its top.
     SE (x 33..47, z 34..50, plaques facing north): three QIO drive arrays + dashboard (three
         crafting windows laid out) + importer (on a creative bin) + exporter (into a creative
@@ -167,9 +167,10 @@ def miner(h):
     # Miner facing north, energy from a creative cube under it. Two filters (src/miner_config.rs:
     # type 1 a block tag, 0 an item), each putting stone back where it mined, made by its stone
     # generator upgrade: it mines only the ores and leaves the pit's stone. Search pre-started
-    # (search 1 = searching) and running; one block every 4 s.
+    # (search 1 = searching) and running; one block every 4 s. `minecraft:ores`, not `c:ores`:
+    # up to 0.6.0 the mod's `c:ores` missed Mekanism's own ores.
     filters = [
-        {"type": Byte(1), "item": "", "text": "c:ores", "replace": "minecraft:stone", "requires": Byte(0), "enabled": Byte(1)},
+        {"type": Byte(1), "item": "", "text": "minecraft:ores", "replace": "minecraft:stone", "requires": Byte(0), "enabled": Byte(1)},
         {"type": Byte(0), "item": "minecraft:coal_ore", "text": "", "replace": "minecraft:stone", "requires": Byte(0), "enabled": Byte(1)},
     ]
     h.mek(
@@ -212,7 +213,7 @@ def miner(h):
                     "execute if data block {miner} {{search:2,to_mine:0,running:1b}} run place template showcase:miner_pit {corner}"),
               under[0], *places)
 
-    h.plaque((cx + 1, 1, hi_z + 3), ["Digital Miner", "filter #c:ores", "+ coal ore,", "stone put back"], "south")
+    h.plaque((cx + 1, 1, hi_z + 3), ["Digital Miner", "filters: #ores", "and coal ore,", "stone put back"], "south")
     h.plaque((cx - 1, 1, hi_z + 3), ["Ore pit", "stone + ores", "drops > chest", "on the platform"], "south")
     h.plaque((cx + 3, 1, hi_z + 3), ["Open it: filter", "list, stone", "gen. upgrade;", "Reset > Start"], "south")
 

@@ -77,7 +77,7 @@ second while you walk; plain plastic at the end stops you, and a hay wall whoeve
    signs.
 6. **Logistics.** One line per transporter kind (basic to ultimate, restrictive, diversion,
    some painted), a logistical sorter splitting by mod, a digital miner with two filters
-   (`#c:ores` and coal ore, each putting stone back from its stone generator upgrade) mining the
+   (`#minecraft:ores` and coal ore, each putting stone back from its stone generator upgrade) mining the
    ores out of a pit that fills up again when it is done, a QIO network (three drive arrays, a
    dashboard with its three crafting windows laid out, importer, exporter, a redstone adapter
    with a lamp), a teleporter pair you walk through (lime portals), a quantum entangloporter
