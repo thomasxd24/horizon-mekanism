@@ -216,6 +216,9 @@ class Ids:
             ns = ns_dir.name
             self.models |= {f"{ns}:{n}" for n, _ in files(ns_dir / "models")}
             self.textures |= {f"{ns}:{n}" for n, _ in files(ns_dir / "textures", ".png")}
+        # The sprites `src/game_textures.rs` makes while the game loads.
+        for _, p in files(assets / "minecraft" / "atlases"):
+            self.textures |= {s["sprite"] for s in load(p)["sources"] if s["type"] == "mekanism:game_texture"}
 
     def element(self, reg: str, ident: str, optional: bool) -> bool:
         if ident in self.hard.get(reg, ()):

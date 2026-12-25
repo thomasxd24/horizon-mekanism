@@ -60,6 +60,7 @@ mod upgrade_install;
 mod tweaker;
 mod sps_render;
 mod farm_rules;
+mod game_textures;
 mod gear_model;
 mod stand_model;
 pub mod recipe;
@@ -848,6 +849,14 @@ impl Hooks for Mekanism {
 
     fn item_model_property(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ItemModelPropertyEvent<'_>) {
         looks::condition(event);
+    }
+
+    fn register_sprite_sources(&self, _: &RegistrationContext, event: &mut mod_api::RegisterSpriteSourcesEvent<'_>) {
+        event.sources.push(game_textures::SOURCE.into());
+    }
+
+    fn sprite_source_read(&self, _: &RegistrationContext, event: &mut mod_api::SpriteSourceReadEvent<'_>) {
+        game_textures::source(event);
     }
 
     fn register_item_tint_sources(&self, _: &RegistrationContext, event: &mut mod_api::RegisterItemTintSourcesEvent<'_>) {

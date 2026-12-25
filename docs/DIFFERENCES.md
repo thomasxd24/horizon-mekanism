@@ -40,6 +40,10 @@ rest are written and unit-tested only. The row ids are those of PORT.md.
 
 ## Works differently
 
+- Liquids, slurries, energy and the teleporter's portal have textures drawn for this port, and the dye
+  base another dish: Mekanism's have Minecraft's pictures in them. The bio fuel block's sides use the
+  game's spruce planks. Other textures with parts of Minecraft's are made from the player's own as the
+  game loads ([BUILDING.md](BUILDING.md#minecrafts-textures)).
 - B3: `mek_data` and paxel recipes are plain shaped recipes; they don't copy the ingredient's contents.
 - B4: ores use Mekanism's default config, turned into vanilla placements; the config can't change them.
 - B8, B53: energy buffers stop at 2,147,483,647 J, and screens show amounts up to 4,294,967,295.

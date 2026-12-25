@@ -786,7 +786,6 @@ const MISSING_SLOT: [f32; 2] = [64.0, 21.0];
 const POWER: [f32; 4] = [157.0, 39.0, 6.0, 49.0];
 /// The experience tab (`GuiXpContainmentTab`, right edge, 90), shown with the upgrade in.
 const XP_TAB: [f32; 4] = [176.0, 90.0, 26.0, 18.0];
-const XP_TAB_COLOR: u32 = 0xFF_80_FF_20;
 /// The digital switches (`LOWER_ICON`: the switch, then the icon 21 down).
 const SWITCHES: [(i32, [f32; 4], &str); 3] = [
     (button::EJECT, [19.0, 56.0, 15.0, 31.0], "mekanism:switch/eject"),
@@ -1082,7 +1081,7 @@ impl mod_api::BlockEntityPart for Miner {
         let tr = |key: &str, arg: &str| crate::mb_screen::tr(host, key, &[arg]);
         crate::machine_screen::draw(host, spec(), draw, event.origin, crate::redstone::shown(d[data::REDSTONE]));
         if d[data::XP_UPGRADE] == 1 {
-            crate::gui::side_tab(draw, at(XP_TAB), false, XP_TAB_COLOR, "mekanism:tab/xp_containment");
+            crate::gui::xp_tab(draw, at(XP_TAB), false);
         }
         let energy = machine::join_data(d[data::ENERGY], d[data::ENERGY + 1]);
         let cap = machine::join_data(d[data::CAPACITY], d[data::CAPACITY + 1]);

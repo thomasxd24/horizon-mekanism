@@ -248,7 +248,7 @@ impl mod_api::MenuPart for Screen {
                 }
             }
             crate::gui::warning_tab(draw, origin, W, &crate::machines::warnings(info.issues));
-            crate::gui::side_tab(draw, offset(XP, origin), true, crate::laser::XP_TAB_COLOR, "mekanism:tab/xp_containment");
+            crate::gui::xp_tab(draw, offset(XP, origin), true);
         }
     }
 

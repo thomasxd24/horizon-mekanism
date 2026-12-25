@@ -626,7 +626,7 @@ fn draw_bar(draw: &mut dyn DrawContext, r: [f32; 4], row: usize, last: usize) {
     crate::gui::holder(draw, r);
     let part = if last == 0 { 0.0 } else { row.min(last) as f32 / last as f32 };
     let handle = [r[0] + 1.0, r[1] + 1.0 + ((r[3] - 2.0 - HANDLE[1]) * part).floor(), HANDLE[0], HANDLE[1]];
-    if !crate::gui::whole(draw, if last == 0 { "mekanism:scroll/bar_inactive" } else { "mekanism:scroll/bar" }, handle, None) {
+    if !crate::gui::whole(draw, if last == 0 { "container/creative_inventory/scroller_disabled" } else { "container/creative_inventory/scroller" }, handle, None) {
         draw.fill(handle, 0xFF_8B_8B_8B);
     }
 }

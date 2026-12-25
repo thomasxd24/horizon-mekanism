@@ -1,40 +1,350 @@
 {
   "sources": [
     {
-      "type": "minecraft:single",
-      "resource": "mekanism:entity/armor/blank"
+      "resource": "mekanism:entity/armor/blank",
+      "type": "minecraft:single"
     },
     {
-      "type": "minecraft:single",
-      "resource": "mekanism:entity/armor/mekasuit_player"
+      "resource": "mekanism:entity/armor/mekasuit_player",
+      "type": "minecraft:single"
     },
     {
-      "type": "minecraft:single",
-      "resource": "mekanism:entity/armor/mekasuit_armor_body"
+      "resource": "mekanism:entity/armor/mekasuit_armor_body",
+      "type": "minecraft:single"
     },
     {
-      "type": "minecraft:single",
-      "resource": "mekanism:entity/armor/mekasuit_armor_helmet"
+      "resource": "mekanism:entity/armor/mekasuit_armor_helmet",
+      "type": "minecraft:single"
     },
     {
-      "type": "minecraft:single",
-      "resource": "mekanism:entity/armor/mekasuit_armor_exoskeleton"
+      "resource": "mekanism:entity/armor/mekasuit_armor_exoskeleton",
+      "type": "minecraft:single"
     },
     {
-      "type": "minecraft:single",
-      "resource": "mekanism:entity/armor/mekasuit_gravitational_modulator"
+      "resource": "mekanism:entity/armor/mekasuit_gravitational_modulator",
+      "type": "minecraft:single"
     },
     {
-      "type": "minecraft:single",
-      "resource": "mekanism:entity/armor/mekasuit_elytra"
+      "resource": "mekanism:entity/armor/mekasuit_elytra",
+      "type": "minecraft:single"
     },
     {
-      "type": "minecraft:single",
-      "resource": "mekanism:entity/armor/mekasuit_armor_modules"
+      "resource": "mekanism:entity/armor/mekasuit_armor_modules",
+      "type": "minecraft:single"
     },
     {
-      "type": "minecraft:single",
-      "resource": "mekanism:entity/armor/mekatool"
+      "resource": "mekanism:entity/armor/mekatool",
+      "type": "minecraft:single"
+    },
+    {
+      "ramps": [
+        "427b6a>9a3731 4fab90>c1424b 6ec59f>d46458",
+        "9c4e31>956326 d66d48>c17b3b e77c56>e1b369 fc9982>eed180 fdd4cb>f5e5a7"
+      ],
+      "sprite": "mekanismtools:item/bronze/horse_armor",
+      "texture": "minecraft:item/copper_horse_armor",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "ramps": [
+        "844229>956326 b65c3d>c17b3b d66d48>d49551 e77c56>e1b369 fc9982>eed180 fdd4cb>f5e5a7"
+      ],
+      "sprite": "mekanismtools:item/bronze/nautilus_armor",
+      "texture": "minecraft:item/copper_nautilus_armor",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "16x16",
+      "runs": "7,7,1>7,7 6,8,1>6,8 8,8,1>8,8 5,9,3>5,9 4,10,1>4,10 6,10,1>6,10 3,11,3>3,11 2,12,1>2,12 4,12,1>4,12 1,13,3>1,13 0,14,3>0,14 0,15,2>0,15",
+      "size": "16x16",
+      "sprite": "mekanismtools:item/bronze/spear",
+      "texture": "minecraft:item/golden_spear",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "32x32",
+      "runs": "8,7,1>8,7 7,8,3>7,8 8,9,3>8,9 9,10,3>9,10 10,11,3>10,11 11,12,3>11,12 12,13,3>12,13 13,14,3>13,14 14,15,3>14,15 15,16,3>15,16 16,17,3>16,17 17,18,3>17,18 18,19,3>18,19 19,20,3>19,20 20,21,3>20,21 21,22,3>21,22 22,23,3>22,23 23,24,3>23,24 24,25,3>24,25 25,26,3>25,26 26,27,3>26,27 27,28,3>27,28 28,29,2>28,29",
+      "size": "32x32",
+      "sprite": "mekanismtools:item/bronze/spear_in_hand",
+      "texture": "minecraft:item/golden_spear_in_hand",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "ramps": [
+        "427b6a>b87b34 4fab90>d19f40 6ec59f>ddc067",
+        "9c4e31>173782 d66d48>1f4294 e77c56>1d54a9 fc9982>5981e1 fdd4cb>789bee"
+      ],
+      "sprite": "mekanismtools:item/lapis_lazuli/horse_armor",
+      "texture": "minecraft:item/copper_horse_armor",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "ramps": [
+        "844229>1f4294 b65c3d>1d54a9 d66d48>275fb5 e77c56>5981e1 fc9982>789bee fdd4cb>9db5ed"
+      ],
+      "sprite": "mekanismtools:item/lapis_lazuli/nautilus_armor",
+      "texture": "minecraft:item/copper_nautilus_armor",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "16x16",
+      "runs": "7,7,1>7,7 6,8,1>6,8 8,8,1>8,8 5,9,3>5,9 4,10,1>4,10 6,10,1>6,10 3,11,3>3,11 2,12,1>2,12 4,12,1>4,12 1,13,3>1,13 0,14,3>0,14 0,15,2>0,15",
+      "size": "16x16",
+      "sprite": "mekanismtools:item/lapis_lazuli/spear",
+      "texture": "minecraft:item/golden_spear",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "32x32",
+      "runs": "8,7,1>8,7 7,8,3>7,8 8,9,3>8,9 9,10,3>9,10 10,11,3>10,11 11,12,3>11,12 12,13,3>12,13 13,14,3>13,14 14,15,3>14,15 15,16,3>15,16 16,17,3>16,17 17,18,3>17,18 18,19,3>18,19 19,20,3>19,20 20,21,3>20,21 21,22,3>21,22 22,23,3>22,23 23,24,3>23,24 24,25,3>24,25 25,26,3>25,26 26,27,3>26,27 27,28,3>27,28 28,29,2>28,29",
+      "size": "32x32",
+      "sprite": "mekanismtools:item/lapis_lazuli/spear_in_hand",
+      "texture": "minecraft:item/golden_spear_in_hand",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "ramps": [
+        "427b6a>59509b 4fab90>735fb2 6ec59f>9780c3",
+        "9c4e31>6e7e92 d66d48>7d92a7 e77c56>93abbe fc9982>9fbac8 fdd4cb>c9d4dd"
+      ],
+      "sprite": "mekanismtools:item/osmium/horse_armor",
+      "texture": "minecraft:item/copper_horse_armor",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "ramps": [
+        "844229>667085 b65c3d>6e7e92 d66d48>879db6 e77c56>93abbe fc9982>9fbac8 fdd4cb>c9d4dd"
+      ],
+      "sprite": "mekanismtools:item/osmium/nautilus_armor",
+      "texture": "minecraft:item/copper_nautilus_armor",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "16x16",
+      "runs": "6,8,1>6,8 5,9,3>5,9 4,10,1>4,10 6,10,1>6,10 3,11,3>3,11 2,12,1>2,12 4,12,1>4,12 1,13,3>1,13 0,14,3>0,14 0,15,2>0,15",
+      "size": "16x16",
+      "sprite": "mekanismtools:item/osmium/spear",
+      "texture": "minecraft:item/golden_spear",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "32x32",
+      "runs": "9,8,1>9,8 8,9,3>8,9 9,10,3>9,10 10,11,3>10,11 11,12,3>11,12 12,13,3>12,13 13,14,3>13,14 14,15,3>14,15 15,16,3>15,16 16,17,3>16,17 17,18,3>17,18 18,19,3>18,19 19,20,3>19,20 20,21,3>20,21 21,22,3>21,22 22,23,3>22,23 23,24,3>23,24 24,25,3>24,25 25,26,3>25,26 26,27,3>26,27 27,28,3>27,28 28,29,2>28,29",
+      "size": "32x32",
+      "sprite": "mekanismtools:item/osmium/spear_in_hand",
+      "texture": "minecraft:item/golden_spear_in_hand",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "ramps": [
+        "427b6a>796dd2 4fab90>9c81f2 6ec59f>cdaeff",
+        "9c4e31>d9a739 d66d48>f3c755 e77c56>ffd94a fc9982>fff79f fdd4cb>ffffeb"
+      ],
+      "sprite": "mekanismtools:item/refined_glowstone/horse_armor",
+      "texture": "minecraft:item/copper_horse_armor",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "ramps": [
+        "844229>c18c30 b65c3d>d9a739 d66d48>f3c755 e77c56>ffd94a fc9982>fff79f fdd4cb>ffffeb"
+      ],
+      "sprite": "mekanismtools:item/refined_glowstone/nautilus_armor",
+      "texture": "minecraft:item/copper_nautilus_armor",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "16x16",
+      "runs": "6,8,1>6,8 5,9,3>5,9 4,10,1>4,10 6,10,1>6,10 3,11,3>3,11 2,12,1>2,12 4,12,1>4,12 1,13,3>1,13 0,14,3>0,14 0,15,2>0,15",
+      "size": "16x16",
+      "sprite": "mekanismtools:item/refined_glowstone/spear",
+      "texture": "minecraft:item/golden_spear",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "32x32",
+      "runs": "9,8,1>9,8 8,9,3>8,9 9,10,3>9,10 10,11,3>10,11 11,12,3>11,12 12,13,3>12,13 13,14,3>13,14 14,15,3>14,15 15,16,3>15,16 16,17,3>16,17 17,18,3>17,18 18,19,3>18,19 19,20,3>19,20 20,21,3>20,21 21,22,3>21,22 22,23,3>22,23 23,24,3>23,24 24,25,3>24,25 25,26,3>25,26 26,27,3>26,27 27,28,3>27,28 28,29,2>28,29",
+      "size": "32x32",
+      "sprite": "mekanismtools:item/refined_glowstone/spear_in_hand",
+      "texture": "minecraft:item/golden_spear_in_hand",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "ramps": [
+        "427b6a>f2a73d 4fab90>ffcf40 6ec59f>ffe359",
+        "9c4e31>413c56 d66d48>4f4267 e77c56>665580 fc9982>6f5c94 fdd4cb>7a6496"
+      ],
+      "sprite": "mekanismtools:item/refined_obsidian/horse_armor",
+      "texture": "minecraft:item/copper_horse_armor",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "ramps": [
+        "844229>3c344c b65c3d>413c56 d66d48>4f4267 e77c56>584970 fc9982>665580 fdd4cb>7a6496"
+      ],
+      "sprite": "mekanismtools:item/refined_obsidian/nautilus_armor",
+      "texture": "minecraft:item/copper_nautilus_armor",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "16x16",
+      "runs": "5,9,1>5,9 4,10,1>4,10 6,10,1>6,10 3,11,3>3,11 2,12,1>2,12 4,12,1>4,12 1,13,3>1,13 0,14,3>0,14 0,15,2>0,15",
+      "size": "16x16",
+      "sprite": "mekanismtools:item/refined_obsidian/spear",
+      "texture": "minecraft:item/golden_spear",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "32x32",
+      "runs": "10,9,1>10,9 9,10,3>9,10 10,11,3>10,11 11,12,3>11,12 12,13,3>12,13 13,14,3>13,14 14,15,3>14,15 15,16,3>15,16 16,17,3>16,17 17,18,3>17,18 18,19,3>18,19 19,20,3>19,20 20,21,3>20,21 21,22,3>21,22 22,23,3>22,23 23,24,3>23,24 24,25,3>24,25 25,26,3>25,26 26,27,3>26,27 27,28,3>27,28 28,29,2>28,29",
+      "size": "32x32",
+      "sprite": "mekanismtools:item/refined_obsidian/spear_in_hand",
+      "texture": "minecraft:item/golden_spear_in_hand",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "ramps": [
+        "427b6a>367e97 4fab90>4398ad 6ec59f>53aebd",
+        "9c4e31>606060 d66d48>868686 e77c56>929292 fc9982>bbbbbb fdd4cb>d1d1d1"
+      ],
+      "sprite": "mekanismtools:item/steel/horse_armor",
+      "texture": "minecraft:item/copper_horse_armor",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "ramps": [
+        "844229>545454 b65c3d>676767 d66d48>929292 e77c56>a7a7a7 fc9982>bbbbbb fdd4cb>d1d1d1"
+      ],
+      "sprite": "mekanismtools:item/steel/nautilus_armor",
+      "texture": "minecraft:item/copper_nautilus_armor",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "16x16",
+      "runs": "6,8,1>6,8 5,9,3>5,9 4,10,1>4,10 6,10,1>6,10 3,11,3>3,11 2,12,1>2,12 4,12,1>4,12 1,13,3>1,13 0,14,3>0,14 0,15,2>0,15",
+      "size": "16x16",
+      "sprite": "mekanismtools:item/steel/spear",
+      "texture": "minecraft:item/golden_spear",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "32x32",
+      "runs": "8,8,2>8,8 8,9,3>8,9 9,10,3>9,10 10,11,3>10,11 11,12,3>11,12 12,13,3>12,13 13,14,3>13,14 14,15,3>14,15 15,16,3>15,16 16,17,3>16,17 17,18,3>17,18 18,19,3>18,19 19,20,3>19,20 20,21,3>20,21 21,22,3>21,22 22,23,3>22,23 23,24,3>23,24 24,25,3>24,25 25,26,3>25,26 26,27,3>26,27 27,28,3>27,28 28,29,2>28,29",
+      "size": "32x32",
+      "sprite": "mekanismtools:item/steel/spear_in_hand",
+      "texture": "minecraft:item/golden_spear_in_hand",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "ramps": [
+        "353535>b1afa5 4b4b4b>d0d0c7 696969>dcdcd5 706e8d>e3e4de 737373>e3e4de 7f7f98>f7f7f2 8c8c8c>fffffc 8f8fb3>fffffc"
+      ],
+      "sprite": "mekanism:item/hdpe_elytra",
+      "texture": "minecraft:item/elytra",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "ramps": [
+        "353535>b1afa5 4e4e4e>d0d0c7 787878>ecede9 8c8ca2>c8c8c5 9090bd>f7f7f2 9191c3>fffffc 9191c4>e3e4de"
+      ],
+      "sprite": "mekanism:item/hdpe_elytra_broken",
+      "texture": "minecraft:item/elytra_broken",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "ramps": [
+        "6e470b>62351d 7f520c>824a33 dc9613>bd7247 e9b115>d08055 f8d26a>dab55e f9f969>eec972 ffffff>f6d5a2"
+      ],
+      "sprite": "mekanism:item/nugget_bronze",
+      "texture": "minecraft:item/gold_nugget",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "16x16",
+      "runs": "6,2,1>6,3 11,3,2>11,4 11,4,3>11,5 10,5,4>10,6 9,6,4>9,7 8,7,3>8,8 7,8,3>7,9 6,9,3>6,10 5,10,3>5,11 4,11,3>4,12 3,12,3>3,13 2,13,3>2,14 2,14,2>2,15",
+      "size": "16x16",
+      "sprite": "mekanismtools:item/netherite_paxel",
+      "texture": "minecraft:item/netherite_hoe",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "16x16",
+      "runs": "1,0,1>1,0 1,1,2>1,1 2,2,2>2,2 3,3,2>3,3 4,4,2>4,4 5,5,2>5,5 6,6,2>6,6 7,7,2>7,7 8,8,2>8,8 9,9,2>9,9",
+      "size": "16x16",
+      "sprite": "mekanism:item/electric_bow_pulling_0",
+      "texture": "minecraft:item/bow_pulling_0",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "16x16",
+      "runs": "2,1,1>2,1 2,2,2>2,2 3,3,2>3,3 4,4,2>4,4 5,5,2>5,5 6,6,2>6,6 7,7,2>7,7 8,8,2>8,8 9,9,2>9,9 10,10,2>10,10",
+      "size": "16x16",
+      "sprite": "mekanism:item/electric_bow_pulling_1",
+      "texture": "minecraft:item/bow_pulling_1",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "16x16",
+      "runs": "3,2,1>3,2 3,3,2>3,3 4,4,2>4,4 5,5,2>5,5 6,6,2>6,6 7,7,2>7,7 8,8,2>8,8 9,9,2>9,9 10,10,2>10,10 11,11,2>11,11",
+      "size": "16x16",
+      "sprite": "mekanism:item/electric_bow_pulling_2",
+      "texture": "minecraft:item/bow_pulling_2",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "16x16",
+      "runs": "9,4,1>9,4 7,5,2>7,5 5,6,1>5,6 6,7,1>6,7 8,7,1>8,7 4,8,2>4,8 7,8,2>7,8 5,9,5>5,9 6,10,1>6,10 9,10,1>9,10 11,10,1>11,10 4,11,1>4,11 7,11,2>7,11 8,12,1>8,12 10,2,1>9,3 11,3,1>10,4 11,4,2>10,5 9,5,2>8,6 12,5,1>11,6 10,6,1>9,7 12,6,2>11,7 11,7,3>10,8 5,8,1>4,9 11,8,3>10,9 13,9,1>12,10 5,11,1>5,10 3,12,1>3,11 5,12,1>5,11 10,12,3>10,11 5,13,3>5,12 9,13,3>9,12 5,14,2>5,13 8,14,3>8,13 5,2,1>6,3 4,3,2>5,4 3,4,1>4,5 5,4,1>6,5 3,5,1>4,6 5,5,1>6,6 2,6,2>3,7 2,7,1>3,8 8,7,1>9,8 2,8,1>3,9 2,9,1>3,10 8,1,2>7,3 9,2,1>8,4 10,3,1>9,5 8,4,1>7,6 11,4,1>10,6 7,6,1>6,8 4,4,1>7,4 4,7,1>7,7 7,7,1>10,7 4,13,1>7,13 4,10,1>5,7 6,13,2>7,10",
+      "size": "16x16",
+      "sprite": "mekanismadditions:item/baby_creeper_spawn_egg",
+      "texture": "minecraft:item/creeper_spawn_egg",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "16x16",
+      "runs": "8,6,1>6,6 10,6,1>8,6 11,7,1>9,7 14,7,1>12,7 11,8,1>9,8 14,8,1>12,8 7,9,1>5,9 11,9,4>9,9 9,10,1>7,10 11,10,4>9,10 9,11,6>7,11 10,12,4>8,12 12,13,1>10,13 4,2,1>6,3 3,3,2>5,4 3,4,3>5,5 2,5,2>4,6 7,5,1>9,6 2,6,3>4,7 1,7,2>3,8 1,8,1>3,9 6,8,1>8,9 2,9,1>4,10 3,10,1>5,11 11,2,1>9,3 11,3,2>9,4 11,4,2>9,5 12,5,2>10,6 12,6,2>10,7 12,7,2>10,8 8,8,1>6,9 8,9,1>6,10 6,7,1>8,7 2,9,1>4,9 1,10,1>3,10 3,10,1>5,10 1,11,2>3,11 4,11,1>6,11 2,12,2>4,12 8,4,1>8,5 7,5,1>7,6 7,6,1>7,7 6,7,3>6,8 7,8,1>7,9 6,11,1>6,12 11,6,1>8,4 14,7,1>11,5 8,15,3>5,13 3,4,1>7,3 3,5,1>7,4 3,13,1>7,12 4,14,1>8,13",
+      "size": "16x16",
+      "sprite": "mekanismadditions:item/baby_enderman_spawn_egg",
+      "texture": "minecraft:item/enderman_spawn_egg",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "16x16",
+      "runs": "10,1,1>11,2 5,2,1>6,3 4,3,2>5,4 3,4,4>4,5 3,5,4>4,6 9,5,1>10,6 2,6,5>3,7 9,6,1>10,7 2,7,5>3,8 2,8,1>3,9 4,8,1>5,9 7,8,2>8,9 3,9,2>4,10 7,9,1>8,10 9,9,1>10,10 2,10,1>3,11 4,11,1>5,12 4,12,1>5,13 11,0,1>10,2 8,1,6>7,3 9,2,1>8,4 11,2,4>10,4 12,3,3>11,5 13,4,1>12,6 9,5,1>8,7 10,6,1>9,8 13,6,1>12,8 7,7,1>6,9 13,7,1>12,9 8,8,1>7,10 13,8,1>12,10 9,6,1>8,6 10,7,1>9,7 13,7,1>12,7 12,8,1>11,8 11,9,2>10,9 10,10,1>9,10 12,10,1>11,10 10,11,4>9,11 8,12,1>7,12 11,12,2>10,12 7,13,1>6,13 9,13,1>8,13 11,13,1>10,13 9,6,1>7,4 13,8,1>11,6 12,10,1>10,8 6,13,2>4,11 10,13,1>8,11 6,14,1>4,12 8,14,1>6,12 10,14,1>8,12 10,3,1>9,4 9,4,3>8,5 10,5,1>9,6 12,6,1>11,7 9,7,1>8,8 8,10,1>7,9 4,11,1>3,10 10,13,1>9,12 8,14,1>7,13 10,14,1>9,13",
+      "size": "16x16",
+      "sprite": "mekanismadditions:item/baby_bogged_spawn_egg",
+      "texture": "minecraft:item/bogged_spawn_egg",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "16x16",
+      "runs": "5,2,1>6,3 4,3,2>5,4 3,4,4>4,5 3,5,4>4,6 2,6,5>3,7 2,7,4>3,8 2,8,6>3,9 2,9,1>3,10 6,9,2>7,10 9,9,1>10,10 2,10,1>3,11 10,2,1>9,3 10,3,2>9,4 10,4,3>9,5 9,5,4>8,6 9,6,5>8,7 9,7,5>8,8 10,8,4>9,9 13,10,1>12,11 4,11,1>4,10 11,11,1>11,10 4,12,1>4,11 7,12,2>7,11 11,12,1>11,11 7,13,2>7,12 10,13,2>10,12 5,14,6>5,13 4,10,2>5,10 4,11,2>5,11 3,12,2>4,12 10,10,1>9,10 13,10,1>12,10 10,11,2>9,11 8,1,2>7,3 9,2,1>8,4 9,3,1>8,5",
+      "size": "16x16",
+      "sprite": "mekanismadditions:item/baby_parched_spawn_egg",
+      "texture": "minecraft:item/parched_spawn_egg",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "16x16",
+      "runs": "10,5,1>9,5 9,6,3>8,6 6,7,1>5,7 10,7,2>9,7 13,7,1>12,7 9,8,5>8,8 7,9,7>6,9 8,10,6>7,10 8,11,1>7,11 11,11,3>10,11 8,12,1>7,12 10,12,3>9,12 11,13,1>10,13 5,2,1>6,3 4,3,3>5,4 3,4,4>4,5 3,5,4>4,6 2,6,2>3,7 5,6,2>6,7 2,7,5>3,8 2,8,1>3,9 2,9,1>3,10 2,10,1>3,11 8,4,1>9,4 3,9,2>4,9 3,10,3>4,10 3,11,2>4,11 7,11,1>8,11 3,12,3>4,12 7,12,1>8,12 4,13,1>5,13 10,2,1>9,3 9,3,1>8,4 11,3,1>10,4 9,4,1>8,5 11,4,2>10,5 12,5,1>11,6 9,6,1>8,7 12,6,1>11,7 7,12,1>6,11 7,14,4>6,13",
+      "size": "16x16",
+      "sprite": "mekanismadditions:item/baby_skeleton_spawn_egg",
+      "texture": "minecraft:item/skeleton_spawn_egg",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "16x16",
+      "runs": "10,2,1>9,3 9,3,3>8,4 7,4,6>6,5 8,5,5>7,6 6,6,1>5,7 8,6,6>7,7 8,7,6>7,8 9,8,5>8,9 11,10,1>10,11 10,11,1>9,12 6,4,1>6,3 6,5,1>6,4 6,9,1>6,8 4,10,1>4,9 4,11,1>4,10 8,11,4>8,10 3,12,1>3,11 7,12,2>7,11 4,13,1>4,12 6,13,3>6,12 11,13,1>11,12 5,14,6>5,13 4,3,1>5,4 6,3,1>7,4 3,4,2>4,5 3,5,2>4,6 2,6,2>3,7 2,7,3>3,8 2,8,1>3,9 4,8,3>5,9 4,9,1>5,10 5,10,1>6,11 11,10,1>12,11 5,6,1>6,6 5,7,1>6,7 2,10,1>3,10 5,10,1>6,10 3,11,2>4,11 13,10,1>12,10 10,11,1>9,11 12,11,1>11,11 7,10,1>7,10 5,12,1>5,12 10,12,1>10,12",
+      "size": "16x16",
+      "sprite": "mekanismadditions:item/baby_stray_spawn_egg",
+      "texture": "minecraft:item/stray_spawn_egg",
+      "type": "mekanism:game_texture"
+    },
+    {
+      "of": "16x16",
+      "runs": "10,4,1>9,4 9,5,1>8,5 11,5,1>10,5 6,6,1>5,6 11,6,1>10,6 10,7,2>9,7 13,7,1>12,7 7,8,7>6,8 7,9,1>6,9 10,9,4>9,9 10,10,4>9,10 6,11,1>5,11 8,11,1>7,11 10,11,4>9,11 10,12,3>9,12 11,13,1>10,13 5,6,1>6,6 7,6,1>8,6 2,7,1>3,7 5,7,2>6,7 2,8,3>3,8 2,9,3>3,9 6,9,1>7,9 2,10,4>3,10 2,11,2>3,11 5,11,1>6,11 7,11,1>8,11 3,12,3>4,12 4,13,1>5,13 6,0,4>6,3 5,1,1>5,4 10,1,1>10,4 4,2,1>4,5 11,2,1>11,5 9,3,1>9,6 8,6,1>8,9 7,7,2>7,10 7,6,2>5,5 13,7,1>11,6 10,8,1>8,7 9,13,2>7,12 8,14,3>6,13 5,3,2>6,4 6,4,1>7,5 6,5,1>7,6 3,6,2>4,7",
+      "size": "16x16",
+      "sprite": "mekanismadditions:item/baby_wither_skeleton_spawn_egg",
+      "texture": "minecraft:item/wither_skeleton_spawn_egg",
+      "type": "mekanism:game_texture"
     }
   ]
 }

@@ -2360,7 +2360,7 @@ pub const CHEMICALS_JSON: &str = r#####"{
 "#####;
 
 /// The GUI sprites' width and height in pixels, by name.
-pub const SPRITE_SIZES: [(&str, u16, u16); 296] = [
+pub const SPRITE_SIZES: [(&str, u16, u16); 292] = [
     ("mekanism:amplifier/contents", 18, 18),
     ("mekanism:amplifier/entity", 18, 18),
     ("mekanism:amplifier/off", 18, 18),
@@ -2423,7 +2423,6 @@ pub const SPRITE_SIZES: [(&str, u16, u16); 296] = [
     ("mekanism:button/radio/no_selected", 8, 8),
     ("mekanism:button/radio/selected", 8, 8),
     ("mekanism:button/radioactive", 18, 18),
-    ("mekanism:button/recipe_book", 18, 18),
     ("mekanism:button/recipe_viewer_frequency", 18, 18),
     ("mekanism:button/recipe_viewer_inventory", 18, 18),
     ("mekanism:button/rename", 18, 18),
@@ -2574,8 +2573,6 @@ pub const SPRITE_SIZES: [(&str, u16, u16); 296] = [
     ("mekanism:redstone_control/high", 18, 18),
     ("mekanism:redstone_control/low", 18, 18),
     ("mekanism:redstone_control/pulse", 16, 32),
-    ("mekanism:scroll/bar", 12, 15),
-    ("mekanism:scroll/bar_inactive", 12, 15),
     ("mekanism:scroll/list_bar", 4, 4),
     ("mekanism:scroll/list_border", 6, 6),
     ("mekanism:scroll/list_selection", 2, 2),
@@ -2625,7 +2622,6 @@ pub const SPRITE_SIZES: [(&str, u16, u16); 296] = [
     ("mekanism:tab/heat_info_stp", 26, 26),
     ("mekanism:tab/warning_info_left", 26, 26),
     ("mekanism:tab/warning_info_right", 26, 26),
-    ("mekanism:tab/xp_containment", 18, 18),
     ("mekanism:teleporter/needs_energy", 18, 18),
     ("mekanism:teleporter/no_frame", 18, 18),
     ("mekanism:teleporter/no_frequency", 18, 18),

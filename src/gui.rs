@@ -94,12 +94,25 @@ pub fn side_holder(draw: &mut dyn DrawContext, rect: [f32; 4], left: bool, tint:
 /// screen's left edge (`left`, x = -26) or right edge, with an 18 × 18 button showing `overlay`.
 /// `rect` is the holder's, in screen pixels.
 pub fn side_tab(draw: &mut dyn DrawContext, rect: [f32; 4], left: bool, tint: u32, overlay: &str) {
+    let button = empty_tab(draw, rect, left, tint);
+    whole(draw, overlay, button, None);
+}
+
+/// The stored experience's tab (`GuiXpContainmentTab`). Mekanism's `tab/xp_containment` is the
+/// game's experience bottle, so this draws the player's own.
+pub fn xp_tab(draw: &mut dyn DrawContext, rect: [f32; 4], left: bool) {
+    let [x, y, w, h] = empty_tab(draw, rect, left, crate::laser::XP_TAB_COLOR);
+    whole(draw, "item/experience_bottle", [x + 1.0, y + 1.0, w - 2.0, h - 2.0], None);
+}
+
+/// A side tab's holder and its button, whose place it gives.
+fn empty_tab(draw: &mut dyn DrawContext, rect: [f32; 4], left: bool, tint: u32) -> [f32; 4] {
     side_holder(draw, rect, left, tint);
     let button = tab_button(rect, left);
     if !sliced(draw, "mekanism:button", [200.0, 20.0], 2.0, button) {
         draw.fill(button, 0xFF_8B_8B_8B);
     }
-    whole(draw, overlay, button, None);
+    button
 }
 
 /// `blitSprite`: the whole of `sprite` over `to`, whatever its size (`DrawContext::sprite` takes the

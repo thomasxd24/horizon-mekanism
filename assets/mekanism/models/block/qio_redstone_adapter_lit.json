@@ -913,7 +913,7 @@
   ],
   "parent": "mekanism:block/flat_model",
   "textures": {
-    "1": "mekanism:block/lit_redstone_torch",
+    "1": "minecraft:block/redstone_torch",
     "2": "mekanism:block/models/qio_bus",
     "3": "mekanism:block/models/leds",
     "particle": "mekanism:block/models/qio_bus"

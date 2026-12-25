@@ -39,6 +39,9 @@ jobs:
       # Every id a generated tag, model, blockstate or item definition names exists in the mod or vanilla.
       - name: Converted content names only ids that exist
         run: python3 tools/check_refs.py
+      # No packaged texture is Minecraft's own picture, copied or recoloured (the registry's policy).
+      - name: No Minecraft texture is packaged
+        run: python3 tools/check_textures.py
       # Fetches the pinned SDK into .horizon/sdk and checks the mod against it.
       - name: cargo horizon-mod check
         run: cargo horizon-mod check

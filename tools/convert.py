@@ -201,6 +201,11 @@ COLORS = [
 
 # Asset folders copied from a module's own namespace. Others (shaders, render, texts,
 # female_gender_mod) belong to Java renderers or other mods' integrations.
+# Mekanism's near copies of Minecraft's textures: the models name the game's own instead.
+GAME_TEXTURES = {
+    "mekanism:block/bio_fuel_block_bottom": "minecraft:block/barrel_bottom",
+    "mekanism:block/lit_redstone_torch": "minecraft:block/redstone_torch",
+}
 ASSET_DIRS = {"blockstates", "models", "items", "textures", "lang", "sounds", "particles", "equipment", "atlases"}
 ASSET_FILES = {"sounds.json"}
 SKIP_SUFFIXES = (".blend", ".blend1", ".bbmodel", ".py", ".txt", ".md")
@@ -1190,7 +1195,24 @@ class Converter:
             return parts[1] in ASSET_FILES
         return parts[1] in ASSET_DIRS
 
+    def game_textures(self) -> dict:
+        """Leaves out the textures that are Minecraft's own pictures, copied or recoloured
+        (`tools/overrides/game_textures.json`, by `tools/gen_game_textures.py`): ones drawn for this
+        mod stand in, `src/game_textures.rs` makes them from the player's textures, or models and
+        screens name the game's own. `tools/check_textures.py` fails when one is back."""
+        made = load(self.out / "tools/overrides/game_textures.json")
+        for rel in made["left_out"]:
+            drawn = self.out / "tools/overrides/assets" / rel
+            if drawn.exists():
+                self.assets[rel] = drawn
+                self.report.count("assets.textures_drawn")
+            else:
+                del self.assets[rel]
+                self.report.count("assets.textures_from_the_game")
+        return made
+
     def write_assets(self) -> None:
+        made = self.game_textures()
         for rel, src in sorted(self.assets.items()):
             if not self.keep_asset(rel):
                 if rel.split("/")[0] in OWN | {"minecraft"}:
@@ -1214,7 +1236,7 @@ class Converter:
                 self.collect_components(d)
                 d["model"] = self.fix_item_model(d["model"], rel)
                 dump(dst, d)
-            elif parts[1] == "atlases" and rel.endswith(".json") and len(self.asset_layers.get(rel, [])) > 1:
+            elif rel in ("minecraft/atlases/blocks.json", "minecraft/atlases/items.json") or parts[1] == "atlases" and rel.endswith(".json") and len(self.asset_layers.get(rel, [])) > 1:
                 # Several modules add to one atlas: the packs' sources add up.
                 sources = []
                 for layer in self.asset_layers[rel]:
@@ -1232,6 +1254,8 @@ class Converter:
                     sources.append({"type": "minecraft:directory", "source": "entity/robit", "prefix": "entity/robit/"})
                     # The MekaSuit's see-through modulator tank (src/mekasuit_model.rs).
                     sources.append({"type": "minecraft:single", "resource": "mekanism:entity/armor/mekasuit_gravitational_modulator"})
+                # The textures made from the game's own while it loads (src/game_textures.rs).
+                sources += made.get(Path(rel).stem, [])
                 dump(dst, {"sources": sources})
             elif parts[1] == "blockstates" and rel.endswith(".json"):
                 dump(dst, self.fix_blockstate(load(src), rel))
@@ -1544,6 +1568,8 @@ class Converter:
         return dict(d, variants=variants)
 
     def fix_model(self, d, rel):
+        if d.get("textures"):
+            d = {**d, "textures": {k: GAME_TEXTURES.get(t, t) if isinstance(t, str) else t for k, t in d["textures"].items()}}
         loader = d.get("loader")
         if loader == "mekanism:energy_cube":
             return self.energy_cube_model(d, rel)

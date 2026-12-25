@@ -12,6 +12,8 @@ For what's left to port, see [PARITY.md](PARITY.md) (its "Next" list) and [API_G
 | `assets/`, `data/` | Generated from Mekanism by `tools/convert.py`: never edit by hand |
 | `tools/convert.py` | The converter: Mekanism's resources and generated data to Horizon's content format |
 | `tools/check_refs.py` | Self-check run in CI: every id a generated tag, model, blockstate or item definition names exists |
+| `tools/check_textures.py` | Self-check run in CI: no texture in `assets/` is Minecraft's own picture, copied or recoloured |
+| `tools/gen_game_textures.py` | Takes Minecraft's pictures out of Mekanism's textures (see [Minecraft's textures](#minecrafts-textures)) |
 | `tools/vanilla_ids.json` | Vanilla 26.4.1's ids (blocks, items, entity types, tags, models, textures...) the two scripts check against |
 | `tools/overrides/` | Hand-written content the converter merges in (block classes, stats) |
 | `docs/API_GAPS.md`, `docs/issues/` | Missing mod API hooks, with ready-to-post issue drafts |
@@ -55,6 +57,7 @@ git -C /tmp/mek fetch -q --depth 1 https://github.com/mekanism/Mekanism "$(cat t
 git -C /tmp/mek checkout -q FETCH_HEAD
 python3 tools/convert.py --mekanism /tmp/mek
 python3 tools/check_refs.py   # fails if anything names an id neither the mod nor vanilla provides
+python3 tools/check_textures.py   # fails if a packaged texture is one of Minecraft's
 ```
 
 The converter is deterministic: running it twice gives the same files. It also writes
@@ -72,10 +75,37 @@ png files in `textures.txt`, then run `python3 tools/check_refs.py --snapshot <t
    (content or `docs/CONVERTER_REPORT.md`) differs.
 2. `python3 tools/check_refs.py`: every tag, model, blockstate, item and data component id exists
    in the mod or in vanilla 26.4.1, and no mod component sits in a vanilla recipe or loot table.
-3. `cargo horizon-mod check`, `cargo test`, `python3 tools/host_tests.py`,
+3. `python3 tools/check_textures.py`: no packaged texture is one of Minecraft's, copied or recoloured.
+4. `cargo horizon-mod check`, `cargo test`, `python3 tools/host_tests.py`,
    `cargo clippy --all-targets -- -D warnings`.
 4. Builds the `.hmod` and checks it. On `main`, publishes it as the latest `build-*` release, which
    `horizon-launcher mods add-github` / `update-github` downloads.
 
 CI can't start the game (that needs Mojang's 26.4.1 files): the in-game checks are in [E2E.md](E2E.md).
 Registry releases (`v*` tags) are described in [PUBLISHING.md](PUBLISHING.md).
+
+## Minecraft's textures
+
+Some of Mekanism's textures are Minecraft's pictures, copied or in other colours, or have parts of
+them. The Horizon registry doesn't allow those in a package, so `tools/gen_game_textures.py` sorts
+them out and `tools/convert.py` leaves them out (`left_out` in `tools/overrides/game_textures.json`):
+
+- **Copies** aren't shipped: the models and screens name the game's texture (the QIO's scroll bar,
+  the experience bottle, the adapter's torch, the bio fuel block's bottom).
+- **Recolours and mixes** are made while the game loads, from the player's own textures
+  (`src/game_textures.rs`, an atlas source): horse and nautilus armour, the HDPE elytra's icons, the
+  bronze nugget, ores, spears, the netherite paxel, the electric bow's arrows, the baby mobs and their
+  eggs, the Robit's allay costume and the bio fuel block. The package has only the colours, and
+  Mekanism's own pixels. A resource pack that changes the game's texture changes these too.
+- **Liquids** in Mekanism are Minecraft's water in grey. The script draws new ones from noise.
+- The **dye base** lies in a clay dish the script draws, not in the game's dye bowl.
+
+Run it by hand after a new Mekanism or Minecraft version, then the converter:
+
+```
+python3 tools/gen_game_textures.py --mekanism /tmp/mek --vanilla <extracted client jar>
+```
+
+`tools/check_textures.py` compares every packaged texture with fingerprints of Minecraft's
+(`tools/vanilla_textures.json`: hashes, no pixels). It finds exact copies and one-to-one recolours. It
+doesn't find a crop or a redrawn shape, so look at new textures yourself too.

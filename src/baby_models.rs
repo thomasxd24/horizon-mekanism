@@ -296,10 +296,10 @@ fn overlay_frame(hurt: bool, swelling: f32) -> Option<u32> {
 }
 
 #[derive(Debug, PartialEq)]
-struct Image {
-    width: u32,
-    height: u32,
-    rgba: Vec<u8>,
+pub(crate) struct Image {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) rgba: Vec<u8>,
 }
 
 /// The hurt red, and for a creeper then the flash's whites, one under the other: each only where
@@ -418,7 +418,7 @@ fn inflate(data: &[u8], limit: usize) -> Option<Vec<u8>> {
 }
 
 /// Reads a PNG as the game's textures are: not interlaced, at most eight bits a channel.
-fn png(file: &[u8]) -> Option<Image> {
+pub(crate) fn png(file: &[u8]) -> Option<Image> {
     let mut rest = file.strip_prefix(b"\x89PNG\r\n\x1a\n")?;
     let (mut head, mut palette, mut alphas, mut packed): (&[u8], &[u8], &[u8], _) = (&[], &[], &[], Vec::new());
     while let Some((n, after)) = rest.split_first_chunk::<4>() {

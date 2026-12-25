@@ -1018,7 +1018,7 @@ impl mod_api::BlockEntityPart for Laser {
         // `GuiXpContainmentTab` (right, 62, tinted) while the upgrade is in.
         if event.data.get(4) == Some(&1) {
             let [x, y, w, h] = XP_TAB;
-            crate::gui::side_tab(draw, [ox + x, oy + y, w, h], false, XP_TAB_COLOR, "mekanism:tab/xp_containment");
+            crate::gui::xp_tab(draw, [ox + x, oy + y, w, h], false);
         }
     }
 }

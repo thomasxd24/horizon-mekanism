@@ -255,7 +255,7 @@ pub fn draw(host: &dyn ClientHost, spec: Spec, draw: &mut dyn DrawContext, origi
     let xp = crate::xp_containment::counts(spec.id) && component(host).has(crate::xp_containment::UPGRADE);
     XP_SHOWN.with(|x| x.set(xp));
     if xp {
-        crate::gui::side_tab(draw, at(spec.xp_tab()), false, crate::laser::XP_TAB_COLOR, "mekanism:tab/xp_containment");
+        crate::gui::xp_tab(draw, at(spec.xp_tab()), false);
     }
     crate::security_tab::machine_screen();
     THIS_FRAME.with(|f| f.set(Some(spec)));
