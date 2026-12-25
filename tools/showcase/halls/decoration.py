@@ -215,7 +215,9 @@ def baby_mobs(h):
         h.sign((front - 1, 1, z), ["Baby"] + words, facing="west")
 
         def make(at, name=name, held=held, i=i):
-            holds = f',equipment:{{mainhand:{{id:"minecraft:{held}",count:1}}}}' if held else ""
+            # Without its attribute modifiers: Horizon (4d72ee1) has no attributes for a mod's
+            # mob and logs a refused one every tick (the wither skeleton's sword).
+            holds = f',equipment:{{mainhand:{{id:"minecraft:{held}",count:1,components:{{"minecraft:attribute_modifiers":[]}}}}}}' if held else ""
             # `.0`: a whole x would be moved to the middle of its block.
             return (f"summon {A}baby_{name} {at[0]}.0 {at[1]} {at[2] + 0.5:g} "
                     f"{{UUID:[I;1835297377,1819243375,1650549369,{i + 1}],NoAI:1b,PersistenceRequired:1b,"
