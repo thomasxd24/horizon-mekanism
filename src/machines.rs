@@ -754,6 +754,39 @@ fn apply(recipe: &Recipe, items: &mut [Option<ItemStack>], tank: &mut ChemicalTa
     }
 }
 
+const SMELTER: &str = "energized_smelter";
+
+/// Whether a smelting recipe takes `stack`.
+pub(crate) fn smelts(host: &dyn Host, stack: &ItemStack) -> bool {
+    let recipes = RECIPES.read().unwrap();
+    recipes.as_ref().and_then(|r| r.get("minecraft:smelting")).is_some_and(|all| all.iter().any(|r| r.input().ingredient.test(host, stack)))
+}
+
+/// A tick of smelting outside a block (the Robit's `recipeCacheLookupMonitor`), from slot
+/// `slots[0]` into `slots[1]` at the energized smelter's use; `nbt` keeps the experience.
+pub(crate) fn smelt_step(host: &dyn Host, items: &mut [Option<ItemStack>], slots: [usize; 2], energy: &mut i64, progress: &mut u32, ticks: u32, nbt: &mut Compound) {
+    let recipes = RECIPES.read().unwrap();
+    let (Some(recipes), Some(def)) = (recipes.as_ref(), machine::MACHINES.iter().find(|m| m.id == SMELTER)) else { return };
+    let proc = Proc { input: slots[0], extra: None, outputs: [Some(slots[1]), None] };
+    let mut tank = ChemicalTank::new(0);
+    let recipe = find_recipe(def, recipes, host, items, &tank, proc);
+    let can_run = recipe.is_some_and(|r| outputs_fit(r, items, host, proc));
+    let per_tick = crate::config::usage::ENERGIZED_SMELTER.get();
+    if machine::process(energy, progress, per_tick, ticks, can_run) == machine::Step::Finished
+        && let Some(recipe) = recipe
+    {
+        finish(recipe, items, &mut tank, proc, recipes, nbt, 0);
+    }
+}
+
+/// The [`warn`] bits of [`smelt_step`]'s recipe.
+pub(crate) fn smelt_issues(host: &dyn Host, items: &[Option<ItemStack>], slots: [usize; 2], energy: i64) -> i32 {
+    let recipes = RECIPES.read().unwrap();
+    let (Some(recipes), Some(def)) = (recipes.as_ref(), machine::MACHINES.iter().find(|m| m.id == SMELTER)) else { return 0 };
+    let proc = Proc { input: slots[0], extra: None, outputs: [Some(slots[1]), None] };
+    recipe_issues(def, recipes, host, items, &ChemicalTank::new(0), proc, 1, energy < crate::config::usage::ENERGIZED_SMELTER.get())
+}
+
 /// Where the upgrade slots sit: off the screen, as Mekanism keeps them in the upgrade window
 /// (`machine_screen.rs`). Not `None`: Horizon refuses every click on a slot a screen hides.
 const OFF_SCREEN: Option<[f32; 2]> = Some([-10_000.0, -10_000.0]);

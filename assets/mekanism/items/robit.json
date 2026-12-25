@@ -1,6 +1,103 @@
 {
   "model": {
-    "model": "mekanism:item/robit_transforms",
-    "type": "minecraft:model"
+    "cases": [
+      {
+        "model": {
+          "model": "mekanism:item/robit/ace",
+          "type": "minecraft:model"
+        },
+        "when": "mekanism:ace"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/robit/agender",
+          "type": "minecraft:model"
+        },
+        "when": "mekanism:agender"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/robit/allay",
+          "type": "minecraft:model"
+        },
+        "when": "mekanism:allay"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/robit/aro",
+          "type": "minecraft:model"
+        },
+        "when": "mekanism:aro"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/robit/bi",
+          "type": "minecraft:model"
+        },
+        "when": "mekanism:bi"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/robit/enby",
+          "type": "minecraft:model"
+        },
+        "when": "mekanism:enby"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/robit/gay",
+          "type": "minecraft:model"
+        },
+        "when": "mekanism:gay"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/robit/genderfluid",
+          "type": "minecraft:model"
+        },
+        "when": "mekanism:genderfluid"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/robit/lesbian",
+          "type": "minecraft:model"
+        },
+        "when": "mekanism:lesbian"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/robit/pan",
+          "type": "minecraft:model"
+        },
+        "when": "mekanism:pan"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/robit/pride",
+          "type": "minecraft:model"
+        },
+        "when": "mekanism:pride"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/robit/robit",
+          "type": "minecraft:model"
+        },
+        "when": "mekanism:robit"
+      },
+      {
+        "model": {
+          "model": "mekanism:item/robit/trans",
+          "type": "minecraft:model"
+        },
+        "when": "mekanism:trans"
+      }
+    ],
+    "fallback": {
+      "model": "mekanism:item/robit/robit",
+      "type": "minecraft:model"
+    },
+    "property": "mekanism:robit_skin",
+    "type": "minecraft:select"
   }
 }

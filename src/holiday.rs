@@ -80,6 +80,12 @@ fn themed(amount: usize, colors: &[&str]) -> String {
     (0..amount).map(|i| format!("{{\"text\":\"-\",\"color\":\"{}\"}}", colors[i % colors.len()])).collect::<Vec<_>>().join(",")
 }
 
+/// `HolidayManager.hasRobitSkinsToday`.
+pub fn robit_skins_today(_: &dyn mod_api::Host) -> bool {
+    let (m, d, _, _) = today();
+    on(m, d) == Some(Holiday::Pride)
+}
+
 /// The chat lines of `holiday`'s greeting to `name`, as tellraw JSON (`Holiday.getMessage`,
 /// `notify`), the borders included.
 pub fn message(holiday: Holiday, name: &str, year: i64) -> Vec<String> {

@@ -16,10 +16,12 @@ const GRIP: f32 = 18.0;
 /// The delete dialog of the frequency screens (`GuiConfirmationDialog`), centred on its screen.
 const CONFIRMATION: &str = "frequency_delete";
 /// The windows whose places are saved, with their `WindowType.saveName` and its title.
-const SAVED: [(&str, &str, &str); 3] = [
+const SAVED: [(&str, &str, &str); 5] = [
     ("color", "color", "Color"),
     (CONFIRMATION, "confirmation", "Confirmation"),
     ("mekasuit_helmet", "mekasuit_helmet", "Mekasuit Helmet"),
+    ("rename", "rename", "Rename"),
+    ("skin_select", "skin_select", "Skin Select"),
 ];
 /// A coordinate's setting while its window has no place yet (Mekanism: `Integer.MAX_VALUE`), one
 /// past the largest place.

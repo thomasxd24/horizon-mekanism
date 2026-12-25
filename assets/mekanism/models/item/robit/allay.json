@@ -1,0 +1,6 @@
+{
+  "parent": "mekanism:item/robit/base_robit_allay",
+  "textures": {
+    "robit": "mekanism:entity/robit/allay"
+  }
+}

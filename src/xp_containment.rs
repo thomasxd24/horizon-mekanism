@@ -214,6 +214,20 @@ pub fn collect(host: &mut dyn ServerHost, nbt: &mut Compound, player: u128) -> b
     true
 }
 
+/// Keeps the experience of what is made from now on, as a Robit always does.
+pub fn contain(nbt: &mut Compound) {
+    let mut store = Store::read(nbt);
+    if !store.had {
+        let _ = store.changed(true);
+        store.write(nbt);
+    }
+}
+
+/// `popExperience`: drops what `nbt` contained at `pos`.
+pub fn spill(nbt: &Compound, dimension: &str, pos: [i32; 3]) {
+    crate::laser::drop_experience_in(dimension, pos, worth(&Store::read(nbt).used));
+}
+
 /// `preRemoveSideEffects`: a removed machine drops what it contained.
 pub fn pre_remove(nbt: &Compound, pos: [i32; 3]) {
     let store = Store::read(nbt);

@@ -87,7 +87,7 @@ pub const TRIGGERS: [(&str, bool); 12] = [
     ("mekanism:configuration_card", true),
     ("mekanism:damage", true),
     ("mekanism:unbox_cardboard_box", true),
-    ("mekanism:change_robit_skin", false),
+    ("mekanism:change_robit_skin", true),
     ("mekanism:view_vibrations", true),
     ("mekanism:sps_experiment", true),
     ("mekanism:block_laser", true),

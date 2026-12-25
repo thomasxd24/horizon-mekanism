@@ -33,6 +33,11 @@
       "type": "minecraft:directory"
     },
     {
+      "prefix": "entity/robit/",
+      "source": "entity/robit",
+      "type": "minecraft:directory"
+    },
+    {
       "resource": "mekanism:entity/armor/mekasuit_gravitational_modulator",
       "type": "minecraft:single"
     }

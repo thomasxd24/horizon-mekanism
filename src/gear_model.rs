@@ -120,23 +120,20 @@ struct Worn;
 /// `posed` gives a part's posed frame.
 pub(crate) fn stand_parts(
     (chest, feet, _): (u8, u8, u8),
-    baby: Option<f32>,
     posed: impl Fn(HumanoidPart) -> Option<crate::stand_model::Affine>,
 ) -> Vec<(ModelRef, crate::stand_model::Affine)> {
     let mut out = Vec::new();
-    let aged = |m: crate::stand_model::Affine| baby.map_or(m, |s| m.scale([s; 3]));
     if let Some((_, id, jetpack)) = CHEST_ITEMS.get(usize::from(chest).wrapping_sub(1))
         && let (Some(model), Some(body)) = (model(id), posed(HumanoidPart::Body))
     {
-        let m = aged(body).translate(chest_offset(*jetpack, baby.is_some()));
+        let m = body.translate(chest_offset(*jetpack, false));
         let m = if *jetpack { m.scale([1.02, -1.02, -1.02]) } else { m.scale([1.0, -1.0, -1.0]) };
         out.push((model, m.translate([-0.5; 3])));
     }
     if let Some((_, left, right)) = FEET_ITEMS.get(usize::from(feet).wrapping_sub(1)) {
         for (part, id, xo) in [(HumanoidPart::LeftLeg, left, -0.65), (HumanoidPart::RightLeg, right, -0.375)] {
             let (Some(model), Some(leg)) = (model(id), posed(part)) else { continue };
-            let m = if baby.is_some() { aged(leg).translate([0.0, -0.2, 0.0]) } else { leg };
-            out.push((model, m.translate([xo, 1.0, 0.525]).scale([1.02, -1.02, -1.02])));
+            out.push((model, leg.translate([xo, 1.0, 0.525]).scale([1.02, -1.02, -1.02])));
         }
     }
     out

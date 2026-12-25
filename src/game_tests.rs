@@ -32,6 +32,8 @@ pub enum Check {
     /// The machine takes up to `joules` from a cable above it, by the upgrades it has
     /// (`MachineEnergyContainer.getCapacityAsLong`), and no more.
     EnergyCapacity { pos: [i32; 3], joules: u32 },
+    /// A Robit put on the chargepad at `pos` works ([`crate::robit::game_test`]).
+    Robit { pos: [i32; 3] },
     /// A full hive put at `pos` gives its honey to the Meka-Tool, and its bee's time is up.
     HiveSheared { pos: [i32; 3] },
     /// Some slot of the first 27 holds at least `min` of `item` (a chest).
@@ -338,6 +340,7 @@ pub const TESTS: &[Test] = &[
         checks: &[Check::Entities { pos: [1, 1, 1], kind: "minecraft:pig", count: 0 }, Check::Entities { pos: [1, 1, 1], kind: "minecraft:item", count: 1 }],
         known_failure: None,
     },
+    Test { id: "entity/robit", structure: "robit_chargepad", setup_ticks: 5, checks: &[Check::Robit { pos: [1, 1, 1] }], known_failure: None },
     // The game's own freezing makes a baby stray of a baby skeleton, not a grown one.
     Test {
         id: "additions/baby_conversion",
@@ -865,6 +868,9 @@ impl GameTestFunction for Run {
                 if let Check::BabyHealth { pos } = c {
                     return baby_health(host, context, *pos).err();
                 }
+                if let Check::Robit { pos } = c {
+                    return crate::robit::game_test(host, context.level, context.absolute_pos(*pos)).err();
+                }
                 if let Check::HiveSheared { pos } = c {
                     return hive_sheared(host, context, *pos).err();
                 }
@@ -1165,6 +1171,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::BoundingReplaced { pos, .. }
         | Check::Entangled { pos, .. }
         | Check::HiveSheared { pos }
+        | Check::Robit { pos }
         | Check::BabyFreezes { pos }
         | Check::CraftTanks { pos, .. }
         | Check::BinKeeps { pos, .. }
@@ -1222,6 +1229,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::BoundingReplaced { .. }
         | Check::Entangled { .. }
         | Check::HiveSheared { .. }
+        | Check::Robit { .. }
         | Check::BabyFreezes { .. }
         | Check::CraftTanks { .. }
         | Check::BinKeeps { .. }

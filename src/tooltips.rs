@@ -348,7 +348,7 @@ fn owner_name(host: &dyn ClientHost, owner: u128) -> String {
 }
 
 /// `UUID.toString`.
-fn uuid_text(id: u128) -> String {
+pub(crate) fn uuid_text(id: u128) -> String {
     let h = format!("{id:032x}");
     format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
 }

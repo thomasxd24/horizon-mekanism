@@ -76,6 +76,9 @@ mod generated {
     include!("generated/tables.rs");
 }
 mod advancements;
+mod robit;
+mod robit_menu;
+mod robit_screen;
 mod bins;
 mod block_fx;
 mod component_recipes;
@@ -340,6 +343,9 @@ impl Hooks for Mekanism {
         baby_mobs::register(r, ctx);
         mob_gear::register(r);
         obsidian_tnt::register(r);
+        robit::register(r);
+        robit_menu::register(r);
+        robit_screen::register(r);
         // Last: after every block entity type's own Parts (the first update tag wins).
         security_tab::attach_tags(r);
     }
@@ -374,6 +380,7 @@ impl Hooks for Mekanism {
         mekasuit::entity_left(event.entity);
         baby_mobs::left(event.entity);
         worn::left(event.entity);
+        robit::left(event.entity);
     }
 
     fn item_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ItemTooltipEvent<'_>) {
@@ -426,11 +433,23 @@ impl Hooks for Mekanism {
         if sps::struck(event.source.damage_type) {
             event.container.set_new_damage(0.0);
         }
+        if robit::incoming_damage(event) == Flow::Cancel {
+            return Flow::Cancel;
+        }
         mekasuit::incoming_damage(&*level, event)
     }
 
     fn living_damage_pre(&self, level: &mut dyn mod_api::LevelRandomHost, event: &mut mod_api::LivingDamagePreEvent<'_>) {
         mekasuit::damage_pre(&*level, event);
+        robit::damage_pre(event);
+    }
+
+    fn living_change_target(&self, host: &dyn mod_api::Host, event: &mut mod_api::LivingChangeTargetEvent<'_>) -> Flow {
+        robit::change_target(host, event)
+    }
+
+    fn register_entity_renderers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterEntityRenderersEvent<'_>) {
+        robit_screen::register_renderer(event);
     }
 
     fn get_enchantment_level(&self, event: &mut mod_api::GetEnchantmentLevelEvent<'_>) {
@@ -526,6 +545,7 @@ impl Hooks for Mekanism {
             frequencies::tick();
             freq_select::tick(host);
             qio_select::tick(host);
+            robit_menu::tick(host);
             item_chemicals::tick();
         }
     }
@@ -539,6 +559,7 @@ impl Hooks for Mekanism {
     fn menu_closed(&self, _: &mut dyn ServerHost, event: &mut mod_api::MenuClosedEvent) {
         qio_dashboard::closed(event);
         portable_teleporter::closed(event);
+        robit_menu::closed(event);
         dictionary::menu_closed(event);
         freq_select::closed_menu(event);
         personal::closed(event);
@@ -548,7 +569,7 @@ impl Hooks for Mekanism {
     }
 
     fn component_types(&self, _: &RegistrationContext, event: &mut ComponentTypesEvent<'_>) {
-        for id in generated::COMPONENT_TYPES.iter().chain(&["mekanism:robit_name", energy_items::COMPONENT, bins::CONTENTS, fusion::COMPONENT, keep::COMPONENT, gear::JETPACK_MODE, gear::FREE_RUNNER_MODE, gear::SCUBA_TANK_MODE, disassembler::MODE, qio::CONTENTS, teleporter::LINK, modules::CONTAINER, modules::MODULE_TYPE, config_card::COMPONENT, cardboard::COMPONENT, liquifier::COMPONENT, assemblicator::COMPONENT, portable_qio::LINK, portable_qio::GRIDS, weapons::BOW_MODE, weapons::FLAMETHROWER_MODE, dropper::FLUID, fluid_tank_item::BUCKET_MODE]) {
+        for id in generated::COMPONENT_TYPES.iter().chain(&[robit::NAME, robit::MANUAL, energy_items::COMPONENT, bins::CONTENTS, fusion::COMPONENT, keep::COMPONENT, gear::JETPACK_MODE, gear::FREE_RUNNER_MODE, gear::SCUBA_TANK_MODE, disassembler::MODE, qio::CONTENTS, teleporter::LINK, modules::CONTAINER, modules::MODULE_TYPE, config_card::COMPONENT, cardboard::COMPONENT, liquifier::COMPONENT, assemblicator::COMPONENT, portable_qio::LINK, portable_qio::GRIDS, weapons::BOW_MODE, weapons::FLAMETHROWER_MODE, dropper::FLUID, fluid_tank_item::BUCKET_MODE]) {
             if !event.types.iter().any(|t| t == id) {
                 event.types.push(id.to_string());
             }
@@ -779,6 +800,7 @@ impl Hooks for Mekanism {
         baby_models::client_tick(host);
         worn::client_tick(&*host);
         stand_model::client_tick(&*host);
+        robit_screen::client_tick(host);
     }
 
     fn register_particle_providers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterParticleProvidersEvent<'_>) {
@@ -790,6 +812,7 @@ impl Hooks for Mekanism {
         visuals::standalone_models(event);
         looks::standalone_models(event);
         gear_model::standalone_models(event);
+        robit_screen::standalone_models(event);
         mekasuit_model::standalone_models(event);
         stand_model::standalone_models(event);
         balloons::standalone_models(event);
@@ -801,6 +824,7 @@ impl Hooks for Mekanism {
         visuals::resolve(&*host);
         looks::resolve(&*host);
         gear_model::resolve(&*host);
+        robit_screen::resolve(&*host);
         mekasuit_model::resolve(&*host);
         stand_model::resolve(&*host);
         balloons::resolve(&*host);
@@ -879,7 +903,7 @@ impl Hooks for Mekanism {
 
     fn entity_interact(&self, host: HostSide<'_>, event: &mut mod_api::EntityInteractEvent<'_>) -> Option<mod_api::InteractionResult> {
         let mut host = host;
-        balloons::interact(host.reborrow(), event).or_else(|| readers::interact(host, event))
+        robit::interact(host.reborrow(), event).or_else(|| balloons::interact(host.reborrow(), event)).or_else(|| readers::interact(host, event))
     }
 
     fn attack_entity(&self, host: &mut dyn ServerHost, event: &mut mod_api::AttackEntityEvent<'_>) -> Flow {
@@ -903,6 +927,7 @@ impl Hooks for Mekanism {
         dictionary::render(host, event);
         radial::render(host, event);
         security_tab::render(host, event);
+        robit_screen::render(host, event);
         machine_screen::render(host, event);
         qio_viewer::render_tooltip(host, event);
         gui::frame_done([event.screen.rect[0], event.screen.rect[1]]);
@@ -916,6 +941,7 @@ impl Hooks for Mekanism {
         sorter_filters::render(host, event);
         oredict_filter::render(host, event);
         freq_select::render(host, event);
+        robit_screen::render_window(host, event);
         qio_viewer::render(host, event);
     }
 
@@ -961,6 +987,7 @@ impl Hooks for Mekanism {
         oredict_filter::closed();
         dictionary::closed();
         freq_select::closed();
+        robit_screen::closed();
     }
 
     fn screen_mouse_scrolled_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> Flow {
@@ -974,7 +1001,8 @@ impl Hooks for Mekanism {
             || sorter_filters::scrolled(event) == Flow::Cancel
             || oredict_filter::scrolled(event) == Flow::Cancel
             || dictionary::scrolled(event) == Flow::Cancel
-            || freq_select::scrolled(event) == Flow::Cancel;
+            || freq_select::scrolled(event) == Flow::Cancel
+            || robit_screen::scrolled(event) == Flow::Cancel;
         if taken {
             return Flow::Cancel;
         }
@@ -985,14 +1013,14 @@ impl Hooks for Mekanism {
         if radial::key_pressed(host) == Flow::Cancel || matches!(tweaker::key_pressed(host, event), Flow::Cancel) {
             return Flow::Cancel;
         }
-        if qio_viewer::key_pressed(host, event) == Flow::Cancel || sorter_filters::key_pressed(event) == Flow::Cancel || oredict_filter::key_pressed(event) == Flow::Cancel || freq_select::key_pressed(event) == Flow::Cancel {
+        if qio_viewer::key_pressed(host, event) == Flow::Cancel || sorter_filters::key_pressed(event) == Flow::Cancel || oredict_filter::key_pressed(event) == Flow::Cancel || freq_select::key_pressed(event) == Flow::Cancel || robit_screen::key_pressed(host, event) == Flow::Cancel {
             return Flow::Cancel;
         }
         text_input::key_pressed(host, event)
     }
 
     fn screen_char_typed_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenCharTypedPreEvent<'_>) -> Flow {
-        if tweaker::char_typed(host, event) == Flow::Cancel {
+        if tweaker::char_typed(host, event) == Flow::Cancel || robit_screen::char_typed(event) == Flow::Cancel {
             return Flow::Cancel;
         }
         text_input::char_typed(event)
@@ -1028,6 +1056,7 @@ fn pressed(host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButto
         || tweaker::clicked(host, event) == Flow::Cancel
         || radial::clicked(host) == Flow::Cancel
         || units::clicked(host, event) == Flow::Cancel
+        || robit_screen::clicked(host, event) == Flow::Cancel
         || security_tab::clicked(host, event) == Flow::Cancel
         || dropper::clicked(host, event) == Flow::Cancel
         || dictionary::clicked(host, event) == Flow::Cancel

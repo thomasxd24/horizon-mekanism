@@ -571,7 +571,6 @@ impl mod_api::BlockEntityPart for DriveArray {
                 all.entry(f.clone()).or_default().insert(here, now);
             }
         }
-        let mut has_drive = false;
         let mut statuses = vec![0u8; DRIVE_SLOTS];
         for (slot, stack) in fields.items[..DRIVE_SLOTS].iter().enumerate() {
             let Some(stack) = stack else { continue };
@@ -579,7 +578,6 @@ impl mod_api::BlockEntityPart for DriveArray {
                 let held = contents(stack);
                 let (count, kinds) = (held.total(), held.0.len() as u64);
                 statuses[slot] = crate::visuals::drive_status(Some((count, c, kinds, t as u64)), freq.is_some());
-                has_drive |= c > 0;
             }
         }
         // `DriveStatus` per slot, for the drives drawn on the face.
@@ -594,7 +592,7 @@ impl mod_api::BlockEntityPart for DriveArray {
             fields.data[..ARRAY_OWN].copy_from_slice(&[a, b, c, d, e, f, g, h]);
         }
         window(&*host, &mut fields, event.pos, ARRAY_OWN);
-        set_active(host, level, event.pos, freq.is_some() && has_drive);
+        set_active(host, level, event.pos, freq.is_some());
         finish(host, &before, fields, event);
     }
 

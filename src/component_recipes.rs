@@ -370,16 +370,20 @@ fn merge_data(result: &mut ItemStack, inputs: &[&ItemStack], info: Option<&ItemI
 const ROBIT: &str = "mekanism:robit";
 
 /// What a robit takes from its ingredients' saved data: the owner and security mode
-/// (`SecurityRecipeData`). None when the craft fails: two owners, or a personal storage with items
-/// (the robit's item has slots in Mekanism, none here).
+/// (`SecurityRecipeData`), and the items of a personal storage (`ItemRecipeData`), which go into
+/// its inventory. None when the craft fails: two owners, or more items than it has slots.
 fn robit_data(saved: &[Compound]) -> Option<Compound> {
-    if saved.iter().any(|c| !saved_items(c).is_empty()) {
+    let items: Vec<(u32, Compound)> = saved.iter().flat_map(saved_items).enumerate().map(|(i, (_, item))| (i as u32, item)).collect();
+    if items.len() > crate::robit::INVENTORY {
         return None;
     }
     let securities: Vec<crate::personal::Security> = saved.iter().map(crate::personal::Security::read).collect();
     let mut out = Compound::new();
     if let Some(security) = merge_security(&securities)? {
         security.write(&mut out);
+    }
+    if !items.is_empty() {
+        out.insert("items".into(), items_tag(&items));
     }
     Some(out)
 }
@@ -820,8 +824,11 @@ mod merge_tests {
         assert!(robit_data(&[chest(None, 0)]).is_some_and(|c| c.is_empty()), "nobody's chest");
         assert!(robit_data(&[chest(Some(7), 0), chest(Some(8), 0)]).is_none());
         let mut full = chest(Some(7), 0);
-        full.insert("items".into(), items_tag(&[(0, Compound::new())]));
-        assert!(robit_data(&[full]).is_none(), "a chest with items has nowhere to put them");
+        full.insert("items".into(), items_tag(&[(3, Compound::new()), (50, Compound::new())]));
+        let slots = |c: &Compound| saved_items(c).iter().map(|(slot, _)| *slot).collect::<Vec<_>>();
+        assert_eq!(slots(&robit_data(&[full.clone(), full.clone()]).unwrap()), [0, 1, 2, 3], "the chests' items go into its inventory");
+        full.insert("items".into(), items_tag(&(0..28).map(|i| (i, Compound::new())).collect::<Vec<_>>()));
+        assert!(robit_data(&[full]).is_none(), "more than its 27 slots");
     }
 
     #[test]

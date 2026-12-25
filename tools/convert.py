@@ -242,7 +242,7 @@ NATIVE_BLOCKSTATE_TYPES = {"mekanism:energy_cube_sided", "mekanism:special/trans
 # property of the same name.
 NATIVE_SELECT_PROPERTIES = {
     "mekanism:configurator_mode", "mekanism:crafting_formula", "mekanism:upgrade_type", "mekanism:module_type",
-    "mekanism:client_radiation", "mekanismadditions:walkie_data",
+    "mekanism:client_radiation", "mekanismadditions:walkie_data", "mekanism:robit_skin",
 }
 # Conditional item model properties this port answers (`item_model_property` in `src/looks.rs`):
 # Mekanism's own (`ConfigCardEncoded`), and a `minecraft:has_component` on a Mekanism component,
@@ -1231,6 +1231,8 @@ class Converter:
                     sources.append({"type": "minecraft:single", "resource": "mekanism:particle/laser"})
                     # Banner patterns on the shields' models (`shield_patterns`).
                     sources.append({"type": "minecraft:directory", "source": "entity/shield", "prefix": "entity/shield/"})
+                    # The Robit's skins (src/robit_screen.rs), an atlas of their own in Mekanism.
+                    sources.append({"type": "minecraft:directory", "source": "entity/robit", "prefix": "entity/robit/"})
                     # The MekaSuit's see-through modulator tank (src/mekasuit_model.rs).
                     sources.append({"type": "minecraft:single", "resource": "mekanism:entity/armor/mekasuit_gravitational_modulator"})
                 dump(dst, {"sources": sources})
@@ -1294,6 +1296,8 @@ class Converter:
             return self.shield_model(node)
         if kind == "minecraft:special":
             special = node.get("model", {}).get("type")
+            if special == "mekanism:robit":
+                return self.robit_item()
             if special in NATIVE_SPECIAL_TYPES:
                 self.report.count("item_models.native_special")
                 return node
@@ -1388,6 +1392,39 @@ class Converter:
             self.report.note("item models drawn by Java renderers (static base model for now)", f"{rel} ({kind})")
             return {"type": "minecraft:model", "model": model}
         return node
+
+    def robit_skins(self):
+        """Mekanism's robit skins (a datapack registry): id, the advancement that unlocks it or
+        None, its model and its textures."""
+        out = []
+        for rel, src in sorted(self.data.items()):
+            m = re.match(r"(mekanism\w*)/mekanism/robit_skin/(.+)\.json$", rel)
+            if m:
+                skin = load(src)
+                out.append((f"{m.group(1)}:{m.group(2)}", skin.get("advancement"), skin.get("custom_model", "mekanism:robit/robit"), skin["textures"]))
+        return out
+
+    def robit_item(self):
+        """`RenderRobitItem`: the Robit in its skin's first texture. A select on the skin
+        (`src/looks.rs`) over a model each; every texture has a plain model for the entity too."""
+        transforms = load(self.assets["mekanism/models/item/robit_transforms.json"])
+        cases, fallback = [], None
+        for skin, _, model, textures in self.robit_skins():
+            name, shape = skin.split(":")[1], model.split("/")[-1]
+            base = f"mekanism/models/item/robit/base_{shape}.json"
+            if base not in self.extra_models:
+                src = load(self.assets[f"mekanism/models/{model.split(':')[1]}.json"])
+                self.extra_models[base] = {**src, "display": transforms["display"], "gui_light": "side", "textures": {**src.get("textures", {}), **transforms["textures"]}}
+            for texture in textures:
+                ns, path = texture.split(":")
+                self.extra_models[f"{ns}/models/robit/skin/{path}.json"] = {"parent": model, "textures": {"robit": f"{ns}:entity/robit/{path}", "particle": f"{ns}:entity/robit/{path}"}}
+            ns, path = textures[0].split(":")
+            self.extra_models[f"mekanism/models/item/robit/{name}.json"] = {"parent": f"mekanism:item/robit/base_{shape}", "textures": {"robit": f"{ns}:entity/robit/{path}"}}
+            shown = {"type": "minecraft:model", "model": f"mekanism:item/robit/{name}"}
+            cases.append({"when": skin, "model": shown})
+            if skin == "mekanism:robit":
+                fallback = shown
+        return {"type": "minecraft:select", "property": "mekanism:robit_skin", "cases": cases, "fallback": fallback}
 
     def component_item(self, node, rel):
         """Mekanism's `component_item` model (`ComponentItemModel`): the base model with its
@@ -2318,6 +2355,11 @@ class Converter:
             "/// say `minecraft:impossible`; `src/advancements.rs` grants them when their trigger fires and passes.",
             f"pub const MOD_CRITERIA: [(&str, &str, &str, &str); {len(self.mod_criteria)}] = [",
             *[f'    ("{a}", "{n}", "{t}", r##"{c}"##),' for a, n, t, c in sorted(self.mod_criteria)],
+            "];",
+            "",
+            "/// The Robit's skins: id, the advancement that unlocks it, the models of its textures in turn.",
+            f"pub const ROBIT_SKINS: &[(&str, Option<&str>, &[&str])] = &[",
+            *[f'    ("{skin}", {f'Some("{adv}")' if adv else "None"}, &[{", ".join(chr(34) + t.replace(":", ":robit/skin/") + chr(34) for t in textures)}]),' for skin, adv, _, textures in self.robit_skins()],
             "];",
             "",
             "/// Items and `#tags` the `mekanism:shaped_with_components` recipes name, resolved when tags bind.",

@@ -373,8 +373,9 @@ pub fn register_block_tints(event: &mut mod_api::RegisterBlockTintSourcesEvent<'
 }
 
 /// Item model select properties answered here: the geiger counter's `ClientRadiationScale` and
-/// the walkie-talkie's channel (a select on its `walkie_data`).
-pub const SELECTS: [&str; 2] = ["mekanism:client_radiation", "mekanismadditions:walkie_data"];
+/// the walkie-talkie's channel (a select on its `walkie_data`), and the Robit's skin
+/// (`RenderRobitItem`).
+pub const SELECTS: [&str; 3] = ["mekanism:client_radiation", "mekanismadditions:walkie_data", "mekanism:robit_skin"];
 
 /// `RadiationScale`'s names, by `radiation::scale`.
 const RADIATION_SCALES: [&str; 6] = ["NONE", "LOW", "MEDIUM", "ELEVATED", "HIGH", "EXTREME"];
@@ -396,6 +397,7 @@ pub fn select(event: &mut mod_api::ItemModelSelectPropertyEvent<'_>) {
             let (channel, running) = crate::walkie::data(event.stack);
             *event.value = Some(walkie_case(channel, running));
         }
+        "mekanism:robit_skin" => *event.value = event.stack.components().and_then(|c| crate::robit::text(c.as_nbt(), crate::robit::SKIN)),
         _ => {}
     }
 }

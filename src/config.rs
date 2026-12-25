@@ -413,6 +413,8 @@ const GEAR: &[&str] = &[
     "atomic_disassembler.chargeRate",
     "electric_bow.maxEnergy",
     "electric_bow.chargeRate",
+    "robit.maxEnergy",
+    "robit.chargeRate",
     "energy_tablet.maxEnergy",
     "energy_tablet.chargeRate",
     "free_runner.maxEnergy",

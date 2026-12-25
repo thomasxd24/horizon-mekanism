@@ -1,0 +1,7 @@
+{
+  "parent": "mekanism:robit/robit",
+  "textures": {
+    "particle": "mekanism:entity/robit/pan",
+    "robit": "mekanism:entity/robit/pan"
+  }
+}

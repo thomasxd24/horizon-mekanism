@@ -117,16 +117,16 @@ Mekanism's Java source and this port's code. Recounted with `tools/parity_counts
 
 | ✅ same | 🟡 differs | ⛔ missing | 🚫 blocked by Horizon | Rows |
 | :---: | :---: | :---: | :---: | :---: |
-| 337 | 85 | 0 | 4 | 426 |
+| 412 | 1 | 1 | 13 | 427 |
 
 "Same" means the code matches Mekanism's, not that it has been played: many rows still wait for a
 play-test (PORT_STATUS.md says which).
 
 **In-game tests** ([docs/E2E.md](docs/E2E.md)): beside CI's unit and fake-host tests, the mod is built by
-the launcher on Windows, loaded on a dedicated Horizon server, and runs 80 game tests (the nine machines, factories,
+the launcher on Windows, loaded on a dedicated Horizon server, and runs 89 game tests (the nine machines, factories,
 upgrades, generators, energy cubes, cables, pipes, tubes, transporters, tanks, resistive heaters,
 redstone control and the dynamic tank, induction matrix and fission reactor forming, an induction matrix past 2³² J, crafting, the modification station, bins, QIO
-import and export, lasers, balloons, the flamethrower's flame and the baby mobs). A tour then opens every block's
+import and export, lasers, balloons, the flamethrower's flame, the baby mobs and the Robit). A tour then opens every block's
 screen in a real client and pictures it (`tools/e2e/screens.ps1`).
 The last run (0.5.0, 2026-12-24) passed 80/80.
 
@@ -137,8 +137,12 @@ lightning on one entity, entity type tags). The baby mobs use the eighth since 0
 
 | Gap | Effect here | Upstream |
 | --- | --- | --- |
-| Baby and custom living entities | No baby mobs yet (fixed upstream, not adopted); no Robit (no template) | [#25810](https://github.com/horizon-rust/horizon/issues/25810), partly fixed |
-| Block tints from block entities | Placed QIO blocks aren't tinted | [draft](docs/issues/block-tint-block-entity.md), not filed |
+| MekaSuit boots on powder snow | You sink in | [#19001](https://github.com/horizon-rust/horizon/issues/19001) · [#18](https://github.com/thomasxd24/horizon-mekanism/issues/18) |
+| Mod layers on armour stands | Mekanism's gear is drawn on them by the port, without glint and with the stand's wood showing | [#28555](https://github.com/horizon-rust/horizon/issues/28555) · [#19](https://github.com/thomasxd24/horizon-mekanism/issues/19) |
+| Text and list settings | Two lists are set in files, not on the settings page | merged ([#28390](https://github.com/horizon-rust/horizon/pull/28390)), not in a used Nightly yet · [#63](https://github.com/thomasxd24/horizon-mekanism/issues/63) |
+| Hiding the block an enderman carries | A baby enderman's carried block is half of Mekanism's size | [draft](docs/issues/enderman-carried-block.md) · [#67](https://github.com/thomasxd24/horizon-mekanism/issues/67) |
+| A viewer's dragged ingredient | It can't be dropped on Mekanism's ghost slots; the held item can | needs the JEI port · [#58](https://github.com/thomasxd24/horizon-mekanism/issues/58) |
+| Microphone capture | The walkie-talkie carries no voice | [draft](docs/issues/microphone-capture.md) · [#68](https://github.com/thomasxd24/horizon-mekanism/issues/68) |
 
 ## Install
 

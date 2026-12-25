@@ -505,6 +505,10 @@ STRUCTURES["craft_rotary"] = grid_chest([
     ing("mekanism:basic_fluid_tank", {"mekanism:saved_data": {"fluids": [{"Fluid": "minecraft:water", "Amount": Int(4000)}]}}),
     ing("minecraft:glass"), ing("mekanism:basic_control_circuit"), ing("minecraft:glass"),
 ])
+# A chargepad on a floor, for a Robit (src/robit.rs).
+STRUCTURES["robit_chargepad"] = [((x, 0, z), "minecraft:stone", {}, None) for x in range(3) for z in range(3)] + [
+    ((1, 1, 1), "mekanism:chargepad", {"facing": "north"}, {"id": "mekanism:chargepad"}),
+]
 # An inferno flame's flight (src/flame.rs): open along a stone floor to a stone wall.
 STRUCTURES["flame_inferno"] = [((x, 0, 0), "minecraft:stone", {}, None) for x in range(5)] + [((4, 1, 0), "minecraft:stone", {}, None)]
 TALL["solar_generator_rain"] = 24

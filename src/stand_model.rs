@@ -224,10 +224,12 @@ pub fn draw(host: &dyn ClientHost, event: &mut mod_api::SubmitCustomGeometryEven
         let eye = [at[0], at[1] + tall * 0.9 * f64::from(scale), at[2]].map(|v| v.floor() as i32);
         let bright = |layer, none: i32| level.brightness(host, layer, eye).unwrap_or(none).clamp(0, 15) as u8;
         let light = mod_api::LightCoords::new(bright(mod_api::LightLayer::Block, 0), bright(mod_api::LightLayer::Sky, 15)).unwrap_or(mod_api::LightCoords::FULL_BRIGHT);
-        let base = frame(d.entity.body_yaw(host).unwrap_or(0.0), scale);
+        // `ArmorStand.tickHeadTurn`: the body turns with the stand. A client's copy keeps the body's
+        // own yaw at 0.
+        let base = frame(d.entity.rotation(host).map_or(0.0, |r| r[0]), scale);
         let rest = &resting_poses[usize::from(flags.small)];
-        // `LivingEntityRenderState.ageScale` of a small stand.
-        let baby = flags.small.then_some(0.5);
+        // A small stand is no baby to Mekanism (`ICustomArmor.render`): its model's parts bring
+        // their own scale.
         let mut put = |model: Option<ModelRef>, m: Affine, colour: u32, glows: bool| {
             let Some(model) = model else { return };
             let light = if glows { mod_api::LightCoords::FULL_BRIGHT } else { light };
@@ -236,7 +238,7 @@ pub fn draw(host: &dyn ClientHost, event: &mut mod_api::SubmitCustomGeometryEven
         if let Some(l) = &d.suit {
             for StandPart { model, at: pos, piece, glows } in crate::mekasuit_model::stand_parts(l.worn, l.modules) {
                 let Some(part) = posed(rest, piece, crate::mekasuit_model::part_at(pos), &pose) else { continue };
-                let m = crate::mekasuit_model::enter_stand(base.part(&part), pos, baby);
+                let m = crate::mekasuit_model::enter_stand(base.part(&part), pos);
                 put(refs.get(MODELS[model].0).copied(), m, if glows { 0xFFFF_FFFF } else { 0xFF00_0000 | l.colours[piece] }, glows);
             }
             if let Some(body) = posed(rest, 1, HumanoidPart::Body, &pose).filter(|_| l.has_modulator()) {
@@ -244,11 +246,11 @@ pub fn draw(host: &dyn ClientHost, event: &mut mod_api::SubmitCustomGeometryEven
                 for (m, colour) in crate::mekasuit_model::stand_bolts(d.entity.id(), now as f64 + partial, body) {
                     put(crate::mekasuit_model::white(), m, colour, true);
                 }
-                put(crate::mekasuit_model::glass(), crate::mekasuit_model::enter_stand(body, 1, baby), 0xFE_FF_FF_FF, false);
+                put(crate::mekasuit_model::glass(), crate::mekasuit_model::enter_stand(body, 1), 0xFE_FF_FF_FF, false);
             }
         }
         let gear = |on| posed(rest, if on == HumanoidPart::Body { 1 } else { 3 }, on, &pose).map(|p| base.part(&p));
-        for (model, m) in crate::gear_model::stand_parts(d.gear, baby, gear) {
+        for (model, m) in crate::gear_model::stand_parts(d.gear, gear) {
             put(Some(model), m, 0xFFFF_FFFF, false);
         }
     }

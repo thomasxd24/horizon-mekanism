@@ -1,0 +1,6 @@
+{
+  "parent": "mekanism:item/robit/base_robit",
+  "textures": {
+    "robit": "mekanism:entity/robit/agender"
+  }
+}

@@ -5,7 +5,7 @@
 //! side (Mekanism: its back and bottom). Each tick, while it holds any, every player (not
 //! spectators) within the bottom 0.4 of its block gets up to 1,024 into the first item of
 //! their inventory that takes energy. When it starts or stops charging it clicks like a stone
-//! pressure plate (pitch 0.8 on, 0.7 off). Robits, Mekanism's other target, aren't ported.
+//! pressure plate (pitch 0.8 on, 0.7 off). A Robit on it is charged itself, at its own rate.
 
 use mod_api::{BlockEntityEvent, BlockEntityTickEvent, Compound, Host, LevelSide, ModEnergyBuffer, Registrar, ServerHost, Tag};
 
@@ -58,6 +58,12 @@ impl mod_api::BlockEntityPart for Chargepad {
                     break;
                 }
                 if e.spectator(&*host) == Some(true) {
+                    continue;
+                }
+                if crate::robit::is_robit(&*host, e) {
+                    let went = crate::robit::charge(host, e, usage().min(stored));
+                    stored -= went;
+                    active |= went > 0;
                     continue;
                 }
                 let Some(player) = host.living(e).and_then(|l| l.player(&*host)) else { continue };

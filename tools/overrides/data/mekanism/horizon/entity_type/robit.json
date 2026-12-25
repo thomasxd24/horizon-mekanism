@@ -1,0 +1,16 @@
+{
+  "template": "minecraft:wandering_trader",
+  "width": 0.6,
+  "height": 0.65,
+  "shadow_radius": 0.5,
+  "allowed_in_peaceful": true,
+  "attributes": {
+    "minecraft:max_health": 1.0,
+    "minecraft:movement_speed": 0.3
+  },
+  "sounds": {
+    "ambient": "none",
+    "hurt": "minecraft:entity.generic.hurt",
+    "death": "minecraft:entity.generic.death"
+  }
+}

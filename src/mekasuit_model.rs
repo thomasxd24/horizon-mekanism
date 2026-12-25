@@ -903,14 +903,8 @@ pub(crate) fn part_at(at: usize) -> HumanoidPart {
     POS[at].1
 }
 
-/// From a posed part's frame to its OBJ's (`ModelPos.scaleBaby`, then `to_model` undone).
-pub(crate) fn enter_stand(mut m: crate::stand_model::Affine, at: usize, baby: Option<f32>) -> crate::stand_model::Affine {
-    if let Some(scale) = baby {
-        if at != 0 {
-            m = m.scale([scale; 3]);
-        }
-        m = m.translate(baby_offset(at));
-    }
+/// From a stand's posed part's frame to its OBJ's (`to_model` undone).
+pub(crate) fn enter_stand(m: crate::stand_model::Affine, at: usize) -> crate::stand_model::Affine {
     let pivot = POS[at].2;
     m.translate([-pivot[0] / 16.0, 1.5 - pivot[1] / 16.0, -pivot[2] / 16.0]).scale([-1.0, -1.0, 1.0])
 }

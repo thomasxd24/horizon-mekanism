@@ -62,6 +62,23 @@ pub const MOD_CRITERIA: [(&str, &str, &str, &str); 18] = [
     ("mekanism:teleporter", "teleport", "mekanism:teleport", r##"{}"##),
 ];
 
+/// The Robit's skins: id, the advancement that unlocks it, the models of its textures in turn.
+pub const ROBIT_SKINS: &[(&str, Option<&str>, &[&str])] = &[
+    ("mekanism:ace", None, &["mekanism:robit/skin/ace", "mekanism:robit/skin/ace2", "mekanism:robit/skin/ace3", "mekanism:robit/skin/ace4"]),
+    ("mekanism:agender", None, &["mekanism:robit/skin/agender", "mekanism:robit/skin/agender2", "mekanism:robit/skin/agender3", "mekanism:robit/skin/agender4", "mekanism:robit/skin/agender5", "mekanism:robit/skin/agender6"]),
+    ("mekanism:allay", Some("minecraft:husbandry/allay_deliver_item_to_player"), &["mekanism:robit/skin/allay", "mekanism:robit/skin/allay2"]),
+    ("mekanism:aro", None, &["mekanism:robit/skin/aro", "mekanism:robit/skin/aro2", "mekanism:robit/skin/aro3", "mekanism:robit/skin/aro4", "mekanism:robit/skin/aro5"]),
+    ("mekanism:bi", None, &["mekanism:robit/skin/bi", "mekanism:robit/skin/bi2", "mekanism:robit/skin/bi3", "mekanism:robit/skin/bi4", "mekanism:robit/skin/bi5"]),
+    ("mekanism:enby", None, &["mekanism:robit/skin/enby", "mekanism:robit/skin/enby2", "mekanism:robit/skin/enby3", "mekanism:robit/skin/enby4"]),
+    ("mekanism:gay", None, &["mekanism:robit/skin/gay", "mekanism:robit/skin/gay2", "mekanism:robit/skin/gay3", "mekanism:robit/skin/gay4", "mekanism:robit/skin/gay5", "mekanism:robit/skin/gay6", "mekanism:robit/skin/gay7"]),
+    ("mekanism:genderfluid", None, &["mekanism:robit/skin/genderfluid", "mekanism:robit/skin/genderfluid2", "mekanism:robit/skin/genderfluid3", "mekanism:robit/skin/genderfluid4", "mekanism:robit/skin/genderfluid5"]),
+    ("mekanism:lesbian", None, &["mekanism:robit/skin/lesbian", "mekanism:robit/skin/lesbian2", "mekanism:robit/skin/lesbian3", "mekanism:robit/skin/lesbian4", "mekanism:robit/skin/lesbian5", "mekanism:robit/skin/lesbian6", "mekanism:robit/skin/lesbian7", "mekanism:robit/skin/lesbian8"]),
+    ("mekanism:pan", None, &["mekanism:robit/skin/pan", "mekanism:robit/skin/pan2", "mekanism:robit/skin/pan3", "mekanism:robit/skin/pan4", "mekanism:robit/skin/pan5", "mekanism:robit/skin/pan6"]),
+    ("mekanism:pride", None, &["mekanism:robit/skin/pride", "mekanism:robit/skin/pride2", "mekanism:robit/skin/pride3", "mekanism:robit/skin/pride4", "mekanism:robit/skin/pride5", "mekanism:robit/skin/pride6"]),
+    ("mekanism:robit", None, &["mekanism:robit/skin/robit", "mekanism:robit/skin/robit2"]),
+    ("mekanism:trans", None, &["mekanism:robit/skin/trans", "mekanism:robit/skin/trans2", "mekanism:robit/skin/trans3", "mekanism:robit/skin/trans4"]),
+];
+
 /// Items and `#tags` the `mekanism:shaped_with_components` recipes name, resolved when tags bind.
 pub const COMPONENT_RECIPE_REFS: [&str; 230] = [
     "#c:alloys/advanced",

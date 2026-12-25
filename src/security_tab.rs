@@ -318,6 +318,11 @@ pub fn send_item_info(host: &mut dyn ServerHost, player: u128, security: &Securi
     send(host, player, Vec::new(), security);
 }
 
+/// [`send_info`] for the Robit `entity`, whose screen `player` has open: its id stands for a place.
+pub fn send_entity_info(host: &mut dyn ServerHost, player: u128, entity: u32, security: &Security) {
+    send(host, player, vec![entity as i32], security);
+}
+
 fn send(host: &mut dyn ServerHost, player: u128, pos: Vec<i32>, security: &Security) {
     // A machine without an owner still tells its position (gauge clicks need it); no tab shows.
     let name = security.owner.and_then(|o| host.profile_by_uuid(o)).map(|p| p.name).unwrap_or_default();
@@ -372,13 +377,19 @@ fn tab_rect(screen: &mod_api::ScreenView<'_>) -> [f32; 4] {
 }
 
 fn shown_for(screen: &mod_api::ScreenView<'_>) -> Option<Info> {
-    screen.menu.filter(|m| m.starts_with("mekanism"))?;
+    screen.menu.filter(|m| m.starts_with("mekanism") || crate::robit_screen::is_page(Some(m)))?;
     SHOWN.lock().unwrap().clone()
 }
 
 /// Draws the tab, and its tooltip under the pointer.
 pub fn render(host: &dyn ClientHost, event: &mut mod_api::ScreenRenderPostEvent<'_>) {
-    let y = if MACHINE_FRAME.with(|m| m.replace(false)) { MACHINE_TAB_Y } else { TAB[1] };
+    let y = if crate::robit_screen::is_page(event.screen.menu) {
+        crate::robit_screen::SECURITY_Y
+    } else if MACHINE_FRAME.with(|m| m.replace(false)) {
+        MACHINE_TAB_Y
+    } else {
+        TAB[1]
+    };
     DRAWN_Y.with(|d| d.set(y));
     let Some(info) = shown_for(event.screen).filter(|i| i.mode >= 0) else { return };
     let r = tab_rect(event.screen);
@@ -450,6 +461,10 @@ pub fn register(r: &mut dyn Registrar) {
         match value.pos[..] {
             [x, y, z] => {
                 let _ = cycle(host, player.uuid(), [x, y, z], value.back);
+            }
+            // An entity: the Robit whose screen is open.
+            [_] => {
+                let _ = crate::robit_menu::cycle_security(host, player.uuid(), value.back);
             }
             // No position: the item whose screen is open.
             [] => {
