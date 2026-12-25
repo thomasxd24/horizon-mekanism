@@ -20,8 +20,8 @@
 //! blocks drop their experience as usual.
 
 use mod_api::{
-    BlockEntityEvent, BlockEntityTickEvent, BlockFace, BlockKey, BlockShapeKind, BlockState, ClipBlock, ClipFluid, Compound, Direction, Host, Identifier, InteractionResult, LevelRef, LevelSide, ModEnergyBuffer, PayloadCodec, PayloadId,
-    PipelineBlend, PipelineDrawError, PipelineQuad, PipelineTexture, RandomSource as _, Registrar, RenderPipeline, RenderPipelineRef, ServerHost, Tag, ToClient, WorldDepth,
+    BlockEntityEvent, BlockEntityTickEvent, BlockKey, ClipBlock, ClipFluid, Compound, Direction, Host, Identifier, InteractionResult, LevelRef, LevelSide, ModEnergyBuffer, PayloadCodec, PayloadId,
+    PipelineBlend, PipelineDrawError, PipelineQuad, PipelineTexture, Registrar, RenderPipeline, RenderPipelineRef, ServerHost, Tag, ToClient, WorldDepth,
 };
 use crate::machine::Stack as _;
 use std::collections::HashMap;
@@ -80,7 +80,6 @@ struct Keys {
     amplifier: BlockKey,
     tractor: BlockKey,
     disassembler: mod_api::ItemKey,
-    chip: mod_api::ParticleKey,
 }
 
 static KEYS: OnceLock<Keys> = OnceLock::new();
@@ -377,35 +376,9 @@ pub fn draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::SubmitCustomGeo
     }
 }
 
-/// Where a chip starts on `face` of a block with outline `bounds`, for three rolls of 0 to 1
-/// (`ClientLevel.addBreakingBlockEffects`), from the block's corner.
-fn chip_at(bounds: [f64; 6], face: BlockFace, roll: [f64; 3]) -> [f64; 3] {
-    let mut p: [f64; 3] = std::array::from_fn(|i| roll[i] * (bounds[i + 3] - bounds[i] - 0.2) + 0.1 + bounds[i]);
-    match face {
-        BlockFace::Down => p[1] = bounds[1] - 0.1,
-        BlockFace::Up => p[1] = bounds[4] + 0.1,
-        BlockFace::North => p[2] = bounds[2] - 0.1,
-        BlockFace::South => p[2] = bounds[5] + 0.1,
-        BlockFace::West => p[0] = bounds[0] - 0.1,
-        // East.
-        _ => p[0] = bounds[3] + 0.1,
-    }
-    p
-}
-
-/// `PacketHitBlockEffect`: a chip of the block being dug flies from the face hit.
-fn chip(host: &mut dyn ServerHost, level: LevelRef, at: [i32; 3], state: BlockState, face: BlockFace) {
-    let Some(keys) = KEYS.get() else { return };
-    let bounds = level
-        .block_shape(&*host, state, at, BlockShapeKind::Outline)
-        .unwrap_or_default()
-        .into_iter()
-        .reduce(|a, b| std::array::from_fn(|i| if i < 3 { a[i].min(b[i]) } else { a[i].max(b[i]) }))
-        .unwrap_or([0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
-    let Some(roll) = level.with_random(host, |r| std::array::from_fn(|_| r.next_double())) else { return };
-    let p = chip_at(bounds, face, roll);
-    let _ = level.send_particles_forced(host, &mod_api::ParticleOptions::simple(keys.chip), Some(state), std::array::from_fn(|i| f64::from(at[i]) + p[i]), [0.0; 3], 0.0, 1);
-}
+/// The level event of a block being dug: the client chips the block on the face that is the
+/// event's data (`ClientLevel.addBreakingBlockEffect`), as for a block a player is digging.
+const CRACK_BLOCK: i32 = 2019;
 
 /// The box the beam fills from `from` to `to` (`getLaserBox`).
 fn beam_box(facing: Direction, from: [f64; 3], to: [f64; 3], width: f64) -> ([f64; 3], [f64; 3]) {
@@ -628,7 +601,8 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
         if hardness >= 0.0 {
             progress += remaining;
             if (progress as f64) < f64::from(hardness) * energy_per_hardness() {
-                chip(host, level, at, state, face);
+                // `PacketHitBlockEffect`: a chip of the block flies from the face hit.
+                level.level_event(host, CRACK_BLOCK, at, face as i32);
             } else if !crate::settings::server_bool(&*host, crate::settings::WORLD_DAMAGE, true) {
                 // `aestheticWorldDamage`, on by default: off, it digs for nothing.
                 progress = 0;
@@ -1261,7 +1235,6 @@ pub fn register(r: &mut dyn Registrar) {
         tractor: r.block_key("mekanism:laser_tractor_beam"),
         // `ItemAtomicDisassembler.fullyChargedStack`: loot looks at the item, not its charge.
         disassembler: r.item_key("mekanism:atomic_disassembler"),
-        chip: r.particle_key("minecraft:block"),
     };
     let token = r.payload_handlers().registrar("2").play_to_client_typed::<Beam>(PayloadId("mekanism:laser_beam".into()), |value, _| {
         let mut waiting = WAITING.lock().unwrap_or_else(|e| e.into_inner());
@@ -1400,12 +1373,11 @@ mod tests {
     }
 
     #[test]
-    fn chips_fly_from_the_face_hit() {
-        let slab = [0.0, 0.0, 0.0, 1.0, 0.5, 1.0];
-        let up = chip_at(slab, BlockFace::Up, [0.0, 0.5, 1.0]);
-        assert!([0.1, 0.6, 0.9].iter().zip(up).all(|(a, b)| (a - b).abs() < 1e-9), "{up:?}");
-        assert_eq!(chip_at(slab, BlockFace::West, [0.5; 3])[0], -0.1);
-        assert!((chip_at(slab, BlockFace::South, [0.5; 3])[2] - 1.1).abs() < 1e-9);
+    fn a_chips_face_is_its_directions_index() {
+        // `Direction.get3DDataValue`, which the client reads from the event.
+        use mod_api::BlockFace;
+        let faces = [BlockFace::Down, BlockFace::Up, BlockFace::North, BlockFace::South, BlockFace::West, BlockFace::East];
+        assert_eq!(faces.map(|f| f as i32), [0, 1, 2, 3, 4, 5]);
     }
 
     #[test]
