@@ -12,8 +12,8 @@ Download: the `showcase-world-v3` release
 
 ## Install
 
-1. Install the mod in a Horizon instance (README, "Install"); the world was built with the mod
-   at the release's commit and Horizon `4d72ee1` (Minecraft 26.4.1).
+1. Install the mod, version 0.6.0 or newer, in a Horizon instance (README, "Install"); the world
+   was built with 0.6.0 and Horizon `4d72ee1` (Minecraft 26.4.1).
 2. Unzip `mekanism-showcase-world.zip` into the instance's `saves` folder, so that
    `saves/Mekanism Showcase/level.dat` exists. On Windows that is
    `%APPDATA%\horizon\instances\<instance>\saves`.
@@ -154,9 +154,9 @@ multiblock state. Things learned on the way:
 - Worn MekaSuits on armour stands have no enchantment glint, and the stand's wood shows where the
   suit leaves it bare (#19). On players, mannequins and mobs they show in full.
 - The digital miner mines every ore in its pit in about 20 minutes. Command blocks under the pit
-  then put the ores back, empty its chest and start it again (`tools/showcase/halls/logistics.py`);
-  read against Horizon's command block and `/data` code, not yet watched in game. They need the
-  world's `generated/showcase/structures/miner_pit.nbt` and the `command_blocks_work` rule on. A
+  then put the ores back, empty its chest and start it again (`tools/showcase/halls/logistics.py`).
+  They need the world's `generated/showcase/structures/miner_pit.nbt` and the
+  `command_blocks_work` rule on. A
   miner you stop or reset stays stopped; one started with filters that match nothing in the pit
   makes them refill it after every search.
 - The nutritional paste pit fills after about five hours of play.
