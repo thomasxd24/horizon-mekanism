@@ -84,10 +84,11 @@ def sorter(h):
         transporter(h, (x, y, 10))
     for z in range(5, 10):
         transporter(h, (40, y, z), color="red")
-    h.chest((40, y, 4), [], facing="south")
+    # Creative bins take all of it; a chest was full within half an hour.
+    h.creative_bin((40, y, 4), "mekanism:ingot_osmium", "south")
     for z in range(11, 16):
         transporter(h, (40, y, z), color="blue")
-    h.chest((40, y, 16), [], facing="north")
+    h.creative_bin((40, y, 16), "minecraft:iron_ingot", "north")
 
     h.plaque((34, y, 13), ["Creative bins", "osmium + iron", "> hub chest", ""], "south")
     h.plaque((37, y, 13), ["Logistical", "Sorter", "mekanism > red", "rest=blue"], "south")

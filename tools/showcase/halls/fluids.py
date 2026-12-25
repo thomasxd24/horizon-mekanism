@@ -184,7 +184,7 @@ def dynamic_and_pump(h):
             for y in (-1, 0):
                 h.set((x, y, z), "minecraft:water", {"level": "0"})
     h.mek((44, 1, 6), "mekanism:electric_pump", {"facing": "south", "active": "false"}, [upgrade(3, "speed", 4)])
-    h.creative_cube((45, 1, 6), "west")
+    h.creative_cube((44, 1, 5), "south")  # a pump takes energy at its back only
     # The pump pushes up into an ultimate tank; a pipe pulls it on into the dynamic tank.
     tank(h, (44, 2, 6), "ultimate", "minecraft:water", 64_000)
     pipe(h, (44, 3, 6), "ultimate", down="pull")
@@ -285,6 +285,6 @@ def liquifier(h):
                 else:
                     h.set((x, y, z), "minecraft:glass" if wall else "minecraft:air")
     h.mek((47, 0, 40), "mekanism:fluidic_plenisher", {"facing": "north", "active": "false"})
-    h.creative_cube((46, 0, 40), "east")
+    h.creative_cube((47, 0, 41), "north")  # as a plenisher does
     h.plaque((49, 1, 38), ["Nutritional", "liquifier:", "bread -> paste", "-> plenisher"], facing="north")
     h.plaque((47, 1, 38), ["Look down: the", "plenisher fills", "a pit below", "with paste"], facing="north")

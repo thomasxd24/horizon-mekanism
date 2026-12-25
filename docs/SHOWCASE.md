@@ -104,6 +104,7 @@ Everything is generated: change a hall, then build the world again.
 | `tools/showcase/halls/<hall>.py` | One hall each: `build(h)` places blocks in hall-local coordinates |
 | `tools/showcase/build_world.ps1` | On Windows: builds the mod's native code, starts a dedicated superflat server, places the halls with `/place template`, lets the world run a few minutes, saves and zips it |
 | `tools/showcase/run_vm.py` | From JARVIS's `run_script`: runs all of that on VM Windows and fetches the zip, then `patch_world.py` (name, creative, cheats, the spawn's view, the teleporters' portal colour) |
+| `tools/showcase/scan_world.py` | Lists what is stalled in the saved world: machines without energy, full chests, transporters with nowhere to send to |
 | `tools/showcase/inspect.ps1`, `shots.py` | Opens the built world offscreen with horizon-ctl, reports which machines are active per hall and takes the screenshots `shots.py` lists |
 
 ```sh
@@ -145,6 +146,7 @@ multiblock state. Things learned on the way:
   baby mobs. Their pens have an opaque roof, since the undead burn under the hall's glass one.
 - A teleporter portal's colour is its frequency's, kept in the mod's world data (no command sets
   it): `patch_world.py` writes it into `dimensions/minecraft/overworld/data/horizon/attachments.dat`.
+- Pumps, plenishers, seismic vibrators and lasers take energy at their back only: put the cube there.
 - A line that ends in a chest or a plain tank stops within the hour. Lines end in a creative bin
   of their output (it takes all of it), a chemical tank dumping its excess, a resistive heater
   burning energy, or a closed loop.

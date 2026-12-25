@@ -91,7 +91,6 @@ if ($Shots) {
         if (-not $line.Trim() -or $line.StartsWith('#')) { continue }
         $n, $x, $y, $z, $yaw, $pitch = $line.Split(' ')
         C tp $x $y $z | Out-Null
-        C command time set 6000 | Out-Null
         C camera pose $x $y $z $yaw $pitch | Out-Null
         C wait $ShotWait | Out-Null
         C screenshot "$($Out.Replace('\','/'))/$n.png" | Out-Null
