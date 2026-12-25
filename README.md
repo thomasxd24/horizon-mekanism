@@ -128,7 +128,7 @@ upgrades, generators, energy cubes, cables, pipes, tubes, transporters, tanks, r
 redstone control and the dynamic tank, induction matrix and fission reactor forming, an induction matrix past 2³² J, crafting, the modification station, bins, QIO
 import and export, lasers, balloons, the flamethrower's flame, the baby mobs and the Robit). A tour then opens every block's
 screen in a real client and pictures it (`tools/e2e/screens.ps1`).
-The last run (0.5.0, 2026-12-24) passed 80/80.
+The last run (ff0a017, 2026-12-25) passed 89/89.
 
 **Blocked by Horizon** ([docs/API_GAPS.md](docs/API_GAPS.md)): what Horizon's mod API still lacks.
 Eight earlier gaps were fixed in Nightly 2026-12-23 (4d72ee1); 0.4.0 uses seven of those fixes (64-bit
