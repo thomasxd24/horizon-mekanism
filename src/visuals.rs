@@ -617,7 +617,7 @@ mod tests {
         let mut f = Compound::new();
         f.insert(crate::assemblicator::COMPONENT.into(), Tag::List(vec![Tag::Int(1)]));
         assert_eq!(select_value("mekanism:crafting_formula", Some(&f)).as_deref(), Some("encoded"));
-        let gone = crate::assemblicator::formula_tag(&std::array::from_fn(|_| "a:b".into()), crate::assemblicator::FormulaState::Invalid);
+        let gone = crate::assemblicator::with_state(Tag::List(vec![Tag::String("a:b".into()); 9]), true);
         f.insert(crate::assemblicator::COMPONENT.into(), gone);
         assert_eq!(select_value("mekanism:crafting_formula", Some(&f)).as_deref(), Some("invalid"));
         assert_eq!(select_value("mekanism:upgrade_type", None), None);

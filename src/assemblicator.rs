@@ -9,19 +9,18 @@
 //! clears it.
 //!
 //! Matching goes through the game's crafting matcher (`level.recipe_for`), so every crafting
-//! recipe works, data-pack ones included. A formula position takes any item the recipe takes
-//! there (`RecipeFormula.isValidFormulaSlot`): the formula's own item, or one sharing a tag with
-//! it that still makes the same output. With a formula, the inputs take only such ingredients
-//! (`isValidIngredient`), from automation and by hand.
+//! recipe works, data-pack ones included. A formula position takes the formula's own item, or any
+//! other with which the formula's recipe still matches (`RecipeFormula.isIngredientInPos`). With
+//! a formula, the inputs take only such ingredients (`isValidIngredient`), from automation, by
+//! hand and from the grid.
 //!
 //! Stock Control (`stockControl`) keeps two input slots per ingredient the formula uses, in
 //! order, and sorts the inputs into them (`buildStockControlMap`, `organizeStock`). Speed and
 //! energy upgrades go in two upgrade slots (`recalculateUpgrades`: fewer ticks, more or less
 //! energy).
 //!
-//! Adapted: alternative ingredients are looked for among the members of the formula items' own
-//! tags (Mekanism asks the recipe's ingredient directly); upgrades go in two slots on the
-//! screen, not an upgrade tab.
+//! "The formula's recipe still matches" is asked as "the matcher finds the formula's recipe": the
+//! two differ only for items that fit two recipes at once.
 
 use crate::machine::{self, Stack};
 use crate::sides::{self, BlockSides, ItemSlots};
@@ -60,11 +59,17 @@ const AUTO: i32 = 4;
 const STOCK: i32 = 5;
 
 /// Menu data: auto, has a recipe, operating ticks, has a formula, energy (4), ticks required,
-/// capacity (2), stock control, then the side config.
+/// capacity (2), stock control, the grid positions to mark (`checkValidity`), flags, then the side
+/// config.
 const D_TICKS: usize = 8;
 const D_CAPACITY: usize = 9;
 const D_STOCK: usize = 11;
-const SIDE_DATA: usize = 12;
+const D_WRONG: usize = 12;
+const D_FLAGS: usize = 13;
+/// `usedEnergy`; the buffer can't pay a tick of a craft (`WarningType.NOT_ENOUGH_ENERGY`).
+const USED: i32 = 1;
+const STARVED: i32 = 2;
+const SIDE_DATA: usize = 14;
 pub(crate) const DATA: usize = SIDE_DATA + sides::MENU_SLOTS;
 
 /// `MekanismLang.INVALID`.
@@ -84,123 +89,248 @@ impl mod_api::Component for FormulaComponent {
     }
 }
 
-/// A formula: the item id at each grid position ("" for none).
-pub type Formula = [String; 9];
+/// What a formula lays in the grid, one of each (`FormulaComponent.inventory`).
+pub type Formula = [Option<ItemStack>; 9];
 
-/// The formula `stack` encodes, if any.
-pub fn formula_of(stack: &ItemStack) -> Option<Formula> {
-    read_formula(&stack.get(&FormulaComponent)?).filter(|(_, state)| *state != FormulaState::Invalid).map(|(f, _)| f)
+/// Whether a formula's component says its recipe is gone (`FormulaComponent.invalid`).
+fn invalid(tag: &Tag) -> bool {
+    matches!(tag, Tag::Compound(c) if matches!(c.get(&"invalid".into()), Some(Tag::Byte(b)) if *b != 0))
 }
 
-/// What a formula's component says of its recipe (`FormulaComponent.invalid`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FormulaState {
-    /// A plain list: its items alone (without their components) weren't seen to make anything,
-    /// or it is from before that was noted. Never turned invalid.
-    Plain,
-    /// Its items made something when it was encoded: once they don't, it is invalid.
-    Checked,
-    /// The recipe is gone: the assemblicator ignores it.
-    Invalid,
-}
-
-/// The component's items and state: a list of ids, or `{items, invalid}`.
-pub fn read_formula(tag: &Tag) -> Option<(Formula, FormulaState)> {
-    let (list, state) = match tag {
-        Tag::List(list) => (list, FormulaState::Plain),
-        Tag::Compound(c) => {
-            let Some(Tag::List(list)) = c.get(&"items".into()) else { return None };
-            let invalid = matches!(c.get(&"invalid".into()), Some(Tag::Byte(b)) if *b != 0);
-            (list, if invalid { FormulaState::Invalid } else { FormulaState::Checked })
-        }
+/// The component's nine item tags, unless it is empty: `{items, invalid}`, or a bare list of ids
+/// from before formulas kept their items' components.
+fn item_tags(tag: &Tag) -> Option<Vec<Compound>> {
+    let list = match tag {
+        Tag::List(list) => list,
+        Tag::Compound(c) => match c.get(&"items".into()) {
+            Some(Tag::List(list)) => list,
+            _ => return None,
+        },
         _ => return None,
     };
-    let ids: Vec<String> = list
+    let items: Vec<Compound> = list
         .iter()
         .map(|t| match t {
-            Tag::String(s) => s.to_string_lossy(),
-            _ => String::new(),
+            Tag::Compound(c) => c.clone(),
+            Tag::String(s) if !s.to_string_lossy().is_empty() => {
+                let mut c = Compound::new();
+                c.insert("id".into(), Tag::String(s.clone()));
+                c
+            }
+            _ => Compound::new(),
         })
         .collect();
-    let f: Formula = ids.try_into().ok()?;
-    f.iter().any(|s| !s.is_empty()).then_some((f, state))
+    (items.len() == 9 && items.iter().any(|c| !c.is_empty())).then_some(items)
 }
 
-pub fn formula_tag(f: &Formula, state: FormulaState) -> Tag {
-    let items = Tag::List(f.iter().map(|s| Tag::String(s.as_str().into())).collect());
-    if state == FormulaState::Plain {
-        return items;
+/// What a formula's component lists.
+pub fn read_formula(host: &dyn Host, tag: &Tag) -> Option<Formula> {
+    let items = item_tags(tag)?;
+    Some(std::array::from_fn(|i| {
+        let mut c = items[i].clone();
+        if c.is_empty() {
+            return None;
+        }
+        c.insert("count".into(), Tag::Int(1));
+        ItemStack::from_nbt(host, &c)
+    }))
+}
+
+/// A formula's component: `ItemResource`s (an item and its components, `{}` for none).
+fn formula_tag(host: &dyn Host, f: &Formula) -> Option<Tag> {
+    let mut items = Vec::new();
+    for s in f {
+        items.push(Tag::Compound(match s {
+            Some(s) => {
+                let mut c = s.with_count(1).to_nbt(host)?;
+                c.remove(&"count".into());
+                c
+            }
+            None => Compound::new(),
+        }));
     }
+    Some(with_state(Tag::List(items), false))
+}
+
+/// A component of `items` that is invalid or not.
+pub(crate) fn with_state(items: Tag, invalid: bool) -> Tag {
     let mut c = Compound::new();
     c.insert("items".into(), items);
-    c.insert("invalid".into(), Tag::Byte(i8::from(state == FormulaState::Invalid)));
+    c.insert("invalid".into(), Tag::Byte(i8::from(invalid)));
     Tag::Compound(c)
 }
 
-fn id_of(host: &dyn Host, stack: &Option<ItemStack>) -> String {
-    stack.as_ref().map(|s| s.item().id(host).to_string()).unwrap_or_default()
+/// `FormulaComponent.asInvalid`.
+fn as_invalid(tag: &Tag) -> Tag {
+    let items = match tag {
+        Tag::Compound(c) => c.get(&"items".into()).cloned(),
+        list => Some(list.clone()),
+    };
+    with_state(items.unwrap_or_else(|| Tag::List(Vec::new())), true)
 }
 
-fn grid_ids(host: &dyn Host, items: &[Option<ItemStack>]) -> Formula {
-    std::array::from_fn(|i| id_of(host, &items[GRID.start + i]))
+/// A formula whose recipe is there (`RecipeFormula`).
+struct Loaded {
+    items: Formula,
+    recipe: Identifier,
+    /// What was asked before: a position, an item, and whether the recipe takes it there.
+    known: std::sync::Mutex<Vec<(usize, ItemStack, bool)>>,
 }
 
-/// The items each formula position takes ("" for an empty one): its own, then alternatives.
-pub type Accepted = [Vec<String>; 9];
+/// How many answers a formula keeps.
+const KNOWN: usize = 2_048;
 
-/// Whether the grid holds, at each position, an item the formula takes there
-/// (`RecipeFormula.matches`).
-pub fn grid_matches(grid: &Formula, ok: &Accepted) -> bool {
-    grid.iter().zip(ok).all(|(id, take)| if take.is_empty() { id.is_empty() } else { take.contains(id) })
+/// The formulas looked up since the recipes were last loaded: the formula item, and its recipe if
+/// there is one.
+static LOADED: std::sync::Mutex<Vec<(ItemStack, Option<Arc<Loaded>>)>> = std::sync::Mutex::new(Vec::new());
+
+/// Recipes or tags were loaded anew (`flushTagAndRecipeCaches`).
+pub fn recipes_changed() {
+    LOADED.lock().unwrap().clear();
 }
 
-/// Every item some position takes (`isValidIngredient`).
-pub fn ingredient_ok(ok: &Accepted, id: &str) -> bool {
-    ok.iter().any(|t| t.iter().any(|x| x == id))
+/// The crafting recipe nine slots make: its name, output and what stays behind.
+fn recipe_of(host: &dyn Host, level: LevelRef, slots: Vec<Option<ItemStack>>) -> Option<mod_api::RecipeMatch> {
+    let id = Identifier::parse("minecraft:crafting").ok()?;
+    level.recipe_for(host, &id, &RecipeInput::Crafting { width: 3, height: 3, slots }).ok()?
 }
 
-/// `buildStockControlMap`: two input slots per use of each ingredient, in the formula's order of
-/// first appearance; the rest uncontrolled ("").
-pub fn stock_map(f: &Formula) -> Vec<String> {
-    let mut order: Vec<(&str, usize)> = Vec::new();
-    for id in f.iter().filter(|s| !s.is_empty()) {
-        match order.iter_mut().find(|(x, _)| x == id) {
-            Some((_, n)) => *n += 1,
-            None => order.push((id, 1)),
+/// The formula in `slot` (`checkFormula`): none for a blank or invalid one, and `Some(None)` when
+/// its recipe is gone.
+fn loaded(host: &dyn Host, level: LevelRef, slot: &Option<ItemStack>) -> Option<Option<Arc<Loaded>>> {
+    let stack = slot.as_ref()?;
+    let tag = stack.get(&FormulaComponent).filter(|t| !invalid(t) && item_tags(t).is_some())?;
+    if let Some((_, l)) = LOADED.lock().unwrap().iter().find(|(s, _)| s.stacks_with(stack)) {
+        return Some(l.clone());
+    }
+    let found = read_formula(host, &tag).and_then(|items| {
+        let recipe = recipe_of(host, level, items.to_vec())?.recipe;
+        Some(Arc::new(Loaded { items, recipe, known: std::sync::Mutex::new(Vec::new()) }))
+    });
+    let mut all = LOADED.lock().unwrap();
+    if all.len() >= 256 {
+        all.remove(0);
+    }
+    all.push((stack.with_count(1), found.clone()));
+    Some(found)
+}
+
+impl Loaded {
+    /// `isIngredientInPos`: whether position `i` takes `stack`.
+    fn takes_at(&self, host: &dyn Host, level: LevelRef, i: usize, stack: &ItemStack) -> bool {
+        let Some(own) = &self.items[i] else { return false };
+        if own.stacks_with(stack) {
+            return true;
+        }
+        if let Some((_, _, ok)) = self.known.lock().unwrap().iter().find(|(k, s, _)| *k == i && s.stacks_with(stack)) {
+            return *ok;
+        }
+        let mut with = self.items.to_vec();
+        with[i] = Some(stack.with_count(1));
+        let ok = recipe_of(host, level, with).is_some_and(|m| m.recipe == self.recipe);
+        let mut known = self.known.lock().unwrap();
+        if known.len() >= KNOWN {
+            known.clear();
+        }
+        known.push((i, stack.with_count(1), ok));
+        ok
+    }
+
+    /// Whether position `i` holds what it should: an empty one nothing.
+    fn right_at(&self, host: &dyn Host, level: LevelRef, i: usize, held: &Option<ItemStack>) -> bool {
+        match held {
+            Some(s) => self.takes_at(host, level, i, s),
+            None => self.items[i].is_none(),
         }
     }
-    let mut map: Vec<String> = order.into_iter().flat_map(|(id, n)| std::iter::repeat_n(id.to_owned(), 2 * n)).collect();
-    map.resize(INPUTS.len(), String::new());
+
+    /// `isValidIngredient`: whether some position takes `stack`.
+    fn uses(&self, host: &dyn Host, level: LevelRef, stack: &ItemStack) -> bool {
+        self.items.iter().flatten().any(|own| own.stacks_with(stack)) || (0..9).any(|i| self.takes_at(host, level, i, stack))
+    }
+
+    /// `stockControlMap`: what each input slot is kept for.
+    fn stock(&self) -> Vec<Option<ItemStack>> {
+        let mut kinds: Vec<&ItemStack> = Vec::new();
+        let uses: Vec<Option<usize>> = self
+            .items
+            .iter()
+            .map(|s| {
+                let s = s.as_ref()?;
+                Some(kinds.iter().position(|k| k.stacks_with(s)).unwrap_or_else(|| {
+                    kinds.push(s);
+                    kinds.len() - 1
+                }))
+            })
+            .collect();
+        stock_map(&uses).into_iter().map(|k| k.map(|k| kinds[k].clone())).collect()
+    }
+}
+
+/// What the inputs take: anything without a formula; with one its ingredients, and with stock
+/// control only a slot's own item in the slots kept for one.
+struct Rule<'a> {
+    host: &'a dyn Host,
+    level: LevelRef,
+    formula: Option<&'a Loaded>,
+    stock: Option<Vec<Option<ItemStack>>>,
+}
+
+impl<'a> Rule<'a> {
+    fn new(host: &'a dyn Host, level: LevelRef, formula: Option<&'a Loaded>, stock: bool) -> Self {
+        Self { host, level, formula, stock: formula.filter(|_| stock).map(Loaded::stock) }
+    }
+
+    fn takes(&self, slot: usize, stack: &ItemStack) -> bool {
+        let Some(f) = self.formula else { return true };
+        if let Some(Some(own)) = self.stock.as_ref().and_then(|m| m.get(slot - INPUTS.start)) {
+            return own.stacks_with(stack);
+        }
+        f.uses(self.host, self.level, stack)
+    }
+}
+
+/// `buildStockControlMap`: two input slots per use of each kind of ingredient, in the formula's
+/// order of first appearance; the rest uncontrolled.
+pub fn stock_map(uses: &[Option<usize>]) -> Vec<Option<usize>> {
+    let mut order: Vec<(usize, usize)> = Vec::new();
+    for kind in uses.iter().flatten() {
+        match order.iter_mut().find(|(x, _)| x == kind) {
+            Some((_, n)) => *n += 1,
+            None => order.push((*kind, 1)),
+        }
+    }
+    let mut map: Vec<Option<usize>> = order.into_iter().flat_map(|(kind, n)| std::iter::repeat_n(Some(kind), 2 * n)).collect();
+    map.resize(INPUTS.len(), None);
     map
 }
 
-/// `organizeStock`: what each input slot holds after sorting `held` (item, count, stack size)
-/// into the controlled slots, then the uncontrolled ones (as the input slot index, count).
-/// `None` when something wouldn't fit.
-pub fn organize(map: &[String], held: &[(String, u32, u32)]) -> Option<Vec<Option<(usize, u32)>>> {
-    // Totals by item, in order of appearance.
-    let mut totals: Vec<(String, u32, u32, usize)> = Vec::new();
-    for (k, (id, n, max)) in held.iter().enumerate() {
-        if id.is_empty() || *n == 0 {
-            continue;
-        }
-        match totals.iter_mut().find(|t| t.0 == *id) {
+/// What a slot holds: its kind, how many, and how many a slot takes of it.
+type Held = Option<(usize, u32, u32)>;
+
+/// `organizeStock`: what each input slot holds after sorting `held` into the controlled slots,
+/// then the uncontrolled ones (as a kind and count). `None` when something wouldn't fit.
+pub fn organize(map: &[Option<usize>], held: &[Held]) -> Option<Vec<Option<(usize, u32)>>> {
+    // Totals by kind, in order of appearance.
+    let mut totals: Vec<(usize, u32, u32)> = Vec::new();
+    for (kind, n, max) in held.iter().flatten() {
+        match totals.iter_mut().find(|t| t.0 == *kind) {
             Some(t) => t.1 += n,
-            None => totals.push((id.clone(), *n, *max, k)),
+            None => totals.push((*kind, *n, *max)),
         }
     }
     let mut out: Vec<Option<(usize, u32)>> = vec![None; map.len()];
     let mut empty: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
     for (i, want) in map.iter().enumerate() {
-        if want.is_empty() {
+        let Some(want) = want else {
             empty.push_front(i);
             continue;
-        }
+        };
         match totals.iter_mut().find(|t| t.0 == *want && t.1 > 0) {
             Some(t) => {
                 let n = t.1.min(t.2);
                 t.1 -= n;
-                out[i] = Some((t.3, n));
+                out[i] = Some((t.0, n));
             }
             None => empty.push_back(i),
         }
@@ -210,125 +340,27 @@ pub fn organize(map: &[String], held: &[(String, u32, u32)]) -> Option<Vec<Optio
             let i = empty.pop_front()?;
             let n = t.1.min(t.2);
             t.1 -= n;
-            out[i] = Some((t.3, n));
+            out[i] = Some((t.0, n));
         }
     }
     Some(out)
 }
 
-thread_local! {
-    /// What each formula's positions take, by formula (worked out once: it asks the recipe).
-    static ACCEPTED: std::cell::RefCell<std::collections::HashMap<Formula, Accepted>> = std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
-/// What the assemblicator at a position takes in its inputs: its formula's ingredients and its
-/// stock control map (read by the insert and menu rules, which can't see the level).
-static RULES: std::sync::Mutex<Vec<([i32; 3], Option<Rules>)>> = std::sync::Mutex::new(Vec::new());
-
-/// A formula's accepted items and the stock control map, if on.
-type Rules = (Accepted, Option<Vec<String>>);
-
-fn set_rules(pos: [i32; 3], rules: Option<Rules>) {
-    let mut all = RULES.lock().unwrap();
-    match all.iter_mut().find(|(p, _)| *p == pos) {
-        Some(e) => e.1 = rules,
-        None => all.push((pos, rules)),
-    }
-}
-
-/// Whether input slot `slot` of the assemblicator at `pos` takes item `id`.
-fn input_takes(pos: [i32; 3], slot: usize, id: &str) -> bool {
-    let all = RULES.lock().unwrap();
-    let Some((_, Some((ok, stock)))) = all.iter().find(|(p, _)| *p == pos) else { return true };
-    if let Some(map) = stock
-        && let Some(want) = map.get(slot - INPUTS.start).filter(|w| !w.is_empty())
-    {
-        return want == id;
-    }
-    ingredient_ok(ok, id)
-}
-
-fn stack_of_id(host: &dyn Host, id: &str) -> Option<ItemStack> {
-    let key = host.item_key(&Identifier::parse(id).ok()?)?;
-    Some(ItemStack::of(key))
-}
-
-fn formula_output(host: &dyn Host, level: LevelRef, stacks: &[Option<ItemStack>]) -> Option<String> {
-    let id = Identifier::parse("minecraft:crafting").ok()?;
-    let found = level.recipe_for(host, &id, &RecipeInput::Crafting { width: 3, height: 3, slots: stacks.to_vec() }).ok()??;
-    Some(found.output.item().id(host))
-}
-
-/// Whether formula `f`'s items make something (`RecipeFormula.valid`); true when the game can't
-/// tell.
-fn makes_something(host: &dyn Host, level: LevelRef, f: &Formula) -> bool {
-    let Ok(id) = Identifier::parse("minecraft:crafting") else { return true };
-    let slots = f.iter().map(|id| if id.is_empty() { None } else { stack_of_id(host, id) }).collect();
-    !matches!(level.recipe_for(host, &id, &RecipeInput::Crafting { width: 3, height: 3, slots }), Ok(None))
-}
-
-/// The formulas found valid at each assemblicator: asked once while one stays in
-/// (`lastFormulaStack`).
-static VALID: std::sync::Mutex<Vec<([i32; 3], Formula)>> = std::sync::Mutex::new(Vec::new());
-
-/// `checkFormula`: a formula put in whose recipe is gone turns invalid (`asInvalid`).
-fn check_formula(host: &dyn Host, level: LevelRef, pos: [i32; 3], slot: &mut Option<ItemStack>) {
-    let read = slot.as_ref().and_then(|s| s.get(&FormulaComponent)).and_then(|t| read_formula(&t));
-    let mut valid = VALID.lock().unwrap();
-    let Some((f, FormulaState::Checked)) = read else {
-        valid.retain(|(p, _)| *p != pos);
-        return;
-    };
-    if valid.iter().any(|(p, known)| *p == pos && *known == f) {
-        return;
-    }
-    valid.retain(|(p, _)| *p != pos);
-    if makes_something(host, level, &f) {
-        valid.push((pos, f));
-    } else if let Some(stack) = slot {
-        let _ = stack.set(&FormulaComponent, formula_tag(&f, FormulaState::Invalid));
-    }
-}
-
-/// What formula `f`'s positions take: each its own item and the members of its item's tags with
-/// which the recipe still makes the same output.
-fn accepted(host: &dyn Host, level: LevelRef, f: &Formula) -> Accepted {
-    if let Some(a) = ACCEPTED.with(|m| m.borrow().get(f).cloned()) {
-        return a;
-    }
-    let stacks: Vec<Option<ItemStack>> = f.iter().map(|id| if id.is_empty() { None } else { stack_of_id(host, id) }).collect();
-    let out = formula_output(host, level, &stacks);
-    let mut a: Accepted = std::array::from_fn(|k| if f[k].is_empty() { Vec::new() } else { vec![f[k].clone()] });
-    if let Some(out) = out {
-        for k in 0..9 {
-            let Some(own) = stacks[k].as_ref() else { continue };
-            let mut tried: Vec<String> = vec![f[k].clone()];
-            for tag in host.tags().item_tags(own.item()).unwrap_or_default() {
-                for item in host.tags().items(tag).unwrap_or_default().into_iter().take(64) {
-                    let id = item.id(host);
-                    if tried.contains(&id) || tried.len() > 256 {
-                        continue;
-                    }
-                    tried.push(id.clone());
-                    let mut with = stacks.clone();
-                    with[k] = Some(ItemStack::of(item));
-                    if formula_output(host, level, &with).as_deref() == Some(out.as_str()) {
-                        a[k].push(id);
-                    }
-                }
-            }
-        }
-    }
-    ACCEPTED.with(|m| m.borrow_mut().insert(f.clone(), a.clone()));
-    a
-}
-
 /// The insert rule for automation (`InputInventorySlot`'s validator).
 fn accepts(host: &mut dyn ServerHost, at: mod_api::BlockSide, slot: usize, resource: &mod_api::ItemResource) -> bool {
+    let Some(stack) = resource.to_stack(1) else { return false };
     if !INPUTS.contains(&slot) {
-        return slot != FORMULA || resource.to_stack(1).is_some_and(|s| s.item().id(&*host) == FORMULA_ITEM);
+        return slot != FORMULA || stack.item().id(&*host) == FORMULA_ITEM;
     }
-    resource.to_stack(1).is_some_and(|s| input_takes(at.pos, slot, &s.item().id(&*host)))
+    input_takes(&*host, at.level, at.pos, slot, &stack)
+}
+
+/// Whether input slot `slot` of the assemblicator at `pos` takes `stack`.
+fn input_takes(host: &dyn Host, level: LevelRef, pos: [i32; 3], slot: usize, stack: &ItemStack) -> bool {
+    let Some(entity) = host.block_entity(level, pos) else { return true };
+    let formula = loaded(host, level, &entity.item_slot(host, FORMULA as u32).ok().flatten()).flatten();
+    let stock = formula.is_some() && entity.data(host).is_some_and(|nbt| flag(&nbt, "stock"));
+    Rule::new(host, level, formula.as_deref(), stock).takes(slot, stack)
 }
 
 /// The same rules in the screen, and only upgrades in the upgrade slots.
@@ -347,9 +379,15 @@ impl mod_api::MenuPart for AsmSlots {
                 crate::upgrade_install::slot_rule(host, "formulaic_assemblicator", UPGRADES, event);
             }
             i if INPUTS.contains(&i) => {
-                if let Some(pos) = event.context.pos {
-                    event.may_place &= input_takes(pos, i, &id);
+                // A client's guess: the server knows the recipes.
+                if let (Some(pos), Some(level)) = (event.context.pos, host.level(host.dimension())) {
+                    event.may_place &= input_takes(host, level, pos, i, event.stack);
                 }
+            }
+            // `FormulaicCraftingSlot`: closed to hands while Auto-Mode fills it.
+            i if GRID.contains(&i) => {
+                let entity = event.context.pos.zip(host.level(host.dimension())).and_then(|(pos, level)| host.block_entity(level, pos));
+                event.may_place &= !entity.and_then(|e| e.data(host)).is_some_and(|nbt| flag(&nbt, "auto"));
             }
             i if OUTPUTS.contains(&i) => event.may_place = false,
             _ => {}
@@ -366,26 +404,28 @@ fn max_capacity() -> i64 {
         .unwrap_or(0)
 }
 
-/// What the grid crafts now: the output and what stays behind.
-fn craft_result(host: &dyn Host, level: LevelRef, items: &[Option<ItemStack>]) -> Option<(ItemStack, Vec<Option<ItemStack>>)> {
+/// What the grid crafts now: the output and what stays behind. With a formula only its recipe
+/// counts, wherever in the grid it lies (`recalculateRecipe`).
+fn craft_result(host: &dyn Host, level: LevelRef, items: &[Option<ItemStack>], formula: Option<&Loaded>) -> Option<(ItemStack, Vec<Option<ItemStack>>)> {
     let slots: Vec<Option<ItemStack>> = items[GRID].iter().map(|s| s.as_ref().map(|s| s.with_count(1))).collect();
     if slots.iter().all(Option::is_none) {
         return None;
     }
-    let id = Identifier::parse("minecraft:crafting").ok()?;
-    let found = level.recipe_for(host, &id, &RecipeInput::Crafting { width: 3, height: 3, slots }).ok()??;
-    Some((found.output, found.remainders))
+    let found = recipe_of(host, level, slots)?;
+    formula.is_none_or(|f| f.recipe == found.recipe).then_some((found.output, found.remainders))
 }
 
 fn max_of(host: &dyn Host, stack: &ItemStack) -> u32 {
     host.max_stack_size(stack.item()).unwrap_or(64)
 }
 
-/// Puts as much of `stack` as fits into `slots`, stacking first, then empty slots: what's left.
-pub fn insert_into(items: &mut [Option<ItemStack>], slots: std::ops::Range<usize>, stack: &ItemStack, max: u32) -> u32 {
+/// Puts as much of `stack` as fits into the `slots` that take it, stacking first, then empty
+/// slots: what's left.
+fn insert_into(items: &mut [Option<ItemStack>], slots: std::ops::Range<usize>, stack: &ItemStack, max: u32, takes: impl Fn(usize) -> bool) -> u32 {
     let mut left = stack.count();
+    let slots: Vec<usize> = slots.filter(|i| takes(*i)).collect();
     for pass in 0..2 {
-        for i in slots.clone() {
+        for &i in &slots {
             if left == 0 {
                 return 0;
             }
@@ -405,15 +445,15 @@ pub fn insert_into(items: &mut [Option<ItemStack>], slots: std::ops::Range<usize
 }
 
 /// One craft (`doSingleCraft`): the output and the remainders go to the outputs, all or
-/// nothing, and each grid slot gives one.
-fn craft_once(host: &dyn Host, level: LevelRef, items: &mut [Option<ItemStack>]) -> bool {
-    let Some((output, remainders)) = craft_result(host, level, items) else { return false };
+/// nothing, and each grid slot gives one; a formula then refills the grid.
+fn craft_once(host: &dyn Host, level: LevelRef, items: &mut [Option<ItemStack>], rule: &Rule<'_>) -> bool {
+    let Some((output, remainders)) = craft_result(host, level, items, rule.formula) else { return false };
     let mut after = items.to_vec();
-    if insert_into(&mut after, OUTPUTS, &output, max_of(host, &output)) > 0 {
+    if insert_into(&mut after, OUTPUTS, &output, max_of(host, &output), |_| true) > 0 {
         return false;
     }
     for r in remainders.iter().flatten() {
-        if r.count() > 0 && insert_into(&mut after, OUTPUTS, r, max_of(host, r)) > 0 {
+        if r.count() > 0 && insert_into(&mut after, OUTPUTS, r, max_of(host, r), |_| true) > 0 {
             return false;
         }
     }
@@ -421,39 +461,41 @@ fn craft_once(host: &dyn Host, level: LevelRef, items: &mut [Option<ItemStack>])
         machine::take(&mut after[i], 1);
     }
     items.clone_from_slice(&after);
+    fill_grid(items, rule);
     true
 }
 
-/// Moves what's in grid slot `i` back to the inputs, if it all fits.
-fn clear_slot(host: &dyn Host, items: &mut [Option<ItemStack>], i: usize) -> bool {
-    let Some(held) = items[i].clone() else { return true };
-    let mut after = items.to_vec();
-    after[i] = None;
-    if insert_into(&mut after, INPUTS, &held, max_of(host, &held)) > 0 {
+/// `craftSingle`: the grid is filled first when it isn't the formula's recipe.
+fn craft_single(host: &dyn Host, level: LevelRef, items: &mut [Option<ItemStack>], rule: &Rule<'_>) -> bool {
+    if rule.formula.is_some() && craft_result(host, level, items, rule.formula).is_none() && !fill_grid(items, rule) {
         return false;
     }
-    items.clone_from_slice(&after);
-    true
+    craft_once(host, level, items, rule)
 }
 
 /// `moveItemsToGrid`: every grid slot not holding an item its position takes is emptied into
-/// the inputs and refilled with one from them. False when some position couldn't be filled.
-pub fn fill_grid(host: &dyn Host, items: &mut [Option<ItemStack>], take: &Accepted) -> bool {
+/// the inputs, whole or not at all, and refilled with one from them. False when some position
+/// couldn't be put right.
+fn fill_grid(items: &mut [Option<ItemStack>], rule: &Rule<'_>) -> bool {
+    let Some(f) = rule.formula else { return true };
     let mut ok = true;
-    for (k, want) in take.iter().enumerate() {
+    for k in 0..9 {
         let i = GRID.start + k;
-        let here = id_of(host, &items[i]);
-        if (want.is_empty() && here.is_empty()) || want.contains(&here) {
+        if f.right_at(rule.host, rule.level, k, &items[i]) {
             continue;
         }
-        if !clear_slot(host, items, i) {
-            ok = false;
-            continue;
+        if let Some(held) = items[i].clone() {
+            let mut after = items.to_vec();
+            if insert_into(&mut after, INPUTS, &held, max_of(rule.host, &held), |j| rule.takes(j, &held)) > 0 {
+                ok = false;
+                continue;
+            }
+            after[i] = None;
+            items.clone_from_slice(&after);
         }
-        if want.is_empty() {
-            continue;
-        }
-        let Some(from) = INPUTS.clone().find(|j| want.contains(&id_of(host, &items[*j]))) else {
+        let from = INPUTS.clone().find(|j| items[*j].as_ref().is_some_and(|s| f.takes_at(rule.host, rule.level, k, s)));
+        let Some(from) = from else {
+            // Mekanism also fails a position that should be empty and now is.
             ok = false;
             continue;
         };
@@ -464,26 +506,60 @@ pub fn fill_grid(host: &dyn Host, items: &mut [Option<ItemStack>], take: &Accept
     ok
 }
 
-/// `emptyGrid` / `moveItemsToInput(true)`.
-fn empty_grid(host: &dyn Host, items: &mut [Option<ItemStack>]) {
-    for i in GRID {
-        clear_slot(host, items, i);
+/// `moveItemsToInput`: what the inputs have room for, of everything in the grid (`force`) or of
+/// what the formula doesn't want there.
+fn empty_grid(items: &mut [Option<ItemStack>], rule: &Rule<'_>, force: bool) {
+    for (k, i) in GRID.enumerate() {
+        let Some(held) = items[i].clone() else { continue };
+        if !force && rule.formula.is_none_or(|f| f.takes_at(rule.host, rule.level, k, &held)) {
+            continue;
+        }
+        let left = insert_into(items, INPUTS, &held, max_of(rule.host, &held), |j| rule.takes(j, &held));
+        machine::take(&mut items[i], held.count() - left);
     }
 }
 
 /// Sorts the inputs into the stock control map's slots.
-fn organize_inputs(host: &dyn Host, items: &mut [Option<ItemStack>], map: &[String]) {
-    let held: Vec<(String, u32, u32)> = INPUTS.map(|i| items[i].as_ref().map_or((String::new(), 0, 0), |s| (s.item().id(host), s.count(), max_of(host, s)))).collect();
-    let Some(plan) = organize(map, &held) else { return };
-    let before: Vec<Option<ItemStack>> = items[INPUTS].to_vec();
-    let after: Vec<Option<ItemStack>> = plan.iter().map(|p| p.and_then(|(from, n)| before[from].as_ref().map(|s| s.with_count(n)))).collect();
-    let same = before.iter().zip(&after).all(|(a, b)| match (a, b) {
-        (None, None) => true,
-        (Some(a), Some(b)) => a.stacks_with(b) && a.count() == b.count(),
-        _ => false,
-    });
-    if !same {
-        items[INPUTS].clone_from_slice(&after);
+fn organize_inputs(host: &dyn Host, items: &mut [Option<ItemStack>], map: &[Option<ItemStack>]) {
+    let mut kinds: Vec<ItemStack> = Vec::new();
+    let mut kind = |s: &ItemStack| {
+        kinds.iter().position(|k| k.stacks_with(s)).unwrap_or_else(|| {
+            kinds.push(s.clone());
+            kinds.len() - 1
+        })
+    };
+    let map: Vec<Option<usize>> = map.iter().map(|s| s.as_ref().map(&mut kind)).collect();
+    let held: Vec<Held> = items[INPUTS].iter().map(|s| s.as_ref().map(|s| (kind(s), s.count(), max_of(host, s)))).collect();
+    let Some(plan) = organize(&map, &held) else { return };
+    for (i, p) in INPUTS.zip(plan) {
+        items[i] = p.map(|(k, n)| kinds[k].with_count(n));
+    }
+}
+
+/// The formula and the inputs of each assemblicator with stock control as last sorted: sorted
+/// again only once they changed (`needsOrganize`), as sorting moves loose items around.
+type Sorted = (Option<ItemStack>, Vec<Option<ItemStack>>);
+type At = (String, [i32; 3]);
+static SORTED: std::sync::Mutex<Vec<(At, Sorted)>> = std::sync::Mutex::new(Vec::new());
+
+/// Sorts the inputs of the assemblicator at `pos` when they need it.
+fn keep_sorted(host: &dyn Host, pos: [i32; 3], items: &mut [Option<ItemStack>], rule: &Rule<'_>) {
+    let mut all = SORTED.lock().unwrap();
+    let at = all.iter().position(|((d, p), _)| *p == pos && d == host.dimension());
+    let Some(map) = &rule.stock else {
+        if let Some(at) = at {
+            all.swap_remove(at);
+        }
+        return;
+    };
+    if at.is_some_and(|at| all[at].1.0 == items[FORMULA] && all[at].1.1 == items[INPUTS]) {
+        return;
+    }
+    organize_inputs(host, items, map);
+    let now = (items[FORMULA].clone(), items[INPUTS].to_vec());
+    match at {
+        Some(at) => all[at].1 = now,
+        None => all.push(((host.dimension().to_owned(), pos), now)),
     }
 }
 
@@ -537,15 +613,18 @@ impl mod_api::BlockEntityPart for Assemblicator {
         let usage = crate::energy::energy_per_tick(usage(), &upgrades);
         let mut stored = crate::power::energy_of(&fields.nbt).clamp(0, capacity);
         crate::machines::charge_from_slot(&*host, &mut fields.items, ENERGY_SLOT, &mut stored, capacity);
-        check_formula(&*host, level, pos, &mut fields.items[FORMULA]);
-        let formula = fields.items[FORMULA].as_ref().and_then(formula_of);
-        let take = formula.as_ref().map(|f| accepted(&*host, level, f));
-        let stock = flag(&fields.nbt, "stock");
-        let map = formula.as_ref().filter(|_| stock).map(stock_map);
-        if let Some(map) = &map {
-            organize_inputs(&*host, &mut fields.items, map);
+        // `checkFormula`: a formula whose recipe is gone turns invalid.
+        let found = loaded(&*host, level, &fields.items[FORMULA]);
+        if matches!(found, Some(None))
+            && let Some(stack) = fields.items[FORMULA].as_mut()
+            && let Some(tag) = stack.get(&FormulaComponent)
+        {
+            let _ = stack.set(&FormulaComponent, as_invalid(&tag));
         }
-        set_rules(pos, take.clone().map(|t| (t, map.clone())));
+        let formula = found.flatten();
+        let stock = flag(&fields.nbt, "stock");
+        let rule = Rule::new(&*host, level, formula.as_deref(), stock);
+        keep_sorted(&*host, pos, &mut fields.items, &rule);
         let mut auto = flag(&fields.nbt, "auto");
         if auto && formula.is_none() {
             auto = false;
@@ -557,28 +636,41 @@ impl mod_api::BlockEntityPart for Assemblicator {
         let pulse_mode = crate::redstone::mode(&fields.nbt) == 3;
         let mut pulses = if !pulse_mode { 0 } else { int(&fields.nbt, PULSE) + i32::from(can_function) };
         let running = auto && ((pulse_mode && pulses > 0) || can_function);
-        if let (true, Some(f)) = (running, &take) {
-            let in_place = grid_matches(&grid_ids(&*host, &fields.items), f) || fill_grid(&*host, &mut fields.items, f);
-            has_recipe = in_place && craft_result(&*host, level, &fields.items).is_some();
+        let mut flags = 0;
+        if running && formula.is_some() {
+            has_recipe = craft_result(&*host, level, &fields.items, rule.formula).is_some() || fill_grid(&mut fields.items, &rule);
             if !has_recipe {
                 ticks = 0;
             } else if ticks >= ticks_required {
-                if craft_once(&*host, level, &mut fields.items) {
+                if craft_once(&*host, level, &mut fields.items, &rule) {
                     ticks = 0;
                     pulses = (pulses - 1).max(0);
-                    fill_grid(&*host, &mut fields.items, f);
                 }
             } else if stored >= usage {
                 stored -= usage;
                 ticks += 1;
+                flags |= USED;
             }
         } else {
             ticks = 0;
-            // The check mark: only worth a lookup while someone looks.
-            if crate::mb_screen::viewed(host.dimension(), pos) {
-                has_recipe = craft_result(&*host, level, &fields.items).is_some();
+        }
+        // What only the screen shows: the check mark and the grid's marks.
+        let mut wrong = 0;
+        if crate::mb_screen::viewed(host.dimension(), pos) {
+            has_recipe = has_recipe || craft_result(&*host, level, &fields.items, rule.formula).is_some();
+            if auto && has_recipe && usage > stored {
+                flags |= STARVED;
+            }
+            if let Some(f) = &formula {
+                for k in 0..9 {
+                    let held = &fields.items[GRID.start + k];
+                    if f.items[k].is_some() && !f.right_at(&*host, level, k, held) {
+                        wrong |= 1 << k;
+                    }
+                }
             }
         }
+        drop(rule);
         sides::eject_items(host, level, pos, &fields.nbt.clone(), SIDES.get().and_then(|s| s.items.as_deref()).expect("assemblicator slots"), &mut fields.items);
         crate::power::set_energy(&mut fields.nbt, stored);
         set_flag(&mut fields.nbt, "auto", auto);
@@ -590,7 +682,7 @@ impl mod_api::BlockEntityPart for Assemblicator {
         d.extend(crate::mb_screen::split64(stored as u64));
         d.push(ticks_required);
         d.extend(machine::split_data(capacity));
-        d.push(i32::from(stock));
+        d.extend([i32::from(stock), wrong, flags]);
         fields.data[..SIDE_DATA].copy_from_slice(&d);
         if let Some(s) = SIDES.get() {
             fields.data[SIDE_DATA..DATA].copy_from_slice(&sides::menu_data(&fields.nbt, s));
@@ -615,64 +707,42 @@ impl mod_api::BlockEntityPart for Assemblicator {
             *event.entity = fields;
             return;
         }
-        let formula = fields.items[FORMULA].as_ref().and_then(formula_of);
-        let take = formula.as_ref().map(|f| accepted(&*host, level, f));
+        let formula = loaded(&*host, level, &fields.items[FORMULA]).flatten();
         let auto = flag(&fields.nbt, "auto");
+        let rule = Rule::new(&*host, level, formula.as_deref(), flag(&fields.nbt, "stock"));
         match event.context.id {
-            STOCK => {
+            // `toggleStockControl`: only with a formula; the next tick sorts.
+            STOCK if formula.is_some() => {
                 let on = !flag(&fields.nbt, "stock");
                 set_flag(&mut fields.nbt, "stock", on);
             }
             ENCODE => {
                 // `encodeFormula`: a blank formula and a grid that crafts something.
-                let Some(stack) = fields.items[FORMULA].clone() else { return };
-                let encoded = stack.get(&FormulaComponent).is_some_and(|t| read_formula(&t).is_some());
-                if encoded || auto || craft_result(&*host, level, &fields.items).is_none() {
+                let Some(mut stack) = fields.items[FORMULA].clone() else { return };
+                if stack.get(&FormulaComponent).is_some_and(|t| item_tags(&t).is_some()) || craft_result(&*host, level, &fields.items, None).is_none() {
                     return;
                 }
-                let mut stack = stack;
-                // The formula keeps ids only: one whose recipe asks for components can't be
-                // checked again later.
-                let f = grid_ids(&*host, &fields.items);
-                let state = if makes_something(&*host, level, &f) { FormulaState::Checked } else { FormulaState::Plain };
-                if stack.set(&FormulaComponent, formula_tag(&f, state)).is_err() {
+                let grid: Formula = std::array::from_fn(|k| fields.items[GRID.start + k].clone());
+                let Some(tag) = formula_tag(&*host, &grid) else { return };
+                if stack.set(&FormulaComponent, tag).is_err() {
                     return;
                 }
                 fields.items[FORMULA] = Some(stack);
             }
-            CRAFT_ONE | CRAFT_ALL if !auto => {
-                let times = if event.context.id == CRAFT_ONE { 1 } else { 64 * 9 };
-                for _ in 0..times {
-                    if let Some(f) = &take
-                        && !grid_matches(&grid_ids(&*host, &fields.items), f)
-                        && !fill_grid(&*host, &mut fields.items, f)
-                    {
-                        break;
-                    }
-                    if !craft_once(&*host, level, &mut fields.items) {
-                        break;
-                    }
-                }
+            CRAFT_ONE => {
+                craft_single(&*host, level, &mut fields.items, &rule);
             }
-            FILL_EMPTY if !auto => match &take {
-                Some(f) => {
-                    fill_grid(&*host, &mut fields.items, f);
-                }
-                None => empty_grid(&*host, &mut fields.items),
-            },
+            CRAFT_ALL => while craft_single(&*host, level, &mut fields.items, &rule) {},
+            FILL_EMPTY if formula.is_some() => {
+                fill_grid(&mut fields.items, &rule);
+            }
+            FILL_EMPTY => empty_grid(&mut fields.items, &rule, true),
             AUTO => {
                 if auto {
                     set_flag(&mut fields.nbt, "auto", false);
                     fields.nbt.insert("operating".into(), Tag::Int(0));
-                } else if let Some(f) = &take {
-                    // Items not in the formula's places go back to the inputs first.
-                    for (k, want) in f.iter().enumerate() {
-                        let i = GRID.start + k;
-                        let here = id_of(&*host, &fields.items[i]);
-                        if !(want.contains(&here) || want.is_empty() && here.is_empty()) {
-                            clear_slot(&*host, &mut fields.items, i);
-                        }
-                    }
+                } else if formula.is_some() {
+                    empty_grid(&mut fields.items, &rule, false);
                     set_flag(&mut fields.nbt, "auto", true);
                 }
             }
@@ -708,7 +778,7 @@ impl mod_api::BlockEntityPart for Assemblicator {
         let capacity = machine::join_data(d[D_CAPACITY], d[D_CAPACITY + 1]);
         let stored = crate::mb_screen::join64(&d[4..8]) as i64;
         let redstone = sides::shown_redstone(&d[SIDE_DATA..]);
-        event.lines.extend(crate::machine_screen::tooltip(host, &spec(), u32::from(d[2] > 0), stored, capacity, event.at, redstone));
+        event.lines.extend(crate::machine_screen::tooltip(host, &spec(), u32::from(d[D_FLAGS] & USED != 0), stored, capacity, event.at, redstone));
         if crate::machine_screen::window_covers(&spec(), event.at) || !event.lines.is_empty() {
             return;
         }
@@ -721,6 +791,10 @@ impl mod_api::BlockEntityPart for Assemblicator {
             Some(FILL_EMPTY) => Some(tr(if d[3] != 0 { "assemblicator.mekanism.fill" } else { "assemblicator.mekanism.empty" }, &[])),
             Some(AUTO) => Some(tr("assemblicator.mekanism.auto_mode_toggle", &[&on_off(d[0])])),
             Some(STOCK) => Some(tr("assemblicator.mekanism.stock_control", &[&on_off(d[D_STOCK])])),
+            _ if d[D_FLAGS] & STARVED != 0 && !crate::gui::warning_tooltip(host, event.at, 176.0, &["no_energy"]).is_empty() => {
+                event.lines.extend(crate::gui::warning_tooltip(host, event.at, 176.0, &["no_energy"]));
+                None
+            }
             _ if crate::mb_screen::inside(event.at, POWER_BAR) => Some(format!(
                 "{} / {}",
                 crate::mb_screen::joules(crate::mb_screen::join64(&d[4..8])),
@@ -746,7 +820,26 @@ impl mod_api::BlockEntityPart for Assemblicator {
         let draw = &mut *event.draw;
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
         let capacity = machine::join_data(d[D_CAPACITY], d[D_CAPACITY + 1]).max(1);
-        crate::gui::power_bar(draw, at(POWER_BAR), (crate::mb_screen::join64(&d[4..8]) as f64 / capacity as f64) as f32);
+        let energy = (crate::mb_screen::join64(&d[4..8]) as f64 / capacity as f64) as f32;
+        crate::gui::power_bar(draw, at(POWER_BAR), energy);
+        if d[D_FLAGS] & STARVED != 0 {
+            crate::gui::bar_warning(draw, at(POWER_BAR), energy);
+        }
+        // What the formula wants where the grid doesn't hold it (`checkValidity`), under the
+        // slot's own item.
+        let slot = |i: usize| host.local_player().and_then(|p| p.container_menu(host)).and_then(|m| m.slot(host, i)).flatten();
+        let formula = slot(FORMULA).and_then(|s| s.get(&FormulaComponent));
+        if d[D_WRONG] != 0
+            && let Some(f) = formula.as_ref().and_then(|t| read_formula(host, t))
+        {
+            for (k, item) in f.iter().enumerate().filter(|(k, _)| d[D_WRONG] & (1 << k) != 0) {
+                if let (Some([x, y]), Some(item)) = (positions[GRID.start + k], item) {
+                    draw.fill([ox + x, oy + y, 16.0, 16.0], WRONG);
+                    draw.item_stack(item, [ox + x, oy + y], 16.0);
+                }
+            }
+        }
+        let blank = slot(FORMULA).is_some_and(|s| s.item().id(host) == FORMULA_ITEM) && formula.is_none_or(|t| item_tags(&t).is_none());
         // `GuiSlot(SlotType.OUTPUT)` behind the six outputs.
         crate::gui::slot_area(draw, at([115.0, 16.0, 36.0, 54.0]), crate::gui::SlotKind::Output);
         // `ProgressType.TALL_RIGHT` (20 × 15) at 86,43.
@@ -767,9 +860,9 @@ impl mod_api::BlockEntityPart for Assemblicator {
         let has_formula = d[3] != 0;
         for (id, r) in BUTTONS {
             let (icon, enabled) = match id {
-                ENCODE => ("mekanism:button/encode_formula", !auto && !has_formula),
-                CRAFT_ONE => ("mekanism:button/craft_single", !auto),
-                CRAFT_ALL => ("mekanism:button/craft_available", !auto),
+                ENCODE => ("mekanism:button/encode_formula", !auto && d[1] != 0 && !has_formula && blank),
+                CRAFT_ONE => ("mekanism:button/craft_single", !auto && d[1] != 0),
+                CRAFT_ALL => ("mekanism:button/craft_available", !auto && d[1] != 0),
                 // `ToggleButton(empty, fill)`: fill while it has a formula.
                 FILL_EMPTY => (if has_formula { "mekanism:button/fill" } else { "mekanism:button/empty" }, !auto),
                 STOCK => ("mekanism:button/stock_control", has_formula),
@@ -778,10 +871,15 @@ impl mod_api::BlockEntityPart for Assemblicator {
             crate::gui::image_button(draw, at(r), icon, enabled);
         }
         crate::machine_screen::draw(host, spec(), draw, event.origin, sides::shown_redstone(&d[SIDE_DATA..]));
+        if d[D_FLAGS] & STARVED != 0 {
+            crate::gui::warning_tab(draw, event.origin, 176.0, &["no_energy"]);
+        }
         crate::side_screen::screen_draw(host, event, SIDE_DATA, 176.0);
     }
 }
 
+/// `GuiSlot.INVALID_SLOT_COLOR`: `EnumColor.DARK_RED` at 80%.
+const WRONG: u32 = 0xCC_C9_07_1F;
 const POWER_BAR: [f32; 4] = [159.0, 15.0, 6.0, 54.0];
 const BUTTONS: [(i32, [f32; 4]); 6] = [
     (ENCODE, [7.0, 45.0, 14.0, 14.0]),
@@ -839,7 +937,7 @@ impl mod_api::ItemPart for FormulaItem {
     fn use_item(&self, host: HostSide<'_>, event: &mut mod_api::UseItemEvent<'_>) -> Option<InteractionResult> {
         let HostSide::Server(host) = host else { return None };
         let player = host.player(event.player)?;
-        if player.entity().is_crouching(&*host) != Some(true) || event.stack.get(&FormulaComponent).is_none() {
+        if player.entity().is_crouching(&*host) != Some(true) {
             return None;
         }
         let mut stack = event.stack.clone();
@@ -850,26 +948,26 @@ impl mod_api::ItemPart for FormulaItem {
     }
 
     fn item_name(&self, _: &dyn Host, event: &mut mod_api::ItemNameEvent<'_>) {
-        if let Some((_, state)) = event.stack.get(&FormulaComponent).and_then(|t| read_formula(&t)) {
-            let key = if state == FormulaState::Invalid { INVALID_KEY } else { "crafting_formula.mekanism.encoded" };
-            *event.name = Some(Text::translate("item.mekanism.crafting_formula", vec![]).append(Text::literal(" ")).append(Text::translate(key, vec![])));
+        if let Some(tag) = event.stack.get(&FormulaComponent).filter(|t| item_tags(t).is_some()) {
+            let (key, color) = if invalid(&tag) { (INVALID_KEY, "#C9071F") } else { ("crafting_formula.mekanism.encoded", "#59C15F") };
+            let state = crate::mek_build::colored(Text::translate(key, vec![]), color);
+            *event.name = Some(Text::translate("item.mekanism.crafting_formula", vec![]).append(Text::literal(" ")).append(state));
         }
     }
 
     fn tooltip(&self, host: &dyn ClientHost, event: &mut mod_api::TooltipEvent<'_>) {
-        let Some((f, _)) = event.stack.get(&FormulaComponent).and_then(|t| read_formula(&t)) else { return };
+        let Some(f) = event.stack.get(&FormulaComponent).and_then(|t| read_formula(host, &t)) else { return };
         // `EnumColor.GRAY`, both.
         event.lines.push((Text::translate("crafting_formula.mekanism.ingredients", vec![]), 0xFF_CF_CF_CF));
-        let mut counts: Vec<(String, u32)> = Vec::new();
-        for id in f.iter().filter(|s| !s.is_empty()) {
-            match counts.iter_mut().find(|(i, _)| i == id) {
+        let mut counts: Vec<(&ItemStack, u32)> = Vec::new();
+        for s in f.iter().flatten() {
+            match counts.iter_mut().find(|(i, _)| i.stacks_with(s)) {
                 Some((_, n)) => *n += 1,
-                None => counts.push((id.clone(), 1)),
+                None => counts.push((s, 1)),
             }
         }
-        for (id, n) in counts {
-            let key = id.replacen(':', ".", 1);
-            let name = host.translate(&format!("item.{key}")).or_else(|| host.translate(&format!("block.{key}"))).unwrap_or(id);
+        for (s, n) in counts {
+            let name = host.hover_name_text(s).ok().and_then(|t| host.text_string(&t).ok()).unwrap_or_default();
             event.lines.push((Text::literal(format!("- {name} ({n})")), 0xFF_CF_CF_CF));
         }
     }
@@ -904,14 +1002,18 @@ mod tests {
     }
 
     #[test]
-    fn formulas_keep_their_state_and_old_lists_are_read() {
-        let mut f = Formula::default();
-        f[4] = "minecraft:oak_log".into();
-        for state in [FormulaState::Plain, FormulaState::Checked, FormulaState::Invalid] {
-            assert_eq!(read_formula(&formula_tag(&f, state)), Some((f.clone(), state)));
-        }
-        assert!(matches!(formula_tag(&f, FormulaState::Plain), Tag::List(_)));
-        assert_eq!(read_formula(&formula_tag(&Formula::default(), FormulaState::Checked)), None);
+    fn formulas_keep_their_items_and_old_lists_are_read() {
+        let old = Tag::List((0..9).map(|i| Tag::String(if i == 4 { "minecraft:oak_log" } else { "" }.into())).collect());
+        let items = item_tags(&old).unwrap();
+        assert!(items[0].is_empty());
+        assert_eq!(items[4].get(&"id".into()), Some(&Tag::String("minecraft:oak_log".into())));
+        assert!(!invalid(&old));
+        let gone = as_invalid(&old);
+        assert!(invalid(&gone));
+        assert_eq!(item_tags(&gone).unwrap(), items);
+        assert_eq!(as_invalid(&gone), gone);
+        assert!(!invalid(&with_state(old, false)));
+        assert!(item_tags(&with_state(Tag::List(vec![Tag::Compound(Compound::new()); 9]), false)).is_none(), "nothing in it: blank");
         let lang = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/mekanism/lang/en_us.json")).unwrap();
         assert!(lang.contains(&format!("\"{INVALID_KEY}\"")));
     }
@@ -928,44 +1030,22 @@ mod tests {
     }
 
     #[test]
-    fn a_formula_matches_what_each_position_takes() {
-        let mut f: Formula = Default::default();
-        f[0] = "minecraft:oak_planks".into();
-        f[3] = "minecraft:oak_planks".into();
-        let mut take: Accepted = Default::default();
-        take[0] = vec!["minecraft:oak_planks".into(), "minecraft:birch_planks".into()];
-        take[3] = take[0].clone();
-        let mut grid = f.clone();
-        assert!(grid_matches(&grid, &take));
-        grid[3] = "minecraft:birch_planks".into();
-        assert!(grid_matches(&grid, &take), "any planks the recipe takes");
-        grid.swap(0, 1);
-        assert!(!grid_matches(&grid, &take));
-        assert!(ingredient_ok(&take, "minecraft:birch_planks"));
-        assert!(!ingredient_ok(&take, "minecraft:stone"));
-    }
-
-    #[test]
     fn stock_control_keeps_two_slots_per_use_and_sorts_into_them() {
-        let mut f: Formula = Default::default();
-        f[0] = "a".into();
-        f[1] = "b".into();
-        f[2] = "a".into();
-        let map = stock_map(&f);
+        let (a, b, c) = (0, 1, 2);
+        let map = stock_map(&[Some(a), Some(b), Some(a), None, None, None, None, None, None]);
         assert_eq!(map.len(), 18);
-        assert_eq!(&map[..6], &["a", "a", "a", "a", "b", "b"]);
-        assert!(map[6..].iter().all(String::is_empty));
-        let mut held = vec![(String::new(), 0, 0); 18];
-        held[10] = ("b".into(), 70, 64);
-        held[3] = ("c".into(), 5, 64);
-        held[0] = ("a".into(), 10, 64);
+        assert_eq!(&map[..6], &[Some(a), Some(a), Some(a), Some(a), Some(b), Some(b)]);
+        assert!(map[6..].iter().all(Option::is_none));
+        let mut held = vec![None; 18];
+        held[10] = Some((b, 70, 64));
+        held[3] = Some((c, 5, 64));
+        held[0] = Some((a, 10, 64));
         let plan = organize(&map, &held).unwrap();
-        assert_eq!(plan[0], Some((0, 10)));
+        assert_eq!(plan[0], Some((a, 10)));
         assert_eq!(plan[1], None, "no more a");
-        assert_eq!(plan[4], Some((10, 64)));
-        assert_eq!(plan[5], Some((10, 6)));
+        assert_eq!((plan[4], plan[5]), (Some((b, 64)), Some((b, 6))));
         // c goes to the uncontrolled slots, the last first (`addFirst`).
-        assert_eq!(plan[17], Some((3, 5)));
+        assert_eq!(plan[17], Some((c, 5)));
         assert_eq!(plan.iter().flatten().map(|(_, n)| n).sum::<u32>(), 10 + 70 + 5);
     }
 
