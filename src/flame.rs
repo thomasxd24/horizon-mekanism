@@ -448,7 +448,7 @@ fn property<'a>(state: &'a str, key: &str) -> Option<&'a str> {
 }
 
 /// The state's text with property `key` at `value`; none without that property.
-fn with_property(state: &str, key: &str, value: &str) -> Option<String> {
+pub fn with_property(state: &str, key: &str, value: &str) -> Option<String> {
     property(state, key)?;
     let (block, all) = state.strip_suffix(']')?.split_once('[')?;
     let all: Vec<String> = all.split(',').map(|p| if p.split_once('=').is_some_and(|(k, _)| k == key) { format!("{key}={value}") } else { p.to_owned() }).collect();

@@ -59,6 +59,7 @@ mod machine_screen;
 mod upgrade_install;
 mod tweaker;
 mod sps_render;
+mod farm_rules;
 mod gear_model;
 mod stand_model;
 pub mod recipe;
@@ -221,6 +222,7 @@ impl Hooks for Mekanism {
         // First: what's declared below is sized by the options.
         config::register(r, ctx);
         vein_placement::register(r);
+        farm_rules::register(r);
         ore_feature::register(r);
         lightning::register(r);
         sparkle::register(r);
@@ -512,6 +514,7 @@ impl Hooks for Mekanism {
             plastic_road::tick(&*host);
             plastic_road::suffocate(host);
             laser::tick(host);
+            farm_rules::server_tick(host);
             obsidian_tnt::tick(host);
             qio_dashboard::tick(host);
             dropper::tick(host);
@@ -662,6 +665,7 @@ impl Hooks for Mekanism {
         mekasuit::logged_in(&*host, event.player);
         holiday::logged_in(host, event.player);
         security_tab::send_frequencies(host, Some(event.player));
+        farm_rules::send(host, Some(event.player));
     }
 
     fn break_block(&self, host: &mut dyn ServerHost, event: &mut BreakBlockEvent<'_>) -> Flow {
@@ -992,6 +996,7 @@ impl Hooks for Mekanism {
             assemblicator::recipes_changed();
             machines::load_recipes(host);
             chem_machines::load_recipes(host);
+            farm_rules::load(&*host);
             evaporation::load_recipes(host);
         }
     }

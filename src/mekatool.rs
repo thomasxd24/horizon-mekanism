@@ -437,6 +437,48 @@ pub fn outline_width(window: u32) -> f32 {
     (window as f32 / 1920.0 * 2.5).max(2.5)
 }
 
+/// Whether `options.txt` has the high contrast block outline on.
+fn high_contrast(options: &str) -> bool {
+    options.lines().any(|l| l.trim() == "highContrastBlockOutline:true")
+}
+
+/// The option as last read from the file, which the game writes when the options screen closes.
+fn high_contrast_now(host: &dyn mod_api::ClientHost) -> bool {
+    static READ: std::sync::Mutex<Option<(std::time::Instant, bool)>> = std::sync::Mutex::new(None);
+    let mut read = READ.lock().unwrap();
+    match *read {
+        Some((at, on)) if at.elapsed() < std::time::Duration::from_secs(1) => on,
+        _ => {
+            let on = std::fs::read_to_string(host.instance_dir().join("options.txt")).is_ok_and(|t| high_contrast(&t));
+            *read = Some((std::time::Instant::now(), on));
+            on
+        }
+    }
+}
+
+/// The outline's strokes, back to front: vanilla's thin one, or the two of high contrast
+/// (`LevelRenderer.submitBlockOutline`).
+fn strokes(high_contrast: bool) -> &'static [(u32, Option<f32>)] {
+    if high_contrast { &[(0xFF00_0000, Some(7.0)), (0xFF57_FFE1, None)] } else { &[(0x6600_0000, None)] }
+}
+
+/// A shulker box as far out as its lid is (`Shulker.getProgressAabb`): a client gives a state's
+/// outline without its place, but a ray meets the lid where it is.
+fn lid_out(host: &dyn mod_api::ClientHost, level: LevelRef, pos: [i32; 3]) -> Option<[f64; 6]> {
+    let facing = level.block_property(host, pos, "facing").and_then(|f| crate::transfer::direction(&f))?;
+    let n = facing.normal().map(f64::from);
+    let c = centre(pos);
+    let from = std::array::from_fn(|i| c[i] + n[i] * 1.49);
+    let hit = level.clip(host, from, c, mod_api::ClipBlock::Outline, mod_api::ClipFluid::None).filter(|h| !h.miss && h.block == pos)?;
+    let out = (0..3).map(|i| (hit.location[i] - c[i]) * n[i]).sum::<f64>() - 0.5;
+    Some(lid_box(n, out.clamp(0.0, 0.5)))
+}
+
+/// A full block grown by `out` towards `n`.
+fn lid_box(n: [f64; 3], out: f64) -> [f64; 6] {
+    std::array::from_fn(|i| if i < 3 { (n[i] * out).min(0.0) } else { 1.0 + (n[i - 3] * out).max(0.0) })
+}
+
 /// The block the local player's crosshair outlines, and when (`block_highlight`).
 static HIGHLIGHT: std::sync::Mutex<Option<([i32; 3], std::time::Instant)>> = std::sync::Mutex::new(None);
 
@@ -446,7 +488,7 @@ pub fn highlighted(pos: [i32; 3]) {
 }
 
 /// `RenderTickHandler.onBlockHover`: the outline of every other block a blast from the aimed
-/// block takes, drawn as vanilla's block outline (its shape's edges, black, 40%).
+/// block takes, drawn as vanilla's block outline (its shape's edges, black, 40%, or high contrast).
 pub fn outline_area(host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderLevelStageEvent<'_>) {
     if event.stage != mod_api::RenderLevelStage::AfterTranslucentBlocks {
         return;
@@ -469,16 +511,21 @@ pub fn outline_area(host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderL
     let mut lines = Vec::new();
     for p in blocks.iter().filter(|p| **p != pos) {
         let Some(state) = level.block_state(host, *p) else { continue };
+        let id = state.block().id(host).to_string();
+        let lid = id.ends_with("shulker_box").then(|| lid_out(host, level, *p)).flatten().map(|b| shape_edges(&[b]));
         let i = shapes.iter().position(|(s, _)| *s == state).unwrap_or_else(|| {
             shapes.push((state, shape_edges(&host.state_outline(state).unwrap_or_default())));
             shapes.len() - 1
         });
-        let offset = state_offset(&state.block().id(host).to_string(), *p);
+        let offset = state_offset(&id, *p);
         let at = |v: [f64; 3]| std::array::from_fn(|a| f64::from(p[a]) + offset[a] + v[a]);
-        lines.extend(shapes[i].1.iter().map(|(a, b)| mod_api::WorldLine::new(at(*a), at(*b), 0x66_00_00_00, width, mod_api::WorldDepth::Tested)));
+        lines.extend(lid.as_ref().unwrap_or(&shapes[i].1).iter().map(|(a, b)| (at(*a), at(*b))));
     }
-    if !lines.is_empty() {
-        let _ = event.draw.lines(&lines);
+    for (colour, thick) in strokes(high_contrast_now(host)) {
+        let stroke = |(a, b): &([f64; 3], [f64; 3])| mod_api::WorldLine::new(*a, *b, *colour, thick.unwrap_or(width), mod_api::WorldDepth::Tested);
+        if !lines.is_empty() {
+            let _ = event.draw.lines(&lines.iter().map(stroke).collect::<Vec<_>>());
+        }
     }
 }
 
@@ -728,38 +775,35 @@ fn game_time(host: &dyn mod_api::Host, player: PlayerRef) -> i64 {
     player.level(host).and_then(|l| l.game_time(host)).unwrap_or(0)
 }
 
-/// The client's guess whether [`farm`] or [`trim`] will take a click on `block`, by the blocks
-/// the vanilla tools change: `covered` when something is on top, `below` for a click on its
-/// underside, `log` for one in `#minecraft:logs`.
-pub fn worked_block(block: &str, farming: bool, shearing: bool, log: bool, covered: bool, below: bool) -> bool {
-    let name = block.strip_prefix("minecraft:").unwrap_or(block);
-    let path = block.rsplit(':').next().unwrap_or(block);
-    let axe = log && !path.starts_with("stripped_")
-        || matches!(name, "bamboo_block")
-        || block.starts_with("minecraft:") && ["waxed_", "exposed_", "weathered_", "oxidized_"].iter().any(|p| name.starts_with(p));
-    let soil = matches!(name, "grass_block" | "dirt" | "podzol" | "coarse_dirt" | "mycelium" | "dirt_path");
-    // `block_transformer/hoe.json`: rooted dirt on any side and under anything.
-    farming && (axe || name == "rooted_dirt" || soil && !covered && !below) || shearing && matches!(name, "kelp" | "cave_vines" | "twisting_vines" | "weeping_vines")
-}
-
-/// [`worked_block`] of the clicked block, with the module on and the energy for it.
+/// Whether [`farm`] or [`trim`] will take the click, as the client works it out from the rules the
+/// server sent (`farm_rules.rs`), with the module on and the energy for it.
 fn client_works(host: &dyn mod_api::Host, event: &mod_api::UseOnEvent<'_>, c: &Container) -> Option<InteractionResult> {
     let player = host.player(event.player)?;
     let level = player.level(host)?;
-    let block = level.block(host, event.pos)?;
     let creative = player.is_creative(host).unwrap_or(false);
     let held = energy(event.stack);
-    let farming = c.enabled("mekanism:farming_unit").is_some_and(|m| modules::FARMING[m.choice("farming_radius")] > 0)
-        && (creative || FARM_TOOLS.iter().all(|t| held >= farm_usage(t)));
-    let shearing = c.enabled("mekanism:shearing_unit").is_some() && shear_cost(creative, held, shear_trim_usage()).is_some();
+    let farming = c.enabled("mekanism:farming_unit").is_some_and(|m| modules::FARMING[m.choice("farming_radius")] > 0);
     // A shield in the off hand is raised instead (`playerHasBlockingItemUseIntent`).
     let shield = event.hand == Hand::Main
         && !player.entity().is_shift_key_down(host).unwrap_or(false)
         && host.living(player.entity()).and_then(|l| l.hand_item(host, Hand::Off)).is_some_and(|s| s.item().id(host) == "minecraft:shield");
-    let above = [event.pos[0], event.pos[1] + 1, event.pos[2]];
-    let covered = level.block_state(host, above).and_then(|s| mod_api::HostBlockStates::block_states(host).is_air(s)) != Some(true);
-    let log = host.block_in_tag(block, "minecraft:logs") == Some(true);
-    (!shield && worked_block(&block.id(host).to_string(), farming, shearing, log, covered, event.face == [0, -1, 0])).then_some(InteractionResult::Success)
+    let farms = || {
+        (0..FARM_TOOLS.len()).any(|i| {
+            crate::farm_rules::changes(host, level, event.pos, event.face, i).is_some_and(|wear| creative || held >= farm_usage(FARM_TOOLS[i]) * wear)
+        })
+    };
+    let trims = || {
+        c.enabled("mekanism:shearing_unit").is_some()
+            && shear_cost(creative, held, shear_trim_usage()).is_some()
+            && level.block(host, event.pos).is_some_and(|b| grows(&b.id(host).to_string(), level.block_property(host, event.pos, "age").as_deref()))
+    };
+    (farming && !shield && farms() || trims()).then_some(InteractionResult::Success)
+}
+
+/// Whether shears trim this block: the growing tip of a plant below its top age
+/// (`GrowingPlantHeadBlock`, `ItemAbilities.SHEARS_TRIM`).
+pub fn grows(block: &str, age: Option<&str>) -> bool {
+    matches!(block, "minecraft:kelp" | "minecraft:cave_vines" | "minecraft:twisting_vines" | "minecraft:weeping_vines") && age.is_some_and(|a| a != "25")
 }
 
 /// Who farms, where, with what, and the face they clicked.
@@ -1070,10 +1114,8 @@ pub fn register(r: &mut dyn mod_api::Registrar) {
     let key = r.item_key(Kind::Tool.item_id());
     r.item_part(key, MekaTool);
     let _ = FARM_KEYS.set(FARM_TOOLS.iter().map(|id| r.item_key(id)).collect());
-    let _ = SHEARS_KEY.set(r.item_key("minecraft:shears"));
 }
 
-static SHEARS_KEY: std::sync::OnceLock<mod_api::ItemKey> = std::sync::OnceLock::new();
 
 /// What a shearing use costs: nothing in creative, else `usage` when the tool holds it.
 pub fn shear_cost(creative: bool, held: i64, usage: i64) -> Option<i64> {
@@ -1155,25 +1197,27 @@ fn cut_leads(host: &mut dyn ServerHost, level: LevelRef, holder: LeashHolder, at
     cut
 }
 
-/// `ModuleShearingUnit.onItemUse`: trims what shears trim (vines and the like) for 1 J.
+/// `ModuleShearingUnit.onItemUse`: stops the tip of a growing plant (kelp and the vines) for 1 J.
 fn trim(host: &mut dyn ServerHost, event: &mod_api::UseOnEvent<'_>, c: &Container) -> Option<InteractionResult> {
     c.enabled("mekanism:shearing_unit")?;
     let player = host.player(event.player)?;
     let level = player.level(&*host)?;
-    let shears = ItemStack::of(*SHEARS_KEY.get()?);
-    let cut = level.block_transform(&*host, player, event.hand, &shears, event.pos, event.hit)?;
+    // `GrowingPlantHeadBlock.getMaxAgeState`.
+    let old = level.block_state(&*host, event.pos).and_then(|s| host.block_state_string(s))?;
+    if !grows(old.split('[').next()?, property(&old, "age")) {
+        return None;
+    }
+    let cut = crate::flame::with_property(&old, "age", "25").and_then(|t| host.block_state_id(&t))?;
     let held = energy(event.stack);
     let creative = player.is_creative(&*host).unwrap_or(false);
     let cost = shear_cost(creative, held, shear_trim_usage())?;
     let flags = mod_api::BlockUpdateFlags::NEIGHBORS | mod_api::BlockUpdateFlags::CLIENTS;
     let _ = player.trigger_item_used_on_block(host, event.pos, event.stack);
-    if level.set_block(host, event.pos, cut.state, flags) != Ok(true) {
+    if level.set_block(host, event.pos, cut, flags) != Ok(true) {
         return None;
     }
-    level.game_event(host, BLOCK_CHANGE, centre(event.pos), GameEventContext { source_entity: Some(player.entity()), affected_state: Some(cut.state) });
-    if !cut.sound.is_empty() {
-        let _ = level.play_sound(host, &cut.sound, centre(event.pos), mod_api::SoundSource::Blocks, 1.0, 1.0);
-    }
+    let _ = level.play_sound(host, "minecraft:block.growing_plant.crop", centre(event.pos), mod_api::SoundSource::Blocks, 1.0, 1.0);
+    level.game_event(host, BLOCK_CHANGE, centre(event.pos), GameEventContext { source_entity: Some(player.entity()), affected_state: Some(cut) });
     if cost > 0 {
         write_hand(host, player, event.hand, crate::energy_items::with_stored(event.stack, held - cost));
     }
@@ -1226,18 +1270,27 @@ mod tests {
     }
 
     #[test]
-    fn the_client_guesses_what_the_tool_works() {
-        let farms = |b: &str, log, covered, below| worked_block(b, true, false, log, covered, below);
-        assert!(farms("minecraft:oak_log", true, true, true));
-        assert!(!farms("minecraft:stripped_oak_log", true, false, false));
-        assert!(farms("other:fig_log", true, false, false) && !farms("other:stripped_fig_log", true, false, false));
-        assert!(farms("minecraft:rooted_dirt", false, true, true));
-        assert!(farms("minecraft:grass_block", false, false, false));
-        assert!(!farms("minecraft:grass_block", false, true, false) && !farms("minecraft:dirt", false, false, true));
-        assert!(farms("minecraft:waxed_copper_block", false, false, false));
-        assert!(!farms("minecraft:stone", false, false, false));
-        assert!(!worked_block("minecraft:oak_log", false, true, true, false, false));
-        assert!(worked_block("minecraft:kelp", false, true, false, false, false));
+    fn an_outline_follows_the_option_and_the_lid() {
+        assert!(high_contrast("fov:0.0\nhighContrastBlockOutline:true\n") && !high_contrast("highContrastBlockOutline:false") && !high_contrast(""));
+        assert_eq!(strokes(false).len(), 1);
+        assert_eq!(strokes(true)[0], (0xFF00_0000, Some(7.0)));
+        assert_eq!(lid_box([0.0, 1.0, 0.0], 0.25), [0.0, 0.0, 0.0, 1.0, 1.25, 1.0]);
+        assert_eq!(lid_box([-1.0, 0.0, 0.0], 0.5), [-0.5, 0.0, 0.0, 1.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn shears_trim_the_tips_of_growing_plants() {
+        assert!(grows("minecraft:kelp", Some("3")) && grows("minecraft:cave_vines", Some("0")));
+        assert!(!grows("minecraft:kelp", Some("25")), "already stopped");
+        assert!(!grows("minecraft:kelp_plant", None) && !grows("minecraft:wheat", Some("3")));
+        assert_eq!(crate::flame::with_property("minecraft:cave_vines[age=3,berries=true]", "age", "25").as_deref(), Some("minecraft:cave_vines[age=25,berries=true]"));
+    }
+
+    #[test]
+    fn the_farm_tools_are_those_the_client_has_rules_for() {
+        for (tool, kind) in FARM_TOOLS.iter().zip(crate::farm_rules::TOOLS) {
+            assert!(tool.ends_with(&format!("_{kind}")), "{tool}");
+        }
     }
 
     #[test]
