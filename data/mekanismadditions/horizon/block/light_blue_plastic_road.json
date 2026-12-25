@@ -1,4 +1,54 @@
 {
+  "collision_context_shapes": {
+    "item": {
+      "default": [
+        [
+          0,
+          0,
+          0,
+          1,
+          0.9990234375,
+          1
+        ]
+      ]
+    },
+    "living": {
+      "default": [
+        [
+          0,
+          0,
+          0,
+          1,
+          0.9990234375,
+          1
+        ]
+      ]
+    },
+    "other": {
+      "default": [
+        [
+          0,
+          0,
+          0,
+          1,
+          0.9990234375,
+          1
+        ]
+      ]
+    },
+    "player": {
+      "default": [
+        [
+          0,
+          0,
+          0,
+          1,
+          0.9990234375,
+          1
+        ]
+      ]
+    }
+  },
   "properties": {
     "explosion_resistance": 6.0,
     "hardness": 5.0

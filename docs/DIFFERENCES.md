@@ -75,9 +75,6 @@ rest are written and unit-tested only. The row ids are those of PORT.md.
 - B54: the mod ships the vanilla members of the conventional `c:` tags its recipes use, which
   NeoForge provides in the Java game.
 - B52: screens draw plain bars on Horizon's default panel, not Mekanism's GUI textures.
-- Plastic roads multiply your speed (a block speed factor of 1.66) instead of pushing you along
-  your motion: sprinting settles near Mekanism's speed, walking is a little slower, and standing
-  still on a road doesn't move you.
 
 ## Written, not yet checked against the original
 

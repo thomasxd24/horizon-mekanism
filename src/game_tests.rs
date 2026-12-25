@@ -322,6 +322,22 @@ pub const TESTS: &[Test] = &[
         checks: &[Check::BalloonShot { pos: [1, 1, 1] }],
         known_failure: None,
     },
+    // A plastic road pushes what lies still on it to the south (`BlockPlasticRoad.stepOn`).
+    Test {
+        id: "additions/plastic_road_pushes",
+        structure: "additions_plastic_road",
+        setup_ticks: 40,
+        checks: &[Check::Entities { pos: [1, 1, 7], kind: "minecraft:item", count: 1 }, Check::Entities { pos: [1, 1, 0], kind: "minecraft:item", count: 0 }],
+        known_failure: None,
+    },
+    // A pig whose head is in a road suffocates there, as in any full block, and leaves its porkchops.
+    Test {
+        id: "additions/plastic_road_suffocates",
+        structure: "additions_plastic_road_pig",
+        setup_ticks: 300,
+        checks: &[Check::Entities { pos: [1, 1, 1], kind: "minecraft:pig", count: 0 }, Check::Entities { pos: [1, 1, 1], kind: "minecraft:item", count: 1 }],
+        known_failure: None,
+    },
     // The game's own freezing makes a baby stray of a baby skeleton, not a grown one.
     Test {
         id: "additions/baby_conversion",

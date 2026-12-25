@@ -16,18 +16,18 @@
 //! Mekanism's free or latched balloon model in its colour.
 //!
 //! Horizon never moves an entity of a mod's type: `teleport_to` answers true and `move_self` false,
-//! both leaving it in place. So a balloon that has to be elsewhere is replaced by its copy over
-//! there ([`relocate`]), and a free one only once a second, or four times with a player near enough
-//! to hit it: in between, its attachment says when it began to rise and [`draw`] shows it that much
-//! higher. Clients of a server aren't asked to draw such entities either, so [`draw`] does it for
-//! every client.
+//! both leaving it in place. So a balloon's attachment says how it moves from there ([`Drift`]: up,
+//! and away from who walks into it) or where it is held back ([`HELD`]), [`draw`] shows it there,
+//! and once it is far from its entity that is replaced by its copy over there ([`relocate`]): a
+//! free one once a second, or four times with a player near enough to hit it. What is in its way
+//! stops it as `Entity.move` does ([`collide`]), so it rests under ceilings, and one tied to a mob
+//! that walks under a lintel pulls it down (`EntityBalloon.tick`).
+//!
+//! Clients of a server aren't asked to draw such entities, so [`draw`] does it for every client.
 //!
 //! Horizon's projectiles fly through a mod's entities and its blasts leave them alone, so a
 //! balloon looks for the projectiles that crossed it ([`struck`]) and for the blasts around it
 //! ([`blown`]).
-//!
-//! Adapted: its ground under a tied entity is found as the first non-air block below, taken as a
-//! full block.
 
 // The tick's helpers serve the native build's entity part only.
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -155,18 +155,10 @@ fn is_air(host: &dyn mod_api::Host, level: LevelRef, pos: [i32; 3]) -> bool {
     level.block_state(host, pos).is_none_or(|s| matches!(s.block().id(host).as_str(), "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"))
 }
 
-/// One block above the first solid block under `at` (`getTargetElevation`).
+/// One block above the highest there is to stand on at or under `at` (`getTargetElevation`).
 fn target_elevation(host: &dyn mod_api::Host, level: LevelRef, at: [f64; 3]) -> f64 {
     let (x, z) = (at[0].floor() as i32, at[2].floor() as i32);
-    let mut y = at[1].floor() as i32;
-    let bottom = level.height(host).map_or(-64, |(min, _)| min);
-    while y > bottom {
-        if !is_air(host, level, [x, y, z]) {
-            return f64::from(y) + 2.0;
-        }
-        y -= 1;
-    }
-    0.0
+    (1..=at[1].floor() as i32).rev().find_map(|y| boxes_of(host, level, [x, y, z]).into_iter().map(|b| b[4]).reduce(f64::max).filter(|top| *top > f64::from(y))).map_or(0.0, |top| top + 1.0)
 }
 
 fn spawn(host: &mut dyn ServerHost, level: LevelRef, at: [f64; 3], colour: u32, tie: Tie) -> bool {
@@ -179,23 +171,123 @@ fn spawn_as(host: &mut dyn ServerHost, level: LevelRef, at: [f64; 3], state: Com
     Some(e)
 }
 
-/// A free balloon's state, rising since game time `since`.
-fn rising(colour: u32, since: i64) -> Compound {
-    let mut c = state(colour, Tie::Free);
-    c.insert("rising".into(), Tag::Long(since));
-    c
+/// `Entity.travel`'s drag of a free balloon's sideways motion.
+const DRAG: f64 = 0.98;
+/// Where a balloon tied to an entity is while something holds it back.
+const HELD: &str = "held";
+
+/// How a free balloon moves from its entity: at game time `since` it was `off` from there, going
+/// `vel` sideways a tick, and up unless something is over it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Drift {
+    since: i64,
+    off: [f64; 3],
+    vel: [f64; 2],
+    up: bool,
 }
 
-fn rising_since(c: &Compound) -> Option<i64> {
-    match c.get(&"rising".into()) {
-        Some(Tag::Long(t)) => Some(*t),
-        _ => None,
+impl Drift {
+    fn new(since: i64) -> Self {
+        Self { since, off: [0.0; 3], vel: [0.0; 2], up: true }
+    }
+
+    fn read(c: &Compound) -> Option<Self> {
+        let Some(Tag::Long(since)) = c.get(&"rising".into()) else { return None };
+        let off = doubles(c, "off").unwrap_or_default();
+        let vel = doubles(c, "vel").unwrap_or_default();
+        Some(Self { since: *since, off, vel, up: !matches!(c.get(&"still".into()), Some(Tag::Byte(1))) })
+    }
+
+    fn state(self, colour: u32) -> Compound {
+        let mut c = state(colour, Tie::Free);
+        c.insert("rising".into(), Tag::Long(self.since));
+        c.insert("off".into(), bits(&self.off));
+        c.insert("vel".into(), bits(&self.vel));
+        c.insert("still".into(), Tag::Byte(i8::from(!self.up)));
+        c
+    }
+
+    /// How far it is from its entity `partial` into tick `now`.
+    fn at(&self, now: i64, partial: f64) -> [f64; 3] {
+        let t = ((now - self.since) as f64 + partial).clamp(0.0, CLIMB as f64);
+        let slide = (1.0 - DRAG.powf(t)) / (1.0 - DRAG);
+        [self.off[0] + self.vel[0] * slide, self.off[1] + if self.up { RISE * t } else { 0.0 }, self.off[2] + self.vel[1] * slide]
+    }
+
+    /// Its sideways motion in tick `now`.
+    fn motion(&self, now: i64) -> [f64; 2] {
+        self.vel.map(|v| v * DRAG.powi((now - self.since).clamp(0, CLIMB) as i32))
     }
 }
 
-/// How far a balloon rising since `since` is above its entity `partial` into tick `now`.
-fn risen(since: i64, now: i64, partial: f64) -> f64 {
-    RISE * ((now - since) as f64 + partial).clamp(0.0, CLIMB as f64)
+fn bits(v: &[f64]) -> Tag {
+    Tag::LongArray(v.iter().map(|v| v.to_bits() as i64).collect())
+}
+
+fn doubles<const N: usize>(c: &Compound, key: &str) -> Option<[f64; N]> {
+    let Some(Tag::LongArray(v)) = c.get(&key.into()) else { return None };
+    let v: [i64; N] = v.as_slice().try_into().ok()?;
+    let v = v.map(|v| f64::from_bits(v as u64));
+    v.iter().all(|v| v.is_finite()).then_some(v)
+}
+
+/// A balloon's box at `at`.
+fn bounds(at: [f64; 3]) -> [f64; 6] {
+    let half = WIDTH / 2.0;
+    [at[0] - half, at[1] + BOTTOM, at[2] - half, at[0] + half, at[1] + TOP, at[2] + half]
+}
+
+/// `Entity.collide` without steps: how far `of` gets on its way `by` between `boxes`, up or down
+/// first, then along the longer of the other two.
+fn collide(mut of: [f64; 6], by: [f64; 3], boxes: &[[f64; 6]]) -> [f64; 3] {
+    let mut went = [0.0; 3];
+    for axis in if by[0].abs() < by[2].abs() { [1, 2, 0] } else { [1, 0, 2] } {
+        let mut step = by[axis];
+        for b in boxes {
+            if (0..3).any(|i| i != axis && (of[i + 3] - 1e-7 <= b[i] || of[i] + 1e-7 >= b[i + 3])) {
+                continue;
+            }
+            if step > 0.0 && b[axis] >= of[axis + 3] - 1e-7 {
+                step = step.min((b[axis] - of[axis + 3]).max(0.0));
+            } else if step < 0.0 && b[axis + 3] <= of[axis] + 1e-7 {
+                step = step.max((b[axis + 3] - of[axis]).min(0.0));
+            }
+        }
+        went[axis] = step;
+        of[axis] += step;
+        of[axis + 3] += step;
+    }
+    went
+}
+
+/// The most blocks [`walls`] looks at for one step.
+const MOST_BLOCKS: i64 = 4_096;
+
+/// The collision boxes a balloon at `at` may meet on its way `by`; none to tell for a longer way.
+fn walls(host: &dyn mod_api::Host, level: LevelRef, at: [f64; 3], by: [f64; 3]) -> Option<Vec<[f64; 6]>> {
+    let b = bounds(at);
+    let lo: [i32; 3] = std::array::from_fn(|i| (b[i] + by[i].min(0.0) - 1e-7).floor() as i32);
+    let hi: [i32; 3] = std::array::from_fn(|i| (b[i + 3] + by[i].max(0.0) + 1e-7).floor() as i32);
+    if (0..3).map(|i| i64::from(hi[i] - lo[i]) + 1).try_fold(1_i64, i64::checked_mul).is_none_or(|n| n > MOST_BLOCKS) {
+        return None;
+    }
+    let mut out = Vec::new();
+    // A block below too: a fence is half a block higher than its own.
+    for y in lo[1] - 1..=hi[1] {
+        for x in lo[0]..=hi[0] {
+            for z in lo[2]..=hi[2] {
+                out.extend(boxes_of(host, level, [x, y, z]));
+            }
+        }
+    }
+    Some(out)
+}
+
+/// The collision boxes of the block at `pos`, in the level.
+fn boxes_of(host: &dyn mod_api::Host, level: LevelRef, pos: [i32; 3]) -> Vec<[f64; 6]> {
+    let Some(state) = level.block_state(host, pos).filter(|_| !is_air(host, level, pos)) else { return Vec::new() };
+    let boxes = level.block_shape(host, state, pos, mod_api::BlockShapeKind::Collision).unwrap_or_default();
+    boxes.into_iter().map(|b| std::array::from_fn(|i| b[i] + f64::from(pos[i % 3]))).collect()
 }
 
 fn pop(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef) {
@@ -220,18 +312,18 @@ fn pop(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef) {
     let _ = e.discard(host);
 }
 
-/// Where a balloon is drawn: over the entity it is tied to, else as high as it has risen.
+/// Where a balloon is drawn: over the entity it is tied to, else as far as it has drifted.
 fn place(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef) -> Option<[f64; 3]> {
     let saved = STATE.get_existing(host.attachments(), Holder::Entity(e.id())).ok().flatten().unwrap_or_default();
     let host = &*host;
     let [x, y, z] = e.position(host)?;
     if let Tie::Entity(uuid) = read(&saved).1
-        && let Some(over) = level.entity_by_uuid(host, mod_api::EntityUuid(uuid)).and_then(|t| over(host, t))
+        && let Some(over) = doubles(&saved, HELD).or_else(|| level.entity_by_uuid(host, mod_api::EntityUuid(uuid)).and_then(|t| over(host, t)))
     {
         return Some(over);
     }
-    let up = rising_since(&saved).zip(level.game_time(host)).map_or(0.0, |(since, now)| risen(since, now, 0.0));
-    Some([x, y + up, z])
+    let d = Drift::read(&saved).zip(level.game_time(host)).map_or([0.0; 3], |(d, now)| d.at(now, 0.0));
+    Some([x + d[0], y + d[1], z + d[2]])
 }
 
 /// Where a balloon tied to `target` floats (`getAddedHeight`).
@@ -399,12 +491,62 @@ fn relocate(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef, want: [f64
     Some(copy)
 }
 
-/// Keeps a tied balloon's box about `want`.
-fn follow(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef, want: [f64; 3], (colour, tie): (u32, Tie)) {
-    let Some(at) = e.position(&*host) else { return };
-    if (0..3).any(|i| (want[i] - at[i]).abs() > LEFT_BEHIND) {
-        let _ = relocate(host, level, e, want, state(colour, tie));
+/// Where each balloon tied to an entity was in its last tick: its entity may have teleported.
+static PLACES: Mutex<Vec<(u32, [f64; 3], i64)>> = Mutex::new(Vec::new());
+
+fn last_place(id: u32, now: i64) -> Option<[f64; 3]> {
+    PLACES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(i, _, then)| *i == id && (now - then).abs() < 20).map(|(_, at, _)| *at)
+}
+
+/// Keeps a tied balloon, `saved`, about `at`, held there or over its entity.
+fn follow(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef, saved: &Compound, at: [f64; 3], held: bool) {
+    let (colour, tie) = read(saved);
+    let mut new = state(colour, tie);
+    if held {
+        new.insert(HELD.into(), bits(&at));
     }
+    let Some(stands) = e.position(&*host) else { return };
+    let mut id = e.id();
+    if (0..3).any(|i| (at[i] - stands[i]).abs() > LEFT_BEHIND) {
+        id = relocate(host, level, e, at, new).map_or(id, |copy| copy.id());
+    } else if new != *saved {
+        let _ = STATE.set(host.attachments(), Holder::Entity(id), new);
+    }
+    if let Some(now) = level.game_time(&*host) {
+        let mut places = PLACES.lock().unwrap_or_else(|e| e.into_inner());
+        places.retain(|(_, _, then)| (now - then).abs() < 20);
+        match places.iter_mut().find(|(i, ..)| *i == id) {
+            Some(place) => *place = (id, at, now),
+            None => places.push((id, at, now)),
+        }
+    }
+}
+
+/// The push a living entity gives a balloon `apart` from it on the ground (`Entity.push`).
+fn shove(apart: [f64; 2]) -> [f64; 2] {
+    let far = apart[0].abs().max(apart[1].abs());
+    if far < 0.01 {
+        return [0.0; 2];
+    }
+    let far = far.sqrt();
+    apart.map(|v| v / far * (1.0 / far).min(1.0) * 0.05)
+}
+
+/// What the living around a free balloon at `at` push it by this tick (`LivingEntity.pushEntities`).
+fn shoved(host: &mut dyn ServerHost, level: LevelRef, at: [f64; 3]) -> [f64; 2] {
+    let b = bounds(at);
+    let mut sum = [0.0; 2];
+    for e in level.entities_in(&*host, [b[0], b[1], b[2]], [b[3], b[4], b[5]]).unwrap_or_default() {
+        // Armour stands and bats push nothing.
+        if e.kind(&*host).is_none_or(|k| matches!(k.id(&*host).as_str(), "minecraft:armor_stand" | "minecraft:bat")) || host.living(e).is_none() || e.is_alive(&*host) != Some(true) || e.uuid(host).and_then(|u| host.player(u)).is_some_and(|p| p.is_spectator(&*host) == Some(true)) {
+            continue;
+        }
+        if let Some(from) = e.position(&*host) {
+            let push = shove([at[0] - from[0], at[2] - from[2]]);
+            sum = [sum[0] + push[0], sum[1] + push[1]];
+        }
+    }
+    sum
 }
 
 /// How many of the ticks since `since` a free balloon has climbed when its copy is due, `None`
@@ -422,28 +564,28 @@ fn player_near(host: &dyn ServerHost, level: LevelRef, at: [f64; 3]) -> bool {
     level.online_players(host).unwrap_or_default().into_iter().filter_map(|p| p.entity().position(host)).any(|p| (0..3).map(|i| (p[i] - at[i]).powi(2)).sum::<f64>() < NEAR * NEAR)
 }
 
-/// A free balloon's tick: once its climb is over its copy goes on from there, unless blocks are
-/// in the way (`move`): then it waits under them.
-fn rise(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef, saved: &Compound, at: [f64; 3], now: i64) -> Option<EntityRef> {
+/// A free balloon's tick (`EntityBalloon.tick`): it drifts on until something is in its way or
+/// pushes it, and once its climb is over its copy goes on from there.
+fn rise(host: &mut dyn ServerHost, level: LevelRef, e: EntityRef, saved: &Compound, from: [f64; 3], now: i64) -> Option<EntityRef> {
     let (colour, _) = read(saved);
-    let since = rising_since(saved);
-    let up = match since {
-        Some(t) => match climbed(t, now, || player_near(&*host, level, at)) {
-            Some(ticks) => RISE * ticks as f64,
-            None => return Some(e),
-        },
-        None => 0.0,
-    };
-    let at = [at[0], at[1] + up, at[2]];
-    let top = [at[0], at[1] + TOP, at[2]];
-    let next = [top[0], top[1] + RISE * CLIMB as f64, top[2]];
-    let clear = level.clip(&*host, top, next, mod_api::ClipBlock::Collider, mod_api::ClipFluid::None).is_none_or(|h| h.miss);
-    let state = if clear { rising(colour, now) } else { state(colour, Tie::Free) };
-    if since.is_some() {
-        return relocate(host, level, e, at, state);
+    let drift = Drift::read(saved);
+    let d = drift.unwrap_or(Drift::new(now));
+    let off = d.at(now, 0.0);
+    let at = std::array::from_fn(|i| from[i] + off[i]);
+    let (motion, push) = (d.motion(now), shoved(host, level, at));
+    let vel = [motion[0] + push[0], motion[1] + push[1]].map(|v| if v.abs() < 1e-4 { 0.0 } else { v });
+    let way = [vel[0], RISE, vel[1]];
+    let went = walls(&*host, level, at, way).map_or(way, |boxes| collide(bounds(at), way, &boxes));
+    let free = |i: usize| (went[i] - way[i]).abs() < 1e-9;
+    // As much as it still rises under a ceiling it rises at once: less than a tick's.
+    let rest = if free(1) { 0.0 } else { went[1] };
+    let new = Drift { since: now, off: [off[0], off[1] + rest, off[2]], vel: [if free(0) { vel[0] } else { 0.0 }, if free(2) { vel[1] } else { 0.0 }], up: free(1) };
+    if drift.is_some() && climbed(d.since, now, || player_near(&*host, level, at)).is_some() && (off.iter().any(|v| v.abs() > 1e-6) || new.up) {
+        let to = [at[0], at[1] + rest, at[2]];
+        return relocate(host, level, e, to, Drift { off: [0.0; 3], ..new }.state(colour));
     }
-    if clear {
-        let _ = STATE.set(host.attachments(), Holder::Entity(e.id()), state);
+    if drift.is_none() || push != [0.0; 2] || new.up != d.up || rest > 1e-6 || new.vel != vel {
+        let _ = STATE.set(host.attachments(), Holder::Entity(e.id()), new.state(colour));
     }
     Some(e)
 }
@@ -458,11 +600,26 @@ pub(crate) fn follows(host: &mut dyn ServerHost, level: LevelRef, at: [f64; 3]) 
     }
     let want = [at[0], at[1] + RISE * CLIMB as f64, at[2]];
     let found = e.position(&*host);
-    let _ = e.discard(host);
-    match found {
-        Some(p) if (0..3).all(|i| (p[i] - want[i]).abs() < 1e-3) => Ok(()),
-        p => Err(format!("the balloon is at {p:?}, expected {want:?}")),
+    if !found.is_some_and(|p| (0..3).all(|i| (p[i] - want[i]).abs() < 1e-3)) {
+        let _ = e.discard(host);
+        return Err(format!("the balloon is at {found:?}, expected {want:?}"));
     }
+    // A block put over it stops it right under.
+    let lid = [at[0].floor() as i32, (want[1] + TOP).floor() as i32 + 1, at[2].floor() as i32];
+    let stone = host.block_state_id("minecraft:stone").ok_or("no stone")?;
+    let _ = level.set_block(host, lid, stone, mod_api::BlockUpdateFlags::CLIENTS);
+    let mut shown = want;
+    for now in CLIMB + 1..CLIMB * 4 {
+        let saved = STATE.get_existing(host.attachments(), Holder::Entity(e.id())).ok().flatten().unwrap_or_default();
+        let here = e.position(&*host).ok_or("the balloon has no place")?;
+        let d = Drift::read(&saved).ok_or("the balloon doesn't drift")?.at(now, 0.0);
+        shown = std::array::from_fn(|i| here[i] + d[i]);
+        e = rise(host, level, e, &saved, here, now).ok_or("the balloon's copy did not spawn")?;
+    }
+    let _ = e.discard(host);
+    level.remove_block(host, lid, false);
+    let under = f64::from(lid[1]) - TOP;
+    if (shown[1] - under).abs() < 1e-3 { Ok(()) } else { Err(format!("under a block at {lid:?} the balloon is at {shown:?}, expected {under}")) }
 }
 
 /// The game test `additions/balloon_popped_by_arrow`: the arrow in flight around `at` pops a
@@ -500,10 +657,17 @@ pub fn interact(host: HostSide<'_>, event: &mut mod_api::EntityInteractEvent<'_>
     }
     let at = target.position(&*host)?;
     let height = target.dimensions(&*host).map_or(1.8, |d| d[1]);
-    if spawn(host, level, [at[0], at[1] + height + 1.7, at[2]], colour, Tie::Entity(uuid)) {
+    let from = [at[0], at[1] + height + 1.7, at[2]];
+    if spawn(host, level, from, colour, Tie::Entity(uuid)) {
         consume(host, player, event.hand);
+        placed(host, level, from, Some(player));
     }
     Some(InteractionResult::Success)
+}
+
+/// `GameEvent.ENTITY_PLACE`.
+fn placed(host: &mut dyn ServerHost, level: LevelRef, at: [f64; 3], by: Option<mod_api::PlayerRef>) {
+    level.game_event(host, "minecraft:entity_place", at, mod_api::GameEventContext { source_entity: by.map(|p| p.entity()), affected_state: None });
 }
 
 fn consume(host: &mut dyn ServerHost, player: mod_api::PlayerRef, hand: mod_api::Hand) {
@@ -562,7 +726,14 @@ impl mod_api::ItemPart for Item {
                 break;
             }
         }
-        let done = done || spawn(host, level, dispensed_at(event.pos, event.facing), self.colour, Tie::Free);
+        if !done {
+            let at = dispensed_at(event.pos, event.facing);
+            done = spawn(host, level, at, self.colour, Tie::Free);
+            if done {
+                // Where the event is, before `create` adds its (0.5, 3, 0.5).
+                placed(host, level, [at[0] - 0.5, at[1] - 3.0, at[2] - 0.5], None);
+            }
+        }
         let left = event.stack.count().saturating_sub(u32::from(done));
         Some(((left > 0).then(|| crate::machine::Stack::with_count(event.stack, left)), if done { 1000 } else { 1001 }))
     }
@@ -573,9 +744,10 @@ impl mod_api::ItemPart for Item {
         let player = host.player(event.player)?;
         let level = player.level(&*host)?;
         let at = player.entity().position(&*host)?;
-        let yaw = player.entity().rotation(&*host).map_or(0.0_f32, |r| r[0]).to_radians();
+        let yaw = player.entity().body_yaw(&*host).or_else(|| player.entity().rotation(&*host).map(|r| r[0])).unwrap_or(0.0).to_radians();
         // `new Vec3(right ? -0.4 : 0.4, 0, 0.3).yRot(-yBodyRot)`, then `create` adds (0.5, 3, 0.5).
-        let side = if event.hand == mod_api::Hand::Main { -0.4 } else { 0.4 };
+        let left_handed = player.entity().main_arm(&*host) == Some(mod_api::MainHand::Left);
+        let side = if (event.hand == mod_api::Hand::Main) != left_handed { -0.4 } else { 0.4 };
         let (s, c) = (f64::from(-yaw).sin(), f64::from(-yaw).cos());
         let shift = [side * c + 0.3 * s, 0.0, -side * s + 0.3 * c];
         let pos = [at[0] + shift[0], at[1] - 1.25 + 3.0, at[2] + shift[2]];
@@ -583,6 +755,7 @@ impl mod_api::ItemPart for Item {
             return Some(InteractionResult::Fail);
         }
         consume(host, player, event.hand);
+        placed(host, level, [at[0] + shift[0], at[1], at[2] + shift[2]], Some(player));
         Some(InteractionResult::SuccessServer)
     }
 
@@ -595,20 +768,28 @@ impl mod_api::ItemPart for Item {
         }
         let level = player.level(&*host)?;
         let mut pos = event.pos;
-        if is_air(&*host, level, pos) {
-            pos[1] -= 1;
-        }
-        let above = |d: i32| [pos[0], pos[1] + d, pos[2]];
-        if is_air(&*host, level, pos) || !is_air(&*host, level, above(1)) || !is_air(&*host, level, above(2)) {
-            return Some(InteractionResult::Fail);
-        }
-        let near = level.entities_in(&*host, [f64::from(pos[0]), f64::from(pos[1]), f64::from(pos[2])], [f64::from(pos[0]) + 1.0, f64::from(pos[1]) + 3.0, f64::from(pos[2]) + 1.0]).unwrap_or_default();
+        let low = pos.map(f64::from);
+        let near = level.entities_in(&*host, low, [low[0] + 1.0, low[1] + 3.0, low[2] + 1.0]).unwrap_or_default();
         if near.iter().any(|e| e.kind(&*host).is_some_and(|k| k.id(&*host) == ENTITY)) {
             return Some(InteractionResult::Fail);
         }
+        // `WorldUtils.isValidReplaceableBlock`: air, water, grass, snow and such.
+        let gives_way = |pos: [i32; 3]| level.block_state(&*host, pos).is_some_and(|s| mod_api::HostBlockStates::block_states(&*host).replaceable(s) == Some(true));
+        if gives_way(pos) {
+            pos[1] -= 1;
+        }
+        let above = |d: i32| [pos[0], pos[1] + d, pos[2]];
+        // `Block.canSupportCenter`.
+        let holds = level.block_face_sturdy(&*host, pos, mod_api::BlockFace::Up, mod_api::SupportType::Center) == Some(true);
+        if !holds || !gives_way(above(1)) || !gives_way(above(2)) {
+            return Some(InteractionResult::Fail);
+        }
+        level.remove_block(host, above(1), false);
+        level.remove_block(host, above(2), false);
         let at = [f64::from(pos[0]) + 0.5, f64::from(pos[1]) + 1.8, f64::from(pos[2]) + 0.5];
         if spawn(host, level, at, self.colour, Tie::Block(pos)) {
             consume(host, player, event.hand);
+            placed(host, level, pos.map(f64::from), Some(player));
         }
         Some(InteractionResult::Success)
     }
@@ -636,10 +817,11 @@ impl mod_api::EntityPart for Balloon {
         let Some(level) = host.level(host.dimension()) else { return };
         let Some(at) = e.position(&*host) else { return };
         let (min, max) = level.height(&*host).unwrap_or((-64, 320));
-        if at[1] < f64::from(min) - 64.0 || at[1] >= f64::from(max) {
-            return pop(host, level, e);
-        }
         if let Some(shown) = place(host, level, e) {
+            // `isOutsideBuildHeight`.
+            if shown[1] < f64::from(min) || shown[1] >= f64::from(max) {
+                return pop(host, level, e);
+            }
             if struck_at(host, level, e, shown) {
                 return;
             }
@@ -665,12 +847,33 @@ impl mod_api::EntityPart for Balloon {
                 let (Some(there), Some(want)) = (target.position(&*host), over(&*host, target)) else { return };
                 let player = target.uuid(host).and_then(|u| host.player(u));
                 let flying = player.and_then(|p| p.abilities(&*host)).is_some_and(|a| a.flying);
-                follow(host, level, e, want, (colour, tie));
                 if flying {
-                    return;
+                    return follow(host, level, e, &saved, want, false);
                 }
+                // It moves to its place over the entity from where it was, as far as it can.
+                let held = doubles::<3>(&saved, HELD);
+                let now = level.game_time(&*host).unwrap_or(0);
+                let was = held.or_else(|| last_place(e.id(), now)).or_else(|| {
+                    let before = target.previous_position(&*host)?;
+                    Some(std::array::from_fn(|i| want[i] - there[i] + before[i]))
+                });
+                let was = was.unwrap_or(want);
+                let way: [f64; 3] = std::array::from_fn(|i| want[i] - was[i]);
+                let went = match walls(&*host, level, was, way) {
+                    Some(boxes) => collide(bounds(was), way, &boxes),
+                    // Too far to look: a teleport takes it along, one caught far off stays.
+                    None if held.is_some() => [0.0; 3],
+                    None => way,
+                };
+                let blocked = |i: usize| (went[i] - way[i]).abs() > 1e-7;
+                let at: [f64; 3] = std::array::from_fn(|i| was[i] + went[i]);
+                follow(host, level, e, &saved, at, (0..3).any(blocked));
                 let v = target.velocity(&*host).unwrap_or([0.0; 3]);
-                let vy = lift(there[1], target_elevation(&*host, level, there), v[1]);
+                let mut goal = target_elevation(&*host, level, there);
+                if blocked(1) {
+                    goal = goal.min(at[1] - (want[1] - there[1]));
+                }
+                let vy = lift(there[1], goal, v[1]);
                 match player {
                     Some(p) => {
                         let _ = p.set_velocity(host, [v[0], vy, v[2]]);
@@ -757,13 +960,21 @@ pub fn draw(host: &dyn ClientHost, event: &mut mod_api::SubmitCustomGeometryEven
         };
         let (colour, tie) = read(row.value);
         let over = match tie {
+            Tie::Entity(_) if let Some(held) = doubles(row.value, HELD) => {
+                let step = Seen::step(seen.get(&e.id()).copied(), now, held);
+                seen.insert(e.id(), step);
+                Some(step.place(partial))
+            }
             Tie::Entity(uuid) => level.entity_by_uuid(host, mod_api::EntityUuid(uuid)).and_then(|t| {
                 let [x, y, z] = place(t)?;
                 Some([x, y + t.dimensions(host).map_or(1.8, |d| d[1]) + ABOVE_HEAD, z])
             }),
             _ => None,
         };
-        let still = || e.position(host).map(|[x, y, z]| [x, y + rising_since(row.value).map_or(0.0, |t| risen(t, now, partial)), z]);
+        let still = || e.position(host).map(|p| {
+                let d = Drift::read(row.value).map_or([0.0; 3], |d| d.at(now, partial));
+                std::array::from_fn(|i| p[i] + d[i])
+            });
         let Some(at) = over.or_else(still) else { continue };
         let sky = level.brightness(host, mod_api::LightLayer::Sky, at.map(|v| v.floor() as i32)).unwrap_or(15).clamp(0, 15);
         // `getBlockLightLevel`: always the brightest.
@@ -847,11 +1058,47 @@ mod tests {
 
     #[test]
     fn a_free_balloon_rises_for_a_second_between_copies() {
-        let c = rising(0x40_40_40, 100);
-        assert_eq!((read(&c), rising_since(&c)), ((0x40_40_40, Tie::Free), Some(100)));
-        assert_eq!(rising_since(&state(0x40_40_40, Tie::Free)), None);
-        assert!((risen(100, 110, 0.5) - RISE * 10.5).abs() < 1e-9);
-        assert_eq!((risen(100, 130, 0.0), risen(100, 99, 0.0)), (RISE * CLIMB as f64, 0.0));
+        let d = Drift::new(100);
+        let c = d.state(0x40_40_40);
+        assert_eq!((read(&c), Drift::read(&c)), ((0x40_40_40, Tie::Free), Some(d)));
+        assert_eq!(Drift::read(&state(0x40_40_40, Tie::Free)), None);
+        assert!((d.at(110, 0.5)[1] - RISE * 10.5).abs() < 1e-9);
+        assert_eq!((d.at(130, 0.0)[1], d.at(99, 0.0)[1]), (RISE * CLIMB as f64, 0.0));
+        // One let go before the drift was kept.
+        let mut old = state(1, Tie::Free);
+        old.insert("rising".into(), Tag::Long(100));
+        assert_eq!(Drift::read(&old), Some(d));
+    }
+
+    #[test]
+    fn a_pushed_balloon_slides_and_slows() {
+        let d = Drift { vel: [0.05, 0.0], ..Drift::new(0) };
+        // Tick by tick: move, then slow down.
+        let (mut x, mut v) = (0.0, 0.05);
+        for _ in 0..12 {
+            x += v;
+            v *= DRAG;
+        }
+        assert!((d.at(12, 0.0)[0] - x).abs() < 1e-9 && (d.motion(12)[0] - v).abs() < 1e-9);
+        // `Entity.push`: 0.05 at most, away.
+        assert!((shove([1.5, 0.0])[0] - 0.05).abs() < 1e-9 && shove([-0.3, 0.0])[0] < 0.0);
+        assert_eq!(shove([0.005, 0.0]), [0.0; 2]);
+    }
+
+    #[test]
+    fn blocks_stop_a_balloon() {
+        let ceiling = [[0.0, 66.0, 0.0, 1.0, 67.0, 1.0]];
+        let at = [0.5, 65.0, 0.5];
+        let up = collide(bounds(at), [0.0, 0.8, 0.0], &ceiling);
+        assert!((up[1] - 0.275).abs() < 1e-9, "{up:?}");
+        assert_eq!(collide(bounds(at), [0.0, 0.1, 0.0], &ceiling)[1], 0.1);
+        // Its corner catches one beside it as well.
+        assert!(collide(bounds([1.1, 65.0, 0.5]), [0.0, 0.8, 0.0], &ceiling)[1] < 0.3);
+        assert_eq!(collide(bounds([1.3, 65.0, 0.5]), [0.0, 0.8, 0.0], &ceiling)[1], 0.8);
+        // A lintel ahead holds one back while what is under it goes on.
+        let lintel = [[1.0, 65.0, 0.0, 2.0, 67.0, 1.0]];
+        let held = collide(bounds(at), [0.6, 0.0, 0.0], &lintel);
+        assert!((held[0] - 0.3).abs() < 1e-9, "{held:?}");
     }
 
     #[test]

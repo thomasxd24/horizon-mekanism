@@ -334,6 +334,7 @@ impl Hooks for Mekanism {
         settings::register(r);
         server_config::register(r);
         baby_mobs::register(r, ctx);
+        mob_gear::register(r);
         obsidian_tnt::register(r);
         // Last: after every block entity type's own Parts (the first update tag wins).
         security_tab::attach_tags(r);
@@ -507,6 +508,8 @@ impl Hooks for Mekanism {
             config::refresh(&*host);
             fission::tick_meltdowns(host);
             stabilizer::tick(host);
+            plastic_road::tick(&*host);
+            plastic_road::suffocate(host);
             laser::tick(host);
             obsidian_tnt::tick(host);
             qio_dashboard::tick(host);
@@ -738,6 +741,7 @@ impl Hooks for Mekanism {
         configurator::client_tick(host, event);
         status_overlay::client_tick();
         qio_viewer::client_tick(host);
+        plastic_road::tick(&*host);
         settings::client_tick(host);
         units::client_tick(&*host);
         tweaker::client_tick(host);

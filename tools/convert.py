@@ -704,7 +704,10 @@ class Converter:
         if "slick" in name:
             props["friction"] = 0.98
         if "road" in name:
-            return "plastic_road", {"template": "minecraft:stone", "properties": props}
+            # A hair low under entities, so that they count as inside it and `entity_inside` can push
+            # them on both sides (src/plastic_road.rs); a full cube for all else (what it holds up).
+            top = {"default": [[0, 0, 0, 1, 1 - 1 / 1024, 1]]}
+            return "plastic_road", {"template": "minecraft:stone", "properties": props, "collision_context_shapes": {k: top for k in ("item", "living", "other", "player")}}
         return "plastic", {"template": "minecraft:stone", "properties": props}
 
     def build_blocks(self) -> None:

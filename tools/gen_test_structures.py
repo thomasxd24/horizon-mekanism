@@ -526,12 +526,26 @@ ENTITIES = {
     "additions_balloon_arrow": [
         entity("minecraft:arrow", (0.5, 2.0, 1.5), Motion=[Double(0.05), Double(0.0), Double(0.0)], NoGravity=Byte(1)),
     ],
+    # An item lying at the near end of a road.
+    "additions_plastic_road": [
+        entity("minecraft:item", (1.5, 1.05, 0.5), Item={"id": "minecraft:stick", "count": Int(1)}),
+    ],
+    # A pig inside a road.
+    "additions_plastic_road_pig": [entity("minecraft:pig", (1.5, 1.0, 1.5), Health=3.0)],
     # A baby skeleton in powder snow, nearly a stray (`ConversionTracker.readAdditionalSaveData`).
     "additions_baby_conversion": [
         entity("mekanismadditions:baby_skeleton", (1.5, 1.0, 1.5), FreezingTime=Int(140), StrayConversionTime=Int(10), PersistenceRequired=Byte(1)),
     ],
 }
 STRUCTURES["additions_balloon_arrow"] = STRUCTURES["additions_entities"]
+# Nine blocks of plastic road to the south between walls.
+STRUCTURES["additions_plastic_road"] = [((x, 0, z), "mekanismadditions:red_plastic_road", {}, None) for x in range(3) for z in range(9)] + [
+    ((x, 1, z), "minecraft:glass", {}, None) for x in range(3) for z in range(9) if x != 1 or z == 8
+]
+STRUCTURES["additions_plastic_road_pig"] = STRUCTURES["additions_entities"] + [
+    ((x, y, z), "mekanismadditions:red_plastic_road" if (x, y, z) == (1, 1, 1) else "minecraft:glass", {}, None)
+    for y in (1, 2) for x in range(3) for z in range(3) if (x, y, z) != (1, 2, 1)
+]
 # Walled in, or it would walk out of the snow.
 STRUCTURES["additions_baby_conversion"] = STRUCTURES["additions_entities"] + [
     ((x, y, z), "minecraft:powder_snow" if (x, z) == (1, 1) else "minecraft:glass", {}, None) for y in (1, 2) for x in range(3) for z in range(3)
