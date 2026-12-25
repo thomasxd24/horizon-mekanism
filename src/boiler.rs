@@ -650,9 +650,10 @@ impl mod_api::BlockEntityPart for BoilerBlock {
             event.lines.push(tr(if STATS.with(|s| s.get()) { "tab.mekanism.main" } else { "boiler.mekanism.stats" }, &[]));
             return;
         }
-        if let Some(line) = crate::gui::heat_tab_tooltip(host, event.at, v.loss) {
-            // `GuiHeatTab`: what the boiler loses to the air.
-            event.lines.push(line);
+        // `GuiHeatTab`: what the boiler loses to the air.
+        let lines = crate::gui::heat_tab_tooltip(host, event.at, v.loss);
+        if !lines.is_empty() {
+            event.lines.extend(lines);
             return;
         }
         if STATS.with(|s| s.get()) {
@@ -737,7 +738,7 @@ impl mod_api::BlockEntityPart for BoilerBlock {
         bar(draw, BOIL_BAR, if v.max_boil == 0 { 0.0 } else { v.boil_rate as f64 / v.max_boil as f64 });
         bar(draw, MAX_BAR, if v.capacity == 0 { 0.0 } else { v.max_boil as f64 / v.capacity as f64 });
         let lines = vec![
-            tr("temperature.mekanism.long", &[&format!("{:.2} K", v.temperature)]),
+            tr("temperature.mekanism.long", &[&crate::units::temperature(v.temperature)]),
             tr("boiler.mekanism.boil_rate", &[&f(v.boil_rate)]),
             tr("boiler.mekanism.max_boil", &[&f(v.max_boil)]),
         ];
@@ -954,8 +955,6 @@ mod tests {
         let v = Shown::read(&d).unwrap();
         assert_eq!(v.elements, 12);
         assert!((v.loss - 0.1234).abs() < 1e-9);
-        assert_eq!(crate::gui::kelvin(0.1234), "0.1234");
-        assert_eq!(crate::gui::kelvin(2.5), "2.5");
         assert!((v.temperature - 373.15).abs() < 1e-9);
         assert_eq!((v.boil_rate, v.max_boil, v.capacity), (1_200, 4_000, 6_400_000));
         assert_eq!(v.tanks[2], steam);

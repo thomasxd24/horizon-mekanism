@@ -868,7 +868,7 @@ impl mod_api::BlockEntityPart for Qe {
             item,
             tank_line(Tank::read(&d[D_FLUID..D_FLUID + mb_screen::TANK])),
             tank_line(Tank::read(&d[D_CHEM..D_CHEM + mb_screen::TANK])),
-            format!("{} / {} · {kelvin} K", mb_screen::joules(mb_screen::join64(&d[D_ENERGY..D_ENERGY + 4])), mb_screen::joules(energy_capacity())),
+            format!("{} / {} · {}", mb_screen::joules(mb_screen::join64(&d[D_ENERGY..D_ENERGY + 4])), mb_screen::joules(energy_capacity()), crate::units::temperature(f64::from(kelvin))),
         ];
         mb_screen::inner_screen(draw, at([8.0, 84.0, 160.0, 42.0]), &lines, 0.6);
         crate::redstone::draw_tab(draw, event.origin, 176.0, sides::shown_redstone(&d[SIDE_DATA..]));

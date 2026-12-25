@@ -33,8 +33,6 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 
-/// Most members a walk follows (as the network reader's walk).
-const MAX_MEMBERS: usize = 4096;
 /// Pending shares kept before old ones are dropped.
 const MAX_PENDING: usize = 65_536;
 /// The fill clients see, in thousandths.
@@ -217,7 +215,7 @@ fn lead(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], medium: Mediu
             }
             if let Some(spec) = member_at(&*host, level, medium, at) {
                 // Another transmitter: a member, or nothing (never an acceptor).
-                if members.len() >= MAX_MEMBERS || handled(at) {
+                if handled(at) {
                     continue;
                 }
                 let Some(data) = host.block_entity(level, at).and_then(|e| e.data(&*host)) else { continue };

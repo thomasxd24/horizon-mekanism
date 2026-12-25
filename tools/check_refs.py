@@ -438,7 +438,8 @@ def check_data_types(ids: Ids, errors: list[str]) -> None:
                 if k in ("functions", "modifier") and isinstance(v, list):
                     for f in v:
                         kind = qualify(str(f.get("function", f.get("type", "")))) if isinstance(f, dict) else ""
-                        if kind and not kind.startswith("minecraft:"):
+                        # `mekanism:kept`: the mod's own (`keep::loot_function`).
+                        if kind and not kind.startswith("minecraft:") and kind != "mekanism:kept":
                             errors.append(f"loot table {where}: loot function type {kind} isn't vanilla's")
                 if k in ("conditions", "terms") and isinstance(v, list):
                     for c in v:

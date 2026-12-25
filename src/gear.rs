@@ -30,10 +30,10 @@ use mod_api::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, OnceLock};
 
-/// `freeRunnerMaxEnergy`.
-/// `GearConfig`: jetpack and scuba tank capacity in mB.
-pub fn suit_hydrogen_capacity() -> u64 {
-    crate::config::gear::MEKASUIT_JETPACK_MAX_STORAGE.get() as u64
+/// What a MekaSuit bodyarmor holds: `mekaSuitJetpackMaxStorage` for each installed jetpack unit,
+/// enabled or not (`ItemMekaSuitArmor.java:122-130`).
+pub fn suit_hydrogen_capacity(stack: &ItemStack) -> u64 {
+    crate::config::gear::MEKASUIT_JETPACK_MAX_STORAGE.get() as u64 * u64::from(crate::modules::Container::of(stack).count("mekanism:jetpack_unit"))
 }
 /// `ItemJetpack.useJetpackFuel`: thrust per mB burnt, one mB a tick.
 pub const THRUST_PER_MB: f64 = 0.15;
@@ -947,7 +947,8 @@ impl mod_api::ItemPart for Tank {
         let player = host.player(event.player)?;
         let level = player.level(&*host)?;
         let have = held(event.stack, self.chemical);
-        let room = self.capacity.saturating_sub(have);
+        let capacity = if crate::modules::kind_of(event.stack).is_some() { suit_hydrogen_capacity(event.stack) } else { self.capacity };
+        let room = capacity.saturating_sub(have);
         if room == 0 {
             return None;
         }
@@ -984,7 +985,8 @@ pub fn register(r: &mut dyn Registrar) {
     crate::chem_items::add(r, "mekanism:jetpack_armored", Some(HYDROGEN), jetpack, &crate::config::gear::JETPACK_FILL_RATE);
     crate::chem_items::add(r, "mekanism:scuba_tank", Some(OXYGEN), scuba, &crate::config::gear::SCUBA_FILL_RATE);
     let bodyarmor = r.item_key("mekanism:mekasuit_bodyarmor");
-    r.item_part(bodyarmor, Tank { chemical: HYDROGEN, capacity: suit_hydrogen_capacity() });
+    r.item_part(bodyarmor, Tank { chemical: HYDROGEN, capacity: 0 });
+    crate::chem_items::add(r, "mekanism:mekasuit_bodyarmor", Some(HYDROGEN), 0, &crate::config::gear::MEKASUIT_JETPACK_TRANSFER_RATE);
     let _ = KEYS.set(keys);
     let _ = FLAMETHROWER.set(r.item_key(crate::weapons::FLAMETHROWER));
     let _ = PARTICLES.set([r.particle_key("minecraft:flame"), r.particle_key("minecraft:smoke"), r.particle_key("minecraft:bubble")]);

@@ -129,6 +129,7 @@ pub fn register(r: &mut dyn Registrar) {
         SettingSpec::toggle(PLAYER_SOUNDS, "Gear sounds (jetpack, scuba mask, flamethrower)", true),
         SettingSpec::range(BASE_VOLUME, "Mekanism sound volume", 0.0, 10.0, 0.1, 1.0),
         SettingSpec::toggle(QIO_AUTO_FOCUS, "QIO dashboards focus their search bar when opened", true),
+        SettingSpec::choice(crate::units::TEMPERATURE, "Temperature unit", crate::units::NAMES, 0),
         SettingSpec::choice(QIO_SORT, "QIO dashboards sort by", crate::qio::SORTS.map(|(name, _)| name), 0),
         SettingSpec::range(QIO_SLOTS_TALL, "QIO dashboards' item rows", crate::qio::MIN_ROWS as f64, crate::qio::MAX_ROWS as f64, 1.0, crate::qio_scroll::DEFAULT_ROWS as f64),
         SettingSpec::toggle(QIO_DESCENDING, "QIO dashboards sort descending", false),

@@ -906,27 +906,6 @@ const WIDTH: f32 = 196.0;
 pub const DATA: usize = EXTRA + 11;
 const EXTRA: usize = 23 + 5 * crate::mb_screen::TANK;
 
-/// `UnitDisplayUtils.getTemperatureDisplay` in kelvin: an SI prefix, two decimals cut, no
-/// space ("100MK").
-pub fn si_kelvin(t: f64) -> String {
-    const PREFIXES: [(&str, f64); 14] = [
-        ("f", 1e-15), ("p", 1e-12), ("n", 1e-9), ("µ", 1e-6), ("m", 1e-3), ("", 1.0), ("k", 1e3),
-        ("M", 1e6), ("G", 1e9), ("T", 1e12), ("P", 1e15), ("E", 1e18), ("Z", 1e21), ("Y", 1e24),
-    ];
-    if t == 0.0 {
-        return "0K".to_owned();
-    }
-    let a = t.abs();
-    let i = (0..PREFIXES.len()).find(|&i| (i == 0 && a < PREFIXES[0].1) || i + 1 >= PREFIXES.len() || (a >= PREFIXES[i].1 && a < PREFIXES[i + 1].1)).unwrap_or(PREFIXES.len() - 1);
-    let (symbol, scale) = PREFIXES[i];
-    let rounded = ((t / scale) * 100.0).trunc() / 100.0;
-    let mut text = format!("{rounded}");
-    if let Some(stripped) = text.strip_suffix(".0") {
-        text = stripped.to_owned();
-    }
-    format!("{text}{symbol}K")
-}
-
 pub struct Shown {
     pub burning: bool,
     pub rate: u32,
@@ -1420,7 +1399,7 @@ fn page_click(at: [f32; 2], data: &[i32], now: usize) -> Option<i32> {
 fn page_tooltip(host: &dyn mod_api::ClientHost, at: [f32; 2], data: &[i32], lines: &mut Vec<String>, now: usize) {
     let Some(v) = Shown::read(data) else { return };
     let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
-    let k = si_kelvin;
+    let k = crate::units::temperature;
     for t in tabs(now, v.formed) {
         if crate::mb_screen::inside(at, PAGE_TABS[t]) {
             lines.push(tr(PAGE_TIPS[t], &[]));
@@ -1437,8 +1416,9 @@ fn page_tooltip(host: &dyn mod_api::ClientHost, at: [f32; 2], data: &[i32], line
         return;
     }
     if v.formed && crate::mb_screen::inside(at, crate::gui::HEAT_TAB) {
-        lines.push(tr("gui.mekanism.transferred_rate", &[&k(v.transfer)]));
-        lines.push(tr("gui.mekanism.dissipated", &[&k(v.dissipated)]));
+        lines.push(tr("gui.mekanism.transferred_rate", &[&crate::units::change(v.transfer)]));
+        lines.push(tr("gui.mekanism.dissipated", &[&crate::units::change(v.dissipated)]));
+        lines.push(crate::units::line(host));
         return;
     }
     let tank = |i: usize| -> String {
@@ -1552,9 +1532,9 @@ fn page_draw(host: &dyn mod_api::ClientHost, draw: &mut dyn mod_api::DrawContext
                 let casing = max_casing(v.rate, v.last_burned, active);
                 let mut lines = vec![
                     tr("reactor.mekanismgenerators.stats.min_inject", &[&min_injection(active).to_string()]),
-                    tr("reactor.mekanismgenerators.stats.ignition", &[&si_kelvin(ignition_temperature(active))]),
-                    tr("reactor.mekanismgenerators.stats.max_plasma", &[&si_kelvin(max_plasma(v.rate, v.last_burned, active))]),
-                    tr("reactor.mekanismgenerators.stats.max_casing", &[&si_kelvin(casing)]),
+                    tr("reactor.mekanismgenerators.stats.ignition", &[&crate::units::temperature(ignition_temperature(active))]),
+                    tr("reactor.mekanismgenerators.stats.max_plasma", &[&crate::units::temperature(max_plasma(v.rate, v.last_burned, active))]),
+                    tr("reactor.mekanismgenerators.stats.max_casing", &[&crate::units::temperature(casing)]),
                     tr("reactor.mekanismgenerators.stats.passive_generation", &[&crate::mb_screen::joules(passive_of(casing, crate::heat::AMBIENT))]),
                 ];
                 if active {
@@ -1614,10 +1594,6 @@ mod tests {
 
     #[test]
     fn temperatures_read_as_mekanisms() {
-        assert_eq!(si_kelvin(1.0e8), "100MK");
-        assert_eq!(si_kelvin(300.0), "300K");
-        assert_eq!(si_kelvin(1_234_567.0), "1.23MK");
-        assert_eq!(si_kelvin(0.0), "0K");
     }
 
     #[test]

@@ -621,7 +621,7 @@ struct TankSlots;
 impl mod_api::MenuPart for TankSlots {
     fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
         if event.container == mod_api::MenuContainer::Main && event.slot < tank_slot::COUNT {
-            event.may_place &= crate::item_chemicals::fits(host, event.stack);
+            event.may_place &= if event.slot == tank_slot::FILL { crate::item_chemicals::empties(host, event.stack) } else { crate::item_chemicals::fits(host, event.stack) };
         }
     }
 }

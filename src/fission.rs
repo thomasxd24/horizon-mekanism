@@ -923,7 +923,7 @@ impl mod_api::BlockEntityPart for ReactorBlock {
         if let Some(i) = graph_column(event.at) {
             // `GuiGraph.updateTooltip`: the hovered column's temperature.
             if let Some(t) = HISTORY.with(|h| h.borrow().0.get(i).copied()) {
-                event.lines.push(format!("{} K", crate::gui::kelvin(t as f64 / 100.0)));
+                event.lines.push(crate::units::temperature(t as f64 / 100.0));
             }
         }
         let labels = ["fission.mekanismgenerators.coolant_tank", "fission.mekanismgenerators.fuel_tank", "fission.mekanismgenerators.heated_coolant_tank", "fission.mekanismgenerators.waste_tank"];
@@ -938,7 +938,7 @@ impl mod_api::BlockEntityPart for ReactorBlock {
             event.lines.push(tr("fission.mekanismgenerators.force_disabled", &[]));
         }
         if crate::mb_screen::inside(event.at, TEMP_BAR) {
-            event.lines.push(format!("{:.2} K", v.temperature));
+            event.lines.push(crate::units::temperature(v.temperature));
         }
         crate::gui::screen_tooltip(host, event);
     }
@@ -966,7 +966,7 @@ impl mod_api::BlockEntityPart for ReactorBlock {
             tr("status.mekanism.format", &[&status]),
             tr("gui.mekanismgenerators.gas_burning_generator.burn_rate", &[&format!("{}", v.burn_rate)]),
             tr("fission.mekanismgenerators.heating_rate", &[&crate::mb_screen::format(v.boil_rate)]),
-            tr("temperature.mekanism.long", &[&format!("{:.2} K", v.temperature)]),
+            tr("temperature.mekanism.long", &[&crate::units::temperature(v.temperature)]),
             tr("fission.mekanismgenerators.damage", &[&format!("{:.0}%", v.damage)]),
         ];
         crate::mb_screen::inner_screen(draw, at([45.0, 17.0, 105.0, 56.0]), &lines, 0.7);

@@ -260,7 +260,15 @@ impl mod_api::BlockEntityPart for Station {
         if player.give_stack(host, stack).is_err() {
             return;
         }
-        fields.items[slot::CONTAINER] = Some(modules::rewrite(&holder, &c));
+        let mut left = modules::rewrite(&holder, &c);
+        // `ModuleJetpackUnit.onRemoved`: hydrogen the units left can't hold is vented.
+        if id == "mekanism:jetpack_unit" {
+            let most = crate::gear::suit_hydrogen_capacity(&left);
+            if crate::gear::hydrogen(&left) > most {
+                left = crate::gear::with_hydrogen(&left, most);
+            }
+        }
+        fields.items[slot::CONTAINER] = Some(left);
         *event.entity = fields;
     }
 

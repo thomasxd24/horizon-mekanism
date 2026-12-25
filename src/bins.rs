@@ -521,6 +521,11 @@ fn patch_drop(drop: &mut mod_api::ItemStack, contents: Option<Compound>) {
     let _ = drop.set_components(patch);
 }
 
+/// Whether the bin at `pos` was just broken and its contents wait for its drop.
+pub fn is_breaking(pos: [i32; 3]) -> bool {
+    BREAKING.lock().unwrap().iter().any(|(p, _)| *p == pos)
+}
+
 /// The contents a bin's saved data describes, as [`break_block`] reads them from the block;
 /// `creative` bins hold `i32::MAX`. None for an empty bin.
 pub fn saved_contents(data: &Compound, creative: bool) -> Option<Compound> {

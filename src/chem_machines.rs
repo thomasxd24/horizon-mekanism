@@ -1872,7 +1872,8 @@ impl mod_api::MenuPart for ChemSlots {
                 }
             };
         } else if event.slot >= self.0.layout.slots {
-            event.may_place &= crate::item_chemicals::fits(host, event.stack);
+            let empties = chem_slots(self.0).iter().any(|(slot, _, kind)| *slot == event.slot && matches!(kind, ChemSlot::Fill));
+            event.may_place &= if empties { crate::item_chemicals::empties(host, event.stack) } else { crate::item_chemicals::fits(host, event.stack) };
         }
     }
 }

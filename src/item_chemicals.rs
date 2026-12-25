@@ -7,13 +7,50 @@
 use crate::chem_items;
 use crate::chemical::ChemicalStack;
 use crate::transfer::ChemicalHandler;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicI64, Ordering};
 use mod_api::{Capability, Host, ItemCapabilityKey, ItemPlace, ItemResource, ItemStack, Registrar, ServerHost, Transaction};
 
 /// The item chemical capability; its handler is the blocks' [`ChemicalHandler`].
 pub const ITEM_CHEMICAL: ItemCapabilityKey<dyn ChemicalHandler> = ItemCapabilityKey::new("mekanism:item_chemical");
 
-/// One of this mod's chemical items at a place (`ComponentBackedChemicalTank`).
-struct OwnItem(ItemPlace);
+/// One of this mod's chemical items at a place (`ComponentBackedChemicalTank`), with what went
+/// through it this tick.
+struct OwnItem(ItemPlace, Mutex<Limit>);
+
+/// Server ticks, for the limits below.
+static TICK: AtomicI64 = AtomicI64::new(0);
+
+pub fn tick() {
+    TICK.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The item's transfer limits (`createManualBypassRateLimit`): each way its rate a tick, given
+/// back when a transfer is undone.
+#[derive(Default)]
+struct Limit {
+    tick: i64,
+    /// What the item held after each transfer of this tick, and what had gone in and out by
+    /// then. An undone transfer puts back what it held before.
+    log: Vec<(u64, [u64; 2])>,
+}
+
+impl Limit {
+    /// What went in and out this tick, with the item holding `held` now.
+    fn used(&mut self, tick: i64, held: u64) -> [u64; 2] {
+        if self.tick != tick {
+            (self.tick, self.log) = (tick, Vec::new());
+        }
+        let known = self.log.iter().rposition(|(h, _)| *h == held);
+        self.log.truncate(known.map_or(0, |i| i + 1));
+        self.log.last().map_or([0; 2], |(_, used)| *used)
+    }
+
+    fn moved(&mut self, held: u64, mut used: [u64; 2], way: usize, amount: u64) {
+        used[way] += amount;
+        self.log.push((held, used));
+    }
+}
 
 impl OwnItem {
     /// One item of what is here: changing it splits it off its stack.
@@ -24,6 +61,19 @@ impl OwnItem {
 
     fn put(&self, host: &mut dyn ServerHost, tx: &Transaction, after: &ItemStack) -> bool {
         self.0.exchange(host, tx, &ItemResource::of(after), 1) == 1
+    }
+
+    /// What of `amount` may still go `way` (0 in, 1 out) this tick, and what went so far.
+    fn allowed(&self, stack: &ItemStack, way: usize, amount: u64) -> (u64, [u64; 2]) {
+        let tick = TICK.load(Ordering::Relaxed);
+        let held = chem_items::contents(stack).map_or(0, |(_, n)| n);
+        let used = self.1.lock().unwrap().used(tick, held);
+        (amount.min(chem_items::rate(stack).saturating_sub(used[way])), used)
+    }
+
+    fn moved(&self, after: &ItemStack, used: [u64; 2], way: usize, amount: u64) {
+        let held = chem_items::contents(after).map_or(0, |(_, n)| n);
+        self.1.lock().unwrap().moved(held, used, way, amount);
     }
 }
 
@@ -42,21 +92,32 @@ impl ChemicalHandler for OwnItem {
 
     fn insert(&self, host: &mut dyn ServerHost, tx: &Transaction, chemical: &str, amount: u64) -> u64 {
         let Some(stack) = self.one(host) else { return 0 };
-        let (went, after) = chem_items::fill(&stack, chemical, amount.min(chem_items::rate(&stack)));
-        if went > 0 && self.put(host, tx, &after) { went } else { 0 }
+        let (amount, used) = self.allowed(&stack, 0, amount);
+        let (went, after) = chem_items::fill(&stack, chemical, amount);
+        // An empty creative tank takes without changing.
+        if went == 0 || (after != stack && !self.put(host, tx, &after)) {
+            return 0;
+        }
+        self.moved(&after, used, 0, went);
+        went
     }
 
     fn extract(&self, host: &mut dyn ServerHost, tx: &Transaction, chemical: Option<&str>, amount: u64) -> Option<ChemicalStack> {
         let stack = self.one(host)?;
-        let (id, amount, after) = chem_items::drain(&stack, chemical, amount.min(chem_items::rate(&stack)))?;
+        let (amount, used) = self.allowed(&stack, 1, amount);
+        let (id, amount, after) = chem_items::drain(&stack, chemical, amount)?;
         // A creative tank gives without changing.
-        (after == stack || self.put(host, tx, &after)).then_some(ChemicalStack { id, amount })
+        if after != stack && !self.put(host, tx, &after) {
+            return None;
+        }
+        self.moved(&after, used, 1, amount);
+        Some(ChemicalStack { id, amount })
     }
 }
 
 /// Answers [`ITEM_CHEMICAL`] for the item `id` of [`chem_items`].
 pub fn provide(r: &mut dyn Registrar, id: &str) {
-    r.item_capability(&ITEM_CHEMICAL, id, |_, place: &ItemPlace| Some(Box::new(OwnItem(place.clone())) as Box<dyn ChemicalHandler>));
+    r.item_capability(&ITEM_CHEMICAL, id, |_, place: &ItemPlace| Some(Box::new(OwnItem(place.clone(), Mutex::default())) as Box<dyn ChemicalHandler>));
 }
 
 /// Whether an item is another mod's that holds chemicals.
@@ -67,6 +128,11 @@ pub fn is_other(host: &dyn Host, stack: &ItemStack) -> bool {
 /// Whether a chemical slot takes the item.
 pub fn fits(host: &dyn Host, stack: &ItemStack) -> bool {
     chem_items::holds(stack).is_some() || is_other(host, stack)
+}
+
+/// Whether a slot that empties items takes the item: a jetpack or flamethrower only fills.
+pub fn empties(host: &dyn Host, stack: &ItemStack) -> bool {
+    chem_items::holds(stack).map_or_else(|| is_other(host, stack), |h| !h.fill_only())
 }
 
 type Handler = Capability<dyn ChemicalHandler>;
@@ -123,6 +189,27 @@ pub fn done(host: &mut dyn ServerHost, stack: &ItemStack, filling: bool) -> bool
     if filling { !held.is_empty() && held.iter().all(|c| pour(host, stack, &c.id, 1).is_none()) } else { held.is_empty() }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_limit_lasts_a_tick_and_forgets_what_was_undone() {
+        let mut l = Limit::default();
+        let used = l.used(5, 100);
+        l.moved(150, used, 0, 50);
+        let used = l.used(5, 150);
+        assert_eq!(used, [50, 0]);
+        l.moved(120, used, 1, 30);
+        assert_eq!(l.used(5, 120), [50, 30]);
+        // The last one undone, then all of them.
+        assert_eq!(l.used(5, 150), [50, 0]);
+        assert_eq!(l.used(5, 100), [0, 0]);
+        l.moved(200, [0, 0], 0, 100);
+        assert_eq!(l.used(6, 200), [0, 0]);
+    }
+}
+
 #[cfg(all(test, host_tests))]
 mod host_tests {
     use super::*;
@@ -140,13 +227,16 @@ mod host_tests {
         let key = mod_api::__private::item_key("mekanism:basic_chemical_tank").unwrap();
         chem_items::add_test_tank(key, 64_000, 1_000);
         host.join(7, 70).slots.insert(0, ItemStack::new(key, 1).unwrap());
-        let item = OwnItem(ItemPlace::PlayerHand { player: 7, hand: Hand::Main });
+        let make = || OwnItem(ItemPlace::PlayerHand { player: 7, hand: Hand::Main }, Mutex::default());
+        let item = make();
         let aborted: Result<(), u64> = host.transaction(|h, tx| Err(item.insert(h, tx, "mekanism:oxygen", 500)));
         assert_eq!(aborted, Err(500));
         assert_eq!(item.contents(&mut host, 0), None);
-        for _ in 0..2 {
-            assert_eq!(host.transaction(|h, tx| Ok::<_, ()>(item.insert(h, tx, "mekanism:hydrogen", 5_000))), Ok(1_000));
+        // The undone 500 don't count; no more goes in this tick, but another handler has its own.
+        for went in [1_000, 0] {
+            assert_eq!(host.transaction(|h, tx| Ok::<_, ()>(item.insert(h, tx, "mekanism:hydrogen", 5_000))), Ok(went));
         }
+        assert_eq!(host.transaction(|h, tx| Ok::<_, ()>(make().insert(h, tx, "mekanism:hydrogen", 5_000))), Ok(1_000));
         assert_eq!(item.contents(&mut host, 0).map(|c| (c.id, c.amount)), Some(("mekanism:hydrogen".to_owned(), 2_000)));
         assert_eq!(host.transaction(|h, tx| Ok::<_, ()>(item.extract(h, tx, Some("mekanism:oxygen"), 10))), Ok(None));
         assert_eq!(host.transaction(|h, tx| Ok::<_, ()>(item.extract(h, tx, None, 300))).unwrap().map(|c| c.amount), Some(300));

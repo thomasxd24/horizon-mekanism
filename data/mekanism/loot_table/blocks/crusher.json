@@ -21,6 +21,18 @@
               ],
               "source": "block_entity",
               "type": "minecraft:copy_components"
+            },
+            {
+              "enchantment": "minecraft:silk_touch",
+              "formula": "minecraft:binomial_with_bonus_count",
+              "parameters": {
+                "extra": 0,
+                "probability": 0.0
+              },
+              "type": "minecraft:apply_bonus"
+            },
+            {
+              "type": "mekanism:kept"
             }
           ],
           "name": "mekanism:crusher",

@@ -406,10 +406,10 @@ impl mod_api::BlockEntityPart for Generator {
             return;
         }
         if self.0 == Kind::Heat && crate::mb_screen::inside(event.at, crate::gui::HEAT_TAB) {
-            let k = |x: f64| format!("{} K", crate::gui::kelvin(x));
-            event.lines.push(tr("temperature.mekanism.short", &[&k(v.heat[0])]));
-            event.lines.push(tr("gui.mekanism.transferred_rate", &[&k(v.heat[1])]));
-            event.lines.push(tr("gui.mekanism.dissipated", &[&k(v.heat[2])]));
+            event.lines.push(tr("temperature.mekanism.long", &[&crate::units::temperature(v.heat[0])]));
+            event.lines.push(tr("gui.mekanism.transferred_rate", &[&crate::units::change(v.heat[1])]));
+            event.lines.push(tr("gui.mekanism.dissipated", &[&crate::units::change(v.heat[2])]));
+            event.lines.push(crate::units::line(host));
             return;
         }
         let gauge = if self.0 == Kind::Bio { BIO_BAR } else { WIDE_GAUGE };
@@ -464,7 +464,7 @@ impl mod_api::BlockEntityPart for Generator {
         }
         if self.0 == Kind::Gas {
             // `renderInventoryTextAndOther`: the burn rate right-aligned on the inventory line.
-            let rate = tr("gui.mekanismgenerators.gas_burning_generator.burn_rate", &[&crate::gui::kelvin(v.used as f64 / 100.0)]);
+            let rate = tr("gui.mekanismgenerators.gas_burning_generator.burn_rate", &[&format!("{}", v.used as f64 / 100.0)]);
             draw.text(&rate, [ox + 170.0 - draw.text_width(&rate), oy + 72.0], crate::gui::TEXT, false);
         }
         crate::gui::energy_tab(draw, at(crate::machine_screen::ENERGY_TAB));

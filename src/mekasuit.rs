@@ -618,7 +618,7 @@ pub fn server_tick(host: &mut dyn ServerHost, player: PlayerRef) -> Option<()> {
                     && containers[1].get("mekanism:jetpack_unit").is_some()
                 {
                     let have = crate::gear::hydrogen(chest);
-                    let room = crate::gear::suit_hydrogen_capacity().saturating_sub(have);
+                    let room = crate::gear::suit_hydrogen_capacity(chest).saturating_sub(have);
                     let fill = (2 * rate as u64).min(room);
                     if fill > 0 {
                         *chest = crate::gear::with_hydrogen(chest, have + fill);

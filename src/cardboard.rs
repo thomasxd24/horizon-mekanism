@@ -368,10 +368,16 @@ pub fn level_drops(level: &dyn mod_api::LevelHost, event: &mut mod_api::BlockDro
     let Some(k) = KEYS.get() else { return };
     let Some(drop) = event.drops.iter_mut().find(|d| d.stack.item() == k.item) else { return };
     let Some(data) = event.block_entity.and_then(|e| level.block_entity_data(e)) else { return };
-    if let Some(Tag::Compound(packed)) = data.get(&KEY.into())
-        && !packed.is_empty()
-    {
-        let _ = drop.stack.set(&Raw, Tag::Compound(packed.clone()));
+    if let Some(packed) = packed(k.item, &data) {
+        let _ = drop.stack.set(&Raw, Tag::Compound(packed));
+    }
+}
+
+/// What a box's item `item` gets from the box's saved `data`.
+pub fn packed(item: mod_api::ItemKey, data: &Compound) -> Option<Compound> {
+    match data.get(&KEY.into()) {
+        Some(Tag::Compound(packed)) if KEYS.get().is_some_and(|k| k.item == item) && !packed.is_empty() => Some(packed.clone()),
+        _ => None,
     }
 }
 

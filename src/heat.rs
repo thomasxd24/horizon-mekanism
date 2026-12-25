@@ -420,11 +420,12 @@ fn heater_tab_tooltip(host: &dyn mod_api::ClientHost, at: [f32; 2], temperature:
     if !crate::mb_screen::inside(at, crate::gui::HEAT_TAB) {
         return Vec::new();
     }
-    let k = |v: f64| format!("{} K", crate::gui::kelvin(v));
+    let k = crate::units::change;
     vec![
-        crate::mb_screen::tr(host, "temperature.mekanism.short", &[&k(temperature)]),
+        crate::mb_screen::tr(host, "temperature.mekanism.long", &[&crate::units::temperature(temperature)]),
         crate::mb_screen::tr(host, "gui.mekanism.transferred_rate", &[&k(transfer)]),
         crate::mb_screen::tr(host, "gui.mekanism.dissipated", &[&k(loss)]),
+        crate::units::line(host),
     ]
 }
 
@@ -781,7 +782,7 @@ impl mod_api::BlockEntityPart for Holder {
         let w = draw.text_width(&title);
         draw.text(&title, [ox + (176.0 - w) / 2.0, oy + 6.0], crate::gui::TEXT, false);
         draw.text(&tr("container.inventory", &[]), [ox + 8.0, oy + 72.0], crate::gui::TEXT, false);
-        let lines = [tr("temperature.mekanism.short", &[&format!("{} K", crate::gui::kelvin(f64::from(d[2])))]), tr("gui.mekanism.fuel", &[&d[0].to_string()])];
+        let lines = [tr("temperature.mekanism.long", &[&crate::units::temperature(f64::from(d[2]))]), tr("gui.mekanism.fuel", &[&d[0].to_string()])];
         crate::mb_screen::inner_screen(draw, [ox + 48.0, oy + 23.0, 80.0, 28.0], &lines, 0.8);
         // `ProgressType.FLAME` at 144, 31: the burn time left, from the bottom.
         let r = [ox + 144.0, oy + 31.0, 13.0, 13.0];
@@ -810,7 +811,7 @@ fn draw_resistive(host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_
     let energy = crate::machine::join_data(d[0], d[1]);
     let usage = crate::machine::join_data(d[2], d[3]);
     let lines = [
-        tr("temperature.mekanism.long", &[&format!("{} K", d[4])]),
+        tr("temperature.mekanism.long", &[&crate::units::temperature(f64::from(d[4]))]),
         tr("gui.mekanism.usage", &[&crate::mb_screen::joules(usage.max(0) as u64)]),
     ];
     crate::mb_screen::inner_screen(draw, [ox + 48.0, oy + 23.0, 80.0, 26.0], &lines, 0.7);

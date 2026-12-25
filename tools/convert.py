@@ -1829,13 +1829,32 @@ class Converter:
     # chest's or barrel's contents on its drop). Horizon refuses a loot table naming a function
     # type it doesn't know, and the world with it.
     DROPPED_LOOT_FUNCTIONS = {"mekanism:personal_storage_contents"}
+    # Added where a table puts what the block entity holds on the drop (`keep::rolled`): a bonus
+    # of nothing, whose enchantment read tells the mod which block is rolled, then the mod's own
+    # function. `/loot ... mine` tells a mod the place no other way.
+    KEPT_LOOT = [
+        {
+            "type": "minecraft:apply_bonus",
+            "enchantment": "minecraft:silk_touch",
+            "formula": "minecraft:binomial_with_bonus_count",
+            "parameters": {"extra": 0, "probability": 0.0},
+        },
+        {"type": "mekanism:kept"},
+    ]
 
     def fix_loot_table(self, d, rel):
+        def keeps(f):
+            kind = f.get("function", f.get("type"))
+            return kind in self.DROPPED_LOOT_FUNCTIONS or (kind == "minecraft:copy_components" and f.get("source") == "block_entity")
+
         def walk(node):
             if isinstance(node, dict):
                 out = {}
                 for k, v in node.items():
-                    if k in ("functions", "modifier") and isinstance(v, list):
+                    if k == "modifier" and node.get("type") == "minecraft:item" and any(keeps(f) for f in (v if isinstance(v, list) else [v])):
+                        self.report.count("loot.kept_contents")
+                        out[k] = [walk(f) for f in (v if isinstance(v, list) else [v]) if f.get("type") not in self.DROPPED_LOOT_FUNCTIONS] + self.KEPT_LOOT
+                    elif k in ("functions", "modifier") and isinstance(v, list):
                         kept = []
                         for f in v:
                             kind = f.get("function", f.get("type")) if isinstance(f, dict) else None

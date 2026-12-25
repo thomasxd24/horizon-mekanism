@@ -153,21 +153,17 @@ pub const HEAT_TAB: [f32; 4] = [-26.0, 109.0, 26.0, 26.0];
 /// Draws the heat tab (in kelvin, Mekanism's default unit) at `origin`.
 pub fn heat_tab(draw: &mut dyn DrawContext, origin: [f32; 2]) {
     let r = [origin[0] + HEAT_TAB[0], origin[1] + HEAT_TAB[1], HEAT_TAB[2], HEAT_TAB[3]];
-    if !draw.sprite("mekanism:tab/heat_info_k", [0.0, 0.0, 26.0, 26.0], r, None) {
+    if !draw.sprite(&crate::units::tab(r), [0.0, 0.0, 26.0, 26.0], r, None) {
         draw.fill(r, 0xFF_FF_6A_00);
     }
 }
 
-/// A temperature as `MekanismUtils.getTemperatureDisplay` writes it in kelvin, unit apart:
-/// at most four decimals, trailing zeros dropped.
-pub fn kelvin(v: f64) -> String {
-    let s = format!("{:.4}", (v * 10_000.0).trunc() / 10_000.0);
-    s.trim_end_matches('0').trim_end_matches('.').to_owned()
-}
-
 /// The heat tab's tooltip (`DISSIPATED_RATE` with `lastEnvironmentLoss`) when `at` is on it.
-pub fn heat_tab_tooltip(host: &dyn mod_api::ClientHost, at: [f32; 2], loss: f64) -> Option<String> {
-    crate::mb_screen::inside(at, HEAT_TAB).then(|| crate::mb_screen::tr(host, "gui.mekanism.dissipated", &[&format!("{} K", kelvin(loss))]))
+pub fn heat_tab_tooltip(host: &dyn mod_api::ClientHost, at: [f32; 2], loss: f64) -> Vec<String> {
+    if !crate::mb_screen::inside(at, HEAT_TAB) {
+        return Vec::new();
+    }
+    vec![crate::mb_screen::tr(host, "gui.mekanism.dissipated", &[&crate::units::change(loss)]), crate::units::line(host)]
 }
 
 /// `GuiWarningTab` on the right edge (`width`, 109), shown only while there is a warning.

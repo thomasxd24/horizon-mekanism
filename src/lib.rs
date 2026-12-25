@@ -65,6 +65,7 @@ mod pump_screen;
 mod holiday;
 pub mod transporters;
 mod turbine;
+mod units;
 mod generated {
     include!("generated/tables.rs");
 }
@@ -445,6 +446,7 @@ impl Hooks for Mekanism {
             obsidian_tnt::tick(host);
             portable_qio::tick(host);
             portable_teleporter::tick(host);
+            item_chemicals::tick();
         }
     }
 
@@ -558,6 +560,14 @@ impl Hooks for Mekanism {
         Flow::Continue
     }
 
+    fn enchanted_block_loot(&self, level: &dyn mod_api::LevelHost, event: &mut mod_api::EnchantedBlockLootEvent<'_>) {
+        keep::enchanted_block_loot(level, event);
+    }
+
+    fn loot_function(&self, event: &mut mod_api::LootFunctionEvent<'_>) {
+        keep::loot_function(event);
+    }
+
     fn finalize_spawn(&self, host: &dyn mod_api::Host, event: &mut mod_api::FinalizeSpawnEvent<'_>) -> Flow {
         mob_gear::finalize_spawn(host, event);
         Flow::Continue
@@ -634,6 +644,7 @@ impl Hooks for Mekanism {
         configurator::client_tick(host, event);
         qio::client_tick(&*host);
         settings::client_tick(host);
+        units::client_tick(&*host);
         tweaker::client_tick(host);
         gear::client_tick(host);
         lightning::client_tick(host);
@@ -765,6 +776,7 @@ impl Hooks for Mekanism {
         if machine_screen::clicked(host, event) == Flow::Cancel
             || tweaker::clicked(host, event) == Flow::Cancel
             || radial::clicked(host, event) == Flow::Cancel
+            || units::clicked(host, event) == Flow::Cancel
             || security_tab::clicked(host, event) == Flow::Cancel
             || dropper::clicked(host, event) == Flow::Cancel
         {

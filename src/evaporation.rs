@@ -660,7 +660,7 @@ impl mod_api::BlockEntityPart for TowerBlock {
             }
         }
         if crate::mb_screen::inside(event.at, HEAT_BAR) {
-            event.lines.push(format!("{:.2} K", v.temperature));
+            event.lines.push(crate::units::temperature(v.temperature));
         }
         event.lines.extend(crate::gui::heat_tab_tooltip(host, event.at, v.loss));
         event.lines.extend(crate::gui::warning_tooltip(host, event.at, 196.0, &v.warnings()));
@@ -682,7 +682,7 @@ impl mod_api::BlockEntityPart for TowerBlock {
         let lines = vec![
             tr("multiblock.mekanism.formed", &[]),
             tr("evaporation.mekanism.height", &[&v.height.to_string()]),
-            tr("temperature.mekanism.long", &[&format!("{:.2} K", v.temperature)]),
+            tr("temperature.mekanism.long", &[&crate::units::temperature(v.temperature)]),
             tr("evaporation.mekanism.fluid_production", &[&format!("{}", (v.production * 100.0).round() / 100.0)]),
         ];
         crate::mb_screen::inner_screen(draw, at([48.0, 19.0, 100.0, 40.0]), &lines, 0.7);

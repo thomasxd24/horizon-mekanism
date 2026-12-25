@@ -11,8 +11,8 @@
 //! Bins keep their contents their own way (`bins.rs`). Destroyed by a command
 //! (`/setblock ... destroy`), a piston, a mob or another mod, no `break_block` comes first:
 //! `block_drops` ([`level_drops`]) then reads the block entity while it still stands and patches
-//! the drop. `/loot ... mine` runs no hook that names the block's position, so it still gives an
-//! empty block.
+//! the drop. `/loot ... mine` only rolls the table: there the table's own `mekanism:kept`
+//! ([`loot_function`]) reads the block entity still standing.
 //!
 //! The block entities also answer `block_entity_collect_components`
 //! (`BlockEntity.collectImplicitComponents`, [`Collect`]) with their joules and saved data, so a
@@ -84,6 +84,18 @@ impl Kept {
             saved.insert("items".into(), Tag::List(list));
         }
         Kept { energy, saved }
+    }
+
+    /// The components a drop gets; none for a block that held nothing.
+    fn components(self) -> Vec<(&'static str, Tag)> {
+        let mut out = Vec::new();
+        if !self.is_empty() {
+            if let Some(energy) = self.energy.filter(|e| *e > 0) {
+                out.push((energy_items::COMPONENT, Tag::Long(energy)));
+            }
+            out.push((COMPONENT, Tag::Compound(self.saved)));
+        }
+        out
     }
 
     /// Whether there is anything worth carrying (an empty machine drops a plain item, so it
@@ -215,16 +227,58 @@ pub fn loot_drops(event: &mut mod_api::LootDropsEvent<'_>) {
     patch_drop(drop, kept);
 }
 
+/// The block whose table is being rolled: its position and data.
+type Rolled = ([i32; 3], Compound);
+
+thread_local! {
+    /// Between a table's enchantment read and its `mekanism:kept`.
+    static ROLLED: std::cell::RefCell<Option<Rolled>> = const { std::cell::RefCell::new(None) };
+    /// The last block [`loot_function`] read, whose drop [`level_drops`] may write again.
+    static READ: std::cell::Cell<Option<[i32; 3]>> = const { std::cell::Cell::new(None) };
+}
+
+/// A table reads an enchantment: our tables ask silk touch's for a bonus of nothing (`KEPT_LOOT`
+/// in tools/convert.py), only because this names the block.
+pub fn enchanted_block_loot(level: &dyn mod_api::LevelHost, event: &mod_api::EnchantedBlockLootEvent<'_>) {
+    if event.enchantment.to_string() == "minecraft:silk_touch" {
+        let pos = [event.pos.x, event.pos.y, event.pos.z];
+        ROLLED.with_borrow_mut(|r| *r = level.block_entity_data_at(pos).map(|data| (pos, data)));
+    }
+}
+
+/// `mekanism:kept`: the drop takes what its block holds. A break [`break_block`] saw has emptied
+/// the block already, and its drop gets the contents after the roll.
+pub fn loot_function(event: &mut mod_api::LootFunctionEvent<'_>) {
+    if event.kind != "mekanism:kept" {
+        return;
+    }
+    READ.set(None);
+    let Some((pos, data)) = ROLLED.take() else { return };
+    let item = event.stack.item;
+    let mut put = |id: &str, tag: Tag| event.stack.components.push((id.to_owned(), Some(tag)));
+    if let Some(capacity) = crate::bins::item_capacity(item) {
+        if !crate::bins::is_breaking(pos)
+            && let Some(contents) = crate::bins::saved_contents(&data, capacity.is_none())
+        {
+            put(crate::bins::CONTENTS, Tag::Compound(contents));
+        }
+    } else if let Some(packed) = crate::cardboard::packed(item, &data) {
+        put(crate::cardboard::COMPONENT, Tag::Compound(packed));
+    } else if ITEMS.get().is_some_and(|items| items.contains(&item)) && !BREAKING.lock().unwrap().iter().any(|(p, _)| *p == pos) {
+        READ.set(Some(pos));
+        for (id, tag) in Kept::of(&data, saved_items(&data)).components() {
+            put(id, tag);
+        }
+    }
+}
+
 /// Writes what a block held onto its drop.
 fn patch_drop(drop: &mut ItemStack, kept: Kept) {
     let mut patch = drop.components().map(|c| c.as_nbt().clone()).unwrap_or_default();
     patch.remove(&COMPONENT.into());
     patch.remove(&energy_items::COMPONENT.into());
-    if !kept.is_empty() {
-        if let Some(energy) = kept.energy.filter(|e| *e > 0) {
-            patch.insert(energy_items::COMPONENT.into(), Tag::Long(energy));
-        }
-        patch.insert(COMPONENT.into(), Tag::Compound(kept.saved));
+    for (id, tag) in kept.components() {
+        patch.insert(id.into(), tag);
     }
     let _ = drop.set_components(patch);
 }
@@ -269,7 +323,7 @@ pub fn level_drops(level: &dyn mod_api::LevelHost, event: &mut mod_api::BlockDro
     let kept = match waiting {
         Some(kept) => kept,
         None => {
-            if carried(&drop.stack).is_some() {
+            if carried(&drop.stack).is_some() && READ.take() != Some(pos) {
                 return;
             }
             let Some(data) = event.block_entity.and_then(|e| level.block_entity_data(e)) else { return };

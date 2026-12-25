@@ -27,6 +27,14 @@ pub struct Holds {
     pub store: Store,
 }
 
+impl Holds {
+    /// `addInternalStorage`, `GenericTankSpec.createFillOnly`: gear for one chemical is filled by
+    /// machines, not emptied.
+    pub fn fill_only(self) -> bool {
+        self.chemical.is_some()
+    }
+}
+
 /// An item's transfer rate (an option, read when used).
 type Rate = Box<dyn Fn() -> u64 + Send>;
 
@@ -72,7 +80,15 @@ pub fn add_test_tank(item: ItemKey, capacity: u64, rate: u64) {
 }
 
 pub fn holds(stack: &ItemStack) -> Option<Holds> {
-    ITEMS.lock().unwrap().iter().find(|(k, ..)| *k == stack.item()).map(|(_, h, _)| *h)
+    let holds = ITEMS.lock().unwrap().iter().find(|(k, ..)| *k == stack.item()).map(|(_, h, _)| *h)?;
+    // A MekaSuit bodyarmor's tank grows with its jetpack units (`ItemMekaSuitArmor.java:122`).
+    match crate::modules::kind_of(stack) {
+        Some(_) => match crate::gear::suit_hydrogen_capacity(stack) {
+            0 => None,
+            capacity => Some(Holds { capacity, ..holds }),
+        },
+        None => Some(holds),
+    }
 }
 
 /// How much a slot moves into or out of the item in a tick (`ComponentBackedResourceContainer`'s
@@ -167,10 +183,11 @@ fn with(stack: &ItemStack, chemical: &str, amount: u64) -> ItemStack {
 
 /// How much of `chemical` an item that `holds` and holds `held` takes, up to `max`.
 pub fn room(holds: Holds, held: Option<&(String, u64)>, chemical: &str, max: u64) -> u64 {
-    if holds.store == Store::Creative || holds.chemical.is_some_and(|c| c != chemical) {
+    if holds.chemical.is_some_and(|c| c != chemical) {
         return 0;
     }
     match held {
+        Some(_) if holds.store == Store::Creative => 0,
         Some((id, _)) if id != chemical => 0,
         Some((_, amount)) => holds.capacity.saturating_sub(*amount).min(max),
         None => holds.capacity.min(max),
@@ -190,6 +207,10 @@ pub fn fill(stack: &ItemStack, chemical: &str, max: u64) -> (u64, ItemStack) {
     if went == 0 {
         return (0, stack.clone());
     }
+    // An empty creative tank swallows what it is given (`ChemicalTankChemicalTank.insert`).
+    if h.store == Store::Creative {
+        return (went, stack.clone());
+    }
     let now = held.map_or(0, |(_, a)| a);
     (went, with(stack, chemical, now + went))
 }
@@ -198,7 +219,7 @@ pub fn fill(stack: &ItemStack, chemical: &str, max: u64) -> (u64, ItemStack) {
 /// after.
 pub fn drain(stack: &ItemStack, want: Option<&str>, max: u64) -> Option<(String, u64, ItemStack)> {
     let h = holds(stack)?;
-    if stack.count() > 1 {
+    if stack.count() > 1 || h.fill_only() {
         return None;
     }
     let (id, amount) = contents(stack)?;
@@ -219,7 +240,7 @@ pub fn drained(holds: Holds, amount: u64, max: u64) -> (u64, u64) {
 /// Whether a chemical item may leave a slot that fills it (`filling`: only once full) or one
 /// that empties it (only once empty), as `ChemicalInventorySlot`'s extract rules.
 pub fn leaves(holds: Holds, amount: u64, filling: bool) -> bool {
-    if holds.store == Store::Creative {
+    if holds.store == Store::Creative || (!filling && holds.fill_only()) {
         return true;
     }
     if filling { amount >= holds.capacity } else { amount == 0 }
@@ -261,7 +282,8 @@ mod tests {
         let creative = Holds { store: Store::Creative, ..tank };
         assert_eq!(drained(tank, 500, 200), (200, 300));
         assert_eq!(drained(creative, 500, 200), (200, 500));
-        assert_eq!(room(creative, None, "mekanism:oxygen", 100), 0);
+        assert_eq!(room(creative, None, "mekanism:oxygen", 100), 100);
+        assert_eq!(room(creative, Some(&("mekanism:oxygen".into(), 64_000)), "mekanism:oxygen", 100), 0);
         assert!(leaves(creative, 1, false));
     }
 }
