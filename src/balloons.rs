@@ -906,15 +906,15 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// An entity's last two places: a server's client knows only the last one it was told, so the
 /// steps between ticks are smoothed here.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Seen {
-    tick: i64,
+pub(crate) struct Seen {
+    pub(crate) tick: i64,
     before: [f64; 3],
     at: [f64; 3],
 }
 
 impl Seen {
     /// The entity stands at `at` in tick `now`; a jump of over 8 blocks is not smoothed.
-    fn step(last: Option<Self>, now: i64, at: [f64; 3]) -> Self {
+    pub(crate) fn step(last: Option<Self>, now: i64, at: [f64; 3]) -> Self {
         match last {
             Some(s) if s.tick == now => Self { at, ..s },
             Some(s) if (0..3).all(|i| (s.at[i] - at[i]).abs() <= 8.0) => Self { tick: now, before: s.at, at },
@@ -922,7 +922,7 @@ impl Seen {
         }
     }
 
-    fn place(&self, partial: f64) -> [f64; 3] {
+    pub(crate) fn place(&self, partial: f64) -> [f64; 3] {
         std::array::from_fn(|i| self.before[i] + (self.at[i] - self.before[i]) * partial)
     }
 }

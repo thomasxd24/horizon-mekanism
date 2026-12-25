@@ -60,6 +60,7 @@ mod upgrade_install;
 mod tweaker;
 mod sps_render;
 mod gear_model;
+mod stand_model;
 pub mod recipe;
 pub mod tanks;
 pub mod transfer;
@@ -727,6 +728,7 @@ impl Hooks for Mekanism {
     fn submit_custom_geometry(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::SubmitCustomGeometryEvent<'_>) {
         stabilizer::draw_visuals(host, event);
         balloons::draw(host, event);
+        stand_model::draw(host, event);
         flame::draw(host, event);
         sps_render::draw(host, event);
         lightning::draw(host, event);
@@ -761,6 +763,7 @@ impl Hooks for Mekanism {
         config::refresh_client(&*host);
         baby_models::client_tick(host);
         worn::client_tick(&*host);
+        stand_model::client_tick(&*host);
     }
 
     fn register_particle_providers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterParticleProvidersEvent<'_>) {
@@ -773,6 +776,7 @@ impl Hooks for Mekanism {
         looks::standalone_models(event);
         gear_model::standalone_models(event);
         mekasuit_model::standalone_models(event);
+        stand_model::standalone_models(event);
         balloons::standalone_models(event);
         flame::standalone_models(event);
     }
@@ -783,6 +787,7 @@ impl Hooks for Mekanism {
         looks::resolve(&*host);
         gear_model::resolve(&*host);
         mekasuit_model::resolve(&*host);
+        stand_model::resolve(&*host);
         balloons::resolve(&*host);
         flame::resolve(&*host);
     }

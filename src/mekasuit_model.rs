@@ -19,8 +19,8 @@
 //! Each piece is tinted with its colour modulation unit's colour (lit parts aren't),
 //! shows the armour glint when enchanted, and the chest's arm is drawn in first person.
 //!
-//! Adapted: armour stands don't show it (Horizon refuses layers on them); the bolts' sections
-//! are straight strips, and the tank shows no glint.
+//! Adapted: the bolts' sections are straight strips, and the tank shows no glint. Horizon refuses
+//! layers on armour stands: `stand_model.rs` draws the suit over them.
 
 use mod_api::{EquipmentSlot, HumanoidPart, ModelPart, ModelPolygon, ModelRef, ModelVertex, PartPose, Tag};
 use std::collections::{HashMap, VecDeque};
@@ -246,16 +246,20 @@ struct Piece {
 
 type Group = (usize, usize, &'static str, bool);
 
+/// The objects `piece` is drawn with, without the see-through tank, a model of its own (`GLASS`).
+fn shown<'a>(objects: &'a [Object], modules_obj: &'a [Object], piece: usize, worn: u8, modules: u8) -> Vec<&'a Object> {
+    let (extra, replaced) = module_parts(modules_obj, piece, modules);
+    let suit = objects.iter().filter(|o| draws(piece, &o.name, worn) && !replaced.contains(&o.name) && !tool_replaces(&o.name, modules));
+    suit.chain(extra).filter(|o| !o.name.contains("glass")).collect()
+}
+
 fn build(objects: &[Object], modules_obj: &[Object], worn: u8, modules: u8) -> Vec<Piece> {
     let mut groups: HashMap<Group, Vec<ModelPolygon>> = HashMap::new();
     for piece in 0..4 {
         if worn & (1 << piece) == 0 {
             continue;
         }
-        let (extra, replaced) = module_parts(modules_obj, piece, modules);
-        let suit = objects.iter().filter(|o| draws(piece, &o.name, worn) && !replaced.contains(&o.name) && !tool_replaces(&o.name, modules));
-        // The see-through tank is a model of its own (`GLASS`).
-        for o in suit.chain(extra).filter(|o| !o.name.contains("glass")) {
+        for o in shown(objects, modules_obj, piece, worn, modules) {
             let Some(at) = pos_of(&o.name) else { continue };
             let pivot = POS[at].2;
             for (material, quad) in &o.quads {
@@ -324,10 +328,10 @@ pub fn resolve(host: &dyn mod_api::ClientHost) {
 /// What a wearer shows: worn pieces, module bits, each piece's colour (0xRRGGBB) and the
 /// enchanted pieces (a bit each), and how far its wings are spread (0 to 1).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Look {
-    worn: u8,
-    modules: u8,
-    colours: [u32; 4],
+pub(crate) struct Look {
+    pub(crate) worn: u8,
+    pub(crate) modules: u8,
+    pub(crate) colours: [u32; 4],
     foil: u8,
     wings: f32,
 }
@@ -465,6 +469,23 @@ fn empty_hands(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef) -> i8
 /// What `entity` shows; the local player shows the outfit of [`previewing`].
 fn look(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef) -> Option<Look> {
     let shown = previewed(host, entity).unwrap_or_default();
+    let gliding = || entity.pose(host) == Some("fall_flying");
+    let left_handed = || entity.main_arm(host) == Some(mod_api::MainHand::Left);
+    look_of(host, shown, &|slot| crate::worn::equipment(host, entity, slot), gliding, left_handed)
+}
+
+/// What an armour stand with `equipment` shows: right-handed, and never gliding.
+pub(crate) fn stand_look(host: &dyn mod_api::ClientHost, equipment: &dyn Fn(EquipmentSlot) -> Option<mod_api::ItemStack>) -> Option<Look> {
+    look_of(host, Outfit::default(), equipment, || false, || false)
+}
+
+fn look_of(
+    host: &dyn mod_api::ClientHost,
+    shown: Outfit,
+    equipment: &dyn Fn(EquipmentSlot) -> Option<mod_api::ItemStack>,
+    gliding: impl Fn() -> bool,
+    left_handed: impl Fn() -> bool,
+) -> Option<Look> {
     let mut l = Look::default();
     for (i, slot) in SLOTS.iter().enumerate() {
         let foil = if let Some(p) = shown[i] {
@@ -472,7 +493,7 @@ fn look(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef) -> Option<Lo
             l.modules |= p.modules;
             p.foil
         } else {
-            let Some(stack) = crate::worn::equipment(host, entity, *slot).filter(|s| s.item().id(host) == ITEMS[i]) else { continue };
+            let Some(stack) = equipment(*slot).filter(|s| s.item().id(host) == ITEMS[i]) else { continue };
             l.colours[i] = colour_of(&stack);
             l.modules |= module_bits(&stack, i);
             has_foil(&stack)
@@ -482,12 +503,12 @@ fn look(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef) -> Option<Lo
             l.foil |= 1 << i;
         }
         if i == 1 {
-            if entity.pose(host) == Some("fall_flying") {
+            if gliding() {
                 l.modules |= GLIDING;
             }
-            let left_handed = entity.main_arm(host) == Some(mod_api::MainHand::Left);
+            let left_handed = left_handed();
             for (slot, left) in [(EquipmentSlot::MainHand, left_handed), (EquipmentSlot::OffHand, !left_handed)] {
-                if crate::worn::equipment(host, entity, slot).is_some_and(|s| held_container(&s)) {
+                if equipment(slot).is_some_and(|s| held_container(&s)) {
                     l.modules |= if left { TOOL_LEFT } else { TOOL_RIGHT };
                 }
             }
@@ -803,39 +824,107 @@ fn turn(x: Point, y: Point, z: Point) -> (Point, f32) {
     if sine < 1e-9 { ([1.0, 0.0, 0.0], 0.0) } else { (mul(axis, 1.0 / sine), (2.0 * sine.atan2(q[3])).to_degrees()) }
 }
 
+/// The strips of a wearer's bolts at `now`, in ticks, in the body's frame.
+fn bolt_strips(id: u32, now: f64, on: bool) -> Vec<Strip> {
+    let mut arcs = ARCS.lock().unwrap();
+    let arcs = arcs.get_or_insert_default();
+    if !on && !arcs.contains_key(&id) {
+        return Vec::new();
+    }
+    if arcs.len() > 256 {
+        // Forgets the wearers unseen for five seconds (`MAX_OWNER_TRACK_TIME`).
+        arcs.retain(|_, a| (now - a.seen).abs() < 100.0);
+    }
+    let segments = arcs.entry(id).or_insert_with(|| Arcs::new(u64::from(id) ^ now.to_bits())).frame(now, on);
+    segments.into_iter().flat_map(|(a, b)| [strip([a[0], a[1]], [b[0], b[1]]), strip([a[1], a[2]], [b[1], b[2]])]).flatten().collect()
+}
+
 /// Draws a wearer's bolts, under the body's pose.
 fn draw_bolts(draw: &mut dyn mod_api::BlockEntityDrawContext, id: u32, on: bool) {
     let now = draw.game_time() as f64 + f64::from(draw.partial());
-    let segments = {
-        let mut arcs = ARCS.lock().unwrap();
-        let arcs = arcs.get_or_insert_default();
-        if !on && !arcs.contains_key(&id) {
-            return;
-        }
-        if arcs.len() > 256 {
-            // Forgets the wearers unseen for five seconds (`MAX_OWNER_TRACK_TIME`).
-            arcs.retain(|_, a| (now - a.seen).abs() < 100.0);
-        }
-        arcs.entry(id).or_insert_with(|| Arcs::new(u64::from(id) ^ now.to_bits())).frame(now, on)
-    };
+    let strips = bolt_strips(id, now, on);
     let white = *WHITE_MODEL.lock().unwrap();
-    let Some(white) = white.filter(|_| !segments.is_empty()) else { return };
+    let Some(white) = white.filter(|_| !strips.is_empty()) else { return };
     // `unlit` leaves terrain models as they are.
     let light = draw.light();
     draw.set_light(0xF0F0);
     let options = mod_api::TerrainModelOptions::default().with_shade(mod_api::TerrainShade::Off);
-    for (a, b) in segments {
-        for s in [strip([a[0], a[1]], [b[0], b[1]]), strip([a[1], a[2]], [b[1], b[2]])].into_iter().flatten() {
-            draw.push();
-            draw.translate(s.origin);
-            draw.rotate_about(s.axis, s.degrees, [0.0; 3]);
-            draw.scale(s.scale);
-            // An alpha under 255 sends the model to the translucent pass.
-            let _ = draw.terrain_model_colored(white, options, BOLT_ARGB);
-            draw.pop();
-        }
+    for s in strips {
+        draw.push();
+        draw.translate(s.origin);
+        draw.rotate_about(s.axis, s.degrees, [0.0; 3]);
+        draw.scale(s.scale);
+        // An alpha under 255 sends the model to the translucent pass.
+        let _ = draw.terrain_model_colored(white, options, BOLT_ARGB);
+        draw.pop();
     }
     draw.set_light(light);
+}
+
+impl Look {
+    pub(crate) fn has_modulator(&self) -> bool {
+        self.worn & 2 != 0 && self.modules & MODULATOR != 0
+    }
+}
+
+/// A model an armour stand's suit is made of (`stand_model.rs`): its index in the generated
+/// `MODELS`, its `ModelPos` (index in `POS`), its piece (index in `PIECES`) and whether it glows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StandPart {
+    pub(crate) model: usize,
+    pub(crate) at: usize,
+    pub(crate) piece: usize,
+    pub(crate) glows: bool,
+}
+
+/// The models [`build`]'s parts are in, by the object each stands for.
+pub(crate) fn stand_parts(worn: u8, modules: u8) -> Vec<StandPart> {
+    let objects = MODULE_OBJECTS.get_or_init(module_objects);
+    let mut out = Vec::new();
+    for piece in (0..4).filter(|p| worn & (1 << p) != 0) {
+        let (extra, replaced) = module_parts(objects, piece, modules);
+        for (model, (_, name)) in crate::stand_model::MODELS.iter().enumerate() {
+            let shown = if spec_of(name).is_some() {
+                extra.iter().any(|o| o.name == *name)
+            } else {
+                draws(piece, name, worn) && !replaced.iter().any(|r| r == name) && !tool_replaces(name, modules)
+            };
+            if let Some(at) = pos_of(name).filter(|_| shown) {
+                out.push(StandPart { model, at, piece, glows: name.contains("_led") });
+            }
+        }
+    }
+    out
+}
+
+/// The humanoid part a `ModelPos` is on.
+pub(crate) fn part_at(at: usize) -> HumanoidPart {
+    POS[at].1
+}
+
+/// From a posed part's frame to its OBJ's (`ModelPos.scaleBaby`, then `to_model` undone).
+pub(crate) fn enter_stand(mut m: crate::stand_model::Affine, at: usize, baby: Option<f32>) -> crate::stand_model::Affine {
+    if let Some(scale) = baby {
+        if at != 0 {
+            m = m.scale([scale; 3]);
+        }
+        m = m.translate(baby_offset(at));
+    }
+    let pivot = POS[at].2;
+    m.translate([-pivot[0] / 16.0, 1.5 - pivot[1] / 16.0, -pivot[2] / 16.0]).scale([-1.0, -1.0, 1.0])
+}
+
+/// A stand's bolts under its body's pose: where the white cube goes for each strip, and its colour.
+pub(crate) fn stand_bolts(id: u32, now: f64, body: crate::stand_model::Affine) -> impl Iterator<Item = (crate::stand_model::Affine, u32)> {
+    bolt_strips(id, now, true).into_iter().map(move |s| (body.translate(s.origin).rotate(s.axis, s.degrees.to_radians()).scale(s.scale), BOLT_ARGB))
+}
+
+pub(crate) fn glass() -> Option<ModelRef> {
+    *GLASS_MODEL.lock().unwrap()
+}
+
+pub(crate) fn white() -> Option<ModelRef> {
+    *WHITE_MODEL.lock().unwrap()
 }
 
 /// Notes on each wearer's frame which MekaSuit pieces it wears; whether it is a player's.
@@ -1089,6 +1178,39 @@ mod tests {
         let built = build(&parse(OBJ), &[], both, 0);
         assert!(built.iter().all(|p| matches!(p.on, HumanoidPart::LeftLeg | HumanoidPart::RightLeg | HumanoidPart::Body)));
         assert!(!built.is_empty());
+    }
+
+    #[test]
+    fn a_stands_models_are_the_parts_the_suit_is_built_of() {
+        let (suit, modules_obj) = (parse(OBJ), module_objects());
+        // What each generated model shows: the objects of its OBJ it doesn't hide.
+        let shows: Vec<Vec<&str>> = crate::stand_model::MODELS
+            .iter()
+            .map(|(id, one)| {
+                let (ns, path) = id.split_once(':').unwrap();
+                let text = std::fs::read_to_string(format!("assets/{ns}/models/{path}.json")).unwrap();
+                let of: Vec<Object> = if spec_of(one).is_none() { parse(OBJ) } else { parse(if ns == "mekanism" { MODULES_OBJ } else { SOLAR_OBJ }) };
+                let names = suit.iter().chain(&modules_obj).map(|o| o.name.as_str());
+                names.filter(|n| of.iter().any(|o| o.name == *n) && !text.contains(&format!("\"{n}\": false"))).collect()
+            })
+            .collect();
+        for worn in 0..16 {
+            for modules in (0..128).filter(|m| m & GLIDING == 0) {
+                let mut want: Vec<(usize, &str)> =
+                    (0..4).filter(|p| worn & (1 << p) != 0).flat_map(|p| shown(&suit, &modules_obj, p, worn, modules).into_iter().map(move |o| (p, o.name.as_str()))).collect();
+                let mut got: Vec<(usize, &str)> = stand_parts(worn, modules).into_iter().flat_map(|s| shows[s.model].iter().map(move |n| (s.piece, *n))).collect();
+                want.sort_unstable();
+                got.sort_unstable();
+                assert_eq!(got, want, "worn {worn:#b}, modules {modules:#b}");
+            }
+        }
+        // Lit parts are whole objects, and a model's parts are all on one part of the body.
+        for o in suit.iter().chain(&modules_obj) {
+            assert!(o.quads.iter().all(|(m, _)| m.ends_with("_led") == o.name.contains("_led")), "{}", o.name);
+        }
+        for names in shows {
+            assert!(names.iter().all(|n| pos_of(n) == pos_of(names[0])), "{names:?}");
+        }
     }
 
     #[test]

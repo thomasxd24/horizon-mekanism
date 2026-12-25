@@ -10,7 +10,7 @@
 //! moved by the leg's pose, then (-0.65 or -0.375, 1, 0.525), scaled 1.02 and flipped. Enchanted
 //! gear shows the glint. On a baby the gear is scaled by its age scale and sits higher.
 //!
-//! Adapted: armour stands don't show them (Horizon refuses layers on them).
+//! Horizon refuses layers on armour stands: `stand_model.rs` draws these over them.
 
 use mod_api::{EquipmentSlot, HumanoidPart, ModelRef, PartPose, Tag};
 use std::collections::HashMap;
@@ -92,15 +92,19 @@ pub fn apply_pose(draw: &mut dyn mod_api::BlockEntityDrawContext, p: &PartPose) 
 /// What the wearer's frame needs: which chest and feet gear (index + 1, 0 for none) and their
 /// foil (bit 0 chest, bit 1 feet).
 fn look(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef) -> (u8, u8, u8) {
+    look_of(host, &|slot| crate::worn::equipment(host, entity, slot))
+}
+
+pub(crate) fn look_of(host: &dyn mod_api::ClientHost, equipment: &dyn Fn(EquipmentSlot) -> Option<mod_api::ItemStack>) -> (u8, u8, u8) {
     let mut out = (0, 0, 0);
-    if let Some(s) = crate::worn::equipment(host, entity, EquipmentSlot::Chest) {
+    if let Some(s) = equipment(EquipmentSlot::Chest) {
         let id = s.item().id(host);
         if let Some(i) = CHEST_ITEMS.iter().position(|c| c.0 == id) {
             out.0 = i as u8 + 1;
             out.2 |= u8::from(crate::mekasuit_model::has_foil(&s));
         }
     }
-    if let Some(s) = crate::worn::equipment(host, entity, EquipmentSlot::Feet) {
+    if let Some(s) = equipment(EquipmentSlot::Feet) {
         let id = s.item().id(host);
         if let Some(i) = FEET_ITEMS.iter().position(|c| c.0 == id) {
             out.1 = i as u8 + 1;
@@ -111,6 +115,32 @@ fn look(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef) -> (u8, u8, 
 }
 
 struct Worn;
+
+/// The models of a stand's gear `(chest, feet, _)` and where each goes, as `Layer` draws them;
+/// `posed` gives a part's posed frame.
+pub(crate) fn stand_parts(
+    (chest, feet, _): (u8, u8, u8),
+    baby: Option<f32>,
+    posed: impl Fn(HumanoidPart) -> Option<crate::stand_model::Affine>,
+) -> Vec<(ModelRef, crate::stand_model::Affine)> {
+    let mut out = Vec::new();
+    let aged = |m: crate::stand_model::Affine| baby.map_or(m, |s| m.scale([s; 3]));
+    if let Some((_, id, jetpack)) = CHEST_ITEMS.get(usize::from(chest).wrapping_sub(1))
+        && let (Some(model), Some(body)) = (model(id), posed(HumanoidPart::Body))
+    {
+        let m = aged(body).translate(chest_offset(*jetpack, baby.is_some()));
+        let m = if *jetpack { m.scale([1.02, -1.02, -1.02]) } else { m.scale([1.0, -1.0, -1.0]) };
+        out.push((model, m.translate([-0.5; 3])));
+    }
+    if let Some((_, left, right)) = FEET_ITEMS.get(usize::from(feet).wrapping_sub(1)) {
+        for (part, id, xo) in [(HumanoidPart::LeftLeg, left, -0.65), (HumanoidPart::RightLeg, right, -0.375)] {
+            let (Some(model), Some(leg)) = (model(id), posed(part)) else { continue };
+            let m = if baby.is_some() { aged(leg).translate([0.0, -0.2, 0.0]) } else { leg };
+            out.push((model, m.translate([xo, 1.0, 0.525]).scale([1.02, -1.02, -1.02])));
+        }
+    }
+    out
+}
 
 impl mod_api::EntityRenderStateModifier for Worn {
     fn modify(&self, host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef, values: &mut mod_api::EntityRenderStateValues) -> Result<(), String> {
