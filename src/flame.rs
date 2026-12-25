@@ -931,7 +931,7 @@ mod tests {
     #[test]
     fn it_is_drawn_up_to_the_block_it_meets() {
         // A wall 2.5 ticks of flight away.
-        let wall = |a: f64, b: f64| (a..b).contains(&2.5).then(|| (2.5 - a) / (b - a));
+        let wall = |a: f64, b: f64| (a..b).contains(&2.5).then_some((2.5 - a) / (b - a));
         let mut path = Path::default();
         assert!(path.flies(0.2, wall) && path.flies(1.9, wall) && path.flies(2.4, wall));
         assert!(path.flies(2.45, |_, _| panic!("once a tick")));
