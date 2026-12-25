@@ -320,7 +320,13 @@ impl mod_api::ItemPart for KeptItem {
         let Some(kept) = carried(event.stack) else { return };
         let Some(level) = host.level(host.dimension()) else { return };
         let Some(entity) = host.block_entity(level, event.pos) else { return };
-        let (data, items) = kept.restore();
+        let (mut data, items) = kept.restore();
+        // An induction cell holds more than a machine's buffer can.
+        if let Some(energy) = kept.energy
+            && let Some(cell) = crate::induction::cell_energy(&*host, level, event.pos, energy)
+        {
+            data.insert("energy".into(), Tag::Long(cell));
+        }
         if !data.is_empty() {
             let _ = entity.merge_data(host, data);
         }
@@ -348,8 +354,7 @@ pub fn register(r: &mut dyn Registrar) {
         r.item_part(*item, KeptItem);
     }
     let _ = ITEMS.set(items);
-    // Induction cells keep their energy in the matrix, with no block entity of their own.
-    for id in KEEPS_CONTENTS.iter().filter(|id| !id.ends_with("_induction_cell")) {
+    for id in KEEPS_CONTENTS {
         let kind = r.block_entity_type_key(&crate::comparator::block_entity_type(id));
         let _ = r.block_entity_part(&kind, Collect);
     }

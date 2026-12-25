@@ -6,14 +6,11 @@
 //! while the player is near the block they clicked, and closes when the structure breaks
 //! (`TileEntityMultiblock`: `playersUsing.forEach(Player::closeContainer)`).
 //!
-//! Breaking the keeper of a formed structure moves its items and mode into the level's cache
-//! (`mb_cache`), as `MultiblockCache` keeps them, and they come back when a structure forms
-//! around that spot. A block that holds items but isn't the keeper (a world from before 0.5.0,
+//! Breaking the keeper moves its items and mode into the level's cache (`mb_cache`) under the
+//! structure's id, as `MultiblockCache` keeps them, and they come back when a structure forms
+//! with a block that remembers it. A block that holds items but isn't the keeper (a world from before 0.5.0,
 //! or the corner of a structure that has grown) hands them over the same way. Slots merge one by
-//! one; what doesn't fit drops at the structure (`RejectContents.rejectedItems`).
-//!
-//! Adapted: a keeper broken while its structure is already open drops its items, as a chest
-//! does; Mekanism leaves them in the cache, out of reach until the structure is rebuilt.
+//! one; what doesn't fit drops at the nearest player (`RejectContents.rejectedItems`).
 
 use crate::machine::Stack;
 use crate::mb_cache::{self, Entry};
@@ -23,6 +20,8 @@ use std::sync::Mutex;
 
 /// The slots a structure has: its input and its output.
 pub const SLOTS: usize = 2;
+/// The most any has: the evaporation tower's.
+const MOST: usize = 4;
 /// The edit mode's key, in the keeper's data and in the cache.
 const MODE: &str = crate::dynamic_tank::MODE_KEY;
 
@@ -31,14 +30,6 @@ type Click = ([i32; 3], [i32; 3]);
 
 /// The last menu each player opened here.
 static CLICKED: Mutex<Option<HashMap<u128, Click>>> = Mutex::new(None);
-
-/// The cache family of a structure kind's slots, apart from its contents' own.
-fn family(kind: &str) -> &'static str {
-    match kind {
-        "induction" => "induction_slots",
-        _ => "dynamic_tank_slots",
-    }
-}
 
 /// Opens the structure's menu, its keeper's, for a click on `clicked`.
 pub fn open(host: &mut dyn ServerHost, player: PlayerRef, uuid: u128, level: LevelRef, keeper: [i32; 3], clicked: [i32; 3]) -> Option<InteractionResult> {
@@ -117,12 +108,13 @@ pub fn merge<S: Stack>(into: &mut [Option<S>], from: Vec<(usize, S)>, max: impl 
     rejected
 }
 
-/// Brings the slots and mode of `entity`, a block of a formed structure of `kind`, to where they
-/// belong: another block hands its own to the cache, the keeper takes what the cache has for it.
+/// Brings the slots and mode of `entity`, a block of a formed structure of `kind`, to `keeper`,
+/// where they belong: another block hands its own to the cache, the keeper takes what the cache has for it.
 /// Returns whether `entity` changed.
-pub fn settle(host: &mut dyn ServerHost, kind: &str, min: [i32; 3], max: [i32; 3], pos: [i32; 3], items: &mut Vec<Option<ItemStack>>, nbt: &mut Compound) -> bool {
-    let family = family(kind);
-    if pos != min {
+#[allow(clippy::too_many_arguments)]
+pub fn settle(host: &mut dyn ServerHost, kind: &str, min: [i32; 3], max: [i32; 3], keeper: [i32; 3], pos: [i32; 3], items: &mut Vec<Option<ItemStack>>, nbt: &mut Compound) -> bool {
+    let Some(family) = mb_cache::slots_of(kind) else { return false };
+    if pos != keeper {
         let mode = mode_of(nbt);
         if mode == 0 && items.iter().all(Option::is_none) {
             return false;
@@ -142,7 +134,7 @@ pub fn settle(host: &mut dyn ServerHost, kind: &str, min: [i32; 3], max: [i32; 3
         if data.is_empty() {
             return false;
         }
-        mb_cache::push(host, Entry { family: family.into(), pos, data });
+        mb_cache::push(host, Entry { family: family.into(), pos, data, id: 0, size: 0 });
         return true;
     }
     if !mb_cache::pending(host, family) {
@@ -176,52 +168,95 @@ pub fn settle(host: &mut dyn ServerHost, kind: &str, min: [i32; 3], max: [i32; 3
         let rejected = merge(items, stacks, |s| host.max_stack_size(s.item()).unwrap_or(64));
         for stack in rejected {
             // Refused by the world, it waits in the cache.
-            let level = host.level(host.dimension());
-            let dropped = level.is_some_and(|l| matches!(l.pop_resource(host, [min[0], max[1] + 1, min[2]], stack.clone()), Ok(Some(_))));
-            if !dropped
+            if !drop_rejected(host, keeper, stack.clone())
                 && let Some(saved) = stack.to_nbt(&*host)
             {
                 let mut data = Compound::new();
                 data.insert("0".into(), Tag::Compound(saved));
-                mb_cache::push(host, Entry { family: family.into(), pos: entry.pos, data });
+                mb_cache::push(host, Entry { family: family.into(), pos: entry.pos, data, id: 0, size: 0 });
             }
         }
         if !left.is_empty() {
-            mb_cache::push(host, Entry { family: family.into(), pos: entry.pos, data: left });
+            mb_cache::push(host, Entry { family: family.into(), pos: entry.pos, data: left, id: 0, size: 0 });
         }
     }
     changed
 }
 
-/// The keeper of a formed structure is being broken: its items and mode go to the cache before
-/// its drops are made.
+/// The keeper of a structure is being broken, formed or not: its items and mode go to the cache
+/// before its drops are made.
 pub fn break_block(host: &mut dyn ServerHost, pos: [i32; 3]) {
     let Some(level) = host.level(host.dimension()) else { return };
     crate::matrix_stats::break_block(host, level, pos);
-    let Some(kind) = mb_cache::kind_at(&*host, level, pos).filter(|k| matches!(*k, "dynamic_tank" | "induction")) else { return };
+    // A tower's slots are its controller's, wherever it stands in the wall.
+    if level.block(&*host, pos).is_some_and(|b| b.id(&*host) == "mekanism:thermal_evaporation_controller") {
+        let Some(entity) = host.block_entity(level, pos) else { return };
+        let Some(link) = mb_cache::Link::read(&entity.data(&*host).unwrap_or_default()) else { return };
+        let data = take_out(host, entity);
+        if !data.is_empty() {
+            mb_cache::push(host, Entry { family: "evaporation_slots".into(), pos, data, id: link.id, size: 0 });
+        }
+        return;
+    }
+    let Some(kind) = mb_cache::kind_at(&*host, level, pos) else { return };
+    let Some(family) = mb_cache::slots_of(kind) else { return };
+    let Some(entity) = host.block_entity(level, pos) else { return };
+    let link = mb_cache::own_link(&entity.data(&*host).unwrap_or_default(), pos);
     let keeper = match kind {
         "induction" => crate::induction::matrix_at(&*host, level, pos).map(|m| m.cuboid.min),
         _ => crate::dynamic_tank::tank_at(&*host, level, pos).map(|t| t.min),
     };
-    if keeper != Some(pos) {
+    if keeper != Some(pos) && link.is_none() {
         return;
     }
-    let Some(entity) = host.block_entity(level, pos) else { return };
+    let data = take_out(host, entity);
+    if !data.is_empty() {
+        mb_cache::push(host, Entry { family: family.into(), pos, data, id: link.map_or(0, |l| l.id), size: 0 });
+    }
+}
+
+/// Sends what the slots of `entity`, the keeper of a structure of `kind` that is no more, hold
+/// to the structure kept at `keeper`.
+pub fn release(host: &mut dyn ServerHost, entity: BlockEntityRef, kind: &str, keeper: [i32; 3]) {
+    let Some(family) = mb_cache::slots_of(kind) else { return };
+    let data = take_out(host, entity);
+    if !data.is_empty() {
+        mb_cache::push(host, Entry { family: family.into(), pos: keeper, data, id: 0, size: 0 });
+    }
+}
+
+/// The items and mode of `entity`, its items out of it.
+fn take_out(host: &mut dyn ServerHost, entity: BlockEntityRef) -> Compound {
     let mut data = Compound::new();
     let mode = mode_of(&entity.data(&*host).unwrap_or_default());
     if mode != 0 {
         data.insert(MODE.into(), Tag::Byte(mode));
     }
-    for slot in 0..SLOTS as u32 {
+    for slot in 0..MOST as u32 {
         let Some(saved) = entity.item_slot(&*host, slot).ok().flatten().and_then(|s| s.to_nbt(&*host)) else { continue };
         // Cached only once it is out of the block, so it can't be in both.
         if clear(host, entity, slot) {
             data.insert(slot.to_string().as_str().into(), Tag::Compound(saved));
         }
     }
-    if !data.is_empty() {
-        mb_cache::push(host, Entry { family: family(kind).into(), pos, data });
-    }
+    data
+}
+
+/// Drops a stack no slot had room for at the nearest player within 25 blocks of the structure,
+/// or at its corner (`FormationProtocol.doUpdate`). Whether the world took it.
+fn drop_rejected(host: &mut dyn ServerHost, at: [i32; 3], stack: ItemStack) -> bool {
+    let Some(level) = host.level(host.dimension()) else { return false };
+    let centre = at.map(|n| f64::from(n) + 0.5);
+    let away = |p: &[f64; 3]| (0..3).map(|i| (p[i] - centre[i]).powi(2)).sum::<f64>();
+    let players = host.players().server_players();
+    let near = players
+        .into_iter()
+        .filter(|p| p.level(&*host) == Some(level) && !p.is_spectator(&*host).unwrap_or(false))
+        .filter_map(|p| p.entity().position(&*host))
+        .filter(|p| away(p) < 25.0 * 25.0)
+        .min_by(|a, b| away(a).total_cmp(&away(b)));
+    let [x, y, z] = near.unwrap_or(centre);
+    matches!(level.spawn_item(host, x, y, z, stack, 0), Ok(Some(_)))
 }
 
 fn clear(host: &mut dyn ServerHost, entity: BlockEntityRef, slot: u32) -> bool {

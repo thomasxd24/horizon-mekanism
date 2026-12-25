@@ -34,8 +34,13 @@ pub fn cells() -> [(&'static str, u64); 4] {
 pub fn providers() -> [(&'static str, u64); 4] {
     std::array::from_fn(|i| (crate::config::TIERS[i], crate::config::tiers::INDUCTION_PROVIDER_OUTPUT[i].get() as u64))
 }
-/// Where the corner keeps the energy.
+/// Where the corner keeps the matrix's energy (`MatrixEnergyContainer.cachedTotal`). The cells
+/// hold it, each its own share as `energy`; the corner's tick settles what went in and out with
+/// them ([`settle_cells`]).
 const KEY: &str = "matrix_energy";
+/// How much of [`KEY`] the cells held when last settled. The two go into a cache and merge as
+/// one: what the cells hold is counted from the cells themselves.
+const IN_CELLS: &str = "matrix_cells";
 
 struct Keys {
     casing: BlockKey,
@@ -159,10 +164,146 @@ fn count(level: LevelRef, m: &Matrix, now: i64, input: u64, output: u64) {
 }
 
 fn read_energy(data: &Compound) -> u64 {
-    match data.get(&KEY.into()) {
+    read_long(data, KEY)
+}
+
+fn read_long(data: &Compound, key: &str) -> u64 {
+    match data.get(&key.into()) {
         Some(Tag::Long(v)) => (*v).max(0) as u64,
+        Some(Tag::Int(v)) => (*v).max(0) as u64,
         _ => 0,
     }
+}
+
+fn long(v: u64) -> Tag {
+    Tag::Long(v.min(i64::MAX as u64) as i64)
+}
+
+/// `energy` as the cell at `pos` can hold it; none when no cell is there.
+pub fn cell_energy(host: &dyn Host, level: LevelRef, pos: [i32; 3], energy: i64) -> Option<i64> {
+    let block = level.block(host, pos)?;
+    let (_, capacity) = KEYS.get()?.cells.iter().find(|(c, _)| *c == block)?;
+    Some(energy.clamp(0, (*capacity).min(i64::MAX as u64) as i64))
+}
+
+/// One cell of a matrix: where, how much it can hold and how much it does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Held {
+    pos: [i32; 3],
+    capacity: u64,
+    energy: u64,
+}
+
+fn sum(cells: &[Held]) -> u64 {
+    cells.iter().fold(0, |n, c| n.saturating_add(c.energy))
+}
+
+/// The cells of each formed matrix as its corner last read or wrote them, with the game time
+/// they were counted. Only the corner's tick writes a cell, so between breaks this is what they
+/// hold.
+type Cells = HashMap<(LevelRef, [i32; 3]), (i64, Vec<Held>)>;
+static CELLS: Mutex<Option<Cells>> = Mutex::new(None);
+
+/// Forgets what the cells hold: a block broke.
+pub fn forget() {
+    *CELLS.lock().unwrap() = None;
+}
+
+/// The matrix's cells and when they were counted: again every second, and read again when one
+/// came or went.
+fn cells_of(host: &dyn Host, level: LevelRef, m: &Matrix, now: i64) -> Option<(i64, Vec<Held>)> {
+    let keys = KEYS.get()?;
+    let known = CELLS.lock().unwrap().get_or_insert_with(HashMap::new).get(&(level, m.cuboid.min)).cloned();
+    if let Some((at, _)) = &known
+        && now >= *at
+        && now - at < 20
+    {
+        return known;
+    }
+    let there: Vec<([i32; 3], u64)> = m
+        .cuboid
+        .inside()
+        .filter_map(|p| {
+            let block = level.block(host, p)?;
+            keys.cells.iter().find(|(c, _)| *c == block).map(|(_, n)| (p, *n))
+        })
+        .collect();
+    let cells = match known {
+        Some((_, cells)) if cells.iter().map(|c| (c.pos, c.capacity)).eq(there.iter().copied()) => cells,
+        _ => there
+            .into_iter()
+            .map(|(pos, capacity)| {
+                let data = host.block_entity(level, pos).and_then(|e| e.data(host)).unwrap_or_default();
+                Held { pos, capacity, energy: read_long(&data, "energy").min(capacity) }
+            })
+            .collect(),
+    };
+    keep_cells(level, m, now, cells.clone());
+    Some((now, cells))
+}
+
+fn keep_cells(level: LevelRef, m: &Matrix, at: i64, cells: Vec<Held>) {
+    let mut cache = CELLS.lock().unwrap();
+    let map = cache.get_or_insert_with(HashMap::new);
+    if map.len() > 1024 {
+        map.clear();
+    }
+    map.insert((level, m.cuboid.min), (at, cells));
+}
+
+/// Shares `total` out over the cells: what is more than they hold goes in, what is less comes
+/// out, cell by cell (`MatrixEnergyContainer.addEnergy`, `removeEnergy`). Returns the cells
+/// changed.
+fn share(cells: &mut [Held], total: u64) -> Vec<usize> {
+    let was = sum(cells);
+    let (mut add, mut take) = (total.saturating_sub(was), was.saturating_sub(total));
+    let mut changed = Vec::new();
+    for (i, c) in cells.iter_mut().enumerate() {
+        if add == 0 && take == 0 {
+            break;
+        }
+        let (more, less) = (add.min(c.capacity - c.energy), take.min(c.energy));
+        if more + less > 0 {
+            c.energy = c.energy + more - less;
+            (add, take) = (add - more, take - less);
+            changed.push(i);
+        }
+    }
+    changed
+}
+
+/// The matrix's energy, by what its corner counted (`total`, of which the cells held `known`)
+/// and what the cells hold now: one that came or went brings its energy or takes it along.
+fn recount(total: u64, known: u64, held: u64) -> u64 {
+    total.saturating_add(held).saturating_sub(known)
+}
+
+/// The corner's tick: counts the cells again, and puts what moved in and out since the last
+/// tick into them. Returns whether `nbt`, the corner's data, changed.
+fn settle_cells(host: &mut dyn ServerHost, level: LevelRef, m: &Matrix, now: i64, nbt: &mut Compound) -> bool {
+    let Some((at, mut cells)) = cells_of(&*host, level, m, now) else { return false };
+    let (before, known, held) = (read_energy(nbt), read_long(nbt, IN_CELLS), sum(&cells));
+    let total = recount(before, known, held);
+    if total == held && before == total && known == held {
+        return false;
+    }
+    let old = cells.clone();
+    for i in share(&mut cells, total) {
+        let mut patch = Compound::new();
+        patch.insert("energy".into(), long(cells[i].energy));
+        // A cell without a block entity yet (an older world's) leaves its share in the corner.
+        if host.block_entity(level, cells[i].pos).is_none_or(|e| e.merge_data(host, patch).is_err()) {
+            cells[i] = old[i];
+        }
+    }
+    let placed = sum(&cells);
+    keep_cells(level, m, at, cells);
+    if before == total && known == placed {
+        return false;
+    }
+    nbt.insert(KEY.into(), long(total));
+    nbt.insert(IN_CELLS.into(), long(placed));
+    true
 }
 
 /// The energy the matrix holds, cut to its capacity.
@@ -278,7 +419,7 @@ impl mod_api::BlockEntityPart for MatrixBlock {
         let viewed = crate::mb_screen::viewed(host.dimension(), pos);
         let stats = crate::matrix_stats::viewed(host.dimension(), pos);
         let Some(level) = host.level(host.dimension()) else { return };
-        if (crate::mb_cache::pending(host, "induction") || crate::mb_cache::holds("induction", &event.entity.nbt))
+        if crate::mb_cache::due(host, level, "induction", pos, &event.entity.nbt)
             && let Some(m) = matrix_at(&*host, level, pos)
             && crate::mb_cache::restore(host, level, "induction", m.cuboid.min, m.cuboid.max, m.cuboid.min, pos, &mut event.entity.nbt)
         {
@@ -302,11 +443,15 @@ impl mod_api::BlockEntityPart for MatrixBlock {
         let Some(m) = formed else { return };
         {
             let entity = &mut *event.entity;
-            if crate::mb_slots::settle(host, "induction", m.cuboid.min, m.cuboid.max, pos, &mut entity.items, &mut entity.nbt) {
+            if crate::mb_slots::settle(host, "induction", m.cuboid.min, m.cuboid.max, m.cuboid.min, pos, &mut entity.items, &mut entity.nbt) {
                 *event.reply = mod_api::BlockEntityTickReply::Changed;
             }
         }
         let has_items = event.entity.items.iter().any(Option::is_some);
+        let now = level.game_time(&*host).unwrap_or(0);
+        if pos == m.cuboid.min && settle_cells(host, level, &m, now, &mut event.entity.nbt) {
+            *event.reply = mod_api::BlockEntityTickReply::Changed;
+        }
         if pos != m.cuboid.min || (!has_items && !viewed && !stats) {
             return;
         }
@@ -318,7 +463,6 @@ impl mod_api::BlockEntityPart for MatrixBlock {
         if fields.data.len() < DATA {
             fields.data.resize(DATA, 0);
         }
-        let now = level.game_time(&*host).unwrap_or(0);
         let mut have = read_energy(&fields.nbt).min(m.capacity);
         let start = have;
         if has_items {
@@ -541,7 +685,11 @@ pub fn register(r: &mut dyn Registrar) {
     let air = [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")];
     let cells = cells().iter().map(|(t, c)| (r.block_key(&format!("mekanism:{t}_induction_cell")), *c)).collect();
     let providers = providers().iter().map(|(t, c)| (r.block_key(&format!("mekanism:{t}_induction_provider")), *c)).collect();
-    crate::mb_cache::add_family("induction", vec![casing], &[KEY]);
+    crate::mb_cache::add_family("induction", vec![casing], &[KEY, IN_CELLS], |h, l, p| matrix_at(h, l, p).map(|m| m.cuboid.min));
+    for (tier, _) in self::cells() {
+        let name = format!("{tier}_induction_cell");
+        let _ = r.block_entity_type(&crate::mek_id(&name)).blocks(&[format!("mekanism:{name}").as_str()]).build();
+    }
     crate::mb_slots::register(r, "mekanism:induction_matrix");
     crate::matrix_stats::register(r);
     let _ = KEYS.set(Keys { casing, port, glass, air, cells, providers });
@@ -563,6 +711,26 @@ pub fn register(r: &mut dyn Registrar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Energy goes cell by cell, and no joule is made or lost when one is taken out or put in.
+    #[test]
+    fn the_cells_hold_the_energy() {
+        let cell = |x, energy| Held { pos: [x, 0, 0], capacity: 100, energy };
+        let mut cells = vec![cell(0, 40), cell(1, 0), cell(2, 0)];
+        assert_eq!(share(&mut cells, 170), vec![0, 1]);
+        assert_eq!(cells, vec![cell(0, 100), cell(1, 70), cell(2, 0)]);
+        assert_eq!(share(&mut cells, 60), vec![0, 1]);
+        assert_eq!(cells, vec![cell(0, 0), cell(1, 60), cell(2, 0)]);
+        assert!(share(&mut cells, 60).is_empty());
+        // An older world: 500 J in the corner, more than the cells' 300.
+        assert_eq!(recount(500, 0, 0), 500);
+        share(&mut cells, 500);
+        assert_eq!(sum(&cells), 300);
+        // A full cell mined, then put back.
+        assert_eq!((recount(300, 300, 200), recount(200, 200, 300)), (200, 300));
+        // 50 J came in as a cell of 100 J went.
+        assert_eq!(recount(350, 300, 200), 250);
+    }
 
     #[test]
     fn the_screen_shows_last_ticks_flow() {

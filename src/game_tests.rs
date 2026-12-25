@@ -400,13 +400,14 @@ pub const TESTS: &[Test] = &[
         checks: &[Check::Empty { pos: [3, 0, 0], slot: 0 }, Check::KeeperCache { pos: [0, 0, 0], count: 5 }],
         known_failure: None,
     },
-    // 5 GJ in an ultimate cell's matrix, past 2³² J: its port answers the whole amount through
+    // 5 GJ in an ultimate cell's matrix, past 2³² J, kept in its corner as before 0.6.0: the
+    // cell takes it, and its port answers the whole amount through
     // `ENERGY_LONG`, and `u32::MAX` through the 32-bit key.
     Test {
         id: "multiblock/induction_matrix_64_bit_energy",
         structure: "induction_matrix_64_bit",
         setup_ticks: 20,
-        checks: &[Check::EnergyLong { pos: [1, 1, 0], min: 5_000_000_000 }],
+        checks: &[Check::EnergyLong { pos: [1, 1, 0], min: 5_000_000_000 }, Check::EnergyAtLeast { pos: [1, 1, 1], min: 5_000_000_000 }],
         known_failure: None,
     },
     Test { id: "multiblock/fission_reactor", structure: "fission_reactor", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::FissionReactor }], known_failure: None },
@@ -646,6 +647,14 @@ fn bin_keeps(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3]
     holds(&*host, pos, "the upgraded bin")
 }
 
+/// What the tick of the member at `pos` of a structure does with its caches.
+fn member_tick(host: &mut dyn ServerHost, level: mod_api::LevelRef, family: &'static str, c: crate::cuboid::Cuboid, pos: [i32; 3]) -> Result<(), String> {
+    let entity = host.block_entity(level, pos).ok_or_else(|| format!("no block entity at {pos:?}"))?;
+    let mut nbt = entity.data(&*host).unwrap_or_default();
+    crate::mb_cache::restore(host, level, family, c.min, c.max, c.min, pos, &mut nbt);
+    entity.merge_data(host, nbt).map(|_| ()).map_err(|e| format!("the block at {pos:?} refuses its data: {e:?}"))
+}
+
 /// [`Check::TankRebuilt`]: the wall by command, the corner as when a player breaks it
 /// (`mb_cache::break_block` before the block goes, `restore` in the new corner's tick).
 fn tank_rebuilt(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], wall: [i32; 3], amount: u64) -> Result<(), String> {
@@ -670,9 +679,11 @@ fn tank_rebuilt(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32;
     set_block(host, pos, "minecraft:air")?;
     set_block(host, pos, CASING)?;
     let tank = formed(&*host).ok_or("the tank didn't form again with its corner back")?;
-    let mut nbt = data(&*host);
-    crate::mb_cache::restore(host, level, "dynamic_tank", tank.min, tank.max, tank.min, pos, &mut nbt);
-    held(&nbt, "with its corner back")
+    // The new corner knows nothing of the tank; the wall beside it does, and brings it back.
+    member_tick(host, level, "dynamic_tank", tank, pos)?;
+    held(&data(&*host), "with a new corner").err().ok_or("the new corner has the contents by itself")?;
+    member_tick(host, level, "dynamic_tank", tank, [pos[0], pos[1], pos[2] + 1])?;
+    held(&data(&*host), "with its corner back")
 }
 
 /// [`Check::TowerWarmer`].
@@ -786,10 +797,17 @@ fn keeper_cache(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32;
     let before = held(&*host);
     crate::mb_slots::break_block(host, pos);
     let after = held(&*host);
+    // A new corner in its place: the wall beside it remembers the matrix.
+    for id in ["minecraft:air", "mekanism:induction_casing"] {
+        set_block(host, pos, id)?;
+    }
+    for at in [pos, [pos[0], pos[1], pos[2] + 1]] {
+        member_tick(host, context.level, "induction", c, at)?;
+    }
     let mut back = Vec::new();
     for _ in 0..2 {
         let (mut items, mut nbt) = (vec![None, None], mod_api::Compound::new());
-        crate::mb_slots::settle(host, "induction", c.min, c.max, pos, &mut items, &mut nbt);
+        crate::mb_slots::settle(host, "induction", c.min, c.max, c.min, pos, &mut items, &mut nbt);
         back.push(items[0].as_ref().map_or(0, |s| s.count()));
     }
     if (before, after, back.as_slice()) == (count, 0, &[count, 0]) {

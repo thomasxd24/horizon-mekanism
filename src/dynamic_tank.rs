@@ -511,8 +511,8 @@ impl mod_api::BlockEntityPart for TankBlock {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         let pos = event.pos;
         // A cache of a tank broken here goes back once it forms again (`mb_cache.rs`).
-        if (crate::mb_cache::pending(host, "dynamic_tank") || crate::mb_cache::holds("dynamic_tank", &event.entity.nbt))
-            && let Some(level) = host.level(host.dimension())
+        if let Some(level) = host.level(host.dimension())
+            && crate::mb_cache::due(host, level, "dynamic_tank", pos, &event.entity.nbt)
             && let Some(t) = tank_at(&*host, level, pos)
             && crate::mb_cache::restore(host, level, "dynamic_tank", t.min, t.max, t.min, pos, &mut event.entity.nbt)
         {
@@ -573,7 +573,7 @@ impl mod_api::BlockEntityPart for TankBlock {
         let Some(tank) = formed else { return };
         {
             let entity = &mut *event.entity;
-            if crate::mb_slots::settle(host, "dynamic_tank", tank.min, tank.max, pos, &mut entity.items, &mut entity.nbt) {
+            if crate::mb_slots::settle(host, "dynamic_tank", tank.min, tank.max, tank.min, pos, &mut entity.items, &mut entity.nbt) {
                 *event.reply = mod_api::BlockEntityTickReply::Changed;
             }
         }
@@ -756,7 +756,7 @@ pub fn register(r: &mut dyn Registrar) {
     let valve = r.block_key("mekanism:dynamic_valve");
     let glass = r.block_key("mekanism:structural_glass");
     let air = [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")];
-    crate::mb_cache::add_family("dynamic_tank", vec![casing], CACHED);
+    crate::mb_cache::add_family("dynamic_tank", vec![casing], CACHED, |h, l, p| tank_at(h, l, p).map(|t| t.min));
     crate::mb_slots::register(r, "mekanism:dynamic_tank");
     let _ = KEYS.set(Keys { casing, valve, glass, air });
     crate::gui::ARMOR_TANK.declare(r, "mekanism:dynamic_tank");
@@ -819,7 +819,7 @@ mod tests {
         let nbt = Contents { fluid: Some("minecraft:water".into()), chemical: None, amount: 5 }.write();
         let (kept, any) = crate::mb_cache::contents(&nbt, CACHED);
         assert!(any);
-        assert_eq!(Contents::read(&crate::mb_cache::merge(&Contents::default().write(), &kept)).amount, 5);
+        assert_eq!(Contents::read(&crate::mb_cache::merge(&Contents::default().write(), &kept, [1, 1], &mut Vec::new())).amount, 5);
         // Both: a full container empties into the tank, an empty one fills from it.
         assert!(direction(0, true));
         assert!(!direction(0, false));

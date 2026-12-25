@@ -495,15 +495,16 @@ impl mod_api::BlockEntityPart for TowerBlock {
         Some(Compound::new())
     }
 
+    /// A plain block only remembers its tower (`mb_cache.rs`).
     fn block_entity_ticks(&self, _: &dyn Host, event: &mut mod_api::BlockEntityTicksEvent<'_>) {
-        event.ticks = matches!(event.block, "mekanism:thermal_evaporation_controller" | "mekanism:thermal_evaporation_valve");
+        event.ticks = true;
     }
 
     /// The controller runs the tower (`EvaporationMultiblockData.tick`).
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
         *event.reply = mod_api::BlockEntityTickReply::Unchanged;
         let Some(level) = host.level(host.dimension()) else { return };
-        if (crate::mb_cache::pending(host, "evaporation") || crate::mb_cache::holds("evaporation", &event.entity.nbt))
+        if crate::mb_cache::due(host, level, "evaporation", event.pos, &event.entity.nbt)
             && let Some(t) = tower_at(&*host, level, event.pos)
             && crate::mb_cache::restore(host, level, "evaporation", t.min, t.max, t.min, event.pos, &mut event.entity.nbt)
         {
@@ -515,6 +516,16 @@ impl mod_api::BlockEntityPart for TowerBlock {
             let signal = open(host, level, event.pos).map_or(0, |(t, _, s)| crate::comparator::from_contents(u128::from(s.input_amount), u128::from(t.input_capacity())));
             crate::comparator::report(host, level, event.pos, signal);
             return;
+        }
+        if !crate::comparator::is_block(&*host, level, event.pos, "mekanism:thermal_evaporation_controller") {
+            return;
+        }
+        // The slots of a tower whose controller was broken come back to the new one.
+        if let Some(t) = tower_at(&*host, level, event.pos) {
+            let entity = &mut *event.entity;
+            if crate::mb_slots::settle(host, "evaporation", t.min, t.max, event.pos, event.pos, &mut entity.items, &mut entity.nbt) {
+                *event.reply = mod_api::BlockEntityTickReply::Changed;
+            }
         }
         let Some((tower, corner, mut s)) = open(host, level, event.pos) else {
             if crate::mb_render::has(&event.entity.nbt) {
@@ -757,7 +768,7 @@ pub fn register(r: &mut dyn Registrar) {
     let controller = r.block_key("mekanism:thermal_evaporation_controller");
     let air = [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")];
     let solar = r.block_key("mekanismgenerators:advanced_solar_generator");
-    crate::mb_cache::add_family("evaporation", vec![block], &[KEY]);
+    crate::mb_cache::add_family("evaporation", vec![block], &[KEY], |h, l, p| tower_at(h, l, p).map(|t| t.min));
     let _ = KEYS.set(Keys { block, valve, controller, air, solar });
     r.block_container(
         &controller,

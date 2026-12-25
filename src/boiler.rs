@@ -537,7 +537,7 @@ impl mod_api::BlockEntityPart for BoilerBlock {
         let Some(level) = host.level(host.dimension()) else { return };
         let pos = event.pos;
         let Some(keys) = KEYS.get() else { return };
-        if (crate::mb_cache::pending(host, "boiler") || crate::mb_cache::holds("boiler", &event.entity.nbt))
+        if crate::mb_cache::due(host, level, "boiler", pos, &event.entity.nbt)
             && let Some(b) = boiler_at(&*host, level, pos)
             && crate::mb_cache::restore(host, level, "boiler", b.cuboid.min, b.cuboid.max, b.cuboid.min, pos, &mut event.entity.nbt)
         {
@@ -910,7 +910,7 @@ pub fn register(r: &mut dyn Registrar) {
     let disperser = r.block_key("mekanism:pressure_disperser");
     let element = r.block_key("mekanism:superheating_element");
     let air = [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")];
-    crate::mb_cache::add_family("boiler", vec![casing], &[KEY]);
+    crate::mb_cache::add_family("boiler", vec![casing], &[KEY], |h, l, p| boiler_at(h, l, p).map(|b| b.cuboid.min));
     let _ = KEYS.set(Keys { casing, valve, glass, disperser, element, air });
     for (name, block) in [("boiler_casing", casing), ("boiler_valve", valve)] {
         let id = format!("mekanism:{name}");

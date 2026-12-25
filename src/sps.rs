@@ -25,6 +25,7 @@ use mod_api::{
     ModEnergyBuffer, Registrar, ServerHost, Tag, Transaction, UseItemOnEvent,
 };
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 pub const SIZE: i32 = 7;
@@ -317,8 +318,6 @@ fn part_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Part {
 type Found = HashMap<(LevelRef, [i32; 3]), (i64, Option<Sps>)>;
 static FOUND: Mutex<Option<Found>> = Mutex::new(None);
 
-/// The SPS the block at `pos` is part of, if formed (kept for a second, forgotten when a block
-/// breaks).
 /// `SPSMultiblockData.kill`: what is inside a running SPS takes `received / 1000` of SPS damage;
 /// a pig, mooshroom, villager or creeper that lives through it takes lightning's effect without a
 /// bolt (`thunderHit` with a visual-only bolt, its fire ticks put back: it turns as lightning
@@ -336,7 +335,11 @@ fn kill(host: &mut dyn ServerHost, level: LevelRef, sps: &Sps, received: u64) {
         }
         // `entity.thunderHit(world, bolt)` with `setRemainingFireTicks` after; `Some(false)`:
         // `onEntityStruckByLightning` cancelled it, so no experiment.
-        if e.thunder_hit(host, false) != Some(true) {
+        // Mekanism's bolt has no damage (`setDamage(0)`): `struck` takes the hit's 5 off.
+        STRUCK.store(true, Ordering::Relaxed);
+        let hit = e.thunder_hit(host, false);
+        STRUCK.store(false, Ordering::Relaxed);
+        if hit != Some(true) {
             continue;
         }
         let lo = [min[0] - 15.0, min[1] - 15.0, min[2] - 15.0];
@@ -356,6 +359,14 @@ fn kill(host: &mut dyn ServerHost, level: LevelRef, sps: &Sps, received: u64) {
     }
 }
 
+/// While [`kill`] strikes an entity. The hit and its damage hook run within that call.
+static STRUCK: AtomicBool = AtomicBool::new(false);
+
+/// Whether the lightning damage now coming in is the SPS's, whose bolt has none.
+pub fn struck(source: &str) -> bool {
+    source == "minecraft:lightning_bolt" && STRUCK.load(Ordering::Relaxed)
+}
+
 /// The air inside the shell (`deathZone`).
 pub fn death_zone(sps: &Sps) -> ([f64; 3], [f64; 3]) {
     let min = sps.min.map(|v| f64::from(v + 1));
@@ -363,6 +374,8 @@ pub fn death_zone(sps: &Sps) -> ([f64; 3], [f64; 3]) {
     (min, max)
 }
 
+/// The SPS the block at `pos` is part of, if formed (kept for a second, forgotten when a block
+/// breaks).
 pub fn sps_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<Sps> {
     let now = level.game_time(host).unwrap_or(0);
     if let Some((at, found)) = FOUND.lock().unwrap().get_or_insert_with(HashMap::new).get(&(level, pos)).cloned()
@@ -501,7 +514,7 @@ impl mod_api::BlockEntityPart for SpsBlock {
         let Some(level) = host.level(host.dimension()) else { return };
         let pos = event.pos;
         let mut restored = false;
-        if (crate::mb_cache::pending(host, "sps") || crate::mb_cache::holds("sps", &event.entity.nbt))
+        if crate::mb_cache::due(host, level, "sps", pos, &event.entity.nbt)
             && let Some(s) = sps_at(&*host, level, pos)
         {
             let max = [s.min[0] + 6, s.min[1] + 6, s.min[2] + 6];
@@ -563,7 +576,7 @@ impl mod_api::BlockEntityPart for SpsBlock {
                 crate::machine_sound::set_flag(host, level, spot, s.last_processed > 0.0);
             }
             // One tick in twenty by chance (`nextInt() % TICKS_PER_SECOND == 0`).
-            if could_operate && s.last_received > 0 && crate::machines::roll() < 1.0 / 20.0 {
+            if s.last_received > 0 && could_operate && level.with_random(host, |r| mod_api::RandomSource::next_int(r) % 20 == 0) == Some(true) {
                 kill(host, level, &sps, s.last_received);
             }
         }
@@ -593,9 +606,9 @@ impl mod_api::BlockEntityPart for SpsBlock {
     }
 
     /// The keeper draws the SPS's effects (`RenderSPS`).
-    fn block_entity_submit(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
+    fn block_entity_submit(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::BlockEntitySubmitEvent<'_>) {
         if let Some(fx) = crate::sps_render::Fx::read(&event.entity.nbt) {
-            crate::sps_render::submit(host, event.pos, &fx, &mut *event.draw);
+            crate::sps_render::submit(event.pos, fx, event.draw.game_time());
         }
     }
 
@@ -786,7 +799,7 @@ pub fn register(r: &mut dyn Registrar) {
     let glass = r.block_key("mekanism:structural_glass");
     let coil = r.block_key("mekanism:supercharged_coil");
     let air = [r.block_key("minecraft:air"), r.block_key("minecraft:cave_air"), r.block_key("minecraft:void_air")];
-    crate::mb_cache::add_family("sps", vec![casing], &[KEY]);
+    crate::mb_cache::add_family("sps", vec![casing], &[KEY], |h, l, p| sps_at(h, l, p).map(|s| s.keeper()));
     let _ = KEYS.set(Keys { casing, port, glass, coil, air });
     r.block_energy(
         &port,

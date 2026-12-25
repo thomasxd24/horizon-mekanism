@@ -88,6 +88,7 @@ mod evaporation;
 mod fission;
 mod fusion;
 mod gear;
+mod bolts;
 mod bounding;
 mod bounding_ports;
 mod miner;
@@ -363,6 +364,9 @@ impl Hooks for Mekanism {
     }
 
     fn living_incoming_damage(&self, level: &mut dyn mod_api::LevelRandomHost, event: &mut mod_api::LivingIncomingDamageEvent<'_>) -> Flow {
+        if sps::struck(event.source.damage_type) {
+            event.container.set_new_damage(0.0);
+        }
         mekasuit::incoming_damage(&*level, event)
     }
 
@@ -477,6 +481,8 @@ impl Hooks for Mekanism {
             keep::break_block(host, *pos);
             transporters::break_block(host, *pos);
         }
+        cuboid::forget();
+        induction::forget();
     }
 
     fn player_break_speed(&self, host: HostSide<'_>, event: &mut mod_api::PlayerBreakSpeedEvent) -> Flow {
@@ -577,6 +583,7 @@ impl Hooks for Mekanism {
         keep::break_block(host, event.pos);
         transporters::break_block(host, event.pos);
         cuboid::forget();
+        induction::forget();
         evaporation::forget();
         sps::forget();
         Flow::Continue
@@ -604,6 +611,10 @@ impl Hooks for Mekanism {
         Flow::Continue
     }
 
+    fn register_render_pipelines(&self, _: &mod_api::RegistrationContext, event: &mut mod_api::RegisterRenderPipelinesEvent<'_>) {
+        bolts::register_pipelines(event);
+    }
+
     fn render_level_stage(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderLevelStageEvent<'_>) {
         mekatool::outline_area(host, event);
     }
@@ -612,6 +623,7 @@ impl Hooks for Mekanism {
         stabilizer::draw_visuals(host, event);
         balloons::draw(host, event);
         flame::draw(host, event);
+        sps_render::draw(host, event);
     }
 
     fn mouse_scrolling(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::MouseScrollingEvent) -> Flow {

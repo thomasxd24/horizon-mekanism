@@ -9,24 +9,24 @@
 //! `clamp((log10(processed) + 2) / 4, 0, 1)`.
 //!
 //! The SPS keeper (the casing that keeps its state, `sps.rs`) sends its clients what to show
-//! ([`Fx`], in its update tag) and draws it all from its block entity: the core and the orbs
-//! as quads turned to the camera, the bolts as camera-facing ribbons through jittered points
-//! (`BoltRenderInfo.ELECTRICITY`: 15 segments, parallel noise 0.2, spread 0.2 on a sine,
-//! memory 0.9, colour (0.54, 0.91, 1)).
-//!
-//! Adapted: bolts don't branch and don't fade in segment by segment; the orbs and bolts follow
-//! a seeded random of their own (the same picture on every client), not Java's `RandomSource`;
-//! the effects draw with the block atlas's blending (Mekanism: its additive `SPS` render type).
+//! ([`Fx`], in its update tag). While it is in view its block entity notes that ([`submit`]),
+//! and `submit_custom_geometry` draws it all with the additive pipelines of `bolts.rs`
+//! ([`draw`]). As in Mekanism each client rolls its own orbs and bolts.
 
-use mod_api::{Compound, Direction, Tag};
+use crate::bolts::{Bolt, Bolts, Glow};
+use mod_api::{Compound, Direction, PipelineQuad, Tag};
+use std::collections::{HashMap, VecDeque};
+use std::sync::Mutex;
 
 pub const KEY: &str = "sps_fx";
 pub const CORE: &str = "mekanism:block/sps/energy_effect";
 pub const ORB: &str = "mekanism:block/sps/orbit_effect";
-const BOLT: &str = "minecraft:block/white_concrete";
-const BOLT_RGB: u32 = 0x8A_E8_FF;
-const ORB_RGB: u32 = 0x66_D7_ED;
-const SEGMENTS: usize = 15;
+/// `SPSOrbitEffect.COLOR`, and the core's.
+const ORB_COLOR: u32 = 0xF0_66_D7_ED;
+const CORE_COLOR: u32 = 0xF0_FF_FF_FF;
+/// Every bolt of the SPS: 15 segments, 8 ticks.
+const SEGMENTS: u32 = 15;
+const LIFESPAN: f32 = 8.0;
 
 /// What the SPS shows: `lastProcessed`, `lastReceivedEnergy` and each coil that got energy this
 /// tick: its port from the keeper, the side it faces out of and its `prevLevel`.
@@ -102,14 +102,10 @@ impl Rng {
         let v = self.float();
         (-2.0 * u.ln()).sqrt() * (std::f32::consts::TAU * v).cos()
     }
-    fn unit(&mut self) -> [f32; 3] {
+    pub(crate) fn unit(&mut self) -> [f32; 3] {
         let v = [self.float() - 0.5, self.float() - 0.5, self.float() - 0.5];
         normalize(v).unwrap_or([0.0, 1.0, 0.0])
     }
-}
-
-fn seed(parts: &[i64]) -> u64 {
-    parts.iter().fold(0xCBF2_9CE4_8422_2325u64, |h, p| (h ^ *p as u64).wrapping_mul(0x0100_0000_01B3))
 }
 
 fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -136,30 +132,6 @@ fn normalize(a: [f32; 3]) -> Option<[f32; 3]> {
 fn rotate(v: [f32; 3], axis: [f32; 3], degrees: f32) -> [f32; 3] {
     let (s, c) = degrees.to_radians().sin_cos();
     add(add(mul(v, c), mul(cross(axis, v), s)), mul(axis, dot(axis, v) * (1.0 - c)))
-}
-
-/// The points of one bolt from `start` to `end` (`BoltEffect.generate` without branches).
-pub fn bolt_points(start: [f32; 3], end: [f32; 3], seed: u64) -> Vec<[f32; 3]> {
-    let mut rng = Rng::new(seed);
-    let diff = sub(end, start);
-    let total = dot(diff, diff).sqrt();
-    let Some(dir) = normalize(diff) else { return vec![start, end] };
-    let mut points = vec![start];
-    let mut progress = 0.0f32;
-    let mut offset = [0.0f32; 3];
-    loop {
-        progress += (1.0 / SEGMENTS as f32) * (1.0 - 0.2 + rng.float() * 0.2 * 2.0);
-        if progress >= 1.0 {
-            points.push(end);
-            return points;
-        }
-        // A random direction across the bolt (`findRandomOrthogonalVector`).
-        let across = normalize(cross(dir, rng.unit())).unwrap_or([0.0, 1.0, 0.0]);
-        let max = 0.2 * (std::f32::consts::PI * progress).sin() * total / SEGMENTS as f32 * 3.0;
-        // `SegmentSpreader.memory(0.9)`: most of the last step's offset stays.
-        offset = add(mul(offset, 0.9), mul(across, rng.gaussian() * max * 0.5));
-        points.push(add(add(start, mul(diff, progress)), offset));
-    }
 }
 
 /// The SPS's centre from the keeper (the middle of the lowest west edge): 3.5 east, 3.5 up.
@@ -194,88 +166,111 @@ fn billboard_axes(yaw: f32, pitch: f32) -> ([f32; 3], [f32; 3], [f32; 3]) {
     (forward, right, up)
 }
 
-/// A quad facing the camera at `at`, `half` blocks each way, both windings.
-fn billboard(draw: &mut dyn mod_api::BlockEntityDrawContext, sprite: &str, at: [f32; 3], half: f32, axes: ([f32; 3], [f32; 3]), uv: [f32; 4], tint: u32) {
+/// A quad facing the camera at `at` in the world, `half` blocks each way
+/// (`BillboardingEffectFeatureRenderer.render`).
+fn billboard(at: [f64; 3], half: f32, axes: ([f32; 3], [f32; 3]), uv: [f32; 4], color: u32) -> PipelineQuad {
     let (r, u) = (mul(axes.0, half), mul(axes.1, half));
-    let tl = add(sub(at, r), u);
-    let bl = sub(sub(at, r), u);
-    let br = sub(add(at, r), u);
-    let tr = add(add(at, r), u);
-    draw.quad(sprite, [tl, bl, br, tr], uv, tint);
-    draw.quad(sprite, [tr, br, bl, tl], [uv[2], uv[1], uv[0], uv[3]], tint);
+    let corner = |x: f32, y: f32| std::array::from_fn(|i| at[i] + f64::from(r[i] * x + u[i] * y));
+    PipelineQuad::new(
+        [corner(-1.0, 1.0), corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0)],
+        [[uv[2], uv[1]], [uv[0], uv[1]], [uv[0], uv[3]], [uv[2], uv[3]]],
+        color,
+    )
 }
 
-/// A bolt as camera-facing ribbons `width` wide through `points`, seen from `eye`.
-fn ribbon(draw: &mut dyn mod_api::BlockEntityDrawContext, points: &[[f32; 3]], width: f32, eye: [f32; 3]) {
-    for w in points.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        let Some(across) = normalize(cross(sub(b, a), sub(eye, a))) else { continue };
-        let h = mul(across, width.max(0.01));
-        let q = [add(a, h), sub(a, h), sub(b, h), add(b, h)];
-        draw.quad(BOLT, q, [0.0, 0.0, 16.0, 16.0], BOLT_RGB);
-        draw.quad(BOLT, [q[3], q[2], q[1], q[0]], [0.0, 0.0, 16.0, 16.0], BOLT_RGB);
-    }
+/// `SPSOrbitEffect`: where it started, the axis it turns about, its size and the tick it came.
+struct Orbit {
+    start: [f32; 3],
+    axis: [f32; 3],
+    scale: f32,
+    born: i64,
 }
 
-/// Draws the SPS's effects from its keeper at `pos` (`RenderSPS.submit`).
-pub fn submit(host: &dyn mod_api::ClientHost, pos: [i32; 3], fx: &Fx, draw: &mut dyn mod_api::BlockEntityDrawContext) {
-    if fx.processed <= 0.0 && fx.received == 0 && fx.coils.is_empty() {
-        return;
-    }
-    let Some(camera) = host.camera() else { return };
-    let eye = [
-        (camera.position[0] - f64::from(pos[0])) as f32,
-        (camera.position[1] + f64::from(camera.eye_height) - f64::from(pos[1])) as f32,
-        (camera.position[2] - f64::from(pos[2])) as f32,
-    ];
+/// One SPS in view, on this client.
+struct Shown {
+    fx: Fx,
+    /// When its block entity was last drawn.
+    seen: i64,
+    orbits: VecDeque<Orbit>,
+    bolts: Bolts,
+}
+
+static SHOWN: Mutex<Option<HashMap<[i32; 3], Shown>>> = Mutex::new(None);
+
+/// The keeper at `pos` is in view: notes what it shows.
+pub fn submit(pos: [i32; 3], fx: Fx, now: i64) {
+    let mut shown = SHOWN.lock().unwrap();
+    let map = shown.get_or_insert_with(HashMap::new);
+    let s = map.entry(pos).or_insert_with(|| Shown { fx: Fx::default(), seen: now, orbits: VecDeque::new(), bolts: Bolts::default() });
+    (s.fx, s.seen) = (fx, now);
+}
+
+fn rng() -> Rng {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+    Rng::new(nanos)
+}
+
+/// Draws the SPSs in view (`RenderSPS.extractRenderState`, `submit`).
+pub fn draw(host: &dyn mod_api::ClientHost, event: &mut mod_api::SubmitCustomGeometryEvent<'_>) {
+    let mut shown = SHOWN.lock().unwrap();
+    let Some(map) = shown.as_mut().filter(|m| !m.is_empty()) else { return };
+    let time = event.view.game_time;
+    map.retain(|_, s| (0..=2).contains(&(time - s.seen)));
+    let Some(camera) = host.camera().filter(|_| !map.is_empty()) else { return };
     let (_, right, up) = billboard_axes(camera.yaw, camera.pitch);
-    let partial = draw.partial();
-    let time = draw.game_time();
-    let base = seed(&[i64::from(pos[0]), i64::from(pos[1]), i64::from(pos[2])]);
-    draw.unlit(true);
-    if fx.processed > 0.0 {
-        // `BillboardingEffectFeatureRenderer`: frame `tick % 16` of the 4 × 4 grid.
-        let frame = time.rem_euclid(16) as f32;
-        let (col, row) = (frame % 4.0, (frame / 4.0).floor());
-        billboard(draw, CORE, CENTRE, fx.lerp(0.1, 4.0), (right, up), [col * 4.0, row * 4.0, col * 4.0 + 4.0, row * 4.0 + 4.0], 0xFF_FF_FF);
-    }
-    if fx.received > 0 {
-        let speed = (fx.received as f32).log10();
-        let count = fx.lerp(10.0, 120.0) as usize;
-        for i in 0..count {
-            let mut rng = Rng::new(base ^ seed(&[i as i64, 7]));
-            let start = mul(rng.unit(), 1.0 + rng.float());
-            let axis = rng.unit();
-            let scale = 0.01 + rng.float() * 0.04;
-            let born = (rng.next() % 360) as f32;
-            let at = add(CENTRE, rotate(start, axis, (time as f32 + partial + born) * speed));
-            billboard(draw, ORB, at, scale, (right, up), [0.0, 0.0, 16.0, 16.0], ORB_RGB);
+    let mut rng = rng();
+    let (mut cores, mut orbs, mut bolts) = (Vec::new(), Vec::new(), Vec::new());
+    for (pos, s) in map.iter_mut() {
+        let base = pos.map(f64::from);
+        let centre: [f64; 3] = std::array::from_fn(|i| base[i] + f64::from(CENTRE[i]));
+        let now = time as f64 + f64::from(event.view.partial_tick);
+        s.roll(now, time, &mut rng);
+        if s.fx.processed > 0.0 {
+            // Frame `tick % 16` of the 4 × 4 grid.
+            let frame = time.rem_euclid(16);
+            let (col, row) = ((frame % 4) as f32 / 4.0, (frame / 4) as f32 / 4.0);
+            cores.push(billboard(centre, s.fx.lerp(0.1, 4.0), (right, up), [col, row, col + 0.25, row + 0.25], CORE_COLOR));
         }
-        // Bolts from the centre to the walls: one may start each tick, each living 8.
-        let chance = fx.lerp(0.01, 0.4);
-        for t in time - 7..=time {
-            let mut rng = Rng::new(base ^ seed(&[t, 11]));
-            if rng.float() >= chance {
-                continue;
+        let speed = (s.fx.received.max(1) as f32).log10();
+        for o in &s.orbits {
+            let turned = rotate(o.start, o.axis, (now - o.born as f64) as f32 * speed);
+            orbs.push(billboard(std::array::from_fn(|i| centre[i] + f64::from(turned[i])), o.scale, (right, up), [0.0, 0.0, 1.0, 1.0], ORB_COLOR));
+        }
+        s.bolts.quads(base, now, crate::bolts::ELECTRICITY, &mut bolts);
+    }
+    crate::bolts::draw(host, event.draw, Glow::Core, &cores);
+    crate::bolts::draw(host, event.draw, Glow::Orb, &orbs);
+    // What the view still has room for (`MOST_QUADS`).
+    bolts.truncate(MOST_QUADS - cores.len().min(100) - orbs.len().min(1_000));
+    crate::bolts::draw(host, event.draw, Glow::Bolt, &bolts);
+}
+
+/// A view's quads, less some for the other effects drawn so (`WorldDrawUsage`: 4,096).
+const MOST_QUADS: usize = 3_800;
+
+impl Shown {
+    /// One frame's rolls: the coils' bolts, a bolt to a wall, and an orb more or less.
+    fn roll(&mut self, now: f64, time: i64, rng: &mut Rng) {
+        for (i, coil) in self.fx.coils.iter().enumerate() {
+            // `getBoltFromData`.
+            let level = coil[4].max(1);
+            let bolt = Bolt { start: coil_start(coil), end: CENTRE, segments: SEGMENTS, count: 1 + (level as u32 - 1) / 2, size: 0.01 * level as f32, lifespan: LIFESPAN, delay: 4.0 };
+            self.bolts.update(i as u64, &bolt, now, rng);
+        }
+        let mut target = 0;
+        if self.fx.received > 0 {
+            if rng.float() < self.fx.lerp(0.01, 0.4) {
+                let bolt = Bolt { start: CENTRE, end: wall_point(rng), segments: SEGMENTS, count: 1, size: 0.01 * self.fx.lerp(0.5, 5.0), lifespan: LIFESPAN, delay: 0.0 };
+                self.bolts.update(rng.next() | 1 << 63, &bolt, now, rng);
             }
-            let end = wall_point(&mut rng);
-            let points = bolt_points(CENTRE, end, rng.next());
-            ribbon(draw, &points, 0.01 * fx.lerp(0.5, 5.0), eye);
+            target = self.fx.lerp(10.0, 120.0) as usize;
+        }
+        if self.orbits.len() > target {
+            self.orbits.pop_front();
+        } else if self.orbits.len() < target && rng.float() < 0.5 {
+            self.orbits.push_back(Orbit { start: mul(rng.unit(), 1.0 + rng.float()), axis: rng.unit(), scale: 0.01 + rng.float() * 0.04, born: time });
         }
     }
-    // Each fed coil: a new set of bolts every 4 ticks, each living 8.
-    for (i, coil) in fx.coils.iter().enumerate() {
-        let level = coil[4].max(1);
-        let count = 1 + (level - 1) / 2;
-        let start = coil_start(coil);
-        for epoch in [time.div_euclid(4), time.div_euclid(4) - 1] {
-            for b in 0..count {
-                let points = bolt_points(start, CENTRE, base ^ seed(&[epoch, i as i64, i64::from(b), 13]));
-                ribbon(draw, &points, 0.01 * level as f32, eye);
-            }
-        }
-    }
-    draw.unlit(false);
 }
 
 #[cfg(test)]
@@ -295,14 +290,27 @@ mod tests {
         assert_eq!(fx(1000.0).energy_scale(), 1.0);
     }
 
+    /// As much as an SPS at full power shows stays within a view's quads.
     #[test]
-    fn bolts_run_from_start_to_end_and_fx_round_trips() {
-        let p = bolt_points([0.0; 3], [5.0, 0.0, 0.0], 42);
-        assert_eq!(p.first(), Some(&[0.0; 3]));
-        assert_eq!(p.last(), Some(&[5.0, 0.0, 0.0]));
-        assert!((10..=22).contains(&p.len()), "{} points", p.len());
-        assert!(p.iter().all(|q| q[1].abs() < 2.0 && q[2].abs() < 2.0));
-        assert_eq!(p, bolt_points([0.0; 3], [5.0, 0.0, 0.0], 42), "seeded");
+    fn a_running_sps_fits_a_view() {
+        let fx = Fx { processed: 1_000.0, received: 400_000_000, coils: vec![[3, 0, -3, 2, 8]; 4] };
+        let mut s = Shown { fx, seen: 0, orbits: VecDeque::new(), bolts: Bolts::default() };
+        let mut rng = Rng::new(9);
+        let mut most = 0;
+        // Ten seconds at 60 frames a second.
+        for frame in 0..600 {
+            let now = f64::from(frame) / 3.0;
+            s.roll(now, now as i64, &mut rng);
+            let mut out = Vec::new();
+            s.bolts.quads([0.0; 3], now, 0, &mut out);
+            most = most.max(out.len());
+        }
+        assert_eq!(s.orbits.len(), 120);
+        assert!((200..MOST_QUADS).contains(&most), "{most} quads");
+    }
+
+    #[test]
+    fn fx_round_trips_and_a_coil_faces_the_centre() {
         let fx = Fx { processed: 2.5, received: 123_456, coils: vec![[3, 0, -3, 2, 6], [0, 3, 0, 4, 1]] };
         let mut nbt = Compound::new();
         nbt.insert(KEY.into(), Tag::Compound(fx.write()));

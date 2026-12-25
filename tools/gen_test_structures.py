@@ -340,7 +340,7 @@ STRUCTURES.update({
         for p, b, s, d in shell((3, 3, 3), "mekanism:dynamic_tank")
     ],
     "induction_matrix_slots": [
-        (p, b, s, be(b, [item(0, "minecraft:cobblestone", 5)]) if p == (3, 0, 0) else be(b) if p == (0, 0, 0) else d)
+        (p, b, s, be(b, [item(0, "minecraft:cobblestone", 5)]) if p == (3, 0, 0) else be(b) if p in ((0, 0, 0), (0, 0, 1)) else d)
         for p, b, s, d in shell((4, 3, 3), "mekanism:induction_casing", {(1, 1, 1): "mekanism:basic_induction_cell", (2, 1, 1): "mekanism:basic_induction_provider"})
     ],
     # A sorter saved with twelve filter rows: cobblestone in the first filter slot, gravel by tag
@@ -371,12 +371,12 @@ STRUCTURES.update({
     # A matrix forms only with a cell and a provider inside (`MatrixValidator.postcheck`).
     "induction_matrix": shell((4, 3, 3), "mekanism:induction_casing", {(1, 1, 1): "mekanism:basic_induction_cell", (2, 1, 1): "mekanism:basic_induction_provider"}),
     # 5 GJ (past 2^32 J) in an ultimate cell, kept in the lowest corner (`matrix_energy`), with
-    # an induction port in the north wall. Both carry block entity data, so the structure places
+    # an induction port in the north wall. They and the cell carry block entity data, so the structure places
     # their block entities.
     "induction_matrix_64_bit": [
         (p, "mekanism:induction_port" if p == (1, 1, 0) else b, s,
          be("mekanism:induction_casing", matrix_energy=Long(5_000_000_000)) if p == (0, 0, 0)
-         else be("mekanism:induction_port") if p == (1, 1, 0) else d)
+         else be("mekanism:induction_port") if p == (1, 1, 0) else be(b) if p == (1, 1, 1) else d)
         for p, b, s, d in shell((4, 3, 3), "mekanism:induction_casing",
                                 {(1, 1, 1): "mekanism:ultimate_induction_cell", (2, 1, 1): "mekanism:basic_induction_provider"})
     ],
@@ -472,7 +472,7 @@ STRUCTURES["qio_import_export"] = [
 ]
 # 5,000 mB of water in the lowest corner, which keeps the tank's contents.
 STRUCTURES["dynamic_tank_water"] = [
-    (p, b, s, be(b, dynamic_tank={"fluid": "minecraft:water", "chemical": "", "amount": Long(5000)}) if p == (0, 0, 0) else d)
+    (p, b, s, be(b, dynamic_tank={"fluid": "minecraft:water", "chemical": "", "amount": Long(5000)}) if p == (0, 0, 0) else be(b) if p == (0, 0, 1) else d)
     for p, b, s, d in shell((3, 3, 3), "mekanism:dynamic_tank")
 ]
 # The smallest evaporation tower (4×4×3, open on top, x 1-4) and a fuelwood heater with coal
