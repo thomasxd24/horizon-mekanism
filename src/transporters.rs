@@ -481,6 +481,10 @@ thread_local! {
     /// The transporter ticking now, and its sides: while it ticks it is out of the world, so
     /// `block_entity` finds nothing at its own position.
     static TICKING: std::cell::Cell<Ticking> = const { std::cell::Cell::new(None) };
+    /// The block sending into a line now. A machine ejecting from its own tick is out of the
+    /// world too: seen as nothing, lines feeding it would never find it again (the search's
+    /// result is kept until its block changes).
+    static SENDING: std::cell::Cell<Option<[i32; 3]>> = const { std::cell::Cell::new(None) };
 }
 
 fn node_at(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Option<Node> {
@@ -498,6 +502,9 @@ fn node_at(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Option<
 fn look(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Seen {
     if let Some(node) = node_at(host, level, pos) {
         return Seen::Node(node);
+    }
+    if SENDING.with(std::cell::Cell::get) == Some(pos) {
+        return Seen::Inventory;
     }
     // A block entity may offer its inventory later without its block changing, and so may
     // whatever an unloaded chunk holds.
@@ -1155,7 +1162,9 @@ pub fn insert_with(
     }
     let source = offset(pos, side);
     let home = Some((source, side.opposite()));
+    SENDING.with(|s| s.set(Some(source)));
     let mut found = destinations(host, level, pos, resource, amount, home, color, min, rr.is_some());
+    SENDING.with(|s| s.set(None));
     let pick = match rr {
         Some(target) => {
             let keys: Vec<([i32; 3], Direction)> = found.iter().map(|(r, _)| (r.dest, r.face)).collect();

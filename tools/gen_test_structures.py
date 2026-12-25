@@ -459,6 +459,17 @@ STRUCTURES["entangloporters"] = [((x, 0, 0), "mekanism:quantum_entangloporter", 
 STRUCTURES["laser_back_energy"] = [CUBE, ((1, 0, 0), "mekanism:laser", {"facing": "east"}, be("mekanism:laser")), ((2, 0, 0), "minecraft:bedrock", {}, None)]
 STRUCTURES["laser_front_energy"] = [CUBE, ((1, 0, 0), "mekanism:laser", {"facing": "west"}, be("mekanism:laser"))]
 STRUCTURES["laser_side_energy"] = [CUBE, ((1, 0, 0), "mekanism:laser", {"facing": "up"}, be("mekanism:laser")), ((1, 1, 0), "minecraft:bedrock", {}, None)]
+# An oredictionificator (no `active` state, so its block never changes) that ejects into a line
+# before the transporter feeding it looks for a way: that search once found nothing there for good.
+STRUCTURES["fed_while_ejecting"] = [
+    ((0, 0, 0), "minecraft:chest", {"facing": "north"}, be("minecraft:chest", [item(0, "minecraft:deepslate_iron_ore", 64)])),
+    ((1, 0, 0), "mekanism:basic_logistical_transporter", {}, be("mekanism:basic_logistical_transporter", connections=ByteArray(arms(west=2)), delay=Int(40))),
+    ((2, 0, 0), "mekanism:oredictionificator", {"facing": "south"}, be("mekanism:oredictionificator", [item(0, "minecraft:deepslate_iron_ore", 1)],
+        side_config={"item": ByteArray([Byte(1), Byte(1), Byte(4), Byte(1), Byte(1), Byte(1)]), "item_eject": Byte(1)},
+        filters=[{"tag": "c:ores/iron", "selected": "minecraft:iron_ore", "enabled": Byte(1)}])),
+    ((3, 0, 0), "mekanism:basic_logistical_transporter", {}, be("mekanism:basic_logistical_transporter")),
+    ((4, 0, 0), "minecraft:chest", {"facing": "north"}, be("minecraft:chest")),
+]
 # A crusher whose output slot is full.
 STRUCTURES["crusher_output_full"] = powered("crusher", [item(0, "mekanism:ingot_osmium", 3), item(1, "mekanism:dust_osmium", 64)])
 # A locked bin: 499 cobblestone counted and the one it remembers in slot 2 (src/bins.rs); room

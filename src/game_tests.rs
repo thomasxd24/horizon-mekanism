@@ -224,6 +224,8 @@ pub const TESTS: &[Test] = &[
     Test { id: "machine/laser_back_energy", structure: "laser_back_energy", setup_ticks: 20, checks: &[Check::EnergyAtLeast { pos: M, min: 1 }], known_failure: None },
     Test { id: "machine/laser_front_energy", structure: "laser_front_energy", setup_ticks: 20, checks: &[Check::EnergyBelow { pos: M, max: 1 }], known_failure: None },
     Test { id: "machine/laser_side_energy", structure: "laser_side_energy", setup_ticks: 20, checks: &[Check::EnergyBelow { pos: M, max: 1 }], known_failure: None },
+    // A machine that ejects into one line keeps being fed by another.
+    Test { id: "logistics/fed_while_ejecting", structure: "fed_while_ejecting", setup_ticks: 300, checks: &[Check::AnyItem { pos: [4, 0, 0], item: "minecraft:iron_ore", min: 5 }], known_failure: None },
     // A crusher with a full output waits, its input untouched.
     Test {
         id: "machine/crusher_output_full",
