@@ -8,12 +8,12 @@ Layout (hall-local x east, z south; aisles along x = 26..29 and z = 26..29 stay 
     NE: induction matrix 5x5x5 at x 40..44, z 8..12 | energy cube display z = 20, x 33..45
     SW: heat generator (8, 36) | bio generator (16, 36) | gas-burning generator (22, 36)
     SE: universal cable tiers z = 33, 37, 41, 45 (x 33..43) | laser (35, 50) | chargepad (45, 50)
-        thermodynamic conductors z = 52 (x 33..45)
+        thermodynamic conductors z = 52 (x 33..45) | three Robits on chargepads x = 50, z 36, 40, 44
 
 Every generator's cube gives into a resistive heater that burns the energy, so no cube fills and
 no generator stops; the roof is open over the solars and the laser.
 """
-from showcase import Int, item, chemicals, fluids, skylights, standard_floor
+from showcase import Byte, Int, IntArray, Long, item, chemicals, fluids, skylights, standard_floor
 
 TIERS = ["basic", "advanced", "elite", "ultimate"]
 CUBE_CAP = {"basic": 5_000, "advanced": 10_000, "elite": 25_000, "ultimate": 75_000}
@@ -206,6 +206,34 @@ def conductors(h):
     h.plaque((30, 1, z), ["Thermodynamic", "conductors:", "heater > 4", "tiers, glowing"], facing="west")
 
 
+# (skin, name, what its smelter holds)
+ROBITS = [("robit", "Robit", ("minecraft:raw_iron", 64)), ("pride", "Pride", None), ("trans", "Trans", None)]
+
+
+def robits(h):
+    """Three Robits on their chargepads (src/robit.rs). They have no owner, so anyone may open
+    them and none walks off after a player; their home (without one a Robit is gone at once) is a
+    world position, so the server summons them after placing the halls."""
+    x = 50
+    for i, (skin, name, smelts) in enumerate(ROBITS):
+        pad = (x, 1, 36 + 4 * i)
+        h.creative_cube((x, 0, pad[2]), "up")
+        h.mek(pad, "mekanism:chargepad", {"facing": "west", "active": "false"})
+
+        def nbt(world, pad=pad, skin=skin, name=name, smelts=smelts):
+            look = {"owner_name": "", "skin": f"mekanism:{skin}", "manual": Byte(1),
+                    "home": IntArray(world(pad)), "home_level": "minecraft:overworld"}
+            inside = {"energy": Long(100_000)}
+            if smelts:
+                inside["items"] = [{"slot": Int(28), "item": {"id": smelts[0], "count": Int(smelts[1])}}]
+            return {"PersistenceRequired": Byte(1), "CustomName": name, "horizon:attachments": {"mekanism": {
+                "robit": {"value": look, "sync": Byte(1)}, "robit_inside": {"value": inside}}}}
+        h.summon("mekanism:robit", (x + 0.5, 1.3, pad[2] + 0.5), (1919902313, i + 1), nbt, yaw=90.0)
+    h.plaque((47, 1, 36), ["Robits on their", "chargepads:", "right-click one", "for its menus"], facing="west")
+    h.plaque((47, 1, 40), ["It smelts,", "crafts, repairs", "and carries 27", "stacks"], facing="west")
+    h.plaque((47, 1, 44), ["Skins: pick one", "in its menu.", "Yours follows", "you"], facing="west")
+
+
 def build(h):
     standard_floor(h)
     # Sky over the solar panels and the amplifier's beam.
@@ -214,7 +242,7 @@ def build(h):
     h.stop("2.1", (24, 1, 9), ["Wind tower and", "solars, each", "into a heater"], "south")
     h.stop("2.2", (31, 1, 24), ["Induction", "matrix, energy", "cube tiers"], "south")
     h.stop("2.3", (24, 1, 31), ["Heat, bio and", "gas-burning", "generators"], "north")
-    h.stop("2.4", (31, 1, 29), ["Cables, laser,", "chargepad,", "conductors"], "north")
+    h.stop("2.4", (31, 1, 29), ["Cables, laser,", "chargepads,", "Robits"], "north")
     wind_tower(h)
     solars(h)
     heat_generator(h)
@@ -225,3 +253,4 @@ def build(h):
     cable_tiers(h)
     laser(h)
     chargepad(h)
+    robits(h)

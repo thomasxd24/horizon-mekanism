@@ -28,12 +28,12 @@ sys.path.insert(0, os.path.join(REPO, "tools"))
 sys.path.insert(0, HERE)
 
 from gen_test_structures import (  # noqa: E402  (the shared NBT writer and save formats)
-    DATA_VERSION, Byte, ByteArray, Double, Float, Int, IntArray, IntList, Long, Short, arms, be, chemicals, item, write_nbt,
+    DATA_VERSION, Byte, ByteArray, Double, Float, Int, IntArray, IntList, Long, LongArray, Short, arms, be, chemicals, item, write_nbt,
 )
 
 __all__ = [
     "Byte", "ByteArray", "Double", "Float", "Int", "IntArray", "IntList", "Long", "Short", "arms", "be", "chemicals", "item",
-    "Hall", "rel_dir", "side_config", "upgrade", "SPEED", "ENERGY", "fluids", "DIRS",
+    "Hall", "rel_dir", "side_config", "upgrade", "SPEED", "ENERGY", "fluids", "DIRS", "snbt", "LongArray", "entity_uuid",
 ]
 
 # ---- world layout ------------------------------------------------------------------------------
@@ -171,6 +171,23 @@ def fluids(*pairs):
     return [{"Fluid": f, "Amount": Int(a)} for f, a in pairs]
 
 
+def snbt(v):
+    """The writer's typed values as a command's SNBT (summon, setblock)."""
+    if isinstance(v, Byte): return f"{int(v)}b"
+    if isinstance(v, Short): return f"{int(v)}s"
+    if isinstance(v, Long): return f"{int(v)}L"
+    if isinstance(v, Float): return f"{float(v):g}f"
+    if isinstance(v, float): return f"{float(v)}d"
+    if isinstance(v, int): return str(int(v))
+    if isinstance(v, str): return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    if isinstance(v, ByteArray): return "[B;" + ",".join(f"{int(x)}b" for x in v) + "]"
+    if isinstance(v, IntArray): return "[I;" + ",".join(str(int(x)) for x in v) + "]"
+    if isinstance(v, LongArray): return "[L;" + ",".join(f"{int(x)}L" for x in v) + "]"
+    if isinstance(v, list): return "[" + ",".join(snbt(x) for x in v) + "]"
+    if isinstance(v, dict): return "{" + ",".join((k if k.isidentifier() else f'"{k}"') + ":" + snbt(x) for k, x in v.items()) + "}"
+    raise TypeError(v)
+
+
 BE_NAMESPACES = {"mekanism", "mekanismgenerators"}
 # Generators blocks whose block entity type the port registers under `mekanism:` (fission.rs,
 # turbine.rs, fusion.rs: `mek_id(name)`); a template naming the block's own id gets no block
@@ -299,6 +316,22 @@ class Hall:
         the world positions of the given hall-local points."""
         self.commands.append((make, positions))
 
+    def summon(self, kind, pos, key, nbt=None, yaw=None):
+        """An entity summoned after the halls are placed: what a template can't hold (Mekanism's
+        entities, monsters, whatever names a world position). `pos` is hall-local and may have
+        fractions; `key` (a, b) makes its fixed UUID, which Horizon wants on a mod's entity;
+        `nbt` is a dict, or a function of a hall-to-world converter that returns one."""
+        def make(at):
+            def world(p):
+                return [at[i] + p[i] for i in range(3)]
+            data = {"UUID": IntArray(entity_uuid(key))}
+            if yaw is not None:
+                data["Rotation"] = [Float(yaw), Float(0.0)]
+            data.update((nbt(world) if callable(nbt) else nbt) or {})
+            # Two decimals: a whole x would be moved to the middle of its block.
+            return "summon %s %.2f %.2f %.2f %s" % (kind, *world(pos), snbt(data))
+        self.command(make, (0, 0, 0))
+
     # entities
     def entity(self, pos, nbt, block_pos=None):
         x, y, z = pos
@@ -395,6 +428,11 @@ class Hall:
         return {"DataVersion": Int(DATA_VERSION), "size": IntList([Int(s) for s in size]), "palette": palette, "blocks": out, "entities": entities}
 
 
+def entity_uuid(key):
+    """The four ints of a summoned entity's fixed UUID."""
+    return [1835297377, 1819243375, key[0], key[1]]
+
+
 ACCENTS = {
     "plaza": "white",
     "ore_processing": "orange",
@@ -410,7 +448,8 @@ ACCENTS = {
 
 def standard_floor(h, accent=None):
     """The hall's floor (y = 0): polished andesite with a border of the hall's colour in slick
-    plastic, the tour's yellow line along the cross aisles, and (not on the plaza) the hall
+    plastic, the tour's yellow line along the cross aisles (plain plastic: a plastic road pushes
+    whoever stands on it at 40 blocks a second, src/plastic_road.rs), and (not on the plaza) the hall
     building: walls, a door in each wall under the hall's title in big plastic letters, a glass
     roof with glow panels. Exhibits stay inside x, z = 2..53 and under y = 11, except where
     `skylights(h, ...)` opens the roof."""
@@ -418,8 +457,8 @@ def standard_floor(h, accent=None):
     h.fill((0, 0, 0), (HALL_SIZE - 1, 0, HALL_SIZE - 1), "minecraft:polished_andesite")
     for i in range(1, HALL_SIZE - 1):
         for j in (27, 28):
-            h.set((i, 0, j), "mekanismadditions:yellow_plastic_road")
-            h.set((j, 0, i), "mekanismadditions:yellow_plastic_road")
+            h.set((i, 0, j), "mekanismadditions:yellow_plastic")
+            h.set((j, 0, i), "mekanismadditions:yellow_plastic")
     for i in range(HALL_SIZE):
         for p in ((i, 0, 0), (i, 0, HALL_SIZE - 1), (0, 0, i), (HALL_SIZE - 1, 0, i)):
             h.set(p, f"mekanismadditions:{accent}_slick_plastic")
@@ -527,8 +566,9 @@ def skylights(h, *rects):
 
 
 def walkway_commands():
-    """`fill` commands for the plastic roads in the gaps between the cells (a # grid), with a
-    yellow line down the middle, and a ring road round the outside."""
+    """`fill` commands for the paths in the gaps between the cells (a # grid), with a yellow
+    line down the middle, and a ring path round the outside. Plain plastic: a plastic road would
+    shoot whoever walks on it away."""
     gap = CELL - HALL_SIZE
     lo, hi = -(CELL + HALL_SIZE // 2) - gap, CELL + HALL_SIZE // 2 + gap - 1
     out = []
@@ -536,14 +576,82 @@ def walkway_commands():
         a = c * CELL + HALL_SIZE // 2  # first block of the gap east/south of cell c
         b = a + gap - 1
         mid = (a + b) // 2
-        out.append(f"fill {a} {FLOOR_Y} {lo} {b} {FLOOR_Y} {hi} mekanismadditions:black_plastic_road")
-        out.append(f"fill {lo} {FLOOR_Y} {a} {hi} {FLOOR_Y} {b} mekanismadditions:black_plastic_road")
-        out.append(f"fill {mid} {FLOOR_Y} {lo} {mid + 1} {FLOOR_Y} {hi} mekanismadditions:yellow_plastic_road")
-        out.append(f"fill {lo} {FLOOR_Y} {mid} {hi} {FLOOR_Y} {mid + 1} mekanismadditions:yellow_plastic_road")
+        out.append(f"fill {a} {FLOOR_Y} {lo} {b} {FLOOR_Y} {hi} mekanismadditions:black_plastic")
+        out.append(f"fill {lo} {FLOOR_Y} {a} {hi} {FLOOR_Y} {b} mekanismadditions:black_plastic")
+        out.append(f"fill {mid} {FLOOR_Y} {lo} {mid + 1} {FLOOR_Y} {hi} mekanismadditions:yellow_plastic")
+        out.append(f"fill {lo} {FLOOR_Y} {mid} {hi} {FLOOR_Y} {mid + 1} mekanismadditions:yellow_plastic")
     # The outer ring.
     for a, b in ((lo, lo + gap - 1), (hi - gap + 1, hi)):
-        out.append(f"fill {a} {FLOOR_Y} {lo} {b} {FLOOR_Y} {hi} mekanismadditions:black_plastic_road")
-        out.append(f"fill {lo} {FLOOR_Y} {a} {hi} {FLOOR_Y} {b} mekanismadditions:black_plastic_road")
+        out.append(f"fill {a} {FLOOR_Y} {lo} {b} {FLOOR_Y} {hi} mekanismadditions:black_plastic")
+        out.append(f"fill {lo} {FLOOR_Y} {a} {hi} {FLOOR_Y} {b} mekanismadditions:black_plastic")
+    return out
+
+
+# ---- the road ride -----------------------------------------------------------------------------
+# Two lanes of plastic road east of the ring path, one each way, between glass walls, from a
+# platform opposite Hall 2's east door to one south of Hall 4's. World x and z.
+RIDE_X = (94, 104)
+RIDE_SOUTH, RIDE_NORTH = (95, 98), (100, 103)  # the lanes, by the way they go
+RIDE_Z = (-55, 106)  # the road: 18 colours, 9 blocks each
+RIDE_ENDS = (-75, 126)  # the platforms' far ends; a hay wall stands past each
+RIDE_DOORS = ((-62, -59), (116, 119))  # the gaps in the west wall, one a platform
+RIDE_COLOURS = ["red", "dark_red", "orange", "yellow", "lime", "green", "cyan", "aqua", "light_blue",
+                "blue", "purple", "magenta", "pink", "brown", "white", "light_gray", "gray", "black"]
+
+
+def ride_commands():
+    """The road ride. A road pushes along the way you walk at about 47 blocks a second, and south
+    when you stand still, so the first lane goes south; past the road's end plain plastic stops
+    a rider within six blocks (26 in the air), and a hay wall whoever jumps."""
+    (x0, x1), (z0, z1), (e0, e1) = RIDE_X, RIDE_Z, RIDE_ENDS
+    y, p = FLOOR_Y, "mekanismadditions:"
+    out = [f"fill {x0} {y} {e0} {x1} {y} {e1} {p}light_gray_plastic"]
+    for i, colour in enumerate(RIDE_COLOURS):
+        a = z0 + 9 * i
+        for lane in (RIDE_SOUTH, RIDE_NORTH):
+            out.append(f"fill {lane[0]} {y} {a} {lane[1]} {y} {a + 8} {p}{colour}_plastic_road")
+    assert z0 + 9 * len(RIDE_COLOURS) - 1 == z1
+    # Walls: a glowing kerb under three blocks of glass; between the lanes only along the road.
+    for x, a, b in ((x0, e0, e1), (x1, e0, e1), (RIDE_SOUTH[1] + 1, z0, z1)):
+        out.append(f"fill {x} {y} {a} {x} {y} {b} {p}aqua_plastic_glow")
+        out.append(f"fill {x} {y + 1} {a} {x} {y + 3} {b} minecraft:glass")
+    for z in (e0 - 1, e1 + 1):
+        out.append(f"fill {x0} {y} {z} {x1} {y} {z} {p}aqua_plastic_glow")
+        out.append(f"fill {x0} {y + 1} {z} {x1} {y + 4} {z} minecraft:hay_block")
+    for a, b in RIDE_DOORS:
+        out.append(f"fill {x0} {y + 1} {a} {x0} {y + 3} {b} minecraft:air")
+    # The way in from the ring path, and the south platform's way back to it.
+    out.append(f"fill 92 {y} {RIDE_DOORS[0][0]} {x0 - 1} {y} {RIDE_DOORS[0][1]} {p}yellow_plastic")
+    out.append(f"fill 90 {y} 92 91 {y} {RIDE_DOORS[1][1]} {p}yellow_plastic")
+    out.append(f"fill 92 {y} {RIDE_DOORS[1][0]} {x0 - 1} {y} {RIDE_DOORS[1][1]} {p}yellow_plastic")
+    # Its name over the west wall by the north door, read from the ring path (looking east: left
+    # to right is north to south).
+    cols = text_columns("ROAD RIDE")
+    first = (RIDE_DOORS[0][0] + RIDE_DOORS[0][1] + 1) // 2 - len(cols) // 2
+    out.append(f"fill {x0} {y + 4} {first - 1} {x0} {y + 10} {first + len(cols)} {p}black_plastic")
+    for c, col in enumerate(cols):
+        r = 0
+        while r < 5:
+            if not col[r]:
+                r += 1
+                continue
+            end = r
+            while end + 1 < 5 and col[end + 1]:
+                end += 1
+            out.append(f"fill {x0} {y + 9 - end} {first + c} {x0} {y + 9 - r} {first + c} {p}aqua_plastic_glow")
+            r = end + 1
+    signs = [
+        ((93, -63), 4, ["Plastic road", "ride: 162", "blocks south,", "162 back north"]),
+        ((93, -58), 4, ["A road pushes", "you as you walk", "47 blocks a", "second"]),
+        ((97, -57), 8, ["This lane goes", "south: walk on", "and hold", "forward"]),
+        ((102, -57), 8, ["Arrivals from", "the south lane", "stop here", ""]),
+        ((102, 109), 0, ["This lane goes", "north: walk on", "and keep hold", "of forward"]),
+        ((97, 109), 0, ["Arrivals: plain", "plastic stops", "you", ""]),
+    ]
+    for (x, z), rot, lines in signs:
+        assert all(len(s) <= 15 for s in lines), lines
+        nbt = {"front_text": {"messages": lines, "color": "blue"}, "is_waxed": Byte(1)}
+        out.append(f"setblock {x} {y + 1} {z} minecraft:oak_sign[rotation={rot}]{snbt(nbt)}")
     return out
 
 
@@ -599,8 +707,10 @@ def commands(built):
         "time set 6000",
         "weather clear",
         f"forceload add {lo} {lo} {hi} {hi}",
+        f"forceload add {hi + 1} {RIDE_ENDS[0] - 1} {RIDE_X[1]} {RIDE_ENDS[1] + 1}",
+        f"forceload add {hi - 3} {hi + 1} {hi} {RIDE_ENDS[1] + 1}",
         "WAIT 20",
-    ] + walkway_commands()
+    ] + walkway_commands() + ride_commands()
     for tid, x, y, z in placements(built):
         cmds.append(f"place template {tid} {x} {y} {z}")
         cmds.append("WAIT 3")

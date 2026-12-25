@@ -9,12 +9,13 @@ Map (x east, z south):
     z 4,5   colour rows (pairs)       |   west face: glow panels, all colours
     z 6-7   aisle                     |   east face: balloons, spawn eggs, walkie-talkie
     ...     x 6..20 one block per form| x 42..48 z 6..10: obsidian TNT in a glass case
-    z 36,37 last pair; z 38-39 aisle  | x 52..53 z 24..31: entrance arch (plaza side),
+    z 36,37 last pair; z 38-39 aisle  | x 40..48 z 15..21: balloon room, stand lifted at (50, 18)
+                                      | x 52..53 z 24..31: entrance arch (plaza side),
     z 46    rainbow arc (x 18..36)    |   plastic road z 27..28 from the arch to x 22
     z 51    balloons tied to fences   | x 47..50 z 33..47: baby mob pens, seen from the west
             (x 8..44)                 |
 """
-from showcase import standard_floor
+from showcase import Byte, Int, IntArray, LongArray, entity_uuid, standard_floor
 
 COLOURS = ["red", "dark_red", "orange", "yellow", "lime", "green", "cyan", "aqua", "light_blue",
            "blue", "purple", "magenta", "pink", "brown", "white", "light_gray", "gray", "black"]
@@ -101,7 +102,7 @@ def tnt_case(h):
 
 
 def arch(h):
-    """The arch at the east entrance (towards the plaza), over a plastic road into the hall."""
+    """The arch at the east entrance (towards the plaza), over a white path into the hall."""
     for z in (24, 31):
         h.fill((52, 1, z), (53, 5, z), A + "pink_reinforced_plastic")
         h.set((52, 6, z), A + "pink_plastic_glow")
@@ -118,7 +119,7 @@ def arch(h):
         h.set((x, 6, 30), A + "pink_plastic_stairs", {"facing": "south", "half": "top"})
         h.set((x, 8, 24), A + "pink_glow_panel", {"facing": "up"})
         h.set((x, 8, 31), A + "pink_glow_panel", {"facing": "up"})
-    h.fill((22, 0, 27), (53, 0, 28), A + "white_plastic_road")
+    h.fill((22, 0, 27), (53, 0, 28), A + "white_plastic")
     h.plaque((51, 1, 23), ["Mekanism", "Additions:", "plastic, glow,", "balloons, TNT"], facing="east")
 
 
@@ -166,6 +167,34 @@ BABIES = [("creeper", None), ("skeleton", "bow"), ("stray", "bow"), ("wither_ske
           ("bogged", "bow"), ("parched", "bow"), ("enderman", None)]
 
 
+def balloon(rgb, **tie):
+    return {"horizon:attachments": {"mekanismadditions": {"balloon": {"value": dict({"color": Int(rgb)}, **tie), "sync": Byte(1)}}}}
+
+
+def balloon_room(h):
+    """Free balloons in a glass room: they rise, rest under its ceiling and drift away from who
+    walks into them. Beside it an armour stand a balloon holds up in the air: a tied entity
+    floats a block over the ground."""
+    x0, x1, z0, z1, top = 40, 48, 15, 21, 4
+    h.fill((x0, 1, z0), (x1, top, z1), "minecraft:glass")
+    h.fill((x0 + 1, 1, z0 + 1), (x1 - 1, top - 1, z1 - 1), "minecraft:air")
+    h.fill((x0, top, z0), (x1, top, z1), A + "white_plastic_transparent")
+    # A doorway two high: the balloons rest over it.
+    h.fill((44, 1, z1), (44, 2, z1), "minecraft:air")
+    for i, name in enumerate(TIED[:8]):
+        x, z = x0 + 1.5 + 2 * (i % 4), z0 + 2.0 + 2 * (i // 4)
+        h.summon(A + "balloon", (x, 1.5, z), (1718773093, i + 1), balloon(COLOUR_RGB[name]))
+    h.plaque((43, 1, 23), ["Free balloons:", "walk in and", "push them", "about"], facing="south")
+
+    stand = (1937006950, 1)
+    h.set((51, 0, 18), A + "red_plastic_glow")
+    h.summon("minecraft:armor_stand", (51.5, 1, 18.5), stand, {"Invulnerable": Byte(1), "ShowArms": Byte(1), "NoBasePlate": Byte(1)}, yaw=0.0)
+    a, b, c, d = (v & 0xFFFFFFFF for v in entity_uuid(stand))
+    longs = [v - (1 << 64) if v >> 63 else v for v in ((a << 32) | b, (c << 32) | d)]
+    h.summon(A + "balloon", (51.5, 3.8, 18.5), (1718773093, 9), balloon(COLOUR_RGB["red"], entity=LongArray(longs)))
+    h.plaque((51, 1, 21), ["A balloon tied", "to an entity", "holds it in the", "air"], facing="south")
+
+
 def baby_mobs(h):
     """The seven baby mobs (src/baby_mobs.rs) side by side in glass pens on a plinth, facing west.
     The pens' roof is opaque: the hall's is glass, and most of them burn under the open sky.
@@ -199,6 +228,7 @@ def baby_mobs(h):
 def build(h):
     standard_floor(h)
     balloons(h)
+    balloon_room(h)
     baby_mobs(h)
     gallery(h)
     panels_and_frames(h)

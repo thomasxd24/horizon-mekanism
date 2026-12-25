@@ -14,6 +14,7 @@ Map (x east, z south; S = armour stand, P = plaque, # = display wall, F = item f
     z 15  F vanilla paxels facing S             F upgrades + modules facing S
     z16-19           aisle                               aisle
     z 19-24  MekaSuit pedestal (x 17..21)        modification station (36, 21) + lever
+    z 36-41  mannequins and mobs in gear behind glass (x 7..21), plaques z 34 facing N
 """
 from showcase import Byte, Int, Long, item, standard_floor, rel_dir, DIRS
 
@@ -186,10 +187,56 @@ def build(h):
 
     pedestal(h)
     station(h)
+    wearers(h)
     h.stop("7.1", (24, 1, 9), ["Worn gear:", "MekaSuit, jet-", "packs, hazmat"], "south")
     h.stop("7.2", (31, 1, 9), ["Each material's", "armour, paxel", "and shield"], "south")
     h.stop("7.3", (24, 1, 18), ["Walls of tools,", "gadgets, upgr-", "ades, modules"], "north")
     h.stop("7.4", (24, 1, 24), ["The MekaSuit on", "a pedestal, the", "modif. station"], "south")
+    h.stop("7.5", (24, 1, 31), ["Mannequins and", "mobs wearing", "the gear"], "north")
+
+
+SUIT = {"head": MEKA_HELMET, "chest": MEKA_BODY, "legs": MEKA_PANTS, "feet": MEKA_BOOTS, "mainhand": MEKA_TOOL}
+WEARERS = [
+    ("mannequin", SUIT, ["Mannequin in", "the MekaSuit", "and its modules", ""]),
+    ("mannequin", {"chest": "mekanism:jetpack_armored", "feet": FREE_RUNNERS_ARMORED, "mainhand": "mekanism:flamethrower"},
+     ["Mannequin:", "armoured jet-", "pack and free", "runners"]),
+    ("mannequin", {"head": "mekanism:scuba_mask", "chest": "mekanism:scuba_tank", "feet": FREE_RUNNERS},
+     ["Mannequin:", "scuba gear and", "free runners", ""]),
+    ("zombie", SUIT, ["Zombie in the", "MekaSuit", "", ""]),
+    ("skeleton", {"chest": "mekanism:jetpack", "feet": FREE_RUNNERS, "mainhand": ("mekanism:electric_bow", energy(128))},
+     ["Skeleton:", "jetpack, free", "runners and the", "electric bow"]),
+]
+
+
+def wearers(h):
+    """Mannequins and mobs in Mekanism's gear, whose worn models are layers on their own bodies
+    (src/mekasuit_model.rs, gear_model.rs; armour stands have theirs drawn over them). A
+    glass-fronted booth under an opaque roof, as the monsters would burn under the glass one."""
+    x0, x1, z0, z1 = 6, 22, 36, 41
+    h.fill((x0, 1, z0), (x1, 1, z1), WALL)
+    h.fill((x0, 2, z1), (x1, 5, z1), ACCENT)
+    h.fill((x0, 6, z0), (x1, 6, z1), WALL)
+    h.fill((x0, 6, z0), (x1, 6, z0), CAP)
+    h.fill((x0, 2, z0), (x1, 5, z0), "minecraft:glass")
+    for x in (x0, x1):
+        h.fill((x, 2, z0), (x, 5, z1), WALL)
+    for i, (kind, gear, lines) in enumerate(WEARERS):
+        x = 8 + 3 * i
+        h.set((x, 1, 38), CAP)
+        h.set((x, 5, 38), CAP)
+        if i:
+            h.fill((x - 1, 2, z0 + 1), (x - 1, 5, z1 - 1), "minecraft:glass")
+        equipment = {}
+        for slot, it in gear.items():
+            ident, comps = (it, None) if isinstance(it, str) else it
+            equipment[slot] = dict({"id": ident, "count": Int(1)}, **({"components": comps} if comps else {}))
+        nbt = {"equipment": equipment, "Invulnerable": Byte(1), "Silent": Byte(1)}
+        if kind == "mannequin":
+            nbt.update(immovable=Byte(1), hide_description=Byte(1))
+        else:
+            nbt.update(NoAI=Byte(1), PersistenceRequired=Byte(1))
+        h.summon(f"minecraft:{kind}", (x + 0.5, 2, 38.5), (2003132018, i + 1), nbt, yaw=180.0)
+        h.plaque((x, 1, 34), lines, facing="north")
 
 
 def pedestal(h):

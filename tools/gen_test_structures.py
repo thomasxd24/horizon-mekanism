@@ -27,6 +27,7 @@ class Short(int): pass
 class Float(float): pass
 class Double(float): pass
 class IntArray(list): pass
+class LongArray(list): pass  # in commands only (tools/showcase/), never written to a template
 
 
 def _str(s):

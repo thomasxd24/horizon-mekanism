@@ -10,13 +10,15 @@ Layout (hall-local x east, z south; cross aisles at x = 26..29 and z = 26..29 ke
         ingots > hub chest > logistical sorter (mod id filter "mekanism" sends red, the rest goes
         by auto-eject in blue) > unpainted trunk > red branch north to a creative bin, blue branch
         south to a creative bin.
+    NE edge (x 46..50, z 6 and 16, plaques z = 8 / 18): an oredictionificator turning deepslate
+        iron ore into iron ore, a formulaic assemblicator crafting planks out of logs.
     SW (x 6..18, z 37..49, plaque z = 51 facing south): an 11 x 11 pit of stone and ores ten
         deep, ringed with orange plastic and glass, a digital miner on a platform in the middle
         with two filters (the `c:ores` tag and coal ore, each replaced by stone from its stone
         generator upgrade), auto-ejecting into a chest behind its top.
-    SE (x 33..47, z 34..50, plaques facing north): QIO drive array (six drives, empty to full) +
-        dashboard (three crafting grids laid out) + importer (on a creative bin) + exporter (into
-        a creative bin), all on public frequency "Showcase QIO"; a teleporter pair on public
+    SE (x 33..47, z 34..50, plaques facing north): three QIO drive arrays + dashboard (three
+        crafting windows laid out) + importer (on a creative bin) + exporter (into a creative
+        bin) + redstone adapter with a lamp, all on public frequency "Showcase QIO"; a teleporter pair on public
         frequency "Showcase" (lime: patch_world.py gives the frequency its colour); a quantum
         entangloporter pair on public frequency "Showcase Items" moving emeralds between bins.
 """
@@ -96,6 +98,31 @@ def sorter(h):
 def bytearray_tag(values):
     from showcase import ByteArray
     return ByteArray([v & 0xFF for v in values])
+
+
+# ---- NE edge: machines that turn items into other items ----------------------------------------
+def converters(h):
+    """Each between a creative bin on top (a transporter pulls it down into the top face) and a
+    creative bin of its output (east, its right side), on a creative cube."""
+    y, x = 1, 47
+    sides = side_config(item={"default": "input", "right": "output", "bottom": "none"}, item_eject=True)
+
+    def line(z, block, source, made, items=(), **data):
+        h.creative_cube((x, y - 1, z), "up")
+        h.mek((x, y, z), f"mekanism:{block}", {"facing": "south"}, items, side_config=sides, **data)
+        transporter(h, (x, y + 1, z), up="pull")
+        h.creative_bin((x, y + 2, z), source, "south")
+        transporter(h, (x + 1, y, z))
+        h.creative_bin((x + 2, y, z), made, "south")
+
+    line(6, "oredictionificator", "minecraft:deepslate_iron_ore", "minecraft:iron_ore",
+         filters=[{"tag": "c:ores/iron", "selected": "minecraft:iron_ore", "enabled": Byte(1)}])
+    h.plaque((x, y, 8), ["Oredictionifi-", "cator: any iron", "ore becomes the", "one you pick"], "south")
+    # A formula of one log, on automatic (src/assemblicator.rs).
+    formula = {"items": [{"id": "minecraft:oak_log"}] + [{}] * 8, "invalid": Byte(0)}
+    line(16, "formulaic_assemblicator", "minecraft:oak_log", "minecraft:oak_planks",
+         [item(0, "mekanism:crafting_formula", 1, {"mekanism:formula": formula})], auto=Byte(1))
+    h.plaque((x, y, 18), ["Formulaic", "assemblicator", "crafts planks", "from a formula"], "south")
 
 
 # ---- SW: digital miner over an ore pit ---------------------------------------------------------
@@ -201,6 +228,20 @@ DRIVES = [
     ("mekanism:qio_drive_time_dilating", drive_contents(("minecraft:gold_ingot", 600_000), ("minecraft:redstone", 300_000))),
     ("mekanism:qio_drive_supermassive", None),
 ]
+# The two arrays on top of the first: many types, so the dashboard's list has something to sort,
+# search and scroll; a full array of twelve.
+MORE = ["minecraft:" + n for n in (
+    "oak_log oak_planks stick glass sand gravel dirt diamond emerald lapis_lazuli quartz coal charcoal copper_ingot "
+    "netherite_ingot ender_pearl blaze_rod slime_ball string leather paper book bread apple carrot potato wheat "
+    "bone gunpowder obsidian glowstone_dust clay_ball brick torch ladder rail hopper piston").split()]
+MEK = ["mekanism:" + n for n in (
+    "ingot_osmium ingot_steel ingot_tin ingot_lead ingot_bronze ingot_refined_obsidian alloy_infused alloy_reinforced "
+    "alloy_atomic basic_control_circuit advanced_control_circuit elite_control_circuit ultimate_control_circuit "
+    "steel_casing hdpe_sheet pellet_polonium pellet_plutonium pellet_antimatter").split()]
+ARRAYS = [
+    [("mekanism:qio_drive_time_dilating", drive_contents(*[(n, 1_000 + 777 * i) for i, n in enumerate(MORE[k::4])])) for k in range(4)],
+    [("mekanism:qio_drive_base", drive_contents((n, 64 * (i + 3)))) for i, n in enumerate(MEK[:12])],
+]
 GRIDS = [
     # A chest, a pickaxe, a furnace: the three crafting windows, grid slots 47..55, 57..65, 66..74.
     (47, ["minecraft:oak_planks"] * 4 + [None] + ["minecraft:oak_planks"] * 4),
@@ -214,17 +255,25 @@ def qio(h):
     freq = "public:Showcase QIO"
     drives = [item(i, d, 1, c) for i, (d, c) in enumerate(DRIVES)]
     h.mek((34, y, z), "mekanism:qio_drive_array", {"facing": "north"}, drives, frequency=freq)
+    for i, held in enumerate(ARRAYS):
+        h.mek((34, y + 1 + i, z), "mekanism:qio_drive_array", {"facing": "north"},
+              [item(k, d, 1, c) for k, (d, c) in enumerate(held)], frequency=freq)
     grids = [item(start + k, it, 1) for start, layout in GRIDS for k, it in enumerate(layout) if it]
-    h.mek((36, y, z), "mekanism:qio_dashboard", {"facing": "north"}, grids, frequency=freq, craft_window=Int(0))
+    h.mek((36, y, z), "mekanism:qio_dashboard", {"facing": "north"}, grids, frequency=freq)
     h.creative_bin((38, y, z), "minecraft:diamond", "north")
     h.mek((38, y + 1, z), "mekanism:qio_importer", {"facing": "up"}, frequency=freq)
     h.creative_bin((40, y, z), "minecraft:diamond", "north")
     h.mek((40, y + 1, z), "mekanism:qio_exporter", {"facing": "up"}, frequency=freq, without_filter=Byte(1))
+    # Emits while the frequency holds 1,000 iron ingots: the lamp beside it is on.
+    h.mek((42, y, z), "mekanism:qio_redstone_adapter", {"facing": "up", "active": "false", "emitting": "false"},
+          frequency=freq, item_type={"id": "minecraft:iron_ingot"}, amount=Long(1_000))
+    h.set((43, y, z), "minecraft:redstone_lamp", {"lit": "false"})
     p = z - 2
-    h.plaque((34, y, p), ["QIO Drive", "Array: 6 drives", "empty to full", "(see lights)"], "north")
-    h.plaque((36, y, p), ["QIO Dashboard", "3 crafting", "grids laid out", "Showcase QIO"], "north")
+    h.plaque((34, y, p), ["QIO Drive", "Arrays: lights", "show how full", "each drive is"], "north")
+    h.plaque((36, y, p), ["QIO Dashboard:", "open the three", "crafting", "windows (left)"], "north")
     h.plaque((38, y, p), ["QIO Importer", "on a creative", "bin (diamonds)", ""], "north")
     h.plaque((40, y, p), ["QIO Exporter", "into a creative", "bin (no filter:", "exports all)"], "north")
+    h.plaque((42, y, p), ["QIO Redstone", "Adapter: on at", "1,000 iron", "ingots stored"], "north")
 
 
 def teleporters(h):
@@ -259,6 +308,7 @@ def build(h):
     standard_floor(h)
     transporter_lines(h)
     sorter(h)
+    converters(h)
     miner(h)
     qio(h)
     teleporters(h)
