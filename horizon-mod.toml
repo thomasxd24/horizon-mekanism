@@ -2,8 +2,8 @@
 # another author's port. Content keeps Mekanism's namespaces (below), so ids and worlds don't change.
 id = "mekanism_horizon"
 name = "Mekanism: Horizon Edition"
-version = "0.5.0"
-description = "Mekanism for Horizon: machines, energy, chemicals, ore processing, generators, tools and decorations. A native Rust port of Mekanism 10.8 (Minecraft 26.3), reusing its assets and data."
+version = "0.6.0"
+description = "Mekanism for Horizon: machines, energy, chemicals, ore processing, generators, tools and decorations. A native Rust port of Mekanism 10.8 (Minecraft 26.4), reusing its assets and data."
 authors = ["Thomas Tse"]
 license = "MIT"
 license_url = "https://github.com/thomasxd24/horizon-mekanism/blob/main/LICENSE"

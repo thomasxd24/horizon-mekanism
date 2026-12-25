@@ -7,7 +7,7 @@
 **All four Mekanism modules, rewritten in Rust as a native mod for [Horizon](https://github.com/horizon-rust/horizon), the Rust rewrite of Minecraft: Java Edition (26.4.1).**
 
 [![CI](https://github.com/thomasxd24/horizon-mekanism/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/thomasxd24/horizon-mekanism/actions/workflows/check.yml)
-[![Release](https://img.shields.io/github/v/release/thomasxd24/horizon-mekanism?filter=v*&label=release)](https://github.com/thomasxd24/horizon-mekanism/releases/tag/v0.5.0)
+[![Release](https://img.shields.io/github/v/release/thomasxd24/horizon-mekanism?filter=v*&label=release)](https://github.com/thomasxd24/horizon-mekanism/releases/tag/v0.6.0)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 [![Horizon Nightly 2026-12-23 4d72ee1](https://img.shields.io/badge/Horizon-Nightly%202026--12--23%204d72ee1-8a2be2)](https://github.com/horizon-rust/horizon/commit/4d72ee15124290ff73153c4e6ae696e730b69484)
 [![Horizon registry: listed](https://img.shields.io/badge/registry-listed-brightgreen)](https://playhorizon.dev/mods/mekanism_horizon)
@@ -88,6 +88,7 @@ From the [showcase world](docs/SHOWCASE.md) (v2), a creative world with eight ha
   teleporter and portable teleporter, quantum entangloporter, security desk, personal chest and barrel.
 - Gear: MekaSuit and its modules, Meka-Tool, jetpacks, free runners, scuba and hazmat gear,
   atomic disassembler, configurator, configuration card, gauge dropper, electric bow, flamethrower.
+- The Robit, with its chargepad, menus and skins.
 - Radiation, ores (tin, osmium, uranium, fluorite, lead, salt) with optional retrogen, advancements,
   `/mek` commands, machine sounds and particles.
 
@@ -97,7 +98,7 @@ From the [showcase world](docs/SHOWCASE.md) (v2), a creative world with eight ha
 
 **Additions**
 - Plastic blocks, slabs, stairs, fences and roads in 18 colours, glow panels, balloons, obsidian TNT,
-  the walkie-talkie (no voice chat). Baby mobs are blocked by Horizon: their spawn eggs place the adult mob.
+  the walkie-talkie (no voice chat) and the seven baby mobs.
 
 **Tools**
 - Tools, paxels, spears, armour, shields, horse and nautilus armour in Mekanism's six materials
