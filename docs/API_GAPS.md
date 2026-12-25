@@ -34,7 +34,6 @@ Horizon gaps found after this table, tracked only as issues (label `api-gap`, mi
 - MekaSuit boots on powder snow (possible gap, not checked for alternatives yet): [#18](https://github.com/thomasxd24/horizon-mekanism/issues/18)
 - Mod body models drawn only on players, not on armour stands, mannequins or zombies: [#19](https://github.com/thomasxd24/horizon-mekanism/issues/19)
 - Tied balloons invisible (mod entities skip render-state modifier hooks): [#20](https://github.com/thomasxd24/horizon-mekanism/issues/20)
-- Launcher: commit links fail to unpack on Windows ([draft](issues/launcher-unpack-stream.md)): [#21](https://github.com/thomasxd24/horizon-mekanism/issues/21)
 
 ## Resolved upstream
 

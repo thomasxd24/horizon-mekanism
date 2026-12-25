@@ -161,8 +161,8 @@ horizon-launcher mods update-github mekanism_horizon   # later, for each new ver
 
 Use the repository link as above, not a `commit/` or `tree/` link: the repository link follows the
 latest release, a single `.hmod` that CI publishes for every green commit on `main`. A commit link
-makes the launcher unpack the whole repository archive instead, which often fails on Windows with
-"Could not unpack the source" ([docs/issues/launcher-unpack-stream.md](docs/issues/launcher-unpack-stream.md)).
+makes the launcher download and unpack the whole repository instead, which is slower and stays on
+that commit.
 
 > [!IMPORTANT]
 > **Installed it before December 2026 under the id `mekanism`?** The mod's id is now `mekanism_horizon`.
