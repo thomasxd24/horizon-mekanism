@@ -153,10 +153,10 @@ fn send(host: &mut dyn ServerHost, level: LevelRef, front: [i32; 3], facing: Dir
 }
 
 /// The sorter's enabled filters (`getEnabledFilters`), an item filter with its item and id.
-struct Enabled(Vec<(SorterFilter, Option<(ItemStack, String)>)>);
+pub struct Enabled(pub Vec<(SorterFilter, Option<(ItemStack, String)>)>);
 
 impl Enabled {
-    fn read(host: &dyn Host, nbt: &Compound) -> Self {
+    pub fn read(host: &dyn Host, nbt: &Compound) -> Self {
         let filters = sorter_filters::read(nbt).into_iter().filter(|f| f.enabled && f.has_filter());
         let with_item = filters.map(|f| {
             let item = if f.mode == crate::filters::Mode::Item { host.item_from_snbt(&f.item) } else { None };
@@ -170,7 +170,7 @@ impl Enabled {
     }
 
     /// Which of them name `stack` (one item).
-    fn naming(&self, host: &dyn Host, stack: &ItemStack) -> Vec<bool> {
+    pub fn naming(&self, host: &dyn Host, stack: &ItemStack) -> Vec<bool> {
         let id = stack.item().id(host);
         let needs_tags = self.0.iter().any(|(f, _)| f.mode == crate::filters::Mode::Tag);
         let tags = if needs_tags { crate::filters::item_tags(host, stack) } else { Vec::new() };
@@ -397,7 +397,7 @@ impl mod_api::BlockEntityPart for Sorter {
         if crate::machine_screen::window_covers(&spec(), event.at) || !event.lines.is_empty() {
             return;
         }
-        sorter_filters::tooltip(host, event.at, &data, event.lines);
+        sorter_filters::tooltip(host, event.at, Some(&data), event.lines);
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenDrawEvent<'_>) {

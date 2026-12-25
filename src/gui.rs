@@ -263,15 +263,97 @@ pub fn holder(draw: &mut dyn DrawContext, rect: [f32; 4]) {
 /// Mekanism's title colour (`titleTextColor`).
 pub const TEXT: u32 = 0xFF_40_40_40;
 
+/// `IFancyFontRenderer.getOverflowedBy`: how far a text `over` pixels too long is scrolled
+/// `seconds` after its screen opened.
+pub fn overflowed(over: f64, seconds: f64) -> f64 {
+    /// `ActiveTextCollector.PERIOD_PER_SCROLLED_PIXEL` and `MIN_SCROLL_PERIOD`.
+    const PERIOD: [f64; 2] = [0.5, 3.0];
+    let period = (over * PERIOD[0]).max(PERIOD[1]);
+    let speed = -(std::f64::consts::TAU * seconds / period).cos();
+    ((std::f64::consts::FRAC_PI_2 * speed).sin() / 2.0 + 0.5) * over
+}
+
+thread_local! {
+    /// When the screen first drew a text that scrolls (`getTimeOpened`).
+    static OPENED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// Seconds since the open screen first asked.
+pub fn seconds_open() -> f64 {
+    OPENED.with(|o| {
+        let at = o.get().unwrap_or_else(std::time::Instant::now);
+        o.set(Some(at));
+        at.elapsed().as_secs_f64()
+    })
+}
+
+/// A screen closed: the next one's texts start over.
+pub fn closed() {
+    OPENED.with(|o| o.set(None));
+}
+
+/// `drawScrollingString`: `text` at `at`, scrolling to and fro in `width` when it is longer.
+pub fn scroll_text(draw: &mut dyn DrawContext, text: &str, at: [f32; 2], width: f32, color: u32, scale: f32) {
+    let over = draw.text_width(text) * scale - width;
+    if over <= 0.0 {
+        draw.text_scaled(text, at, color, false, scale);
+        return;
+    }
+    let x = at[0] - overflowed(f64::from(over), seconds_open()) as f32;
+    let clipped = draw.push_clip([at[0], at[1] - 1.0, width, 10.0 * scale + 1.0]).is_ok();
+    draw.text_scaled(text, [x, at[1]], color, false, scale);
+    if clipped {
+        let _ = draw.pop_clip();
+    }
+}
+
+/// `GuiDigitalSwitch`, 15 × 17 at `at`: on above off, the state's half lit.
+pub fn digital_switch(host: &dyn mod_api::ClientHost, draw: &mut dyn DrawContext, at: [f32; 2], on: bool) {
+    for (i, (lit, key)) in [(on, "boolean.mekanism.on"), (!on, "boolean.mekanism.off")].into_iter().enumerate() {
+        let r = [at[0], at[1] + 9.0 * i as f32, 15.0, 8.0];
+        draw.sprite(if lit { "mekanism:switch/selected" } else { "mekanism:switch/unselected" }, [0.0, 0.0, 15.0, 8.0], r, None);
+        let label = crate::mb_screen::tr(host, key, &[]);
+        let w = draw.text_width(&label) * 0.6;
+        draw.text_scaled(&label, [r[0] + (15.0 - w) / 2.0, r[1] + 1.8], 0xFF_10_10_10, false, 0.6);
+    }
+}
+
+/// `GuiScreenSwitch`: an inner screen 22 high with `label` and a switch at its right end.
+pub const SWITCH_HEIGHT: f32 = 22.0;
+pub fn screen_switch(host: &dyn mod_api::ClientHost, draw: &mut dyn DrawContext, r: [f32; 4], label: &str, on: bool) {
+    crate::mb_screen::inner_screen(draw, r, &[], 1.0);
+    scroll_text(draw, label, [r[0] + 4.0, r[1] + 4.0], r[2] - 8.0 - 17.0, 0xFF_3C_FE_9A, 1.0);
+    digital_switch(host, draw, [r[0] + r[2] - 17.0, r[1] + 2.0], on);
+}
+/// The switch itself in a [`screen_switch`] at `r`, what a click must hit.
+pub fn switch_part(r: [f32; 4]) -> [f32; 4] {
+    [r[0] + r[2] - 17.0, r[1] + 2.0, 15.0, 17.0]
+}
+
+/// The check mark at the right end of a text field (`GuiTextField.addCheckmarkButton`): as wide
+/// as the field is high.
+pub fn checkmark(field: [f32; 4]) -> [f32; 4] {
+    [field[0] + field[2] - field[3], field[1], field[3], field[3]]
+}
+/// Draws it, `digital` or as a plain button, lit while there is something to enter.
+pub fn draw_checkmark(draw: &mut dyn DrawContext, field: [f32; 4], digital: bool, active: bool) {
+    let r = checkmark(field);
+    if digital {
+        let frame = if active { "mekanism:button_digital" } else { "mekanism:button_digital_inactive" };
+        sliced(draw, frame, [3.0, 3.0], 1.0, r);
+        whole(draw, "mekanism:button/checkmark_digital", r, None);
+    } else {
+        image_button(draw, r, "mekanism:button/checkmark", active);
+    }
+}
+
 /// `GuiMekanism.renderTitleText` / `renderTitleTextWithOffset`: `title` centred between `span`
-/// (x from the screen's left) at `y`, 4 pixels clear of each end, shrunk to fit where Mekanism
-/// would scroll it. Screens that draw it set `own_labels`, so Horizon draws no title of its own.
+/// (x from the screen's left) at `y`, 4 pixels clear of each end, scrolling to and fro where it
+/// is longer. Screens that draw it set `own_labels`, so Horizon draws no title of its own.
 pub fn title(draw: &mut dyn DrawContext, origin: [f32; 2], title: &str, span: [f32; 2], y: f32) {
     let room = (span[1] - span[0] - 8.0).max(1.0);
-    let w = draw.text_width(title);
-    let scale = if w > room { room / w } else { 1.0 };
-    let x = span[0] + (span[1] - span[0] - w * scale) / 2.0;
-    draw.text_scaled(title, [origin[0] + x, origin[1] + y + (1.0 - scale) * 4.0], TEXT, false, scale);
+    let w = draw.text_width(title).min(room);
+    scroll_text(draw, title, [origin[0] + (span[0] + span[1] - w) / 2.0, origin[1] + y], room, TEXT, 1.0);
 }
 
 /// `GuiMekanism.renderInventoryText`: the player inventory's label (`container.inventory`) at
@@ -822,19 +904,34 @@ mod tests {
         fn text_width(&self, text: &str) -> f32 {
             6.0 * text.chars().count() as f32
         }
+        fn push_clip(&mut self, r: [f32; 4]) -> Result<(), mod_api::GuiClipRefusal> {
+            self.0.push(("clip".into(), [r[0], r[2]], 0.0));
+            Ok(())
+        }
+        fn pop_clip(&mut self) -> Result<(), mod_api::GuiClipRefusal> {
+            Ok(())
+        }
     }
 
     #[test]
-    fn titles_are_centred_once_and_shrink_to_fit() {
+    fn long_texts_scroll_to_and_fro() {
+        assert!(overflowed(72.0, 0.0).abs() < 1e-9, "from the start");
+        // 36 s for 72 pixels: at the end halfway through.
+        assert!((overflowed(72.0, 18.0) - 72.0).abs() < 1e-9);
+        assert!((overflowed(72.0, 9.0) - 36.0).abs() < 1e-9);
+        assert!((overflowed(2.0, 1.5) - 2.0).abs() < 1e-9, "3 s at least");
+    }
+
+    #[test]
+    fn titles_are_centred_once_and_scroll_when_too_long() {
         let mut d = Texts::default();
         title(&mut d, [100.0, 50.0], "Energy Cube", [0.0, 176.0], 6.0);
         assert_eq!(d.0, vec![("Energy Cube".to_owned(), [100.0 + (176.0 - 66.0) / 2.0, 56.0], 1.0)]);
-        // Too long for 24..176 less 4 each side: scaled to 144 pixels, still centred.
+        // Too long for 24..176 less 4 each side: cut to those 144 pixels, from its start at first.
         let mut d = Texts::default();
         title(&mut d, [0.0, 0.0], &"x".repeat(36), [24.0, 176.0], 6.0);
-        let (_, at, scale) = d.0[0].clone();
-        assert!((216.0 * scale - 144.0).abs() < 1e-3, "{scale}");
-        assert!((at[0] - 28.0).abs() < 1e-3, "{at:?}");
+        assert_eq!(d.0[0], ("clip".to_owned(), [28.0, 144.0], 0.0));
+        assert!((d.0[1].1[0] - 28.0).abs() < 0.5 && d.0[1].2 == 1.0, "{:?}", d.0);
         let mut d = Texts::default();
         inventory_label(&mut d, [10.0, 20.0], "Inventory", [8.0, 72.0]);
         assert_eq!(d.0, vec![("Inventory".to_owned(), [18.0, 92.0], 1.0)]);

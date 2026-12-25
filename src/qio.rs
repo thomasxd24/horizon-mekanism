@@ -283,6 +283,12 @@ pub fn stored(host: &dyn Host, freq: &str) -> (Vec<(Compound, u64)>, u64, usize)
     (all, items, types)
 }
 
+/// Items stored, items that fit, types stored, types that fit (`getTotalItemCount` ...).
+fn frequency_totals(host: &dyn Host, freq: &str) -> [u64; 4] {
+    let (all, room, types) = stored(host, freq);
+    [all.iter().map(|(_, n)| n).sum(), room, all.len() as u64, types as u64]
+}
+
 fn write_drive(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], slot: u32, stack: ItemStack) -> bool {
     let Some(entity) = host.block_entity(level, pos) else { return false };
     let r: Result<bool, ()> = host.transaction(|h, tx| Ok(entity.set_item_slot(h, tx, slot, Some(stack)).unwrap_or(false)));
@@ -324,12 +330,9 @@ pub fn remove(host: &mut dyn ServerHost, freq: &str, item: &Compound, count: u64
     count - left
 }
 
-/// The frequency a QIO block is on: its named one, else its frequency slot's item.
-fn freq_in(host: &dyn Host, nbt: &Compound, items: &[Option<ItemStack>], slot: usize) -> Option<String> {
-    if let Some(k) = crate::frequencies::of(nbt).filter(|k| !crate::frequencies::deleted(KIND, k)) {
-        return Some(crate::frequencies::link(&k));
-    }
-    items.get(slot)?.as_ref().map(|s| crate::teleporter::frequency(host, s))
+/// The frequency a QIO block is on.
+fn freq_in(nbt: &Compound) -> Option<String> {
+    crate::frequencies::of(nbt).filter(|k| !crate::frequencies::deleted(KIND, k)).map(|k| crate::frequencies::link(&k))
 }
 
 const KIND: &str = "qio";
@@ -338,17 +341,10 @@ const IDS: [&str; 5] = [DRIVE_ARRAY, DASHBOARD, IMPORTER, EXPORTER, REDSTONE_ADA
 /// The frequency of the QIO block at `pos`, if one is there and on a frequency.
 pub fn block_frequency(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<String> {
     let id = level.block_state(host, pos)?.block().id(host);
-    let slot = match id.as_str() {
-        DRIVE_ARRAY => ARRAY_FREQ,
-        DASHBOARD => DASH_FREQ,
-        IMPORTER | EXPORTER => IO_FREQ,
-        REDSTONE_ADAPTER => RA_FREQ,
-        _ => return None,
-    };
-    let be = host.block_entity(level, pos)?;
-    let nbt = be.data(host).unwrap_or_default();
-    let item = be.item_slot(host, slot as u32).ok().flatten();
-    freq_in(host, &nbt, std::slice::from_ref(&item), 0)
+    if !IDS.contains(&id.as_str()) {
+        return None;
+    }
+    freq_in(&host.block_entity(level, pos)?.data(host)?)
 }
 
 /// A frequency typed in a QIO block's frequency window.
@@ -363,10 +359,6 @@ pub fn set_frequency(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], tex
     }
     if let Some((sort, descending)) = parse_sort(text) {
         let _ = set_sort(host, player, pos, sort, descending);
-        return;
-    }
-    if text.starts_with(crate::filters::PREFIX) {
-        let _ = set_filter_text(host, player, pos, text);
         return;
     }
     crate::frequencies::set_typed(host, KIND, &IDS, player, pos, text);
@@ -404,21 +396,6 @@ fn set_search(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], query: &st
     patch.insert("search".into(), Tag::String(query.trim().to_lowercase().as_str().into()));
     // A new search starts on the first page.
     patch.insert("row".into(), Tag::Int(0));
-    be.merge_data(host, patch).ok().map(|_| ())
-}
-
-fn set_filter_text(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text: &str) -> Option<()> {
-    let (n, typed) = crate::filters::parse_typed(text, FILTERS)?;
-    let level = [IMPORTER, EXPORTER].iter().find_map(|id| crate::text_input::near(host, player, pos, id))?;
-    let be = host.block_entity(level, pos)?;
-    let data = be.data(&*host)?;
-    let mut config = crate::filters::read(&data, FILTERS);
-    if config[n].mode == crate::filters::Mode::Item {
-        return None;
-    }
-    config[n].text = typed;
-    let mut patch = Compound::new();
-    crate::filters::write(&mut patch, &config);
     be.merge_data(host, patch).ok().map(|_| ())
 }
 
@@ -597,8 +574,8 @@ pub(crate) fn grid(x: f32, y: f32, cols: usize, n: usize) -> Vec<Option<[f32; 2]
 struct DriveArray;
 
 /// `GuiQIODriveArray`: 40 taller than a plain screen, the drives from (34, 70), the frequency's
-/// inner screen at (15, 19). The port's frequency item slot hangs off the left edge, in the
-/// holder the redstone adapter also has.
+/// inner screen at (15, 19). The last slot held the port's frequency item
+/// once (`adopt_item`): off the screen.
 const ARRAY_SIZE: [f32; 2] = [176.0, 206.0];
 const ARRAY_SCREEN: [f32; 4] = [15.0, 19.0, ARRAY_SIZE[0] - 32.0, 46.0];
 /// The items and types bars (`GuiDigitalBar`, 50 wide), in `GuiQIOFrequencyDataScreen`.
@@ -609,7 +586,7 @@ const ARRAY_BARS: [[f32; 4]; 2] = [
 
 fn array_slots() -> Vec<Option<[f32; 2]>> {
     let mut slots = grid(34.0, 70.0, 6, DRIVE_SLOTS);
-    slots.push(Some(RA_SLOTS[0]));
+    slots.push(Some([-10_000.0, -10_000.0]));
     slots
 }
 
@@ -659,7 +636,7 @@ impl mod_api::BlockEntityPart for DriveArray {
         if (event.slot as usize) < DRIVE_SLOTS {
             return Some(DRIVE_KEYS.get().is_some_and(|k| k.contains(&event.stack.item())));
         }
-        None
+        Some(false)
     }
 
     fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
@@ -669,7 +646,8 @@ impl mod_api::BlockEntityPart for DriveArray {
         resize(&mut fields, DRIVE_SLOTS + 1, ARRAY_DATA);
         let here: Place = (host.dimension().to_owned(), event.pos);
         let now = level.game_time(&*host).unwrap_or(0);
-        let freq = freq_in(&*host, &fields.nbt, &fields.items, ARRAY_FREQ);
+        crate::frequencies::adopt_item(host, level, event.pos, KIND, &mut fields.nbt, &mut fields.items[ARRAY_FREQ]);
+        let freq = freq_in(&fields.nbt);
         {
             let mut all = ARRAYS.lock().unwrap();
             for list in all.values_mut() {
@@ -727,7 +705,6 @@ impl mod_api::BlockEntityPart for DriveArray {
         }
         let [ox, oy] = event.origin;
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
-        crate::gui::slot_holder(&mut *event.draw, at(RA_FREQ_HOLDER), true);
         crate::gui::background(&mut *event.draw, event.origin, ARRAY_SIZE, &array_slots(), |_| crate::gui::SlotKind::Normal, [8.0, 124.0]);
         let tr = |k: &str| host.translate(k).unwrap_or_else(|| k.to_owned());
         // `GuiQIOFrequencyDataScreen`: the frequency's name (nothing without one), then a bar
@@ -1100,9 +1077,9 @@ impl mod_api::BlockEntityPart for Dashboard {
         {
             return Some(false);
         }
-        // With a named frequency the frequency item slot does nothing: a shift-click goes past it
-        // into the deposit slot, so into the frequency (`QIOItemViewerContainer.quickMoveStack`).
-        Some(slot == DEPOSIT || slot == DASH_FREQ && crate::frequencies::of(&event.entity.nbt).is_none() || CRAFT_GRID.contains(&slot))
+        // A shift-click goes into the deposit slot, so into the frequency
+        // (`QIOItemViewerContainer.quickMoveStack`).
+        Some(slot == DEPOSIT || CRAFT_GRID.contains(&slot))
     }
 
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
@@ -1150,7 +1127,8 @@ impl mod_api::BlockEntityPart for Dashboard {
         let before = (*event.entity).clone();
         let mut fields = before.clone();
         resize(&mut fields, DASH_SLOTS, DASH_DATA);
-        let freq = freq_in(&*host, &fields.nbt, &fields.items, DASH_FREQ);
+        crate::frequencies::adopt_item(host, level, event.pos, KIND, &mut fields.nbt, &mut fields.items[DASH_FREQ]);
+        let freq = freq_in(&fields.nbt);
         window(&*host, &mut fields, event.pos, DASH_OWN);
         let shown = read_view(&fields.nbt);
         let shifted = SHIFTED.lock().unwrap().remove(&(host.dimension().to_owned(), event.pos));
@@ -1610,6 +1588,8 @@ fn dash_slots(rows: usize) -> Vec<Option<[f32; 2]>> {
 
 // ------------------------------------------------------------------ importer and exporter
 
+/// The slots of the port's old frequency item and nine filter items: emptied on the first tick
+/// (`adopt_item`, `migrate_filters`) and off the screen.
 const IO_FREQ: usize = 0;
 const IO_FILTERS: std::ops::Range<usize> = 1..1 + FILTERS;
 /// Speed upgrades (`AttributeUpgradeSupport.QIO_FILTER_HANDLER`).
@@ -1617,21 +1597,37 @@ const IO_UPGRADE: usize = 1 + FILTERS;
 /// The upgrade output; the input is [`IO_UPGRADE`].
 const IO_UPGRADES: [usize; 2] = [IO_UPGRADE, IO_UPGRADE + 1];
 pub(crate) const IO_SLOTS: usize = IO_UPGRADE + 2;
-/// Menu data: the frequency window's, then "without filter", then the filters', then the
-/// redstone control, then the exporter's round robin.
+/// Menu data: the frequency window's, then "without filter", then the filter list's hash
+/// (`sorter_filters::hash`), the redstone control, the exporter's round robin, and the
+/// frequency's items, capacity, types and type capacity ([`split`]).
 const IO_WITHOUT: usize = crate::frequencies::WINDOW_DATA;
 const IO_FILTER_DATA: usize = IO_WITHOUT + 1;
-const IO_REDSTONE: usize = IO_FILTER_DATA + crate::filters::data_len(FILTERS);
+const IO_REDSTONE: usize = IO_FILTER_DATA + 1;
 const IO_RR: usize = IO_REDSTONE + 1;
-pub(crate) const IO_DATA: usize = IO_RR + 1;
-/// Menu buttons: filter modes, "without filter", and the window's nothing.
-const IO_MODE: i32 = 500;
+const IO_STORED: usize = IO_RR + 1;
+pub(crate) const IO_DATA: usize = IO_STORED + 8;
+/// Menu buttons: "without filter" and round robin.
 const IO_WITHOUT_BUTTON: i32 = 520;
 const IO_RR_BUTTON: i32 = 521;
-const IO_TOGGLE: [f32; 4] = [8.0, 16.0, 160.0, 11.0];
-/// The exporter's round robin switch (`GuiQIOExporter`'s second `GuiScreenSwitch`), under the
-/// filters, left of the upgrade slot.
-const IO_RR_TOGGLE: [f32; 4] = [36.0, 54.0, 110.0, 11.0];
+/// `GuiQIOFilterHandler`: 60 wider and 74 higher than a plain screen, the inventory 30 further
+/// right, the frequency on the inner screen under the title.
+const IO_SIZE: [f32; 2] = [236.0, 240.0];
+const IO_INVENTORY: [f32; 2] = [38.0, 158.0];
+const IO_SCREEN: [f32; 4] = [9.0, 16.0, 218.0, 12.0];
+
+/// `GuiScreenSwitch`: "without filter", the whole width on an importer; the exporter's round
+/// robin beside it (`GuiQIOExporter`).
+fn io_switches(export: bool) -> Vec<[f32; 4]> {
+    let h = crate::gui::SWITCH_HEIGHT;
+    let w = if export { 108.0 } else { 218.0 };
+    let mut r = vec![[9.0, 122.0, w, h]];
+    r.extend(export.then_some([9.0 + w + 2.0, 122.0, w, h]));
+    r
+}
+
+fn io_owner(export: bool) -> crate::sorter_filters::Owner {
+    if export { crate::sorter_filters::Owner::Exporter } else { crate::sorter_filters::Owner::Importer }
+}
 
 /// The exporter's round robin: on, and the transporter target it sent to last
 /// (`roundRobin`, `rrTarget`).
@@ -1659,10 +1655,6 @@ fn write_rr_target(nbt: &mut Compound, target: Option<([i32; 3], mod_api::Direct
     }
 }
 
-fn io_window(id: &'static str) -> crate::filters::Window {
-    crate::filters::Window { menu: id, rows: FILTERS, requires: false, flag: ("", ""), extra: 0.0, width: 176.0, mode_button: IO_MODE, requires_button: IO_MODE + 10, nothing: crate::sides::button::NOTHING }
-}
-
 /// `getUpgradeEffect`: 64 items and 1 type, plus half that per speed upgrade.
 pub fn transit(speed: u32) -> (u32, u32) {
     let effect = |base: f32| (base + base * speed as f32 / 2.0).round() as u32;
@@ -1671,42 +1663,54 @@ pub fn transit(speed: u32) -> (u32, u32) {
 
 /// The importer's or exporter's enabled filters.
 struct IoFilters {
-    filters: Vec<(crate::filters::Filter, Option<String>)>,
+    filters: crate::sorter::Enabled,
     without: bool,
 }
 
 impl IoFilters {
-    fn read(host: &dyn Host, nbt: &Compound, items: &[Option<ItemStack>], without_default: bool) -> Self {
-        let config = crate::filters::read(nbt, FILTERS);
-        let mut filters = Vec::new();
-        for (i, f) in config.into_iter().enumerate() {
-            match f.mode {
-                crate::filters::Mode::Item => {
-                    let slot = items.get(IO_FILTERS.start + i).and_then(Option::as_ref).map(|st| st.item().id(host));
-                    if let Some(id) = crate::filters::item_of(&f, slot) {
-                        filters.push((f, Some(id)));
-                    }
-                }
-                _ if f.text.is_empty() => {}
-                _ => filters.push((f, None)),
-            }
-        }
+    fn read(host: &dyn Host, nbt: &Compound, without_default: bool) -> Self {
         let without = match nbt.get(&"without_filter".into()) {
             Some(Tag::Byte(b)) => *b != 0,
             _ => without_default,
         };
-        IoFilters { filters, without }
+        IoFilters { filters: crate::sorter::Enabled::read(host, nbt), without }
+    }
+
+    fn none(&self) -> bool {
+        self.filters.0.is_empty()
     }
 
     /// Whether a stack passes (`QIOFilter.canFilter`, or "without filter" when there are none).
     fn passes(&self, host: &dyn Host, stack: &ItemStack) -> bool {
-        if self.filters.is_empty() {
+        if self.none() {
             return self.without;
         }
-        let id = stack.item().id(host);
-        let needs_tags = self.filters.iter().any(|(f, _)| f.mode == crate::filters::Mode::Tag);
-        let tags = if needs_tags { item_tags(host, stack) } else { Vec::new() };
-        self.filters.iter().any(|(f, item)| crate::filters::matches(f, item.as_deref(), &id, &tags))
+        self.filters.naming(host, stack).into_iter().any(|named| named)
+    }
+}
+
+/// Moves an old importer's or exporter's nine filter rows into the list, and gives the items in
+/// their slots back.
+fn migrate_filters(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], fields: &mut mod_api::item::containers::ModBlockEntityFields) {
+    use crate::sorter_filters as list;
+    if !fields.nbt.contains_key(&list::KEY.into()) {
+        let rows = crate::filters::read(&fields.nbt, FILTERS);
+        let items: Vec<String> = rows
+            .iter()
+            .zip(IO_FILTERS)
+            .map(|(f, slot)| {
+                let id = crate::filters::item_of(f, fields.items[slot].as_ref().map(|s| s.item().id(&*host)));
+                id.and_then(|id| host.item_key(&mod_api::Identifier::parse(&id).ok()?)).and_then(|k| list::one(&*host, &ItemStack::of(k))).unwrap_or_default()
+            })
+            .collect();
+        let filters = list::from_legacy(&fields.nbt, &items);
+        list::write(&mut fields.nbt, &filters);
+        fields.nbt.remove(&"filter_config".into());
+    }
+    for slot in IO_FILTERS {
+        if let Some(stack) = fields.items[slot].take() {
+            let _ = level.pop_resource(host, [pos[0], pos[1] + 1, pos[2]], stack);
+        }
     }
 }
 
@@ -1754,7 +1758,7 @@ fn import(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], freq: &str,
 /// transporter it sends as the transporter's own outputters do, round robin over its
 /// destinations when `rr` is given (`recalculateRRPath`, the target kept in it).
 fn export(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], freq: &str, filters: &IoFilters, (count, types): (u32, u32), mut rr: Option<&mut Option<([i32; 3], mod_api::Direction)>>) {
-    if filters.filters.is_empty() && !filters.without {
+    if filters.none() && !filters.without {
         return;
     }
     let facing = crate::sides::facing(&*host, level, pos);
@@ -1830,23 +1834,23 @@ impl mod_api::BlockEntityPart for Mover {
         let before = (*event.entity).clone();
         let mut fields = before.clone();
         resize(&mut fields, IO_SLOTS, IO_DATA);
-        let freq = freq_in(&*host, &fields.nbt, &fields.items, IO_FREQ);
+        crate::frequencies::adopt_item(host, level, event.pos, KIND, &mut fields.nbt, &mut fields.items[IO_FREQ]);
+        migrate_filters(host, level, event.pos, &mut fields);
+        let freq = freq_in(&fields.nbt);
         window(&*host, &mut fields, event.pos, 0);
         set_active(host, level, event.pos, freq.is_some());
         // Importers take everything without a filter by default, exporters nothing.
-        let filters = IoFilters::read(&*host, &fields.nbt, &fields.items, !self.export);
+        let filters = IoFilters::read(&*host, &fields.nbt, !self.export);
         let speed = crate::upgrade_install::tick(&*host, "qio_importer", &mut fields.items, IO_UPGRADES, &mut fields.nbt).upgrades().speed;
         crate::upgrade_install::send(host, event.pos, &mut fields.nbt);
-        let mut config = crate::filters::read(&fields.nbt, FILTERS);
-        if crate::filters::settle(&mut config, |i| fields.items[IO_FILTERS.start + i].is_none()) {
-            crate::filters::write(&mut fields.nbt, &config);
-        }
-        let ids: Vec<String> = IO_FILTERS
-            .zip(&config)
-            .map(|(i, f)| crate::filters::item_of(f, fields.items[i].as_ref().map(|st| st.item().id(&*host))).unwrap_or_default())
-            .collect();
         fields.data[IO_WITHOUT] = i32::from(filters.without);
-        fields.data[IO_FILTER_DATA..IO_REDSTONE].copy_from_slice(&crate::filters::menu_data(&config, &ids));
+        fields.data[IO_FILTER_DATA] = crate::sorter_filters::hash(&crate::sorter_filters::read(&fields.nbt));
+        if crate::mb_screen::viewed(host.dimension(), event.pos) {
+            let stored = freq.as_ref().map_or([0; 4], |f| frequency_totals(&*host, f));
+            for (i, v) in stored.into_iter().enumerate() {
+                fields.data[IO_STORED + 2 * i..IO_STORED + 2 * i + 2].copy_from_slice(&split(v));
+            }
+        }
         // `frequency != null && canFunction()`: else the delay waits too.
         let can_function = crate::redstone::check(&*host, level, event.pos, &mut fields.nbt);
         fields.data[IO_REDSTONE] = crate::redstone::data(&fields.nbt);
@@ -1875,41 +1879,47 @@ impl mod_api::BlockEntityPart for Mover {
     }
 
     fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
-        Some(Screen { width: 176.0, height: 166.0, slots: crate::machine::screen_slots(io_slots()), inventory_y: 84.0, inventory_x: 8.0, own_background: true, own_labels: true, ..Default::default() })
+        Some(Screen {
+            width: IO_SIZE[0],
+            height: IO_SIZE[1],
+            slots: crate::machine::screen_slots(io_slots()),
+            inventory_x: IO_INVENTORY[0],
+            inventory_y: IO_INVENTORY[1],
+            own_background: true,
+            own_labels: true,
+            ..Default::default()
+        })
     }
 
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
         let [ox, oy] = event.origin;
         let d = event.data;
-        crate::gui::background(&mut *event.draw, event.origin, [176.0, 166.0], &io_slots(), |_| crate::gui::SlotKind::Extra, [8.0, 84.0]);
+        crate::gui::background(&mut *event.draw, event.origin, IO_SIZE, &io_slots(), |_| crate::gui::SlotKind::Extra, IO_INVENTORY);
         let id = if self.export { EXPORTER } else { IMPORTER };
-        // `GuiQIOFilterHandler`: the title at y 6. Adapted: Mekanism's 236 wide panel has its
-        // inventory and the label 30 further right; this one is 176 wide, so both start at 8.
+        // `GuiQIOFilterHandler`: the title at y 6, the inventory label at (38, 146).
         let tr = |k: &str| host.translate(k).unwrap_or_else(|| k.to_owned());
         let title = tr(if self.export { "block.mekanism.qio_exporter" } else { "block.mekanism.qio_importer" });
-        crate::gui::title(&mut *event.draw, event.origin, &title, [0.0, 176.0], 6.0);
-        crate::gui::inventory_label(&mut *event.draw, event.origin, &tr("container.inventory"), [8.0, 72.0]);
+        crate::gui::title(&mut *event.draw, event.origin, &title, [0.0, IO_SIZE[0]], 6.0);
+        crate::gui::inventory_label(&mut *event.draw, event.origin, &tr("container.inventory"), [IO_INVENTORY[0], IO_INVENTORY[1] - 12.0]);
         if d.len() >= IO_DATA {
+            let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+            let screen = at(IO_SCREEN);
+            crate::mb_screen::inner_screen(&mut *event.draw, screen, &[], 1.0);
+            let line = match crate::frequencies::current(&d[6..]) {
+                Some((name, _)) => crate::mb_screen::tr(host, "frequency.mekanism.format", &[&name]),
+                None => tr("frequency.mekanism.none"),
+            };
+            crate::gui::scroll_text(&mut *event.draw, &line, [screen[0] + 3.0, screen[1] + 2.0], screen[2] - 6.0, 0xFF_3C_FE_9A, 1.0);
             let pos: [i32; 3] = std::array::from_fn(|i| (d[2 * i] << 16) | (d[2 * i + 1] & 0xFFFF));
-            io_window(id).draw(host, &mut *event.draw, event.origin, &d[IO_FILTER_DATA..], pos);
-            // "Import / Export Without Filter" (`GuiQIOImporter`'s toggle).
-            let key = if self.export { "qio.mekanism.export_without_filter" } else { "qio.mekanism.import_without_filter" };
-            let label = host.translate(key).unwrap_or_else(|| key.to_owned());
-            let on = d[IO_WITHOUT] != 0;
-            let state = host.translate(if on { "boolean.mekanism.on" } else { "boolean.mekanism.off" }).unwrap_or_default();
-            let r = [ox + IO_TOGGLE[0], oy + IO_TOGGLE[1], IO_TOGGLE[2], IO_TOGGLE[3]];
-            crate::mb_screen::button(&mut *event.draw, r, &format!("{label} {state}"), true, if on { 0xFF_00_70_00 } else { 0xFF_60_60_60 });
-            if self.export {
-                let label = host.translate("qio.mekanism.exporter.round_robin").unwrap_or_default();
-                let on = d[IO_RR] != 0;
-                let state = host.translate(if on { "boolean.mekanism.on" } else { "boolean.mekanism.off" }).unwrap_or_default();
-                let r = [ox + IO_RR_TOGGLE[0], oy + IO_RR_TOGGLE[1], IO_RR_TOGGLE[2], IO_RR_TOGGLE[3]];
-                crate::mb_screen::button(&mut *event.draw, r, &format!("{label} {state}"), true, if on { 0xFF_00_70_00 } else { 0xFF_60_60_60 });
+            crate::sorter_filters::draw_list(host, &mut *event.draw, event.origin, io_owner(self.export), pos, d[IO_FILTER_DATA]);
+            let keys = [if self.export { "qio.mekanism.export_without_filter" } else { "qio.mekanism.import_without_filter" }, "qio.mekanism.exporter.round_robin"];
+            for ((r, key), slot) in io_switches(self.export).into_iter().zip(keys).zip([IO_WITHOUT, IO_RR]) {
+                crate::gui::screen_switch(host, &mut *event.draw, at(r), &tr(key), d[slot] != 0);
             }
         }
         window_of(id).draw(host, &mut *event.draw, event.origin, event.data);
         if let Some(&v) = d.get(IO_REDSTONE) {
-            crate::redstone::draw_tab(&mut *event.draw, event.origin, 176.0, crate::redstone::shown(v));
+            crate::redstone::draw_tab(&mut *event.draw, event.origin, IO_SIZE[0], crate::redstone::shown(v));
         }
         crate::machine_screen::draw_tab(io_spec(self.export), &mut *event.draw, event.origin);
     }
@@ -1921,27 +1931,33 @@ impl mod_api::BlockEntityPart for Mover {
         if let Some(b) = crate::machine_screen::click(&io_spec(self.export), event.at, event.right) {
             return Some(b);
         }
-        if let Some(b) = io_window(id).click(event.data.get(IO_FILTER_DATA..).unwrap_or_default(), event.at, None) {
+        let buttons = [(IO_WITHOUT, IO_WITHOUT_BUTTON), (IO_RR, IO_RR_BUTTON)];
+        for (r, (slot, button)) in io_switches(self.export).into_iter().zip(buttons) {
+            if crate::mb_screen::inside(event.at, crate::gui::switch_part(r)) {
+                beep(slot);
+                return Some(button);
+            }
+        }
+        if let Some(b) = window_of(id).click(event.at, event.right, event.data) {
             return Some(b);
         }
-        if crate::mb_screen::inside(event.at, IO_TOGGLE) {
-            beep(IO_WITHOUT);
-            return Some(IO_WITHOUT_BUTTON);
-        }
-        if self.export && crate::mb_screen::inside(event.at, IO_RR_TOGGLE) {
-            beep(IO_RR);
-            return Some(IO_RR_BUTTON);
-        }
-        window_of(id).click(event.at, event.right, event.data)
+        let own = [0.0, 0.0, IO_SIZE[0], IO_INVENTORY[1] - 1.0];
+        crate::mb_screen::inside(event.at, own).then(|| crate::sorter_filters::click(host, event.at, event.right))
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
         let id = if self.export { EXPORTER } else { IMPORTER };
-        if self.export && crate::mb_screen::inside(event.at, IO_RR_TOGGLE) {
+        if io_switches(self.export).get(1).is_some_and(|r| crate::mb_screen::inside(event.at, *r)) {
             event.lines.push(host.translate("qio.mekanism.exporter.round_robin.description").unwrap_or_default());
         }
         window_of(id).tooltip(host, event.at, event.data, event.lines);
-        io_window(id).tooltip(host, event.data.get(IO_FILTER_DATA..).unwrap_or_default(), event.at, event.lines);
+        crate::sorter_filters::tooltip(host, event.at, None, event.lines);
+        // `getFrequencyTooltip`.
+        if crate::mb_screen::inside(event.at, IO_SCREEN) && event.data.len() >= IO_DATA && event.data[6] != 0 {
+            let [items, room, types, most] = std::array::from_fn(|i| grouped(join(event.data, IO_STORED + 2 * i)));
+            event.lines.push(crate::mb_screen::tr(host, "qio.mekanism.items_detail", &[&items, &room]));
+            event.lines.push(crate::mb_screen::tr(host, "qio.mekanism.types_detail", &[&types, &most]));
+        }
         if let Some(&v) = event.data.get(IO_REDSTONE) {
             event.lines.extend(crate::machine_screen::tooltip(host, &io_spec(self.export), 0, 0, 0, event.at, crate::redstone::shown(v)));
         }
@@ -1973,33 +1989,18 @@ impl mod_api::BlockEntityPart for Mover {
             *event.entity = fields;
             return;
         }
-        if (IO_MODE..IO_MODE + FILTERS as i32).contains(&id) {
-            let mut fields = (*event.entity).clone();
-            let n = (id - IO_MODE) as usize;
-            let mut config = crate::filters::read(&fields.nbt, FILTERS);
-            config[n].mode = config[n].mode.next();
-            // A new tag or mod id filter starts from the item in its slot.
-            let item = fields.items.get(IO_FILTERS.start + n).cloned().flatten();
-            config[n].text = crate::filters::default_text(&*host, item.as_ref(), config[n].mode);
-            crate::filters::write(&mut fields.nbt, &config);
-            *event.entity = fields;
-            return;
-        }
         press(event);
     }
 }
 
 fn io_slots() -> Vec<Option<[f32; 2]>> {
-    // The filters over the inventory's nine columns, the frequency item's slot under them.
-    let mut s = vec![Some([8.0, 52.0])];
-    s.extend((0..FILTERS).map(|i| Some([8.0 + 18.0 * i as f32, 30.0])));
-    // The speed upgrades live in the upgrade window: their real slots sit off the screen.
-    s.extend([Some([-10_000.0, -10_000.0]); 2]);
-    s
+    // The upgrades live in the upgrade window and the first ten are the old layout's: off the screen.
+    vec![Some([-10_000.0, -10_000.0]); IO_SLOTS]
 }
 
 fn io_spec(export: bool) -> crate::machine_screen::Spec {
-    crate::machine_screen::Spec::with(if export { "qio_exporter" } else { "qio_importer" }, 0, IO_UPGRADES, false)
+    let label = [IO_INVENTORY[0], IO_INVENTORY[1] - 12.0];
+    crate::machine_screen::Spec { width: IO_SIZE[0], inventory_label: label, ..crate::machine_screen::Spec::with(if export { "qio_exporter" } else { "qio_importer" }, 0, IO_UPGRADES, false) }
 }
 
 /// Only speed upgrades go in an importer's or exporter's upgrade input.
@@ -2009,6 +2010,9 @@ struct IoSlots;
 impl mod_api::MenuPart for IoSlots {
     fn menu_slot_rules(&self, host: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
         crate::upgrade_install::slot_rule(host, "qio_importer", IO_UPGRADES, event);
+        if event.container == mod_api::MenuContainer::Main && event.slot < IO_UPGRADE {
+            event.may_place = false;
+        }
     }
 }
 
@@ -2040,7 +2044,7 @@ struct AdapterSlots;
 #[mod_api::horizon_part]
 impl mod_api::MenuPart for AdapterSlots {
     fn menu_slot_rules(&self, _: &dyn Host, event: &mut mod_api::MenuSlotRulesEvent<'_>) {
-        if event.container == mod_api::MenuContainer::Main && event.slot == TARGET {
+        if event.container == mod_api::MenuContainer::Main && event.slot <= TARGET {
             event.may_place = false;
         }
     }
@@ -2065,9 +2069,8 @@ const COUNT_PREFIX: &str = "count:";
 
 /// `GuiQIORedstoneAdapter`: 176 × 192.
 const RA_SIZE: [f32; 2] = [176.0, 192.0];
-/// The target slot (`GuiSlot` at 7, 30); the port's frequency item slot in a holder on the left.
-const RA_SLOTS: [[f32; 2]; 2] = [[-20.0, 31.0], [-10_000.0, -10_000.0]];
-const RA_FREQ_HOLDER: [f32; 4] = [-26.0, 26.0, 26.0, 26.0];
+/// The old frequency item's and target's slots.
+const RA_SLOTS: [[f32; 2]; 2] = [[-10_000.0, -10_000.0]; 2];
 const RA_TOGGLE: [f32; 4] = [9.0, 64.0, 14.0, 14.0];
 const RA_FUZZY_BUTTON: [f32; 4] = [9.0, 80.0, 14.0, 14.0];
 const RA_FREQ_SCREEN: [f32; 4] = [7.0, 16.0, 161.0, 12.0];
@@ -2133,7 +2136,8 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
         let before = (*event.entity).clone();
         let mut fields = before.clone();
         resize(&mut fields, 2, ra::DATA);
-        let freq = freq_in(&*host, &fields.nbt, &fields.items, RA_FREQ);
+        crate::frequencies::adopt_item(host, level, event.pos, KIND, &mut fields.nbt, &mut fields.items[RA_FREQ]);
+        let freq = freq_in(&fields.nbt);
         let online = freq.is_some();
         window(&*host, &mut fields, event.pos, 0);
         let (inverted, fuzzy, count) = (flag(&fields.nbt, "inverse"), flag(&fields.nbt, "fuzzy"), long(&fields.nbt, "amount"));
@@ -2201,7 +2205,6 @@ impl mod_api::BlockEntityPart for RedstoneAdapter {
     fn screen_draw(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenDrawEvent<'_>) {
         let [ox, oy] = event.origin;
         let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
-        crate::gui::slot_holder(&mut *event.draw, at(RA_FREQ_HOLDER), true);
         crate::gui::background(&mut *event.draw, event.origin, RA_SIZE, &RA_SLOTS.map(Some), |_| crate::gui::SlotKind::Normal, [8.0, RA_SIZE[1] - 82.0]);
         window_of(REDSTONE_ADAPTER).draw(host, &mut *event.draw, event.origin, event.data);
         let d = event.data;
@@ -2527,12 +2530,9 @@ mod tests {
     fn io_slots_and_data_fit() {
         assert_eq!(io_slots().len(), IO_SLOTS);
         assert_eq!(array_slots().len(), DRIVE_SLOTS + 1);
-        crate::gui::assert_slots_inside("qio_importer", [176.0, 166.0], 84.0, &io_slots());
+        crate::gui::assert_slots_inside("qio_importer", IO_SIZE, IO_INVENTORY[1], &io_slots());
         crate::gui::assert_slots_inside("qio_drive_array", ARRAY_SIZE, 124.0, &array_slots());
         crate::gui::assert_slots_inside("qio_redstone_adapter", RA_SIZE, RA_SIZE[1] - 82.0, &RA_SLOTS.map(Some));
-        // The toggles lie between the slots, and nothing reaches the label at y 72.
-        assert!(io_slots()[1..=FILTERS].iter().flatten().all(|p| p[1] > IO_TOGGLE[1] + IO_TOGGLE[3] && p[1] + 17.0 <= IO_RR_TOGGLE[1]));
-        assert!(io_slots().iter().flatten().all(|p| p[1] + 17.0 <= 72.0));
         const { assert!(IO_DATA <= 256 && DASH_DATA <= 256) };
         for rows in MIN_ROWS..=MAX_ROWS {
             assert_eq!(dash_slots(rows).len(), DASH_SLOTS);

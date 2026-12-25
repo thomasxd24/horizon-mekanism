@@ -104,6 +104,7 @@ mod qio_scroll;
 mod qio_select;
 mod alloys;
 mod gui;
+mod windows;
 mod laser;
 mod induction;
 mod keep;
@@ -773,10 +774,15 @@ impl Hooks for Mekanism {
         gui::frame_done([event.screen.rect[0], event.screen.rect[1]]);
     }
 
+    fn screen_render_foreground(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenRenderForegroundEvent<'_>) {
+        sorter_filters::render(host, event);
+    }
+
     fn screen_mouse_button_pressed_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
         text_input::mouse_pressed(event.screen.mouse, event.button, event.modifiers);
         station::pressed(event);
         if machine_screen::clicked(host, event) == Flow::Cancel
+            || sorter_filters::clicked(host, event) == Flow::Cancel
             || tweaker::clicked(host, event) == Flow::Cancel
             || radial::clicked(host, event) == Flow::Cancel
             || units::clicked(host, event) == Flow::Cancel
@@ -790,7 +796,7 @@ impl Hooks for Mekanism {
 
     fn screen_mouse_dragged_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseDraggedPreEvent<'_>) -> Flow {
         text_input::mouse_dragged(event.screen.mouse);
-        if qio_scroll::dragged(event) == Flow::Cancel || station::dragged(event) == Flow::Cancel {
+        if windows::dragged(event.screen.mouse) == Flow::Cancel || qio_scroll::dragged(event) == Flow::Cancel || station::dragged(event) == Flow::Cancel {
             return Flow::Cancel;
         }
         tweaker::dragged(host, event)
@@ -799,11 +805,13 @@ impl Hooks for Mekanism {
     fn screen_mouse_button_released_pre(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseButtonReleasedPreEvent<'_>) -> Flow {
         tweaker::released(event.screen);
         station::released();
+        windows::released();
         qio_scroll::released();
         Flow::Continue
     }
 
     fn screen_closing(&self, _: &dyn mod_api::ClientHost, _: &mut mod_api::ScreenClosingEvent<'_>) {
+        gui::closed();
         tweaker::closed();
         station::closed();
         security_tab::closed();
@@ -835,6 +843,9 @@ impl Hooks for Mekanism {
 
     fn screen_key_pressed_pre(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenKeyPressedPreEvent<'_>) -> Flow {
         if matches!(tweaker::key_pressed(host, event), Flow::Cancel) {
+            return Flow::Cancel;
+        }
+        if sorter_filters::key_pressed(event) == Flow::Cancel {
             return Flow::Cancel;
         }
         text_input::key_pressed(host, event)

@@ -2,15 +2,17 @@
 //! `SorterModIDFilter`) and their screen (`GuiLogisticalSorter`): a scrolling list of any number
 //! of filters (on/off, up and down arrows, shift to move to the top or bottom) above the New
 //! Filter button, which opens the choice of kind (`GuiSorterFilerSelect`) and then the filter's
-//! window (`GuiSorterItemStackFilter`, `GuiSorterTagFilter`, `GuiSorterModIDFilter`).
+//! window (`GuiSorterItemStackFilter`, `GuiSorterTagFilter`, `GuiSorterModIDFilter`). The QIO
+//! importer and exporter have the same list, three shown, with plainer windows
+//! (`GuiQIOFilterHandler`, `QIOFilter`): [`Owner`] says whose it is.
 //!
 //! As in Mekanism the windows live on the client: a filter being edited reaches the server only
 //! with Save (`PacketNewFilter`, `PacketEditFilter`) or Delete. The list itself comes in a
 //! payload the client asks for whenever the hash in the menu data isn't its list's.
 //!
-//! Adapted: no drag and drop from recipe viewers; windows sit where Mekanism first places them
-//! and can't be dragged; a tag or mod id filter's slot stays empty instead of cycling through
-//! the items it matches.
+//! The windows are drawn over the screen's items and dragged by their top (`windows.rs`); a tag
+//! or mod id filter's slot shows the items it matches in turn, one a second
+//! (`GuiSequencedSlotDisplay`).
 
 use crate::filters::{Filter, Mode};
 use crate::miner_config as list;
@@ -26,7 +28,89 @@ pub const MAX_STACK: u32 = 99;
 const MAX_TEXT: usize = 48;
 /// The longest item (as SNBT) a filter takes, so that it fits a payload's string.
 const MAX_ITEM: usize = 30_000;
-const ID: &str = crate::sorter::ID;
+/// The key its windows are placed by.
+const WINDOW: &str = "filter";
+
+/// Whose filters they are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Owner {
+    #[default]
+    Sorter,
+    Importer,
+    Exporter,
+}
+
+impl Owner {
+    const ALL: [Owner; 3] = [Owner::Sorter, Owner::Importer, Owner::Exporter];
+
+    fn id(self) -> &'static str {
+        match self {
+            Owner::Sorter => crate::sorter::ID,
+            Owner::Importer => "mekanism:qio_importer",
+            Owner::Exporter => "mekanism:qio_exporter",
+        }
+    }
+    fn qio(self) -> bool {
+        self != Owner::Sorter
+    }
+    /// Filters shown at once (`FILTER_COUNT`).
+    fn rows(self) -> usize {
+        if self.qio() { 3 } else { list::ROWS }
+    }
+    fn size(self) -> [f32; 2] {
+        if self.qio() { [236.0, 240.0] } else { SIZE }
+    }
+    fn holder(self) -> [f32; 4] {
+        if self.qio() { [9.0, 30.0, 204.0, 68.0] } else { list::HOLDER }
+    }
+    fn new_border(self) -> [f32; 4] {
+        if self.qio() { [9.0, 98.0, 204.0, 22.0] } else { list::NEW_BORDER }
+    }
+    fn new_button(self) -> [f32; 4] {
+        if self.qio() { [10.0, 99.0, 202.0, 20.0] } else { list::NEW_BUTTON }
+    }
+    fn scroll(self) -> [f32; 4] {
+        if self.qio() { [213.0, 30.0, 6.0, 90.0] } else { list::SCROLL }
+    }
+    fn row(self, i: usize) -> [f32; 4] {
+        if self.qio() { [10.0, 31.0 + 22.0 * i as f32, 202.0, 22.0] } else { list::row(i) }
+    }
+    /// `MovableFilterButton`'s slot, on/off button and arrows.
+    fn row_parts(self, i: usize) -> [[f32; 4]; 4] {
+        if !self.qio() {
+            return list::row_parts(i);
+        }
+        let r = self.row(i);
+        [[r[0] + 2.0, r[1] + 2.0, 18.0, 18.0], [r[0] + r[2] - 25.0, r[1] + 7.0, 8.0, 8.0], [r[0] + r[2] - 14.0, r[1] + 3.0, 11.0, 7.0], [r[0] + r[2] - 14.0, r[1] + 12.0, 11.0, 7.0]]
+    }
+    /// The choice of kind, where it is now.
+    fn select(self) -> [f32; 4] {
+        let first = if self.qio() { [42.0, 20.0, 152.0, 90.0] } else { list::SELECT };
+        crate::windows::place(WINDOW, first)
+    }
+    /// A filter's window: `SORTER_FILTER_WIDTH` × 90, centred, 30 down; the QIO's
+    /// (`GuiQIOItemStackFilter`, `GuiQIOTagFilter`) 185 or 152 wide and 15 down.
+    fn edit(self, mode: Mode) -> [f32; 4] {
+        let first = match (self.qio(), mode) {
+            (false, _) => EDIT,
+            (true, Mode::Item) => [25.0, 15.0, 185.0, 90.0],
+            (true, _) => [42.0, 15.0, 152.0, 90.0],
+        };
+        crate::windows::place(WINDOW, first)
+    }
+    /// `getLeftButtonX`: Delete (or Cancel), and Save 62 further.
+    fn buttons(self, mode: Mode) -> [[f32; 4]; 2] {
+        let x = match (self.qio(), mode) {
+            (false, _) => 24.0,
+            (true, Mode::Item) => 29.0,
+            (true, _) => 15.0,
+        };
+        [[x, 62.0, 60.0, 20.0], [x + 62.0, 62.0, 60.0, 20.0]]
+    }
+    fn fuzzy(self) -> [f32; 4] {
+        if self.qio() { ALLOW } else { FUZZY }
+    }
+}
 
 /// One `SorterFilter`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -228,14 +312,14 @@ pub fn one(host: &dyn Host, stack: &ItemStack) -> Option<String> {
 
 // ---- Payloads ------------------------------------------------------------------------------
 
-/// The filters of the sorter at `pos`.
+/// The filters of the block at `pos`.
 #[derive(PayloadCodec)]
 pub struct Shown {
     pos: Vec<i32>,
     filters: Vec<String>,
 }
 
-/// A change to the filters of the sorter at `pos`, or a request for them.
+/// A change to the filters of the block at `pos`, or a request for them.
 #[derive(PayloadCodec)]
 pub struct Edit {
     pos: Vec<i32>,
@@ -306,8 +390,12 @@ pub fn apply(filters: &mut Vec<SorterFilter>, op: i32, index: usize, old: Option
 }
 
 /// A filter from a client, if it is one its window could save.
-fn checked(host: &dyn Host, s: &str) -> Option<SorterFilter> {
+fn checked(host: &dyn Host, owner: Owner, s: &str) -> Option<SorterFilter> {
     let mut f = SorterFilter::decode(s)?;
+    if owner.qio() {
+        // A `QIOFilter` has none of these.
+        f = SorterFilter { allow_default: false, size_mode: false, min: 0, max: 0, color: None, ..f };
+    }
     if f.min > f.max || f.max > MAX_STACK {
         return None;
     }
@@ -327,11 +415,11 @@ fn checked(host: &dyn Host, s: &str) -> Option<SorterFilter> {
 fn received(host: &mut dyn ServerHost, uuid: u128, edit: &Edit) {
     let [x, y, z] = edit.pos[..] else { return };
     let pos = [x, y, z];
-    let Some(level) = crate::text_input::near(host, uuid, pos, ID) else { return };
+    let Some((owner, level)) = Owner::ALL.into_iter().find_map(|o| Some((o, crate::text_input::near(host, uuid, pos, o.id())?))) else { return };
     let Some(be) = host.block_entity(level, pos) else { return };
     let mut filters = read(&be.data(&*host).unwrap_or_default());
     if edit.op != op::REQUEST {
-        let (old, new) = (SorterFilter::decode(&edit.old), checked(&*host, &edit.new));
+        let (old, new) = (SorterFilter::decode(&edit.old), checked(&*host, owner, &edit.new));
         if apply(&mut filters, edit.op, usize::try_from(edit.index).unwrap_or(usize::MAX), old.as_ref(), new) {
             let mut patch = Compound::new();
             write(&mut patch, &filters);
@@ -352,10 +440,7 @@ const ROUND_ROBIN: [f32; 4] = [12.0, 76.0, 14.0, 14.0];
 const AUTO: [f32; 4] = [12.0, 106.0, 14.0, 14.0];
 /// The default colour's slot (its button is the 16 × 16 inside).
 const DEFAULT: [f32; 4] = [12.0, 136.0, 18.0, 18.0];
-/// A filter's window: `SORTER_FILTER_WIDTH` × 90, centred, 30 down.
 const EDIT: [f32; 4] = [38.0, 30.0, 200.0, 90.0];
-const DELETE: [f32; 4] = [24.0, 62.0, 60.0, 20.0];
-const SAVE: [f32; 4] = [86.0, 62.0, 60.0, 20.0];
 const COLOR: [f32; 4] = [7.0, 43.0, 18.0, 18.0];
 const ALLOW: [f32; 4] = [148.0, 18.0, 11.0, 11.0];
 const MIN: [f32; 4] = [174.0, 31.0, 20.0, 11.0];
@@ -385,7 +470,14 @@ enum Popup {
 /// The open screen, on the client.
 #[derive(Default)]
 struct Client {
+    owner: Owner,
     pos: [i32; 3],
+    /// The sorter sends one item at a time (`isSingleItem`), for the size mode's lines.
+    single: bool,
+    /// Drawn this frame: its window goes over the screen's items (`screen_render_foreground`).
+    drawn: bool,
+    /// The items the last tag or mod id filters match.
+    matching: std::collections::HashMap<(i32, String), Vec<String>>,
     filters: Vec<SorterFilter>,
     /// The hash of `filters` (None: none came yet).
     hash: Option<i32>,
@@ -423,8 +515,8 @@ impl Client {
     /// Lets the focused field go, keeping what it holds.
     fn blur(&mut self) {
         if let Some(f) = self.field.take() {
-            self.values[f as usize] = crate::text_input::typed(ID);
-            crate::text_input::set_focus(ID, false);
+            self.values[f as usize] = crate::text_input::typed(self.owner.id());
+            crate::text_input::set_focus(self.owner.id(), false);
         }
     }
 
@@ -433,10 +525,11 @@ impl Client {
         self.field = Some(field);
         let (max, ok): (usize, fn(char) -> bool) = if field == Field::Text { (MAX_TEXT, text_char) } else { (2, |c| c.is_ascii_digit()) };
         // With a prefix Enter sends an empty text too.
-        crate::text_input::set_prefix(ID, crate::filters::PREFIX);
-        crate::text_input::set_rules(ID, max, ok);
-        crate::text_input::set_text(ID, &self.values[field as usize]);
-        crate::text_input::set_focus(ID, true);
+        let id = self.owner.id();
+        crate::text_input::set_prefix(id, crate::filters::PREFIX);
+        crate::text_input::set_rules(id, max, ok);
+        crate::text_input::set_text(id, &self.values[field as usize]);
+        crate::text_input::set_focus(id, true);
     }
 
     fn open(&mut self, popup: Popup) {
@@ -447,6 +540,20 @@ impl Client {
             self.values = [String::new(), f.min.to_string(), f.max.to_string()];
         }
         self.popup = popup;
+        crate::windows::forget(WINDOW);
+        // `GuiTextFilter.init`: ready to type.
+        if matches!(&self.popup, Popup::Edit(_, f) if f.mode != Mode::Item) {
+            self.focus(Field::Text);
+        }
+    }
+
+    /// The open window's place, from the screen's corner.
+    fn window(&self) -> Option<[f32; 4]> {
+        match &self.popup {
+            Popup::None => None,
+            Popup::Select => Some(self.owner.select()),
+            Popup::Edit(_, f) => Some(self.owner.edit(f.mode)),
+        }
     }
 
     /// `GuiTextFilter.setText`: the typed tag or mod id becomes the filter's. `known` says
@@ -484,6 +591,9 @@ impl Client {
         if !f.has_filter() {
             return self.fail(no_filter(f.mode));
         }
+        if self.owner.qio() {
+            return self.store(orig, &f);
+        }
         let (Ok(min), Ok(max)) = (self.values[1].parse::<u32>(), self.values[2].parse::<u32>()) else { return self.fail("filter.mekanism.sorter.size_missing") };
         if min > max {
             return self.fail("filter.mekanism.sorter.max_less_than_min");
@@ -492,6 +602,11 @@ impl Client {
             return self.fail("filter.mekanism.sorter.over_sized");
         }
         (f.min, f.max) = (min, max);
+        self.store(orig, &f);
+    }
+
+    /// `saveFilter`.
+    fn store(&mut self, orig: Option<SorterFilter>, f: &SorterFilter) {
         match orig {
             Some(o) => self.send(op::EDIT, 0, o.encode(), f.encode()),
             None => self.send(op::NEW, 0, String::new(), f.encode()),
@@ -500,7 +615,7 @@ impl Client {
     }
 
     fn scroll_top(&self) -> usize {
-        self.top.min(self.filters.len().saturating_sub(list::ROWS))
+        self.top.min(self.filters.len().saturating_sub(self.owner.rows()))
     }
 }
 
@@ -518,16 +633,76 @@ fn no_filter(mode: Mode) -> &'static str {
     }
 }
 
-/// Whether an item tag matches (`TEXT_FILTER_NO_MATCHES`); a mod id is taken as it is.
+/// The items filter `f`'s tag or mod id matches (`TagCache.getTagItems`, `getModIdItems`).
+fn matching(host: &dyn ClientHost, mode: Mode, text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    match mode {
+        _ if text.is_empty() => {}
+        Mode::Item => {}
+        Mode::Mod => out.extend(host.item_ids().iter().map(ToString::to_string).filter(|id| crate::filters::glob(text, id.split(':').next().unwrap_or_default()))),
+        Mode::Tag => {
+            let tags = host.tags();
+            for name in tags.item_tag_names().unwrap_or_default() {
+                if !crate::filters::glob(text, &name.to_string()) {
+                    continue;
+                }
+                for item in tags.key(&name).and_then(|k| tags.items(k)).unwrap_or_default() {
+                    let id = item.id(host);
+                    if !out.contains(&id) {
+                        out.push(id);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether anything matches (`hasMatchingTargets`); while no tags are known, any does.
 fn known(host: &dyn ClientHost, mode: Mode, text: &str) -> bool {
-    mode != Mode::Tag || host.tags().item_tag_names().is_none_or(|names| names.is_empty() || names.iter().any(|n| crate::filters::glob(text, &n.to_string())))
+    mode == Mode::Tag && host.tags().item_tag_names().is_none_or(|n| n.is_empty()) || !matching(host, mode, text).is_empty()
 }
 
 fn shift(host: &dyn ClientHost) -> bool {
     host.is_key_down("key.keyboard.left.shift") || host.is_key_down("key.keyboard.right.shift")
 }
 
+/// A press anywhere while a window is open: on the window it goes to it, over the player's slots
+/// (the lowest 90 pixels) it goes on, and elsewhere it does nothing
+/// (`GuiWindow.mouseClickedPre`, `InteractionStrategy.CONTAINER`).
+pub fn clicked(host: &dyn ClientHost, event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) -> mod_api::Flow {
+    let [ox, oy, ..] = event.screen.rect;
+    let at = [event.screen.mouse[0] - ox, event.screen.mouse[1] - oy];
+    let Some((window, [w, h])) = with(|c| (event.screen.menu == Some(c.owner.id())).then(|| c.window().map(|r| (r, c.owner.size()))).flatten()) else { return mod_api::Flow::Continue };
+    if !crate::mb_screen::inside(at, window) {
+        return if crate::mb_screen::inside(at, [0.0, h - 90.0, w, 90.0]) { mod_api::Flow::Continue } else { mod_api::Flow::Cancel };
+    }
+    if event.button > 1 {
+        return mod_api::Flow::Cancel;
+    }
+    if event.button == 0 {
+        crate::windows::press(WINDOW, window, [ox, oy], at);
+    }
+    click(host, at, event.button == 1);
+    mod_api::Flow::Cancel
+}
+
+/// Escape closes the window, not the screen (`GuiWindow.keyPressed`).
+pub fn key_pressed(event: &mut mod_api::ScreenKeyPressedPreEvent<'_>) -> mod_api::Flow {
+    if event.key != "key.keyboard.escape" {
+        return mod_api::Flow::Continue;
+    }
+    with(|c| {
+        if event.screen.menu != Some(c.owner.id()) || c.popup == Popup::None {
+            return mod_api::Flow::Continue;
+        }
+        c.open(Popup::None);
+        mod_api::Flow::Cancel
+    })
+}
+
 /// A press on the screen (`at` from its top left): the menu button it sends.
+/// A QIO block's own buttons are its screen's ([`crate::sides::button::NOTHING`] otherwise).
 pub fn click(host: &dyn ClientHost, at: [f32; 2], right: bool) -> i32 {
     let shift = shift(host);
     let carried = || host.screen_menu().and_then(|m| m.carried(host)).flatten();
@@ -551,16 +726,20 @@ fn pressed(c: &mut Client, at: [f32; 2], right: bool, shift: bool, carried: impl
     c.blur();
     match &mut c.popup {
         Popup::Select => {
-            if inside(list::add(list::SELECT, list::CLOSE)) {
+            let w = c.owner.select();
+            if inside(list::add(w, list::CLOSE)) {
                 c.open(Popup::None);
-            } else if let Some(i) = (0..3).find(|&i| inside(list::select_button(i))) {
+            } else if let Some(i) = (0..3).find(|&i| inside(select_button(w, i))) {
                 c.open(Popup::Edit(None, SorterFilter::new(Mode::of(i as i32))));
             }
             return button::NOTHING;
         }
         Popup::Edit(orig, f) => {
-            let inside = |r: [f32; 4]| inside(list::add(EDIT, r));
-            if inside(COLOR) {
+            let (owner, w) = (c.owner, c.owner.edit(f.mode));
+            let inside = |r: [f32; 4]| inside(list::add(w, r));
+            let sorter = !owner.qio();
+            let [delete, save] = owner.buttons(f.mode);
+            if sorter && inside(COLOR) {
                 f.color = if right {
                     crate::sorter::step_color(f.color, true)
                 } else if shift {
@@ -587,23 +766,26 @@ fn pressed(c: &mut Client, at: [f32; 2], right: bool, shift: bool, carried: impl
                     }
                     _ => {}
                 }
-            } else if inside(ALLOW) {
+            } else if sorter && inside(ALLOW) {
                 f.allow_default = !f.allow_default;
-            } else if inside(SIZE_MODE) {
+            } else if sorter && inside(SIZE_MODE) {
                 f.size_mode = !f.size_mode;
-            } else if f.mode == Mode::Item && inside(FUZZY) {
+            } else if f.mode == Mode::Item && inside(owner.fuzzy()) {
                 f.fuzzy = !f.fuzzy;
-            } else if inside(DELETE) {
+            } else if inside(delete) {
                 if let Some(o) = orig {
                     let old = o.encode();
                     c.send(op::DELETE, 0, old, String::new());
                 }
                 c.open(Popup::None);
-            } else if inside(SAVE) {
+            } else if f.mode != Mode::Item && inside(crate::gui::checkmark(list::EDIT_TEXT)) {
+                c.set_text(known);
+                c.focus(Field::Text);
+            } else if inside(save) {
                 c.save(known);
             } else {
                 let text = f.mode != Mode::Item;
-                if let Some((field, _)) = FIELDS.iter().find(|(field, r)| (text || *field != Field::Text) && inside(*r)) {
+                if let Some((field, _)) = FIELDS.iter().find(|(field, r)| (if *field == Field::Text { text } else { sorter }) && inside(*r)) {
                     c.focus(*field);
                 }
             }
@@ -611,7 +793,7 @@ fn pressed(c: &mut Client, at: [f32; 2], right: bool, shift: bool, carried: impl
         }
         Popup::None => {}
     }
-    if inside(DEFAULT) {
+    if c.owner == Owner::Sorter && inside(DEFAULT) {
         return if right {
             button::DEFAULT_BACK
         } else if shift {
@@ -624,20 +806,22 @@ fn pressed(c: &mut Client, at: [f32; 2], right: bool, shift: bool, carried: impl
         return button::NOTHING;
     }
     for (r, b) in [(SINGLE, button::SINGLE), (ROUND_ROBIN, button::ROUND_ROBIN), (AUTO, button::AUTO)] {
-        if inside(r) {
+        if c.owner == Owner::Sorter && inside(r) {
             return b;
         }
     }
-    if inside(list::NEW_BUTTON) {
+    let (owner, rows) = (c.owner, c.owner.rows());
+    if inside(owner.new_button()) {
         c.open(Popup::Select);
-    } else if inside(list::SCROLL) {
-        let steps = c.filters.len().saturating_sub(list::ROWS);
-        let t = ((at[1] - list::SCROLL[1]) / list::SCROLL[3]).clamp(0.0, 1.0);
+    } else if inside(owner.scroll()) {
+        let steps = c.filters.len().saturating_sub(rows);
+        let bar = owner.scroll();
+        let t = ((at[1] - bar[1]) / bar[3]).clamp(0.0, 1.0);
         c.top = (t * steps as f32).round() as usize;
-    } else if let Some(i) = (0..list::ROWS).find(|i| inside(list::row(*i))) {
+    } else if let Some(i) = (0..rows).find(|i| inside(owner.row(*i))) {
         let index = c.scroll_top() + i;
         let Some(f) = c.filters.get(index).cloned() else { return button::NOTHING };
-        let [_, radio, up, down] = list::row_parts(i);
+        let [_, radio, up, down] = owner.row_parts(i);
         let op = if inside(radio) {
             op::TOGGLE
         } else if index > 0 && inside(up) {
@@ -668,12 +852,13 @@ pub fn entered(host: &dyn ClientHost, text: &str) {
 
 /// The wheel over the filter list scrolls it.
 pub fn scrolled(event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> mod_api::Flow {
-    if event.screen.menu != Some(ID) {
+    if event.screen.menu != Some(with(|c| c.owner.id())) {
         return mod_api::Flow::Continue;
     }
     let [ox, oy, ..] = event.screen.rect;
     let at = [event.screen.mouse[0] - ox, event.screen.mouse[1] - oy];
-    let area = [list::HOLDER[0], list::HOLDER[1], list::HOLDER[2] + list::SCROLL[2], list::SCROLL[3]];
+    let (holder, bar) = with(|c| (c.owner.holder(), c.owner.scroll()));
+    let area = [holder[0], holder[1], holder[2] + bar[2], bar[3]];
     if !crate::mb_screen::inside(at, area) {
         return mod_api::Flow::Continue;
     }
@@ -693,6 +878,8 @@ pub fn closed() {
         c.blur();
         c.popup = Popup::None;
         c.top = 0;
+        c.matching.clear();
+        crate::windows::forget(WINDOW);
     });
 }
 
@@ -725,10 +912,10 @@ fn color_slot(draw: &mut dyn DrawContext, r: [f32; 4], color: Option<u8>) {
     }
 }
 
-fn item_slot(host: &dyn ClientHost, draw: &mut dyn DrawContext, r: [f32; 4], snbt: &str) {
+fn item_slot(draw: &mut dyn DrawContext, r: [f32; 4], item: Option<ItemStack>) {
     let at = [r[0] + 1.0, r[1] + 1.0];
     crate::gui::slot_frame(draw, at, crate::gui::SlotKind::Normal);
-    if let Some(stack) = host.item_from_snbt(snbt).filter(|_| !snbt.is_empty()) {
+    if let Some(stack) = item {
         draw.gui_draw_item_with(&stack, at, None);
     }
 }
@@ -745,31 +932,57 @@ fn color_name(host: &dyn ClientHost, color: Option<u8>) -> String {
     crate::mb_screen::tr(host, &key, &[])
 }
 
-/// `text` cut to `width` (Mekanism scrolls it).
+/// `text` in `width`, scrolling when it is longer (`drawScrollingString`).
 pub(crate) fn fitted(draw: &mut dyn DrawContext, text: &str, at: [f32; 2], width: f32, color: u32, scale: f32) {
-    let mut s = text.to_owned();
-    while !s.is_empty() && draw.text_width(&s) * scale > width {
-        s.pop();
+    crate::gui::scroll_text(draw, text, at, width, color, scale);
+}
+
+/// A kind's button in the choice at `w`.
+fn select_button(w: [f32; 4], i: usize) -> [f32; 4] {
+    list::add(w, [12.0, 19.0 + 20.0 * i as f32, 128.0, 20.0])
+}
+
+/// The filter's item, or the ones its tag or mod id matches in turn.
+fn shown_item(host: &dyn ClientHost, matching: &std::collections::HashMap<(i32, String), Vec<String>>, f: &SorterFilter) -> Option<ItemStack> {
+    if f.mode == Mode::Item {
+        return host.item_from_snbt(&f.item).filter(|_| !f.item.is_empty());
     }
-    draw.text_scaled(&s, at, color, false, scale);
+    let items = matching.get(&(f.mode as i32, f.text.clone())).filter(|l| !l.is_empty())?;
+    let id = &items[crate::gui::seconds_open() as usize % items.len()];
+    host.item_key(&mod_api::Identifier::parse(id).ok()?).map(ItemStack::of)
 }
 
 pub fn draw(host: &dyn ClientHost, draw: &mut dyn DrawContext, origin: [f32; 2], d: &Data) {
-    crate::text_input::attach(ID, d.pos, 2, text_char);
+    draw_sorter(host, draw, origin, d);
+    with(|c| c.single = d.single);
+    draw_list(host, draw, origin, Owner::Sorter, d.pos, d.hash);
+}
+
+/// The filter list of the block at `pos`, `hash` as its menu data has it: what a screen draws
+/// after its own background.
+pub fn draw_list(host: &dyn ClientHost, draw: &mut dyn DrawContext, origin: [f32; 2], owner: Owner, pos: [i32; 3], hash: i32) {
+    crate::text_input::attach(owner.id(), pos, 2, text_char);
+    crate::windows::gui(draw.size());
     with(|c| {
-        if c.pos != d.pos {
+        if (c.owner, c.pos) != (owner, pos) {
             let queue = std::mem::take(&mut c.queue);
-            *c = Client { pos: d.pos, queue, ..Default::default() };
+            *c = Client { owner, pos, queue, single: c.single, ..Default::default() };
         }
-        if c.hash != Some(d.hash) && c.asked.is_none_or(|t| t.elapsed() > Duration::from_millis(500)) {
+        c.drawn = true;
+        if c.hash != Some(hash) && c.asked.is_none_or(|t| t.elapsed() > Duration::from_millis(500)) {
             c.asked = Some(Instant::now());
             c.send(op::REQUEST, 0, String::new(), String::new());
         }
-        draw_screen(host, draw, origin, d, c);
+        let edited = if let Popup::Edit(_, f) = &c.popup { Some(f) } else { None };
+        let (top, rows) = (c.scroll_top(), owner.rows());
+        for f in c.filters.iter().skip(top).take(rows).chain(edited).filter(|f| f.mode != Mode::Item && !f.text.is_empty()) {
+            c.matching.entry((f.mode as i32, f.text.clone())).or_insert_with(|| matching(host, f.mode, &f.text));
+        }
+        draw_rows(host, draw, origin, c);
     });
 }
 
-fn draw_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, [ox, oy]: [f32; 2], d: &Data, c: &Client) {
+fn draw_sorter(host: &dyn ClientHost, draw: &mut dyn DrawContext, [ox, oy]: [f32; 2], d: &Data) {
     let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
     let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
     let on_off = |b: bool| tr(if b { "boolean.mekanism.on" } else { "boolean.mekanism.off" }, &[]);
@@ -777,7 +990,7 @@ fn draw_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, [ox, oy]: [f32
     crate::mb_screen::inner_screen(draw, at(list::LEFT_SCREEN), &[], 0.8);
     let [sx, sy, sw, _] = at(list::LEFT_SCREEN);
     for (text, x, y) in [
-        (tr("filter.mekanism.filter.count", &[&c.filters.len().to_string()]), 0.0, 4.0),
+        (tr("filter.mekanism.filter.count", &[&with(|c| c.filters.len()).to_string()]), 0.0, 4.0),
         (tr("logistical_sorter.mekanism.single_item", &[]), 0.0, 19.0),
         (on_off(d.single), 14.0, 32.0),
         (tr("logistical_sorter.mekanism.round_robin", &[]), 0.0, 49.0),
@@ -792,28 +1005,34 @@ fn draw_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, [ox, oy]: [f32
     crate::gui::image_button(draw, at(ROUND_ROBIN), "mekanism:button/round_robin", true);
     crate::gui::image_button(draw, at(AUTO), "mekanism:button/auto_eject", true);
     color_slot(draw, at(DEFAULT), color(d.default - 1));
-    // The filter list.
-    crate::gui::holder(draw, at(list::HOLDER));
-    crate::gui::holder(draw, at(list::NEW_BORDER));
-    let (top, steps) = (c.scroll_top(), c.filters.len().saturating_sub(list::ROWS));
-    let bar = at(list::SCROLL);
+}
+
+/// The filter list and its New Filter button (`GuiFilterHolder`, `GuiQIOFilterHandler`).
+fn draw_rows(host: &dyn ClientHost, draw: &mut dyn DrawContext, [ox, oy]: [f32; 2], c: &Client) {
+    let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+    let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+    let owner = c.owner;
+    crate::gui::holder(draw, at(owner.holder()));
+    crate::gui::holder(draw, at(owner.new_border()));
+    let (top, steps) = (c.scroll_top(), c.filters.len().saturating_sub(owner.rows()));
+    let bar = at(owner.scroll());
     crate::gui::scroll_bar(draw, [bar[0] + 1.0, bar[1] + 1.0, 4.0, bar[3] - 2.0], if steps == 0 { 0.0 } else { top as f32 / steps as f32 });
-    for (i, f) in c.filters.iter().skip(top).take(list::ROWS).enumerate() {
-        let r = at(list::row(i));
-        if !draw.sprite("mekanism:list/filter/base", [0.0, 0.0, 156.0, 29.0], r, None) {
-            draw.fill(r, 0xFF_8B_8B_8B);
-        }
+    for (i, f) in c.filters.iter().skip(top).take(owner.rows()).enumerate() {
+        let r = at(owner.row(i));
+        row_background(draw, r);
         // `MovableFilterButton`: indigo item, green tag, red mod id filters at 30%.
         draw.fill(r, [0x4D_55_00_FF, 0x4D_55_FF_55, 0x4D_FF_55_55][f.mode as usize]);
-        let [slot, radio, up, down] = list::row_parts(i);
-        item_slot(host, draw, at(slot), &f.item);
+        let [slot, radio, up, down] = owner.row_parts(i);
+        item_slot(draw, at(slot), shown_item(host, &c.matching, f));
         let text = if f.mode == Mode::Item { item_name(host, &f.item) } else { f.text.clone() };
-        fitted(draw, &text, [r[0] + 22.0, r[1] + 3.0], 106.0, crate::gui::TEXT, 1.0);
-        // `FilterButton`: a sorter filter's colour and its name.
-        draw.fill([r[0] + 22.0, r[1] + 13.0, 6.0, 6.0], 0xFF_39_39_39);
-        let inner = f.color.map_or(0xFF_8B_8B_8B, |c| 0xFF_00_00_00 | crate::transporters::COLORS[usize::from(c)].1);
-        draw.fill([r[0] + 23.0, r[1] + 14.0, 4.0, 4.0], inner);
-        fitted(draw, &color_name(host, f.color), [r[0] + 30.0, r[1] + 13.0], 98.0, crate::gui::TEXT, 0.7);
+        fitted(draw, &text, [r[0] + 22.0, r[1] + 3.0], r[2] - 50.0, crate::gui::TEXT, 1.0);
+        if owner == Owner::Sorter {
+            // `FilterButton`: a sorter filter's colour and its name.
+            draw.fill([r[0] + 22.0, r[1] + 13.0, 6.0, 6.0], 0xFF_39_39_39);
+            let inner = f.color.map_or(0xFF_8B_8B_8B, |c| 0xFF_00_00_00 | crate::transporters::COLORS[usize::from(c)].1);
+            draw.fill([r[0] + 23.0, r[1] + 14.0, 4.0, 4.0], inner);
+            fitted(draw, &color_name(host, f.color), [r[0] + 30.0, r[1] + 13.0], 98.0, crate::gui::TEXT, 0.7);
+        }
         draw.sprite(if f.enabled { "mekanism:button/radio/selected" } else { "mekanism:button/radio/base" }, [0.0, 0.0, 8.0, 8.0], at(radio), None);
         if top + i > 0 {
             draw.sprite("mekanism:button/filter_arrow/up", [0.0, 0.0, 11.0, 7.0], at(up), None);
@@ -822,22 +1041,50 @@ fn draw_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, [ox, oy]: [f32
             draw.sprite("mekanism:button/filter_arrow/down", [0.0, 0.0, 11.0, 7.0], at(down), None);
         }
     }
-    list::text_button(draw, at(list::NEW_BUTTON), &tr("button.mekanism.new_filter", &[]), c.popup == Popup::None);
+    list::text_button(draw, at(owner.new_button()), &tr("button.mekanism.new_filter", &[]), true);
+}
+
+/// `list/filter/base`: a nine slice of a 200 × 20 sprite where the button isn't 156 × 29.
+fn row_background(draw: &mut dyn DrawContext, r: [f32; 4]) {
+    let drawn = if r[2] == 156.0 { draw.sprite("mekanism:list/filter/base", [0.0, 0.0, 156.0, 29.0], r, None) } else { crate::gui::sliced(draw, "mekanism:list/filter/base", [156.0, 29.0], 1.0, r) };
+    if !drawn {
+        draw.fill(r, 0xFF_8B_8B_8B);
+    }
+}
+
+/// The open window, over everything but tooltips and the held item (`screen_render_foreground`).
+pub fn render(host: &dyn ClientHost, event: &mut mod_api::ScreenRenderForegroundEvent<'_>) {
+    let origin = [event.screen.rect[0], event.screen.rect[1]];
+    with(|c| {
+        if std::mem::take(&mut c.drawn) && event.screen.menu == Some(c.owner.id()) {
+            draw_window(host, &mut *event.draw, origin, c);
+        }
+    });
+}
+
+fn draw_window(host: &dyn ClientHost, draw: &mut dyn DrawContext, [ox, oy]: [f32; 2], c: &Client) {
+    let at = |r: [f32; 4]| [ox + r[0], oy + r[1], r[2], r[3]];
+    let tr = |k: &str, a: &[&str]| crate::mb_screen::tr(host, k, a);
+    let on_off = |b: bool| tr(if b { "boolean.mekanism.on" } else { "boolean.mekanism.off" }, &[]);
+    let (owner, id) = (c.owner, c.owner.id());
     match &c.popup {
         Popup::None => {}
         Popup::Select => {
-            let w = at(list::SELECT);
+            let own = owner.select();
+            let w = at(own);
             crate::gui::window(draw, w);
             list::centred(draw, &tr("filter.mekanism.select.title", &[]), w[0], w[2], w[1] + 6.0);
-            list::close_button(draw, at(list::add(list::SELECT, list::CLOSE)));
-            crate::gui::holder(draw, at(list::add(list::SELECT, [11.0, 18.0, 130.0, 62.0])));
+            list::close_button(draw, at(list::add(own, list::CLOSE)));
+            crate::gui::holder(draw, at(list::add(own, [11.0, 18.0, 130.0, 62.0])));
             for (i, key) in ["button.mekanism.itemstack_filter", "button.mekanism.tag_filter", "button.mekanism.modid_filter"].iter().enumerate() {
-                list::text_button(draw, at(list::select_button(i)), &tr(key, &[]), true);
+                list::text_button(draw, at(select_button(own, i)), &tr(key, &[]), true);
             }
         }
         Popup::Edit(orig, f) => {
-            let w = at(EDIT);
-            let at = |r: [f32; 4]| at(list::add(EDIT, r));
+            let own = owner.edit(f.mode);
+            let w = at(own);
+            let at = |r: [f32; 4]| at(list::add(own, r));
+            let sorter = !owner.qio();
             crate::gui::window(draw, w);
             let name = tr(["filter.mekanism.item", "filter.mekanism.tag", "filter.mekanism.modid"][f.mode as usize], &[]);
             list::centred(draw, &tr(if orig.is_none() { "filter.mekanism.new" } else { "filter.mekanism.edit" }, &[&name]), w[0] + 9.0, w[2] - 9.0, w[1] + 6.0);
@@ -846,8 +1093,10 @@ fn draw_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, [ox, oy]: [f32
             } else {
                 list::close_button(draw, at(list::CLOSE));
             }
-            item_slot(host, draw, at(list::EDIT_SLOT), &f.item);
-            color_slot(draw, at(COLOR), f.color);
+            item_slot(draw, at(list::EDIT_SLOT), shown_item(host, &c.matching, f));
+            if sorter {
+                color_slot(draw, at(COLOR), f.color);
+            }
             let second = match f.mode {
                 Mode::Item => item_name(host, &f.item),
                 Mode::Tag => tr("filter.mekanism.tag.key", &[&f.text]),
@@ -856,74 +1105,101 @@ fn draw_screen(host: &dyn ClientHost, draw: &mut dyn DrawContext, [ox, oy]: [f32
             let (status, tint) = c.status().map_or_else(|| (tr("status.mekanism.ok", &[]), 0xFF_00_AA_00), |k| (tr(k, &[&MAX_STACK.to_string()]), 0xFF_AA_00_00));
             let screen = at(list::EDIT_SCREEN);
             let label = tr("status.mekanism.format", &[""]);
-            crate::mb_screen::inner_screen(draw, screen, &[label.clone(), second], 0.8);
+            crate::mb_screen::inner_screen(draw, screen, std::slice::from_ref(&label), 0.8);
+            fitted(draw, &second, [screen[0] + 3.0, screen[1] + 12.2], screen[2] - 6.0, 0xFF_3C_FE_9A, 0.8);
             let x = screen[0] + 3.0 + draw.text_width(&label) * 0.8;
             fitted(draw, &status, [x, screen[1] + 3.0], screen[0] + screen[2] - 2.0 - x, tint, 0.8);
             // Escape lets a field go (`text_input`): no cursor then.
             for (field, r) in FIELDS {
-                if field == Field::Text && f.mode == Mode::Item {
+                if if field == Field::Text { f.mode == Mode::Item } else { !sorter } {
                     continue;
                 }
                 let focused = c.field == Some(field);
-                let text = if focused { crate::text_input::shown(ID).0 } else { c.values[field as usize].clone() };
-                list::text_field(draw, at(r), &text, focused && crate::text_input::shown(ID).1);
+                let text = if focused { crate::text_input::shown(id).0 } else { c.values[field as usize].clone() };
+                let focused = focused && crate::text_input::shown(id).1;
+                if field == Field::Text {
+                    // `configureDigitalInput`: the check mark is another way to enter it.
+                    let r = at(r);
+                    draw.sprite("mekanism:digital_text_input", [0.0, 0.0, 4.0, 7.0], [r[0] + 2.0, r[1] + 2.0, 4.0, 7.0], None);
+                    crate::text_input::draw_text(draw, &text, focused, [r[0] + 8.0, r[1], r[2] - r[3] - 8.0, r[3]], [2.0, 3.0], 0.8, 0xFF_3C_FE_9A);
+                    let some = if focused { crate::text_input::has_text(id) } else { !text.is_empty() };
+                    crate::gui::draw_checkmark(draw, r, true, some);
+                } else {
+                    list::text_field(draw, at(r), &text, focused);
+                }
             }
-            list::text_button(draw, at(DELETE), &tr(if orig.is_none() { "button.mekanism.cancel" } else { "button.mekanism.delete" }, &[]), true);
-            list::text_button(draw, at(SAVE), &tr("button.mekanism.save", &[]), true);
-            crate::gui::image_button(draw, at(ALLOW), "mekanism:button/default", true);
-            crate::gui::image_button(draw, at(SIZE_MODE), "mekanism:button/silk_touch", true);
+            let [delete, save] = owner.buttons(f.mode);
+            list::text_button(draw, at(delete), &tr(if orig.is_none() { "button.mekanism.cancel" } else { "button.mekanism.delete" }, &[]), true);
+            list::text_button(draw, at(save), &tr("button.mekanism.save", &[]), true);
             let label = |draw: &mut dyn DrawContext, text: &str, x: f32, y: f32, width: f32, color: u32| fitted(draw, text, [w[0] + x, w[1] + y], width, color, 0.8);
-            label(draw, &on_off(f.allow_default), 161.0, 21.0, 37.0, crate::gui::TEXT);
-            label(draw, &tr("gui.mekanism.min", &[""]), 148.0, 33.0, 25.0, crate::gui::TEXT);
-            label(draw, &tr("gui.mekanism.max", &[""]), 148.0, 45.0, 25.0, crate::gui::TEXT);
-            if d.single && f.size_mode {
-                label(draw, &tr("filter.mekanism.sorter.size_mode.on", &[&on_off(true)]), 161.0, 59.0, 37.0, 0xFF_FF_55_55);
-            } else {
-                label(draw, &on_off(f.size_mode), 161.0, 59.0, 37.0, crate::gui::TEXT);
+            if sorter {
+                crate::gui::image_button(draw, at(ALLOW), "mekanism:button/default", true);
+                crate::gui::image_button(draw, at(SIZE_MODE), "mekanism:button/silk_touch", true);
+                label(draw, &on_off(f.allow_default), 161.0, 21.0, 37.0, crate::gui::TEXT);
+                label(draw, &tr("gui.mekanism.min", &[""]), 148.0, 33.0, 25.0, crate::gui::TEXT);
+                label(draw, &tr("gui.mekanism.max", &[""]), 148.0, 45.0, 25.0, crate::gui::TEXT);
+                if c.single && f.size_mode {
+                    label(draw, &tr("filter.mekanism.sorter.size_mode.on", &[&on_off(true)]), 161.0, 59.0, 37.0, 0xFF_FF_55_55);
+                } else {
+                    label(draw, &on_off(f.size_mode), 161.0, 59.0, 37.0, crate::gui::TEXT);
+                }
             }
             if f.mode == Mode::Item {
-                crate::gui::image_button(draw, at(FUZZY), "mekanism:button/fuzzy", true);
-                label(draw, &on_off(f.fuzzy), 161.0, 71.0, 37.0, crate::gui::TEXT);
+                let r = owner.fuzzy();
+                crate::gui::image_button(draw, at(r), "mekanism:button/fuzzy", true);
+                label(draw, &on_off(f.fuzzy), 161.0, r[1] + 3.0, w[2] - 163.0, crate::gui::TEXT);
             }
         }
     }
 }
 
-pub fn tooltip(host: &dyn ClientHost, at: [f32; 2], d: &Data, lines: &mut Vec<String>) {
+/// The tooltips of the open window, or of the rows and what `d` has of the sorter's own buttons.
+pub fn tooltip(host: &dyn ClientHost, at: [f32; 2], d: Option<&Data>, lines: &mut Vec<String>) {
     let inside = |r: [f32; 4]| crate::mb_screen::inside(at, r);
     let tr = |k: &str| crate::mb_screen::tr(host, k, &[]);
     with(|c| match &c.popup {
-        Popup::Select => {}
-        Popup::Edit(_, f) => {
-            let inside = |r: [f32; 4]| inside(list::add(EDIT, r));
-            if inside(COLOR) {
+        Popup::Select => {
+            if inside(list::add(c.owner.select(), list::CLOSE)) {
+                lines.push(tr("gui.mekanism.close"));
+            }
+        }
+        Popup::Edit(orig, f) => {
+            let w = c.owner.edit(f.mode);
+            let inside = |r: [f32; 4]| inside(list::add(w, r));
+            let sorter = !c.owner.qio();
+            if orig.is_some() && inside(list::CLOSE) {
+                lines.push(tr("gui.mekanism.close"));
+            } else if sorter && inside(COLOR) {
                 lines.push(color_name(host, f.color));
-            } else if inside(ALLOW) {
+            } else if sorter && inside(ALLOW) {
                 lines.push(tr("filter.mekanism.allow_default"));
-            } else if inside(SIZE_MODE) {
-                lines.push(tr(if d.single && f.enabled { "filter.mekanism.sorter.size_mode.conflict" } else { "filter.mekanism.sorter.size_mode" }));
-            } else if f.mode == Mode::Item && inside(FUZZY) {
+            } else if sorter && inside(SIZE_MODE) {
+                lines.push(tr(if c.single && f.enabled { "filter.mekanism.sorter.size_mode.conflict" } else { "filter.mekanism.sorter.size_mode" }));
+            } else if f.mode == Mode::Item && inside(c.owner.fuzzy()) {
                 lines.push(tr("filter.mekanism.fuzzy_mode"));
-            } else if inside(list::EDIT_SLOT) && !f.item.is_empty() {
-                lines.push(item_name(host, &f.item));
+            } else if inside(list::EDIT_SLOT)
+                && let Some(item) = shown_item(host, &c.matching, f)
+            {
+                lines.push(crate::tooltips::name_of(host, &item.item().id(host)));
             }
         }
         Popup::None => {
+            let sorter = |r| d.is_some() && inside(r);
             for (r, key) in [
                 (SINGLE, "logistical_sorter.mekanism.single_item.description"),
                 (ROUND_ROBIN, "logistical_sorter.mekanism.round_robin.description"),
                 (AUTO, "logistical_sorter.mekanism.auto_eject.description"),
             ] {
-                if inside(r) {
+                if sorter(r) {
                     lines.push(tr(key));
                 }
             }
-            if inside(DEFAULT) {
-                lines.push(color_name(host, color(d.default - 1)));
+            if sorter(DEFAULT) {
+                lines.push(color_name(host, color(d.map_or(0, |d| d.default) - 1)));
             }
             let top = c.scroll_top();
-            for (i, f) in c.filters.iter().skip(top).take(list::ROWS).enumerate() {
-                let [_, radio, up, down] = list::row_parts(i);
+            for (i, f) in c.filters.iter().skip(top).take(c.owner.rows()).enumerate() {
+                let [_, radio, up, down] = c.owner.row_parts(i);
                 if inside(radio) {
                     let state = tr(if f.enabled { "boolean.mekanism.on" } else { "boolean.mekanism.off" });
                     lines.push(crate::mb_screen::tr(host, "filter.mekanism.state", &[&state]));
@@ -1051,20 +1327,21 @@ mod tests {
         assert_eq!(c.popup, Popup::Select);
         press(&mut c, list::select_button(0));
         let e = |r| list::add(EDIT, r);
-        press(&mut c, e(SAVE));
+        let [delete, save] = Owner::Sorter.buttons(Mode::Item);
+        press(&mut c, e(save));
         assert_eq!(c.status(), Some("filter.mekanism.item.no_item"));
         for r in [list::EDIT_SLOT, FUZZY, ALLOW, SIZE_MODE, COLOR] {
             press(&mut c, e(r));
         }
         c.values[1] = "9".into();
         c.values[2] = "8".into();
-        press(&mut c, e(SAVE));
+        press(&mut c, e(save));
         assert_eq!(c.status(), Some("filter.mekanism.sorter.max_less_than_min"));
         c.values[2] = String::new();
-        press(&mut c, e(SAVE));
+        press(&mut c, e(save));
         assert_eq!(c.status(), Some("filter.mekanism.sorter.size_missing"));
         c.values[2] = "16".into();
-        press(&mut c, e(SAVE));
+        press(&mut c, e(save));
         assert_eq!(c.popup, Popup::None);
         let sent = c.queue.pop().unwrap();
         let f = SorterFilter::decode(&sent.new).unwrap();
@@ -1078,7 +1355,7 @@ mod tests {
         assert_eq!(c.queue.iter().map(|e| e.op).collect::<Vec<_>>(), [op::TOGGLE, op::DOWN]);
         press(&mut c, list::row_parts(0)[0]);
         assert_eq!(c.popup, Popup::Edit(Some(f.clone()), f));
-        press(&mut c, e(DELETE));
+        press(&mut c, e(delete));
         assert_eq!(c.queue.pop().unwrap().op, op::DELETE);
     }
 }

@@ -461,8 +461,8 @@ STRUCTURES["bin_keeps"] = [
     ((2, 0, 0), "minecraft:air", {}, None),
 ]
 # Chest -> importer (it takes from behind) -> a drive array -> exporter -> chest, all three on
-# the frequency of the clay ball in their frequency slot (array 12, importer and exporter 0);
-# the exporter's first filter slot (1) names cobblestone.
+# the frequency of the clay ball in the frequency slot they had once (array 12, importer and
+# exporter 0: `adopt_item`); the exporter's first old filter slot (1) names cobblestone.
 STRUCTURES["qio_import_export"] = [
     ((0, 0, 0), "minecraft:chest", {"facing": "north"}, {"id": "minecraft:chest", "Items": [item(0, "minecraft:cobblestone", 20), item(5, "minecraft:dirt", 7)]}),
     ((1, 0, 0), "mekanism:qio_importer", {"facing": "east"}, be("mekanism:qio_importer", [item(0, "minecraft:clay_ball")])),

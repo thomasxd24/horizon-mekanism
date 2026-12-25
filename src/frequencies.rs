@@ -256,6 +256,30 @@ pub fn link(key: &Key) -> String {
     format!("named|{}", key.encode())
 }
 
+/// The name of the frequency an item in the port's old frequency slot stood for, from its link
+/// (`<item id>|<its custom name's tag>`): the item's name, else its id's path.
+pub fn item_name(link: &str) -> String {
+    let (id, tag) = link.split_once('|').unwrap_or((link, ""));
+    let quoted = |s: &str| s.split('"').nth(1).map(str::to_owned);
+    let named = tag.split_once("\"text\"").and_then(|(_, rest)| quoted(rest)).or_else(|| quoted(tag));
+    let name = named.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| id.rsplit(':').next().unwrap_or(id).to_owned());
+    let name: String = name.chars().filter(|c| valid_char(*c)).take(16).collect();
+    let name = name.trim();
+    if name.is_empty() { "item".to_owned() } else { name.to_owned() }
+}
+
+/// The frequency slot is gone, as in Mekanism: a block that was linked by the item in it (`item`)
+/// goes on by the public frequency of that name, and gives the item back on top of it.
+pub fn adopt_item(host: &mut dyn mod_api::ServerHost, level: mod_api::LevelRef, pos: [i32; 3], kind: &str, nbt: &mut Compound, item: &mut Option<mod_api::ItemStack>) {
+    let Some(stack) = item.take() else { return };
+    if of(nbt).is_none() {
+        let key = Key { owner: None, trusted: false, name: item_name(&crate::teleporter::frequency(&*host, &stack)) };
+        add(kind, &key, owner(nbt));
+        nbt.insert("frequency".into(), Tag::String(key.encode().as_str().into()));
+    }
+    let _ = level.pop_resource(host, [pos[0], pos[1] + 1, pos[2]], stack);
+}
+
 /// Parses the screen's entry (`public:<name>` or `private:<name>`) by `player`.
 pub fn parse(text: &str, player: u128) -> Option<Key> {
     let (mode, name) = text.split_once(':')?;
@@ -679,6 +703,14 @@ pub fn valid_char(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_frequency_item_names_a_frequency() {
+        assert_eq!(item_name("minecraft:paper|"), "paper");
+        assert_eq!(item_name(r#"minecraft:paper|String("Base 1")"#), "Base 1");
+        assert_eq!(item_name(r#"minecraft:paper|Compound({"color": String("red"), "text": String("Home")})"#), "Home");
+        assert_eq!(item_name(r#"minecraft:paper|String("a very long name of an item")"#).chars().count(), 16);
+    }
 
     #[test]
     fn named_frequencies_are_picked_by_whoever_may_use_them() {
