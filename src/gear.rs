@@ -585,7 +585,7 @@ fn client_player_tick(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> 
             scuba_particles(host, player);
         }
         // An idle flamethrower's pilot flame, in the hand not being used.
-        let used = host.living(e).and_then(|l| l.used_item_hand(&*host));
+        let used = crate::worn::used_hand(&*host, e);
         let hands = match used {
             Some(mod_api::Hand::Main) => vec![mod_api::Hand::Off],
             Some(mod_api::Hand::Off) => vec![mod_api::Hand::Main],
@@ -605,9 +605,8 @@ fn client_player_tick(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> 
 fn pilot_flame(host: &mut dyn mod_api::ClientHost, player: PlayerRef, hand: mod_api::Hand) -> Option<()> {
     let [flame, ..] = *PARTICLES.get()?;
     let e = player.entity();
-    let living = host.living(e)?;
     let slot = if hand == mod_api::Hand::Main { EquipmentSlot::MainHand } else { EquipmentSlot::OffHand };
-    let stack = living.equipment(&*host, slot)?;
+    let stack = crate::worn::equipment(&*host, e, slot)?;
     if Some(stack.item()) != FLAMETHROWER.get().copied() || !matches!(crate::chem_items::contents(&stack), Some((ref c, n)) if c == HYDROGEN && n > 0) {
         return None;
     }
@@ -815,9 +814,9 @@ fn scuba_particles(host: &mut dyn mod_api::ClientHost, player: PlayerRef) -> Opt
 /// `CommonPlayerTickHandler.isScubaMaskOn`: a scuba mask on the head, a scuba tank turned on and
 /// holding oxygen on the chest.
 fn scuba_mask_on(host: &dyn mod_api::ClientHost, player: PlayerRef) -> bool {
-    let (Some(k), Some(living)) = (KEYS.get(), host.living(player.entity())) else { return false };
-    let mask = living.equipment(host, EquipmentSlot::Head);
-    let tank = living.equipment(host, EquipmentSlot::Chest);
+    let Some(k) = KEYS.get() else { return false };
+    let mask = crate::worn::equipment(host, player.entity(), EquipmentSlot::Head);
+    let tank = crate::worn::equipment(host, player.entity(), EquipmentSlot::Chest);
     mask.is_some_and(|m| m.item() == k.scuba_mask) && tank.is_some_and(|t| t.item() == k.scuba_tank && scuba_on(&t) && held(&t, OXYGEN) > 0)
 }
 

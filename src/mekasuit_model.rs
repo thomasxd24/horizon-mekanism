@@ -458,13 +458,12 @@ fn empty_hands(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef) -> i8
     if previewed(host, entity).is_none() {
         return 0;
     }
-    let held = |slot| host.living(entity).and_then(|l| l.equipment(host, slot)).is_some_and(|s| held_container(&s));
+    let held = |slot| crate::worn::equipment(host, entity, slot).is_some_and(|s| held_container(&s));
     i8::from(!held(EquipmentSlot::MainHand)) | i8::from(!held(EquipmentSlot::OffHand)) << 1
 }
 
 /// What `entity` shows; the local player shows the outfit of [`previewing`].
 fn look(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef) -> Option<Look> {
-    let living = host.living(entity)?;
     let shown = previewed(host, entity).unwrap_or_default();
     let mut l = Look::default();
     for (i, slot) in SLOTS.iter().enumerate() {
@@ -473,7 +472,7 @@ fn look(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef) -> Option<Lo
             l.modules |= p.modules;
             p.foil
         } else {
-            let Some(stack) = living.equipment(host, *slot).filter(|s| s.item().id(host) == ITEMS[i]) else { continue };
+            let Some(stack) = crate::worn::equipment(host, entity, *slot).filter(|s| s.item().id(host) == ITEMS[i]) else { continue };
             l.colours[i] = colour_of(&stack);
             l.modules |= module_bits(&stack, i);
             has_foil(&stack)
@@ -488,7 +487,7 @@ fn look(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef) -> Option<Lo
             }
             let left_handed = entity.main_arm(host) == Some(mod_api::MainHand::Left);
             for (slot, left) in [(EquipmentSlot::MainHand, left_handed), (EquipmentSlot::OffHand, !left_handed)] {
-                if living.equipment(host, slot).is_some_and(|s| held_container(&s)) {
+                if crate::worn::equipment(host, entity, slot).is_some_and(|s| held_container(&s)) {
                     l.modules |= if left { TOOL_LEFT } else { TOOL_RIGHT };
                 }
             }
@@ -512,8 +511,8 @@ fn wings(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef, l: &Look, p
 /// Hides the body parts the worn suit covers, and a player's cape under a chest piece
 /// (`registerRenderStateModifiers`). The hat, jacket, sleeves and trousers go with their parts.
 fn hide(host: &dyn mod_api::ClientHost, id: u32, hidden: &mut mod_api::HiddenParts, player: bool) {
-    let Some(living) = host.entity(id).and_then(|e| host.living(e)) else { return };
-    let worn = |i: usize| living.equipment(host, SLOTS[i]).map(|s| s.item().id(host).to_string());
+    let Some(entity) = host.entity(id) else { return };
+    let worn = |i: usize| crate::worn::equipment(host, entity, SLOTS[i]).map(|s| s.item().id(host).to_string());
     if worn(0).as_deref() == Some(ITEMS[0]) {
         hidden.hide(HumanoidPart::Head);
     }

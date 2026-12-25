@@ -219,10 +219,10 @@ fn layer_tint(undyed: Option<u32>, dye: Option<u32>) -> Option<u32> {
 }
 
 /// What a baby wears (`HumanoidArmorLayer.shouldRender`: only in the slot it is for).
-fn worn(host: &dyn mod_api::ClientHost, living: mod_api::LivingRef) -> Vec<Worn> {
+fn worn(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef) -> Vec<Worn> {
     let mut out = Vec::new();
     for (i, (slot, _, name)) in SLOTS.iter().enumerate() {
-        let Some(stack) = living.equipment(host, *slot) else { continue };
+        let Some(stack) = crate::worn::equipment(host, entity, *slot) else { continue };
         let own = |id: &str| stack.components().and_then(|c| c.as_nbt().get(&id.into()).cloned());
         let Some(Tag::Compound(equippable)) = own("minecraft:equippable").or_else(|| host.item_default_component(stack.item(), "minecraft:equippable")) else { continue };
         let text = |key: &str| if let Some(Tag::String(s)) = equippable.get(&key.into()) { Some(s.to_string_lossy()) } else { None };
@@ -580,13 +580,18 @@ fn look_of(kind: &str) -> Option<usize> {
     LOOKS.iter().position(|(k, _, _)| *k == kind)
 }
 
+/// Whether a kind's armour is drawn here instead of by the game.
+pub(crate) fn draws_armour(kind: &str) -> bool {
+    look_of(kind).is_some_and(|i| LOOKS[i].1 == Family::Skeleton)
+}
+
 /// Hides the vanilla body of a baby (`render_living_pre`).
 pub fn pre(host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderLivingPreEvent<'_>) {
     let Some(look) = look_of(event.entity.kind) else { return };
     let id = event.entity.id;
     let entity = host.entity(id);
     let invisible = entity.and_then(|e| e.is_invisible(host)).unwrap_or(false);
-    let worn = if LOOKS[look].1 == Family::Skeleton { entity.and_then(|e| host.living(e)).map_or_else(Vec::new, |l| worn(host, l)) } else { vec![] };
+    let worn = if LOOKS[look].1 == Family::Skeleton { entity.map_or_else(Vec::new, |e| worn(host, e)) } else { vec![] };
     let mut seen = SEEN.lock().unwrap();
     let seen = seen.get_or_insert_default();
     if seen.len() > 1024 {

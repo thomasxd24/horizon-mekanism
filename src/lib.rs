@@ -167,6 +167,7 @@ mod flame;
 mod readers;
 mod redstone;
 mod weapons;
+mod worn;
 mod xp_containment;
 mod widgets;
 mod assemblicator;
@@ -350,6 +351,7 @@ impl Hooks for Mekanism {
 
     fn living_equipment_change(&self, host: &mut dyn ServerHost, event: &mut mod_api::LivingEquipmentChangeEvent<'_>) {
         mekasuit::equipment_change(host, event);
+        worn::equipment_change(host, event);
     }
 
     fn entity_tick_listened(&self, _: &mut dyn ServerHost, event: &mut mod_api::EntityTickListenedEvent) {
@@ -364,6 +366,7 @@ impl Hooks for Mekanism {
     fn entity_leave_level(&self, _: &mut dyn ServerHost, event: &mut mod_api::EntityLeaveLevelEvent<'_>) {
         mekasuit::entity_left(event.entity);
         baby_mobs::left(event.entity);
+        worn::left(event.entity);
     }
 
     fn item_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ItemTooltipEvent<'_>) {
@@ -388,7 +391,8 @@ impl Hooks for Mekanism {
             chem_fluid_slots::note_menu(server, event.player);
             radiation::player_tick(server, event.player);
             gear::player_tick_post(HostSide::Server(server), event.player);
-            mekasuit::player_tick_post(HostSide::Server(server), event.player);
+            mekasuit::player_tick_post(HostSide::Server(&mut *server), event.player);
+            worn::player_tick(server, event.player);
         } else if let HostSide::Client(client) = host {
             gear::player_tick_post(HostSide::Client(&mut *client), event.player);
             mekasuit::player_tick_post(HostSide::Client(client), event.player);
@@ -744,6 +748,7 @@ impl Hooks for Mekanism {
         radiation::client_tick(host);
         config::refresh_client(&*host);
         baby_models::client_tick(host);
+        worn::client_tick(&*host);
     }
 
     fn register_particle_providers(&self, _: &RegistrationContext, event: &mut mod_api::RegisterParticleProvidersEvent<'_>) {

@@ -158,12 +158,12 @@ pub fn set(host: &dyn ClientHost, player: PlayerRef, kind: Kind, on: bool) {
 
 /// A player's flamethrower sounds (`FlamethrowerSoundIdle`, `FlamethrowerSoundActive`).
 pub fn flamethrower(host: &dyn ClientHost, player: PlayerRef) {
-    let Some(living) = host.living(player.entity()) else { return };
-    let is_flamethrower = |hand: Hand| living.hand_item(host, hand).is_some_and(|s| s.item().id(host) == crate::weapons::FLAMETHROWER);
+    let hand_item = |hand| crate::worn::equipment(host, player.entity(), if hand == Hand::Main { mod_api::EquipmentSlot::MainHand } else { mod_api::EquipmentSlot::OffHand });
+    let is_flamethrower = |hand: Hand| hand_item(hand).is_some_and(|s| s.item().id(host) == crate::weapons::FLAMETHROWER);
     let idle = |hand: Hand| {
-        living.hand_item(host, hand).is_some_and(|s| s.item().id(host) == crate::weapons::FLAMETHROWER && crate::gear::hydrogen(&s) > 0)
+        hand_item(hand).is_some_and(|s| s.item().id(host) == crate::weapons::FLAMETHROWER && crate::gear::hydrogen(&s) > 0)
     };
-    let used = living.used_item_hand(host);
+    let used = crate::worn::used_hand(host, player.entity());
     let active = used.is_some_and(is_flamethrower);
     let idling = match used {
         Some(h) if is_flamethrower(h) => false,

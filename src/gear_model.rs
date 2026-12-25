@@ -92,16 +92,15 @@ pub fn apply_pose(draw: &mut dyn mod_api::BlockEntityDrawContext, p: &PartPose) 
 /// What the wearer's frame needs: which chest and feet gear (index + 1, 0 for none) and their
 /// foil (bit 0 chest, bit 1 feet).
 fn look(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef) -> (u8, u8, u8) {
-    let Some(living) = host.living(entity) else { return (0, 0, 0) };
     let mut out = (0, 0, 0);
-    if let Some(s) = living.equipment(host, EquipmentSlot::Chest) {
+    if let Some(s) = crate::worn::equipment(host, entity, EquipmentSlot::Chest) {
         let id = s.item().id(host);
         if let Some(i) = CHEST_ITEMS.iter().position(|c| c.0 == id) {
             out.0 = i as u8 + 1;
             out.2 |= u8::from(crate::mekasuit_model::has_foil(&s));
         }
     }
-    if let Some(s) = living.equipment(host, EquipmentSlot::Feet) {
+    if let Some(s) = crate::worn::equipment(host, entity, EquipmentSlot::Feet) {
         let id = s.item().id(host);
         if let Some(i) = FEET_ITEMS.iter().position(|c| c.0 == id) {
             out.1 = i as u8 + 1;
