@@ -1,14 +1,6 @@
 {
   "values": [
-    "#minecraft:coal_ores",
-    "#minecraft:copper_ores",
-    "#minecraft:diamond_ores",
-    "#minecraft:emerald_ores",
-    "#minecraft:gold_ores",
-    "#minecraft:iron_ores",
-    "#minecraft:lapis_ores",
-    "#minecraft:redstone_ores",
-    "minecraft:nether_quartz_ore",
+    "#minecraft:ores",
     "minecraft:ancient_debris"
   ]
 }

@@ -129,6 +129,16 @@ STRUCTURES = {
         ((1, 0, 1), "minecraft:stone", {}, None),
         ((1, 1, 1), "minecraft:comparator", {"facing": "east"}, {"id": "minecraft:comparator", "OutputSignal": Int(0)}),
     ],
+    # A miner with a `#c:ores` filter over one of Mekanism's own ores.
+    "miner_ore_tag": [
+        ((3, 1, 1), "mekanism:digital_miner", {"facing": "north"}, be(
+            "mekanism:digital_miner", radius=Int(2), min_y=Int(-64), max_y=Int(319), running=Byte(1), search=Int(1),
+            miner_filters=[{"type": Byte(1), "item": "", "text": "c:ores", "replace": "", "requires": Byte(0), "enabled": Byte(1)}])),
+        *[((x, y, z), "mekanism:bounding_block", {}, None)
+          for x in (2, 3, 4) for y in (1, 2) for z in (0, 1, 2) if (x, y, z) != (3, 1, 1)],
+        ((5, 1, 1), "mekanism:creative_energy_cube", {"facing": "west"}, be("mekanism:creative_energy_cube")),
+        ((1, 0, 1), "mekanism:osmium_ore", {}, None),
+    ],
     # The nine basic machines, each with one recipe's input (src/machine.rs slot layouts).
     "enrichment_chamber": powered("enrichment_chamber", [item(0, "minecraft:iron_ore")]),
     "crusher": powered("crusher", [item(0, "mekanism:ingot_osmium")]),

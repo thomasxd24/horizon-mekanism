@@ -288,11 +288,8 @@ SOFT_REGISTRIES = {"damage_type"}
 # The `c` tags NeoForge ships for vanilla content, for those Mekanism adds to or names. Horizon has
 # no `c` tags of its own, so without these a `#c:...` entry names nothing.
 NEOFORGE_C_TAGS = {
-    ("block", "c:ores"): [
-        "#minecraft:coal_ores", "#minecraft:copper_ores", "#minecraft:diamond_ores", "#minecraft:emerald_ores",
-        "#minecraft:gold_ores", "#minecraft:iron_ores", "#minecraft:lapis_ores", "#minecraft:redstone_ores",
-        "minecraft:nether_quartz_ore", "minecraft:ancient_debris",
-    ],
+    # `minecraft:ores` is vanilla's ores and, from its own tag file, Mekanism's.
+    ("block", "c:ores"): ["#minecraft:ores", "minecraft:ancient_debris"],
     ("item", "c:bricks"): ["minecraft:brick", "minecraft:nether_brick", "minecraft:resin_brick"],
     ("item", "c:ingots/iron"): ["minecraft:iron_ingot"],
     ("item", "c:ingots/gold"): ["minecraft:gold_ingot"],

@@ -160,6 +160,14 @@ pub const TESTS: &[Test] = &[
         ],
         known_failure: None,
     },
+    // `#c:ores` names Mekanism's ores too, as NeoForge's own tag does through `#minecraft:ores`.
+    Test {
+        id: "machine/miner_ore_tag",
+        structure: "miner_ore_tag",
+        setup_ticks: 200,
+        checks: &[Check::AnyItem { pos: [3, 1, 1], item: "mekanism:raw_osmium", min: 1 }],
+        known_failure: None,
+    },
     // A corner of the miner's upper layer, which doesn't touch the miner itself.
     Test {
         id: "bounding/replaced",
