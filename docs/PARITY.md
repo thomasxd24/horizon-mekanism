@@ -15,7 +15,7 @@ Progress is tracked in GitHub issues: the pinned [#57](https://github.com/thomas
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 393 | 14 | 0 | 19 |
+| Now | 394 | 13 | 0 | 19 |
 
 ## Next (by priority)
 
@@ -705,7 +705,7 @@ setting: `retrogen.rs:139` `SettingSpec::toggle("…Retrogen…", false)`. The H
 | Client HUD: enabled true, scale 0.6, reverse false, opacity 0.4, colors 0x40F5F0/0xFFDD4F/0xFF383C, jitter 6, mekaSuitHelmetCompass true (ClientConfig.java:107-123) | hud.rs:13-22 fixed scale 0.6, left-aligned; helmet_hud.rs compass; `enable_hud` setting (and the H key) hides the HUD | ✅ | Fixed: enabled, scale (0.25 to 1), reverse (right-aligned), opacity (nothing below 5%), the three colours, jitter (1 to 100) and the helmet compass are settings in Options > Mods > Mekanism |
 | Client allowModeScroll true (ClientConfig.java:71): shift+scroll cycles the held item's mode | `configurator::mouse_scrolling`: sneaking, scrolling with a mode item in the main hand sends mode changes (whole steps, as `ScrollIncrementer`) and skips the hotbar; `allow_mode_scroll` setting | ✅ | Fixed |
 | Client sounds baseVolume 1.0, enablePlayer/enableMachine true; particles multiblockFormation/machineEffects/radiationParticleRadius 30/Count 100/magneticAttraction/toolAOE (ClientConfig.java:76-101) |  | machineEffects, radiationParticleRadius and radiationParticleCount are settings (src/block_fx.rs, src/radiation.rs); client options are now also reread while playing on a server (src/config.rs `refresh_client`) | ✅ | Fixed: `multiblockFormation` switches between the sparkle and the "formed" message (`src/sparkle.rs`) |
-| Client QIO sortType NAME asc, slotsWide 8 / slotsTall 4, autoFocusSearchBar, rejectsToInventory (ClientConfig.java:132-142) | name sort, user choice | sort type and direction are client settings (`qio_sort_type`, `qio_sort_descending`), also changed by the dashboards' buttons; `qio_auto_focus_search_bar` as before (src/settings.rs) | 🟡 | slotsWide and slotsTall not settable; rejectsToInventory left out on purpose: nothing reads it without a recipe viewer transfer |
+| Client QIO sortType, sortDirection, slotsWide 8 (8 to 16), slotsTall 4 (2 to 48), autoFocusSearchBar, rejectsToInventory (`ClientConfig.java:130-143`) | the same six options | the same defaults and ranges as client settings (`src/settings.rs`), also changed by the dashboards' buttons and tabs (`src/qio_viewer.rs`); slotsTall is lowered to what the window fits (`GuiQIOItemViewer.repositionElements`); rejectsToInventory decides where a recipe viewer's transfer moves the window's leftovers first (`src/qio_dashboard.rs`) | ✅ |  |
 | Client opaqueTransmitters false, whiteRadialText false, energyColor 0x3CFE9A, berRange 256 (ClientConfig.java:66-87) | | energyColor, berRange and opaqueTransmitters are settings | ✅ | Fixed: `whiteRadialText`; the labels have their mode's colour without it (`src/radial.rs`) |
 
 ### Keybinds (client/key/MekanismKeyHandler.java:33-108)
@@ -735,7 +735,7 @@ Note on hand mode key: port uses `KeyConflictContext::InGame`, Mekanism uses `Ra
 7. ~~**QIO default sort**~~ (done: name ascending): Mekanism sorts by NAME ascending by default (ClientConfig.java:132-134). The port sorts by count descending (qio.rs:141). Also add the sort-type/direction choice. S, API yes.
 8. Details/description keys (LShift/LAlt) as rebindable key mappings in a GUI context, used by tooltips. S, API yes. Make the hand-mode key conflict context match Radial (minor).
 
-Counts: ✅ 28 · 🟡 1 · ⛔ 0 · 🚫 3
+Counts: ✅ 29 · 🟡 0 · ⛔ 0 · 🚫 3
 
 ## G2a: Advancements and recipe types
 
