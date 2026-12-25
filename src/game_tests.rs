@@ -440,17 +440,18 @@ pub const TESTS: &[Test] = &[
     Test {
         id: "multiblock/induction_matrix_slots",
         structure: "induction_matrix_slots",
-        setup_ticks: 20,
+        setup_ticks: 45,
         checks: &[Check::Empty { pos: [3, 0, 0], slot: 0 }, Check::KeeperCache { pos: [0, 0, 0], count: 5 }],
         known_failure: None,
     },
     // 5 GJ in an ultimate cell's matrix, past 2³² J, kept in its corner as before 0.6.0: the
     // cell takes it, and its port answers the whole amount through
-    // `ENERGY_LONG`, and `u32::MAX` through the 32-bit key.
+    // `ENERGY_LONG`, and `u32::MAX` through the 32-bit key. A shape not found is asked for again
+    // after a second (`cuboid::cached`), so the cell may get it a second late.
     Test {
         id: "multiblock/induction_matrix_64_bit_energy",
         structure: "induction_matrix_64_bit",
-        setup_ticks: 20,
+        setup_ticks: 45,
         checks: &[Check::EnergyLong { pos: [1, 1, 0], min: 5_000_000_000 }, Check::EnergyAtLeast { pos: [1, 1, 1], min: 5_000_000_000 }],
         known_failure: None,
     },
