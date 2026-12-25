@@ -521,12 +521,51 @@ impl mod_api::Component for Enchantments {
 /// The tool the miner digs with (`ItemAtomicDisassembler.fullyChargedStack`, with silk touch).
 fn tool(silk: bool) -> Option<ItemStack> {
     let mut stack = ItemStack::of(*DISASSEMBLER.get()?);
+    if let Some(full) = crate::energy_items::capacity_of(&stack) {
+        stack = crate::energy_items::with_stored(&stack, full);
+    }
     if silk {
         let mut levels = Compound::new();
         levels.insert("minecraft:silk_touch".into(), Tag::Int(1));
         stack.set(&Enchantments, Tag::Compound(levels)).ok()?;
     }
     Some(stack)
+}
+
+/// Items the miner dug that had no room (`overflow`): saved with it, and while there are any it
+/// mines nothing.
+const OVERFLOW: &str = "overflow";
+
+/// Puts the overflow into the main slots as far as it fits (`tryAddOverflow`). True when none is
+/// left.
+fn add_overflow(host: &dyn Host, nbt: &mut Compound, items: &mut [Option<ItemStack>]) -> bool {
+    let Some(Tag::List(saved)) = nbt.get(&OVERFLOW.into()) else { return true };
+    let stacks: Vec<ItemStack> = saved
+        .iter()
+        .filter_map(|t| match t {
+            Tag::Compound(c) => ItemStack::from_nbt(host, c),
+            _ => None,
+        })
+        .collect();
+    let left = insert(&mut items[slot::MAIN], &stacks, |st| host.max_stack_size(st.item()).unwrap_or(64));
+    let done = left.is_empty();
+    save_overflow(host, nbt, &left);
+    done
+}
+
+fn save_overflow(host: &dyn Host, nbt: &mut Compound, stacks: &[ItemStack]) {
+    if stacks.is_empty() {
+        nbt.remove(&OVERFLOW.into());
+    } else {
+        nbt.insert(OVERFLOW.into(), Tag::List(stacks.iter().filter_map(|s| s.to_nbt(host)).map(Tag::Compound).collect()));
+    }
+}
+
+/// The items lying about `pos`, by entity.
+fn lying(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Vec<(mod_api::EntityRef, ItemStack)> {
+    let at = pos.map(f64::from);
+    let found = level.entities_in(host, at.map(|v| v - 0.5), at.map(|v| v + 1.5)).unwrap_or_default();
+    found.into_iter().filter_map(|e| Some((e, host.item_entity(e)?.stack(host)?))).collect()
 }
 
 /// One search step: up to [`SEARCH_PER_TICK`] blocks counted.
@@ -549,7 +588,8 @@ fn search_step(host: &dyn Host, level: LevelRef, miner: [i32; 3], s: &mut State,
 }
 
 /// Mines the next wanted block from the top down (`tryMineBlock`). True when one was mined.
-fn mine_step(host: &mut dyn ServerHost, level: LevelRef, miner: [i32; 3], s: &mut State, items: &mut [Option<ItemStack>], filters: &Active, how: Mining) -> bool {
+#[allow(clippy::too_many_arguments)]
+fn mine_step(host: &mut dyn ServerHost, level: LevelRef, miner: [i32; 3], s: &mut State, nbt: &mut Compound, items: &mut [Option<ItemStack>], filters: &Active, how: Mining) -> bool {
     let stop = (s.mine_cursor - SEARCH_PER_TICK).max(-1);
     while s.mine_cursor > stop {
         let i = s.mine_cursor;
@@ -589,7 +629,8 @@ fn mine_step(host: &mut dyn ServerHost, level: LevelRef, miner: [i32; 3], s: &mu
         let lo = [f64::from(pos[0]) - 0.5, f64::from(pos[1]) - 0.5, f64::from(pos[2]) - 0.5];
         let hi = [f64::from(pos[0]) + 1.5, f64::from(pos[1]) + 1.5, f64::from(pos[2]) + 1.5];
         let orbs_before: Vec<u32> = host.experience_orbs(&dim, lo, hi).iter().map(|o| o.id).collect();
-        let Ok(Some(drops)) = level.destroy_block(host, pos, true, Some(&tool), true) else {
+        let lying_before: Vec<_> = lying(&*host, level, pos).into_iter().map(|(e, _)| e).collect();
+        let Ok(Some(mut drops)) = level.destroy_block(host, pos, true, Some(&tool), true) else {
             s.mine_cursor -= 1;
             continue;
         };
@@ -601,13 +642,15 @@ fn mine_step(host: &mut dyn ServerHost, level: LevelRef, miner: [i32; 3], s: &mu
                 host.set_experience_orb(&dim, orb.id, Some(0), None, Some(6000));
             }
         }
-        let mut main = items[slot::MAIN].to_vec();
-        let leftover = insert(&mut main, &drops, |st| max(&*host, st));
-        items[slot::MAIN].clone_from_slice(&main);
-        // A roll that came out bigger than the dry one: the rest drops on top of the miner.
-        for stack in leftover {
-            let _ = level.pop_resource(host, [miner[0], miner[1] + 2, miner[2]], stack);
+        // What fell out besides, a chest's contents say (`fallbackItemCollector`).
+        for (entity, stack) in lying(&*host, level, pos) {
+            if !lying_before.contains(&entity) && entity.discard(host) {
+                drops.push(stack);
+            }
         }
+        // What has no room waits in the miner: its contents, or a roll bigger than the dry one.
+        let leftover = insert(&mut items[slot::MAIN], &drops, |st| max(&*host, st));
+        save_overflow(&*host, nbt, &leftover);
         if let Some(t) = target
             && replacement(host, level, miner, items, &t, how, true)
             && let Some(state) = host.item_block(t.item()).and_then(|b| host.block_state_default(b))
@@ -720,7 +763,7 @@ pub fn anchored_chunks(miner: [i32; 3], mining: Option<[i32; 3]>) -> Vec<[i32; 2
 
 struct Miner;
 
-/// The atomic disassembler's stand-in (the port's disassembler is a plain item).
+/// What the miner rolls drops with.
 static DISASSEMBLER: std::sync::OnceLock<mod_api::ItemKey> = std::sync::OnceLock::new();
 
 #[mod_api::horizon_part]
@@ -846,13 +889,13 @@ impl mod_api::BlockEntityPart for Miner {
         let mut active = false;
         if s.search == Search::Searching {
             search_step(&*host, level, pos, &mut s, &enabled);
-        } else if can_function && s.running && s.search == Search::Finished && s.to_mine > 0 && s.energy >= per_tick {
+        } else if add_overflow(&*host, &mut fields.nbt, &mut fields.items) && can_function && s.running && s.search == Search::Finished && s.to_mine > 0 && s.energy >= per_tick {
             s.energy -= per_tick;
             active = true;
             if s.delay > 0 {
                 s.delay -= 1;
             }
-            if s.delay == 0 && mine_step(host, level, pos, &mut s, &mut fields.items, &enabled, how) {
+            if s.delay == 0 && mine_step(host, level, pos, &mut s, &mut fields.nbt, &mut fields.items, &enabled, how) {
                 s.delay = ticks as i32;
             }
         }

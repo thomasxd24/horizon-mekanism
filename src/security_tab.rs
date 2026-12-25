@@ -8,9 +8,9 @@
 //! menu data stays theirs), and the click goes back as another payload with the block's
 //! position.
 //!
-//! Adapted: only opening the screen is guarded (Mekanism also guards the configurator and
-//! wrench, and keeps automation out of private machines only through its own capability
-//! checks); machines placed before this change have no owner and stay public.
+//! The configurator, configuration card, installers and cardboard box ask [`may_use`]. A machine
+//! without an owner is open to all, as in Mekanism; its multiblocks have no security at all
+//! (`MekanismBlockTypes`: no `Attributes.SECURITY`).
 //!
 //! Breaking (`BlockMekanism.getDestroyProgress`): a player who may not access a secured block
 //! digs it at speed 0, on the server and on their own client. Clients learn each block's owner
@@ -33,10 +33,11 @@ pub struct Info {
     mine: bool,
 }
 
-/// A click on the tab: step the mode of the machine at `pos`.
+/// A click on the tab: step the mode of the machine at `pos`, backwards on a right click.
 #[derive(PayloadCodec)]
 pub struct Cycle {
     pos: Vec<i32>,
+    back: bool,
 }
 
 /// Every owner's frequency, for clients: `modes[i]` is the mode plus 4 while overridden, and
@@ -60,7 +61,7 @@ static CYCLE_TOKEN: OnceLock<ToServer<Cycle>> = OnceLock::new();
 /// The open screen's security (client side).
 static SHOWN: Mutex<Option<Info>> = Mutex::new(None);
 /// A click waiting for the next client tick to go to the server.
-static PENDING: Mutex<Option<Vec<i32>>> = Mutex::new(None);
+static PENDING: Mutex<Option<(Vec<i32>, bool)>> = Mutex::new(None);
 
 /// The tab, from the screen panel's top right corner (below the side and frequency tabs).
 pub const TAB: [f32; 4] = [0.0, 62.0, 26.0, 26.0];
@@ -188,6 +189,8 @@ pub fn send_frequencies(host: &mut dyn ServerHost, player: Option<u128>) {
 /// when it has an owner.
 fn owned_data(host: &dyn mod_api::Host, entity: mod_api::EntityRef, pos: [i32; 3]) -> Option<Compound> {
     let level = entity.level(host)?;
+    // A bounding block answers for its machine.
+    let pos = crate::bounding::broken_main(host, level, pos).unwrap_or(pos);
     let nbt = host.block_entity(level, pos)?.data(host)?;
     nbt.contains_key(&"owner".into()).then_some(nbt)
 }
@@ -214,6 +217,14 @@ pub fn break_speed(host: HostSide<'_>, event: &mut mod_api::PlayerBreakSpeedEven
     }
 }
 
+/// `CommonWorldTickHandler.onBlockBreak`: a player who may not access a secured block, or the
+/// machine a bounding block is part of, can't break it, in creative neither.
+pub fn may_break(host: &mut dyn ServerHost, pos: [i32; 3]) -> bool {
+    let Some(player) = host.players().acting_player() else { return true };
+    let Some(nbt) = owned_data(&*host, player.entity(), pos) else { return true };
+    crate::security::can_access(host, &Security::read(&nbt), player.uuid())
+}
+
 /// `canAccess` on a client, from what the server sent: everything is open to a player the
 /// server lets through anyway (protection off, or an operator while operators bypass).
 fn client_allows(security: &Security, player: u128) -> bool {
@@ -231,6 +242,20 @@ pub fn machine_screen() {
 /// The mode after `mode` (`SecurityMode.getNext`).
 pub fn next_mode(mode: usize) -> usize {
     (mode + 1) % MODES.len()
+}
+
+/// `SecurityMode.getPrevious`.
+pub fn step_mode(mode: usize, back: bool) -> usize {
+    if back { (mode + MODES.len() - 1) % MODES.len() } else { next_mode(mode) }
+}
+
+/// `SecurityUtils.moreRestrictive`.
+pub fn more_restrictive(old: usize, new: usize) -> bool {
+    match new {
+        0 => false,
+        1 => old != 1,
+        _ => old == 0,
+    }
 }
 
 /// `set_placed_by` for a machine: its placer owns it, public, unless it already has an owner
@@ -287,7 +312,7 @@ fn send(host: &mut dyn ServerHost, player: u128, pos: Vec<i32>, security: &Secur
     }
 }
 
-fn cycle(host: &mut dyn ServerHost, player: u128, pos: [i32; 3]) -> Option<()> {
+fn cycle(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], back: bool) -> Option<()> {
     let p = host.player(player)?;
     let level = p.level(&*host)?;
     let here = p.entity().position(&*host)?;
@@ -300,14 +325,29 @@ fn cycle(host: &mut dyn ServerHost, player: u128, pos: [i32; 3]) -> Option<()> {
     if security.owner != Some(player) {
         return None;
     }
-    security.mode = next_mode(security.mode);
+    let old = security.mode;
+    security.mode = step_mode(old, back);
     let mut patch = Compound::new();
     security.write(&mut patch);
     be.merge_data(host, patch).ok()?;
     host.block_entity_sync(pos);
     let data = be.data(&*host)?;
     send_info(host, player, pos, &data);
+    changed(host, be, old, &security);
     Some(())
+}
+
+/// `BlockSecurityUtils.securityChanged`: whoever may not look any more is put out.
+pub fn changed(host: &mut dyn ServerHost, be: mod_api::BlockEntityRef, old: usize, security: &Security) {
+    if !more_restrictive(old, security.mode) {
+        return;
+    }
+    for viewer in be.viewers(&*host).unwrap_or_default() {
+        let uuid = viewer.uuid();
+        if !crate::security::can_access(host, security, uuid) {
+            host.close_menu(uuid);
+        }
+    }
 }
 
 fn tab_rect(screen: &mod_api::ScreenView<'_>) -> [f32; 4] {
@@ -345,11 +385,11 @@ pub fn render(host: &dyn ClientHost, event: &mut mod_api::ScreenRenderPostEvent<
 /// A click on the tab: the owner steps the mode.
 pub fn clicked(_: &dyn ClientHost, event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
     let Some(info) = shown_for(event.screen).filter(|i| i.mode >= 0) else { return Flow::Continue };
-    if event.button != 0 || !crate::mb_screen::inside(event.screen.mouse, tab_rect(event.screen)) {
+    if event.button > 1 || !crate::mb_screen::inside(event.screen.mouse, tab_rect(event.screen)) {
         return Flow::Continue;
     }
     if info.mine {
-        *PENDING.lock().unwrap() = Some(info.pos);
+        *PENDING.lock().unwrap() = Some((info.pos, event.button == 1));
     }
     Flow::Cancel
 }
@@ -357,8 +397,8 @@ pub fn clicked(_: &dyn ClientHost, event: &mut mod_api::ScreenMouseButtonPressed
 /// Sends a click the tab took.
 pub fn client_tick(host: &mut dyn ClientHost) {
     let pending = PENDING.lock().unwrap().take();
-    if let (Some(pos), Some(token)) = (pending, CYCLE_TOKEN.get()) {
-        let _ = token.send(host, &Cycle { pos });
+    if let (Some((pos, back)), Some(token)) = (pending, CYCLE_TOKEN.get()) {
+        let _ = token.send(host, &Cycle { pos, back });
     }
 }
 
@@ -392,11 +432,11 @@ pub fn register(r: &mut dyn Registrar) {
         let host = cx.server_host().map_err(|e| format!("{e:?}"))?;
         match value.pos[..] {
             [x, y, z] => {
-                let _ = cycle(host, player.uuid(), [x, y, z]);
+                let _ = cycle(host, player.uuid(), [x, y, z], value.back);
             }
             // No position: the item whose screen is open.
             [] => {
-                let _ = crate::portable_teleporter::cycle_security(host, player.uuid());
+                let _ = crate::portable_teleporter::cycle_security(host, player.uuid(), value.back);
             }
             _ => {}
         }
@@ -415,6 +455,9 @@ mod tests {
         assert_eq!(next_mode(1), 2);
         assert_eq!(next_mode(2), 0);
         assert_eq!(MODES[next_mode(0)], "private");
+        assert_eq!([0, 1, 2].map(|m| step_mode(m, true)), [2, 0, 1]);
+        assert!(more_restrictive(0, 1) && more_restrictive(2, 1) && more_restrictive(0, 2));
+        assert!(!more_restrictive(1, 2) && !more_restrictive(1, 0) && !more_restrictive(1, 1));
         // The tab sits below the side configuration (6) and frequency or transporter (32) tabs.
         const { assert!(TAB[1] >= 32.0 + 26.0) };
     }

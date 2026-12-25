@@ -158,7 +158,7 @@ pub fn claim_or_open(host: &mut dyn ServerHost, player: PlayerRef, hand: Hand) -
 }
 
 /// A click on the security tab: the owner steps the held item's mode.
-pub fn cycle_security(host: &mut dyn ServerHost, uuid: u128) -> Option<()> {
+pub fn cycle_security(host: &mut dyn ServerHost, uuid: u128, back: bool) -> Option<()> {
     let hand = OPEN.lock().unwrap().get(&uuid).map(|o| o.hand)?;
     let player = host.player(uuid)?;
     let mut stack = held(host, player, hand)?;
@@ -166,7 +166,7 @@ pub fn cycle_security(host: &mut dyn ServerHost, uuid: u128) -> Option<()> {
     if security.owner != Some(uuid) {
         return None;
     }
-    security.mode = crate::security_tab::next_mode(security.mode);
+    security.mode = crate::security_tab::step_mode(security.mode, back);
     crate::security::set_item_security(&mut stack, Some(security));
     teleporter::set_held(host, player, hand, stack);
     crate::security_tab::send_item_info(host, uuid, &security);

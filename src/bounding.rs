@@ -217,7 +217,7 @@ impl mod_api::BlockPart for Bounding {
     }
 
     fn on_block_exploded(&self, host: &mut dyn ServerHost, event: &mut mod_api::OnBlockExplodedEvent<'_>) {
-        if let Some(main) = broken_main(host, [event.pos.x, event.pos.y, event.pos.z]) {
+        if let Some(main) = host.level(host.dimension()).and_then(|l| broken_main(&*host, l, [event.pos.x, event.pos.y, event.pos.z])) {
             break_main(host, main);
         }
     }
@@ -233,13 +233,12 @@ impl mod_api::BlockPart for Bounding {
 }
 
 /// A broken bounding block's machine, to break with it (`BlockBounding.onDestroyedByPlayer`).
-pub fn broken_main(host: &mut dyn ServerHost, pos: [i32; 3]) -> Option<[i32; 3]> {
-    let level = host.level(host.dimension())?;
-    let state = level.block_state(&*host, pos)?;
-    if state.block().id(&*host) != BOUNDING {
+pub fn broken_main(host: &dyn mod_api::Host, level: mod_api::LevelRef, pos: [i32; 3]) -> Option<[i32; 3]> {
+    let state = level.block_state(host, pos)?;
+    if state.block().id(host) != BOUNDING {
         return None;
     }
-    main_of(pos, |at| machine_in(&*host, level, at))
+    main_of(pos, |at| machine_in(host, level, at))
 }
 
 fn machine_in(host: &dyn mod_api::Host, level: mod_api::LevelRef, pos: [i32; 3]) -> Option<(Footprint, String)> {

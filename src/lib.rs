@@ -580,10 +580,13 @@ impl Hooks for Mekanism {
     }
 
     fn break_block(&self, host: &mut dyn ServerHost, event: &mut BreakBlockEvent<'_>) -> Flow {
+        if !security_tab::may_break(host, event.pos) {
+            return Flow::Cancel;
+        }
         mekatool::breaking(host, event.pos);
         cardboard::break_block(host, event.pos);
         // A broken bounding block breaks its machine.
-        if let Some(main) = bounding::broken_main(host, event.pos) {
+        if let Some(main) = host.level(host.dimension()).and_then(|l| bounding::broken_main(&*host, l, event.pos)) {
             bounding::break_main(host, main);
         }
         mb_slots::break_block(host, event.pos);

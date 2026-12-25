@@ -72,11 +72,11 @@ impl Security {
     }
 
     /// The security tab: the owner (anyone, while there is none) steps the mode.
-    pub fn step(&mut self, player: u128) -> bool {
+    pub fn step(&mut self, player: u128, back: bool) -> bool {
         if self.owner.is_some_and(|o| o != player) {
             return false;
         }
-        self.mode = (self.mode + 1) % MODES.len();
+        self.mode = crate::security_tab::step_mode(self.mode, back);
         true
     }
 }
@@ -197,17 +197,21 @@ impl mod_api::BlockEntityPart for Personal {
         (!Security::read(&event.entity.nbt).public()).then_some(false)
     }
 
-    /// Button 0: the security tab.
+    /// Buttons 0 and 1: the security tab, left and right clicked.
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut mod_api::MenuButtonEvent<'_>) {
-        if event.context.id != 0 {
+        if !matches!(event.context.id, 0 | 1) {
             return;
         }
         let mut fields = (*event.entity).clone();
         let mut s = Security::read(&fields.nbt);
-        if s.step(event.context.player) {
+        let old = s.mode;
+        if s.step(event.context.player, event.context.id == 1) {
             s.write(&mut fields.nbt);
             *event.entity = fields;
             host.block_entity_sync(event.context.pos);
+            if let Some(be) = host.level(host.dimension()).and_then(|l| host.block_entity(l, event.context.pos)) {
+                crate::security_tab::changed(host, be, old, &s);
+            }
         }
     }
 
@@ -225,7 +229,7 @@ impl mod_api::BlockEntityPart for Personal {
     }
 
     fn screen_click(&self, _: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenClickEvent<'_>) -> Option<i32> {
-        crate::mb_screen::inside(event.at, TAB).then_some(0)
+        crate::mb_screen::inside(event.at, TAB).then_some(i32::from(event.right))
     }
 
     fn screen_tooltip(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ScreenTooltipEvent<'_>) {
@@ -615,14 +619,14 @@ mod tests {
         let mut s = Security { owner: Some(owner), mode: 0 };
         assert!(crate::security::allows(&s, None, 99) && s.public());
         // Someone else can't change it.
-        assert!(!s.step(99));
-        assert!(s.step(owner));
+        assert!(!s.step(99, false));
+        assert!(s.step(owner, false));
         assert_eq!(MODES[s.mode], "private");
         assert!(!crate::security::allows(&s, None, 99) && crate::security::allows(&s, None, owner) && !s.public());
-        assert!(s.step(owner));
+        assert!(s.step(owner, false));
         assert_eq!(MODES[s.mode], "trusted");
         assert!(!crate::security::allows(&s, None, 99));
-        assert!(s.step(owner));
+        assert!(s.step(owner, false));
         assert!(s.public());
         // Saved and read back.
         s.mode = 1;
