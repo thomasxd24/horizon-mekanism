@@ -470,6 +470,8 @@ impl mod_api::BlockEntityPart for Teleporter {
                 Some(v) => fields.nbt.insert(PORTAL.into(), Tag::IntArray(v.clone())),
                 None => fields.nbt.remove(&PORTAL.into()),
             };
+            // Clients draw it from the update tag, sent after this tick.
+            host.block_entity_sync(event.pos);
         }
         // An anchor upgrade keeps its chunk loaded.
         let anchored = crate::upgrade_install::tick(&*host, "teleporter", &mut fields.items, slot::UPGRADES, &mut fields.nbt).has("mekanism:anchor");
