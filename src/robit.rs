@@ -884,6 +884,10 @@ impl ResourceHandler<ItemResource> for Slots {
 }
 
 pub fn register(r: &mut dyn Registrar) {
+    // `EntityRobit.getDefaultAttributes`, the values its entity type file gives.
+    if let Err(why) = r.declare_entity_attributes("mekanism:robit", "minecraft:wandering_trader", vec![("minecraft:max_health".into(), 1.0), ("minecraft:movement_speed".into(), 0.3)]) {
+        eprintln!("[mekanism] no attributes for the robit: {why:?}");
+    }
     #[cfg(not(target_arch = "wasm32"))]
     r.entity_part(ID, Robit);
     let item = r.item_key(ID);

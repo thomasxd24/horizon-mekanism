@@ -114,6 +114,14 @@ fn specs() -> Vec<SettingSpec> {
 }
 
 pub fn register(r: &mut dyn Registrar, context: &mod_api::RegistrationContext) {
+    // `EntityTypeDeferredRegister.registerEntityAttributes`: each baby starts from its parent's
+    // set (`Bogged::createAttributes` ...). Without it the game has no attribute map for the type,
+    // so a held sword's modifiers were refused, and logged, on every tick (#70).
+    for (parent, baby) in BABIES {
+        if let Err(why) = r.declare_entity_attributes(baby, parent, vec![]) {
+            eprintln!("[mekanism] no attributes for {baby}: {why:?}");
+        }
+    }
     for spec in specs() {
         let _ = r.register_setting(spec);
     }

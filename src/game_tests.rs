@@ -86,6 +86,8 @@ pub enum Check {
     Flame { from: [i32; 3], ticks: i32, pos: [i32; 3], block: &'static str },
     /// Every baby mob spawned at `pos`, as its egg does, has half its parent's maximum health.
     BabyHealth { pos: [i32; 3] },
+    /// A sword held by any baby mob spawned at `pos` counts, as in its parent's hand (#70).
+    BabySword { pos: [i32; 3] },
     /// Stone put in place of the bounding block at `part` takes the machine at `pos` with it.
     BoundingReplaced { pos: [i32; 3], part: [i32; 3] },
     /// An item put in the entangloporter at `pos` is in the one at `to` at once, and out of both
@@ -330,6 +332,7 @@ pub const TESTS: &[Test] = &[
     },
     Test { id: "mekatool/shears_a_hive", structure: "additions_entities", setup_ticks: 1, checks: &[Check::HiveSheared { pos: [1, 1, 1] }], known_failure: None },
     Test { id: "additions/baby_health", structure: "additions_entities", setup_ticks: 1, checks: &[Check::BabyHealth { pos: [1, 1, 1] }], known_failure: None },
+    Test { id: "additions/baby_sword", structure: "additions_entities", setup_ticks: 1, checks: &[Check::BabySword { pos: [1, 1, 1] }], known_failure: None },
     Test { id: "additions/baby_freezes", structure: "additions_entities", setup_ticks: 1, checks: &[Check::BabyFreezes { pos: [1, 1, 1] }], known_failure: None },
     Test { id: "additions/balloon_follows", structure: "additions_entities", setup_ticks: 1, checks: &[Check::BalloonFollows { pos: [1, 1, 1] }], known_failure: None },
     Test {
@@ -904,6 +907,9 @@ impl GameTestFunction for Run {
                 if let Check::BabyHealth { pos } = c {
                     return baby_health(host, context, *pos).err();
                 }
+                if let Check::BabySword { pos } = c {
+                    return baby_sword(host, context, *pos).err();
+                }
                 if let Check::Robit { pos } = c {
                     return crate::robit::game_test(host, context.level, context.absolute_pos(*pos)).err();
                 }
@@ -1120,6 +1126,26 @@ fn baby_health(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 
     if wrong.is_empty() { Ok(()) } else { Err(wrong.join(", ")) }
 }
 
+/// [`Check::BabySword`].
+fn baby_sword(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3]) -> Result<(), String> {
+    let at = centre(context, rel);
+    let sword = mod_api::Identifier::parse("minecraft:stone_sword").ok().and_then(|id| host.item_key(&id)).map(mod_api::ItemStack::of).ok_or("no stone sword")?;
+    let mut wrong = vec![];
+    // A creeper has no attack damage, in Mekanism neither.
+    for (_, baby) in crate::baby_mobs::BABIES.into_iter().filter(|(parent, _)| *parent != "minecraft:creeper") {
+        let spawn = mod_api::EntitySpawn::new(mod_api::SpawnBody::Living { reason: mod_api::SpawnReason::SpawnItemUse });
+        let mob = context.level.spawn_entity(host, baby, at, &spawn).ok_or_else(|| format!("{baby} did not spawn"))?;
+        let living = host.living(mob).ok_or_else(|| format!("{baby} is no living entity"))?;
+        let _ = living.set_equipment(host, mod_api::EquipmentSlot::MainHand, Some(sword.clone()));
+        let held = living.attribute_modifiers(&*host, "minecraft:attack_damage").unwrap_or_default();
+        if !held.iter().any(|m| m.id.to_string() == "minecraft:base_attack_damage") {
+            wrong.push(format!("{baby}'s sword does not count: {held:?}"));
+        }
+        let _ = mob.discard(host);
+    }
+    if wrong.is_empty() { Ok(()) } else { Err(wrong.join(", ")) }
+}
+
 /// [`Check::EnergyCapacity`]: a cable's fill is tried and taken back.
 fn energy_capacity(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], joules: u32) -> Result<(), String> {
     use mod_api::HostTransaction;
@@ -1207,6 +1233,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::Mined { pos, .. }
         | Check::Flame { pos, .. }
         | Check::BabyHealth { pos }
+        | Check::BabySword { pos }
         | Check::BoundingReplaced { pos, .. }
         | Check::Entangled { pos, .. }
         | Check::HiveSheared { pos }
@@ -1266,6 +1293,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::KeeperCache { .. }
         | Check::Flame { .. }
         | Check::BabyHealth { .. }
+        | Check::BabySword { .. }
         | Check::BoundingReplaced { .. }
         | Check::Entangled { .. }
         | Check::HiveSheared { .. }
