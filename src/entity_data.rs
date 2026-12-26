@@ -38,6 +38,11 @@ impl EntityData for BlockEntityRef {
 fn keeping_slots(
     entity: BlockEntityRef, host: &mut dyn ServerHost, write: impl FnOnce(&mut dyn ServerHost) -> Result<bool, BlockEntityError>,
 ) -> Result<bool, BlockEntityError> {
+    // The SDK's fake host has no menu data and panics when asked; the game test
+    // `machine/purification_chamber` checks this in the real game.
+    if cfg!(host_tests) {
+        return write(host);
+    }
     let slots = entity.data_slots(&*host).filter(|s| !s.is_empty());
     let place = entity.level(&*host).zip(entity.position(&*host));
     let done = write(&mut *host);
