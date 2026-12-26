@@ -7,7 +7,7 @@
 **All four Mekanism modules, rewritten in Rust as a native mod for [Horizon](https://github.com/horizon-rust/horizon), the Rust rewrite of Minecraft: Java Edition (26.4.1).**
 
 [![CI](https://github.com/thomasxd24/horizon-mekanism/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/thomasxd24/horizon-mekanism/actions/workflows/check.yml)
-[![Release](https://img.shields.io/github/v/release/thomasxd24/horizon-mekanism?filter=v*&label=release)](https://github.com/thomasxd24/horizon-mekanism/releases/tag/v0.6.0)
+[![Release](https://img.shields.io/github/v/release/thomasxd24/horizon-mekanism?filter=v*&label=release)](https://github.com/thomasxd24/horizon-mekanism/releases/tag/v0.6.1)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 [![Horizon Nightly 2026-12-23 4d72ee1](https://img.shields.io/badge/Horizon-Nightly%202026--12--23%204d72ee1-8a2be2)](https://github.com/horizon-rust/horizon/commit/4d72ee15124290ff73153c4e6ae696e730b69484)
 [![Horizon registry: listed](https://img.shields.io/badge/registry-listed-brightgreen)](https://playhorizon.dev/mods/mekanism_horizon)
