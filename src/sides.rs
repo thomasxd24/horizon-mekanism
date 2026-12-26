@@ -13,6 +13,7 @@
 //! one without a side, which reaches every slot). Chemicals go through this mod's own
 //! `mekanism:chemical` capability (`crate::transfer`), which narrows itself by [`ChemSides`].
 
+use crate::entity_data::EntityData;
 use mod_api::{
     BlockEntityTypeKey, BlockKey, BlockSide, Compound, Direction, EnergyHandler, FluidResource, Host, HostTransaction, InteractionResult, ItemResource, ItemStack, LevelRef, Registrar,
     ResourceHandler, ServerHost, Tag, Transaction, ENERGY, FLUIDS, ITEMS,
@@ -1500,7 +1501,7 @@ pub fn click(host: &mut dyn ServerHost, pos: [i32; 3], face: [i32; 3], player: u
     let sneaking = player.entity().is_shift_key_down(&*host) == Some(true);
     let key = if sneaking {
         sides[rel] = sides[rel].next(supports);
-        let _ = entity.merge_data(host, write(&data, transmission, sides));
+        let _ = entity.merge(host, write(&data, transmission, sides));
         "configurator.mekanism.toggle_mode"
     } else {
         "configurator.mekanism.view_mode"

@@ -12,6 +12,7 @@
 //! without [`KEY`] is such a block (or a new, empty one): its first tick installs what the slots
 //! hold ([`Component::migrate`]).
 
+use crate::entity_data::EntityData;
 use crate::energy::Upgrades;
 use crate::machine::Stack;
 use mod_api::{Compound, Host, HostSide, InteractionResult, ItemStack, Registrar, ServerHost, Tag};
@@ -268,7 +269,7 @@ impl mod_api::ItemPart for UpgradeItem {
             c.sends = SENDS;
             let mut patch = Compound::new();
             c.write(&mut patch);
-            let _ = entity.merge_data(host, patch);
+            let _ = entity.merge(host, patch);
             if player.is_creative(&*host) != Some(true) {
                 let stack: &ItemStack = event.stack;
                 let left = stack.count().saturating_sub(n);

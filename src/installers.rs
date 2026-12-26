@@ -4,6 +4,7 @@
 //! control, side configuration, security and each process's progress (`MachineUpgradeData`,
 //! `inheritSavedOperatingTicks`).
 
+use crate::entity_data::EntityData;
 use crate::factories::{self, FactoryLayout, KINDS, TIERS};
 use crate::machine::MACHINES;
 use mod_api::{
@@ -263,7 +264,7 @@ pub(crate) fn install(host: &mut dyn ServerHost, pos: [i32; 3], from: &str, to: 
         }
         Ok(())
     });
-    let _ = entity.merge_data(host, carried_data(&nbt));
+    let _ = entity.merge(host, carried_data(&nbt));
     Some(())
 }
 

@@ -12,6 +12,7 @@
 //! the caller's transaction. Conductors form networks that move their heat together once the
 //! level's block entities have ticked ([`tick_networks`], `HeatNetwork.onUpdate`).
 
+use crate::entity_data::EntityData;
 use crate::machine::Stack;
 use crate::transfer;
 use mod_api::{
@@ -251,7 +252,7 @@ impl HeatHandler for SavedHeat {
         c.handle(amount);
         let mut data = Compound::new();
         write(&mut data, &c);
-        entity.merge_data(host, data).is_ok()
+        entity.merge(host, data).is_ok()
     }
 }
 
@@ -393,7 +394,7 @@ pub fn tick_networks(host: &mut dyn ServerHost, level: LevelRef) {
             if c != before {
                 let mut heat = Compound::new();
                 write(&mut heat, &c);
-                let _ = entity.merge_data(host, heat);
+                let _ = entity.merge(host, heat);
             }
         }
         let mut sum = 0.0;
@@ -492,7 +493,7 @@ pub fn set_usage(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text: &
     let Some(be) = host.block_entity(level, pos) else { return };
     let mut patch = Compound::new();
     patch.insert("usage".into(), Tag::Int(v.clamp(0, MAX_USAGE) as i32));
-    let _ = be.merge_data(host, patch);
+    let _ = be.merge(host, patch);
 }
 
 /// The resistive heater's energy as cables reach it: only on its left and right
@@ -533,7 +534,7 @@ impl mod_api::EnergyHandler for HeaterPower {
         }
         let mut patch = Compound::new();
         patch.insert("energy".into(), Tag::Int((energy + went).min(i64::from(i32::MAX)) as i32));
-        if be.merge_data(host, patch).is_ok() { went as u32 } else { 0 }
+        if be.merge(host, patch).is_ok() { went as u32 } else { 0 }
     }
     fn extract(&self, _: &mut dyn ServerHost, _: &Transaction, _: u32) -> u32 {
         0

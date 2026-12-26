@@ -19,6 +19,7 @@
 //! does (`TransporterPathfinder.IdlePath`). Clients get each stack's item, progress and direction
 //! when the list changes and move it along between updates.
 
+use crate::entity_data::EntityData;
 use crate::machine::Stack;
 use crate::transfer;
 use crate::transporter_paths::{self as paths, add_flight, drop_flight, record_flights, Seen, Tree};
@@ -647,7 +648,7 @@ fn hand_to(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], s: Transit
     let mut patch = Compound::new();
     patch.insert("transit".into(), transit_tag(&list));
     patch.insert("synced".into(), Tag::Long(level.game_time(&*host).unwrap_or(0)));
-    if entity.merge_data(host, patch).is_err() {
+    if entity.merge(host, patch).is_err() {
         return false;
     }
     add_flight(level, pos, &s);
@@ -1030,7 +1031,7 @@ pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], hit: &mod_api::BlockH
         let color = next_color(color_of(&data));
         let mut patch = Compound::new();
         patch.insert("color".into(), Tag::Byte(color.map_or(-1, |c| c as i8)));
-        let _ = entity.merge_data(host, patch);
+        let _ = entity.merge(host, patch);
         level.send_block_updated(host, pos);
         let shown = match color {
             Some(c) => format!("{{\"translate\":\"color.mekanism.{}\",\"color\":\"#{:06X}\"}}", COLORS[usize::from(c)].0, COLORS[usize::from(c)].1),
@@ -1042,7 +1043,7 @@ pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], hit: &mod_api::BlockH
     types[i] = types[i].next();
     let mut patch = Compound::new();
     patch.insert("connections".into(), connections_tag(&types));
-    let _ = entity.merge_data(host, patch);
+    let _ = entity.merge(host, patch);
     // Clients draw the side's new arm.
     level.send_block_updated(host, pos);
     crate::transmitter_model::touch_neighbour(host, level, pos, side);
@@ -1069,7 +1070,7 @@ fn divert(host: &mut dyn ServerHost, pos: [i32; 3], hit: &mod_api::BlockHit, pla
     modes[i] = (modes[i] + 1) % 3;
     let mut patch = Compound::new();
     patch.insert("diversion".into(), Tag::ByteArray(modes.to_vec()));
-    let _ = entity.merge_data(host, patch);
+    let _ = entity.merge(host, patch);
     let key = ["disabled", "high", "low"][usize::from(modes[i])];
     let name = player.name(&*host).unwrap_or_default();
     let _ = host.commands().run_command(&format!(
@@ -1204,7 +1205,7 @@ pub fn break_block(host: &mut dyn ServerHost, pos: [i32; 3]) {
     }
     let mut patch = Compound::new();
     patch.insert("transit".into(), Tag::List(Vec::new()));
-    let _ = entity.merge_data(host, patch);
+    let _ = entity.merge(host, patch);
     for s in &list {
         drop_stack(host, level, pos, s);
     }

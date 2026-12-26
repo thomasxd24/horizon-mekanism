@@ -20,6 +20,7 @@
 //! of the valve's face. The boiler keeps its state in its
 //! lowest corner; a plain click on its casing or a valve opens its screen.
 
+use crate::entity_data::EntityData;
 use crate::chemical::ChemicalStack;
 use crate::cuboid::{self, Cell, Cuboid};
 use crate::heat::{self, HeatHandler, HEAT};
@@ -343,7 +344,7 @@ fn open(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Option<(Bo
 }
 
 fn save(host: &mut dyn ServerHost, corner: mod_api::BlockEntityRef, state: &State) -> bool {
-    corner.merge_data(host, state.write()).is_ok()
+    corner.merge(host, state.write()).is_ok()
 }
 
 /// The gauge dropper on tank `index` of the boiler at `pos`, in the screen's order: heated

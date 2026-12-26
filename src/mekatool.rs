@@ -25,6 +25,7 @@
 //! nectar let out by a dispenser leaves it in the hive; the blast's outlines don't follow the
 //! high contrast option.
 
+use crate::entity_data::EntityData;
 use crate::modules::{self, Container, Kind, EFFICIENCY};
 use mod_api::{
     BlockFace, BlockState, BlockTransformPreview, EntityRef, GameEventContext, Hand, HostSide, InteractionResult, ItemStack, LeashHolder, LevelRef, PlayerBreakSpeedEvent, PlayerRef, RandomSource, ServerHost, Tag,
@@ -1159,7 +1160,7 @@ fn free_bees(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) {
     let Some(entity) = host.block_entity(level, pos) else { return };
     let Some(mut data) = entity.data(&*host) else { return };
     if time_served(&mut data) {
-        let _ = entity.replace_data(host, data);
+        let _ = entity.replace(host, data);
     }
 }
 

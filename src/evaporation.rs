@@ -21,6 +21,7 @@
 //! empty fluid containers into the input tank and fill them from the output tank. A click on
 //! another of its blocks says its temperature and tanks.
 
+use crate::entity_data::EntityData;
 use crate::chem_recipe::{FluidOut, SizedFluid};
 use crate::heat::{self, HeatHandler, HEAT};
 use mod_api::{
@@ -343,7 +344,7 @@ fn open(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Option<(To
 }
 
 fn save(host: &mut dyn ServerHost, corner: mod_api::BlockEntityRef, state: &State) -> bool {
-    corner.merge_data(host, state.write()).is_ok()
+    corner.merge(host, state.write()).is_ok()
 }
 
 /// The gauge dropper on tank `index` of the tower at `pos`: input, output.

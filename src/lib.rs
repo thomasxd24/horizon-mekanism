@@ -52,6 +52,7 @@ mod ore_feature;
 pub mod energy;
 pub mod energy_blocks;
 mod energy_items;
+mod entity_data;
 mod boiler;
 mod chem_machines;
 pub mod machine;

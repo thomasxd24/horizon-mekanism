@@ -9,6 +9,7 @@
 //! contents into what is below each tick, into a barrel below only as much as that has room
 //! for, so a stack doesn't push back up.
 
+use crate::entity_data::EntityData;
 use crate::chemical::{ChemicalStack, ChemicalTank};
 use crate::transfer::{ChemicalHandler, CHEMICAL};
 use mod_api::{
@@ -43,7 +44,7 @@ fn save_tank(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], tank: &C
     let Some(be) = host.block_entity(level, pos) else { return false };
     let mut patch = Compound::new();
     crate::tanks::write_chemicals(&mut patch, std::slice::from_ref(tank));
-    be.merge_data(host, patch).is_ok()
+    be.merge(host, patch).is_ok()
 }
 
 /// Whether the barrel takes `chemical` (`StackedWasteBarrel`'s radioactivity validator).
@@ -182,7 +183,7 @@ pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], player: u128) -> Opti
     let on = !matches!(data.get(&"active".into()), Some(Tag::Byte(1)));
     let mut patch = Compound::new();
     patch.insert("active".into(), Tag::Byte(i8::from(on)));
-    be.merge_data(host, patch).ok()?;
+    be.merge(host, patch).ok()?;
     // Mekanism keeps the mode in the `active` state, which lights the barrel (`ACTIVE_LIGHT`).
     host.set_block_property(pos, "active", if on { "true" } else { "false" });
     let at = [f64::from(pos[0]), f64::from(pos[1]), f64::from(pos[2])];

@@ -12,6 +12,7 @@
 //! saved data without its position, and its item slots), not Mekanism's `BlockData` codec, so a
 //! box packed in a Java world opens empty.
 
+use crate::entity_data::EntityData;
 use crate::machine::Stack;
 use mod_api::{BlockUpdateFlags, Compound, Hand, HostTransaction, InteractionResult, ItemStack, LevelRef, ServerHost, Tag};
 use std::sync::{Mutex, OnceLock};
@@ -225,7 +226,7 @@ fn pack_at(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Option<
     let entity = host.block_entity(level, pos)?;
     let mut patch = Compound::new();
     patch.insert(KEY.into(), Tag::Compound(packed));
-    let _ = entity.merge_data(host, patch);
+    let _ = entity.merge(host, patch);
     Some(())
 }
 
@@ -252,7 +253,7 @@ fn unpack_at(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], packed: 
     }
     if let Some(entity) = host.block_entity(level, pos) {
         if let Some(data) = data {
-            let _ = entity.merge_data(host, data);
+            let _ = entity.merge(host, data);
         }
         let stacks: Vec<(u32, ItemStack)> = items.iter().filter_map(|(slot, nbt)| Some((*slot, ItemStack::from_nbt(&*host, nbt)?))).collect();
         if !stacks.is_empty() {
@@ -330,7 +331,7 @@ impl mod_api::ItemPart for BoxItem {
         let Some(entity) = host.block_entity(level, event.pos) else { return };
         let mut patch = Compound::new();
         patch.insert(KEY.into(), Tag::Compound(packed));
-        let _ = entity.merge_data(host, patch);
+        let _ = entity.merge(host, patch);
     }
 }
 

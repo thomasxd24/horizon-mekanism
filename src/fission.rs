@@ -23,6 +23,7 @@
 //! status, burn and heating rates, temperature and damage, activate and SCRAM, the heat graph,
 //! and a stats page with the typed rate limit.
 
+use crate::entity_data::EntityData;
 use crate::chemical::ChemicalStack;
 use crate::cuboid::{self, Cell, Cuboid};
 use crate::transfer::{ChemicalHandler, CHEMICAL};
@@ -464,7 +465,7 @@ fn open(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Option<(Re
 }
 
 fn save(host: &mut dyn ServerHost, corner: mod_api::BlockEntityRef, state: &State) -> bool {
-    corner.merge_data(host, state.write()).is_ok()
+    corner.merge(host, state.write()).is_ok()
 }
 
 /// The gauge dropper on tank `index` of the reactor at `pos`, in the screen's order: coolant
@@ -746,7 +747,7 @@ impl mod_api::BlockEntityPart for ReactorBlock {
                 s.set_active(crate::redstone::can_function(adapter_control(&data), powered, was));
                 let mut patch = Compound::new();
                 patch.insert("powered".into(), Tag::Byte(i8::from(powered)));
-                let _ = be.merge_data(host, patch);
+                let _ = be.merge(host, patch);
             }
         }
         let air = ambient(&*host, level, &reactor);
@@ -888,7 +889,7 @@ impl mod_api::BlockEntityPart for ReactorBlock {
             }
             *event.entity = fields;
         } else if let Some(corner) = host.block_entity(level, reactor.cuboid.min) {
-            let _ = corner.merge_data(host, s.write());
+            let _ = corner.merge(host, s.write());
         }
     }
 
@@ -1094,7 +1095,7 @@ pub fn set_rate_limit(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], te
     let Some(corner) = host.block_entity(level, reactor.cuboid.min) else { return };
     let mut s = State::read(&corner.data(&*host).unwrap_or_default());
     s.set_rate_limit(&reactor, limit);
-    let _ = corner.merge_data(host, s.write());
+    let _ = corner.merge(host, s.write());
 }
 
 /// The graph's column under `at`, if any.

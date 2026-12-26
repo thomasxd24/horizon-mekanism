@@ -9,6 +9,7 @@
 //! (`PacketBatchItemViewerSync`, `PacketUpdateItemViewer`): whole when the screen opens, then what
 //! changed; sorting and searching are the client's.
 
+use crate::entity_data::EntityData;
 use crate::machine::Stack;
 use crate::{portable_qio, qio};
 use mod_api::{
@@ -179,7 +180,7 @@ impl Holder {
         match self {
             Self::Block(..) => {
                 if let Some(entity) = self.entity(host) {
-                    let _ = entity.merge_data(host, qio::into_window_tag(now));
+                    let _ = entity.merge(host, qio::into_window_tag(now));
                 }
             }
             Self::Item(hand) => {

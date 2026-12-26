@@ -12,6 +12,7 @@
 //! A block entity can't reach its own capability during its own tick (docs/API_GAPS.md, gap 7),
 //! so a tick edits its own tanks directly and only asks its neighbours.
 
+use crate::entity_data::EntityData;
 use crate::chemical::{ChemicalStack, ChemicalTank};
 use crate::sides::ChemSides;
 use crate::tanks;
@@ -167,7 +168,7 @@ impl SavedChemicals {
     fn write(&self, host: &mut dyn ServerHost, entity: mod_api::BlockEntityRef, list: &[ChemicalTank]) -> bool {
         let mut data = Compound::new();
         data.insert("chemicals".into(), tanks::chemicals_tag(list));
-        entity.merge_data(host, data).is_ok()
+        entity.merge(host, data).is_ok()
     }
 }
 

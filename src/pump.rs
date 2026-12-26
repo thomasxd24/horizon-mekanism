@@ -4,6 +4,7 @@
 //!
 //! Values are Mekanism 10.8's defaults (`docs/SOURCE_FACTS.md`, Electric pump).
 
+use crate::entity_data::EntityData;
 use crate::energy::{self, Upgrades};
 use crate::machine;
 use crate::tanks::{self, FluidTank};
@@ -236,7 +237,7 @@ impl mod_api::BlockPart for Pump {
         let mut data = Compound::new();
         data.insert("nodes".into(), Tag::IntArray(vec![]));
         data.insert("active_fluid".into(), Tag::String("".into()));
-        let _ = entity.merge_data(host, data);
+        let _ = entity.merge(host, data);
         let name = player.name(&*host).unwrap_or_default();
         let _ = host.commands().run_command(&format!("title {name} actionbar {{\"translate\":\"configurator.mekanism.pump_reset\"}}"));
         Some(InteractionResult::Success)

@@ -22,6 +22,7 @@
 //! in), as Horizon's mod-opened menus move nothing themselves; a personal chest or barrel can't
 //! go inside one.
 
+use crate::entity_data::EntityData;
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, Compound, Hand, Host, HostSide, InteractionResult, ItemResource, ItemStack, LevelSide, MenuReplace, Registrar,
     ResourceHandler, ServerHost, Tag, Text, Transaction, UseItemOnEvent, ITEMS,
@@ -95,7 +96,7 @@ impl mod_api::BlockPart for Personal {
         let Some(be) = host.block_entity(event.level, event.pos) else { return };
         let mut patch = Compound::new();
         Security { owner: Some(uuid), mode: 0 }.write(&mut patch);
-        let _ = be.merge_data(host, patch);
+        let _ = be.merge(host, patch);
         host.block_entity_sync(event.pos);
     }
 
@@ -287,7 +288,7 @@ pub fn viewers(host: &mut dyn ServerHost, dimension: &str, pos: [i32; 3], viewer
         if let Some(be) = host.block_entity(level, pos) {
             let mut patch = Compound::new();
             patch.insert(LID.into(), Tag::Byte(i8::from(viewers > 0)));
-            let _ = be.merge_data(host, patch);
+            let _ = be.merge(host, patch);
         }
         return;
     }

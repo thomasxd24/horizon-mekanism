@@ -18,6 +18,7 @@
 //! (`GuiInductionMatrix`, two charge slots); its stats tab opens a page of its own
 //! (`matrix_stats.rs`).
 
+use crate::entity_data::EntityData;
 use crate::cuboid::{Cell, Cuboid};
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, BlockKey, BlockSide, Compound, Host, InteractionResult, LevelRef, LevelSide, LongEnergyHandler,
@@ -300,7 +301,7 @@ fn settle_cells(host: &mut dyn ServerHost, level: LevelRef, m: &Matrix, now: i64
         let mut patch = Compound::new();
         patch.insert("energy".into(), long(cells[i].energy));
         // A cell without a block entity yet (an older world's) leaves its share in the corner.
-        if host.block_entity(level, cells[i].pos).is_none_or(|e| e.merge_data(host, patch).is_err()) {
+        if host.block_entity(level, cells[i].pos).is_none_or(|e| e.merge(host, patch).is_err()) {
             cells[i] = old[i];
         }
     }
@@ -325,7 +326,7 @@ fn set_stored(host: &mut dyn ServerHost, level: LevelRef, m: &Matrix, energy: u6
     let Some(corner) = host.block_entity(level, m.cuboid.min) else { return false };
     let mut patch = Compound::new();
     patch.insert(KEY.into(), Tag::Long(energy.min(i64::MAX as u64) as i64));
-    corner.merge_data(host, patch).is_ok()
+    corner.merge(host, patch).is_ok()
 }
 
 /// Whether the port at `pos` gives energy out (its `active` state).

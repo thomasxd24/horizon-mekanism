@@ -14,6 +14,7 @@
 //! or mod id filter's slot shows the items it matches in turn, one a second
 //! (`GuiSequencedSlotDisplay`).
 
+use crate::entity_data::EntityData;
 use crate::filters::{Filter, Mode};
 use crate::miner_config as list;
 use mod_api::{ClientHost, Compound, DrawContext, Host, ItemStack, PayloadCodec, PayloadId, Registrar, ServerHost, Tag, ToClient, ToServer};
@@ -423,7 +424,7 @@ fn received(host: &mut dyn ServerHost, uuid: u128, edit: &Edit) {
         if apply(&mut filters, edit.op, usize::try_from(edit.index).unwrap_or(usize::MAX), old.as_ref(), new) {
             let mut patch = Compound::new();
             write(&mut patch, &filters);
-            let _ = be.merge_data(host, patch);
+            let _ = be.merge(host, patch);
         }
     }
     if let (Some(token), Some(player)) = (TO_CLIENT.get(), host.player(uuid)) {

@@ -5,6 +5,7 @@
 //! function once: so a test here is a setup in a structure plus the checks below. Each result is
 //! also printed as `[mekanism-e2e] <id> PASS|FAIL <why>` for tools/e2e/vm_e2e.ps1.
 
+use crate::entity_data::EntityData;
 use mod_api::{GameTestContext, GameTestDefinition, GameTestFunction, GameTestResult, Host, HostTransaction, ServerHost, Tag};
 use std::sync::{
     Arc,
@@ -107,6 +108,9 @@ pub enum Check {
     /// The dynamic tank with its lowest corner at `pos` holds `amount` mB of fluid, and holds it
     /// again after its wall at `wall`, then that corner itself, was broken and replaced.
     TankRebuilt { pos: [i32; 3], wall: [i32; 3], amount: u64 },
+    /// What the open screen of the machine at `pos` shows (its menu data slots) stays when a
+    /// tube writes to its saved data between two of its ticks.
+    MenuKept { pos: [i32; 3] },
     /// The evaporation tower with its lowest corner at `pos` is at least `above` K warmer than the air.
     TowerWarmer { pos: [i32; 3], above: f64 },
     /// The frequency of the QIO block at `pos` stores exactly `count` of `item`.
@@ -197,7 +201,7 @@ pub const TESTS: &[Test] = &[
     Test { id: "machine/metallurgic_infuser", structure: "metallurgic_infuser", setup_ticks: OPERATION, checks: &[out(2, "mekanism:enriched_iron", 1)], known_failure: None },
     Test { id: "machine/osmium_compressor", structure: "osmium_compressor", setup_ticks: OPERATION, checks: &[out(2, "mekanism:ingot_refined_obsidian", 1)], known_failure: None },
     Test { id: "machine/combiner", structure: "combiner", setup_ticks: OPERATION, checks: &[out(2, "minecraft:deepslate_iron_ore", 1)], known_failure: None },
-    Test { id: "machine/purification_chamber", structure: "purification_chamber", setup_ticks: OPERATION, checks: &[out(2, "mekanism:clump_iron", 3)], known_failure: None },
+    Test { id: "machine/purification_chamber", structure: "purification_chamber", setup_ticks: OPERATION, checks: &[out(2, "mekanism:clump_iron", 3), Check::MenuKept { pos: M }], known_failure: None },
     Test { id: "machine/chemical_injection_chamber", structure: "chemical_injection_chamber", setup_ticks: OPERATION, checks: &[out(2, "mekanism:shard_iron", 1)], known_failure: None },
     // The chemical machines' fluid item slots (`FluidInventorySlot`): the container goes on to
     // the output slot, on the separator it stays.
@@ -778,7 +782,28 @@ fn member_tick(host: &mut dyn ServerHost, level: mod_api::LevelRef, family: &'st
     let entity = host.block_entity(level, pos).ok_or_else(|| format!("no block entity at {pos:?}"))?;
     let mut nbt = entity.data(&*host).unwrap_or_default();
     crate::mb_cache::restore(host, level, family, c.min, c.max, c.min, pos, &mut nbt);
-    entity.merge_data(host, nbt).map(|_| ()).map_err(|e| format!("the block at {pos:?} refuses its data: {e:?}"))
+    entity.merge(host, nbt).map(|_| ()).map_err(|e| format!("the block at {pos:?} refuses its data: {e:?}"))
+}
+
+/// [`Check::MenuKept`].
+fn menu_kept(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3]) -> Result<(), String> {
+    let (level, pos) = (context.level, context.absolute_pos(rel));
+    let slots = |host: &dyn Host| host.block_entity(level, pos).and_then(|e| e.data_slots(host)).unwrap_or_default();
+    let before = slots(&*host);
+    if before.iter().all(|v| *v == 0) {
+        return Err(format!("the menu data at {rel:?} is empty before the write: {before:?}"));
+    }
+    let entity = host.block_entity(level, pos).ok_or("no block entity")?;
+    let mut tank = crate::chemical::ChemicalTank::new(1_000);
+    tank.insert("mekanism:oxygen", 7, false);
+    let mut patch = mod_api::Compound::new();
+    patch.insert("chemicals".into(), crate::tanks::chemicals_tag(&[tank]));
+    match entity.merge(host, patch) {
+        Ok(true) => {}
+        other => return Err(format!("the write changed nothing: {other:?}")),
+    }
+    let after = slots(&*host);
+    if after == before { Ok(()) } else { Err(format!("the menu data went from {before:?} to {after:?}")) }
 }
 
 /// [`Check::TankRebuilt`]: the wall by command, the corner as when a player breaks it
@@ -890,6 +915,9 @@ impl GameTestFunction for Run {
                 }
                 if let Check::BinKeeps { pos, copy, to, item, count } = c {
                     return bin_keeps(host, context, *pos, *copy, to, item, *count).err();
+                }
+                if let Check::MenuKept { pos } = c {
+                    return menu_kept(host, context, *pos).err();
                 }
                 if let Check::TankRebuilt { pos, wall, amount } = c {
                     return tank_rebuilt(host, context, *pos, *wall, *amount).err();
@@ -1055,7 +1083,7 @@ fn hive_sheared(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32;
     .collect();
     let mut data = entity.data(&*host).unwrap_or_default();
     data.insert("bees".into(), Tag::List(vec![Tag::Compound(bee)]));
-    entity.replace_data(host, data).map_err(|e| format!("the hive takes no bee: {e:?}"))?;
+    entity.replace(host, data).map_err(|e| format!("the hive takes no bee: {e:?}"))?;
     let tool = mod_api::Identifier::parse("mekanism:meka_tool").ok().and_then(|id| host.item_key(&id)).map(mod_api::ItemStack::of).ok_or("no Meka-Tool")?;
     let sheared = crate::mekatool::shear_hive(host, context.level, pos, &tool);
     let state = context.level.block_state(&*host, pos).and_then(|s| host.block_state_string(s)).unwrap_or_default();
@@ -1187,6 +1215,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::CraftTanks { pos, .. }
         | Check::BinKeeps { pos, .. }
         | Check::TankRebuilt { pos, .. }
+        | Check::MenuKept { pos }
         | Check::TowerWarmer { pos, .. }
         | Check::QioStores { pos, .. }
         | Check::Entities { pos, .. }
@@ -1245,6 +1274,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::CraftTanks { .. }
         | Check::BinKeeps { .. }
         | Check::TankRebuilt { .. }
+        | Check::MenuKept { .. }
         | Check::TowerWarmer { .. }
         | Check::QioStores { .. }
         | Check::Entities { .. }

@@ -13,6 +13,7 @@
 //! back and output tanks take nothing. Only these clicks fire `mekanism:use_gauge_dropper`, with
 //! what they did (`PacketDropperUse`).
 
+use crate::entity_data::EntityData;
 use crate::gear::{chemical_list, CHEMICALS};
 use crate::transfer::CHEMICAL;
 use mod_api::{Compound, FluidResource, FluidStack, Hand, HostSide, HostTransaction, InteractionResult, ItemPlace, ItemStack, PlayerRef, ResourceHandler, ServerHost, Tag, Transaction, FLUIDS};
@@ -268,7 +269,7 @@ fn fluid_by_hand(host: &mut dyn ServerHost, at: (mod_api::LevelRef, [i32; 3]), i
     let want = t.amount;
     let mut patch = Compound::new();
     crate::tanks::write_fluids(&mut patch, &list);
-    Some(entity.merge_data(host, patch).is_ok() && cap.amount(host, i) == want)
+    Some(entity.merge(host, patch).is_ok() && cap.amount(host, i) == want)
 }
 
 /// The middle of the box from `min` to `max` (`VoxelCuboid.getCenter`, whole numbers rounded to 0).

@@ -14,6 +14,7 @@
 //! A broken or unloaded block gets no last client tick, so [`client_tick`] stops the loops of
 //! the blocks that no longer tick.
 
+use crate::entity_data::EntityData;
 use mod_api::{ClientHost, SoundPlay, SoundRef, SoundState};
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -58,7 +59,7 @@ pub fn set_flag(host: &mut dyn mod_api::ServerHost, level: mod_api::LevelRef, po
     }
     let mut patch = mod_api::Compound::new();
     patch.insert(FLAG.into(), mod_api::Tag::Byte(i8::from(on)));
-    if be.merge_data(host, patch).is_ok() {
+    if be.merge(host, patch).is_ok() {
         host.block_entity_sync(pos);
     }
 }

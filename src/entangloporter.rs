@@ -14,6 +14,7 @@
 //! every pending change whose marker is still there, and the next tick with no transaction open
 //! folds the marked changes in and drops the rest.
 
+use crate::entity_data::EntityData;
 use crate::chemical::{ChemicalStack, ChemicalTank};
 use crate::heat::{self, Capacitor, HeatHandler, Spec};
 use crate::mb_screen;
@@ -329,7 +330,7 @@ fn record(host: &mut dyn ServerHost, at: BlockSide, key: &Key, change: Change) -
     list.push(id);
     let mut patch = Compound::new();
     patch.insert("qe_ops".into(), Tag::LongArray(list));
-    if entity.merge_data(host, patch).is_err() {
+    if entity.merge(host, patch).is_err() {
         return false;
     }
     with_store(|s| s.pending.push(Pending { id, level: at.level, pos: at.pos, key: key.clone(), change }));
@@ -739,7 +740,7 @@ impl mod_api::BlockPart for Qe {
         let Some(be) = host.block_entity(event.level, event.pos) else { return };
         let mut patch = Compound::new();
         Security { owner: Some(uuid), mode: 0 }.write(&mut patch);
-        let _ = be.merge_data(host, patch);
+        let _ = be.merge(host, patch);
         host.block_entity_sync(event.pos);
     }
 }

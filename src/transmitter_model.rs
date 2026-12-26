@@ -8,6 +8,7 @@
 //! pull arm toward a block that isn't a transmitter, or the cap for a side set to none. Painted
 //! transporters get Mekanism's glass over every side, tinted with the paint.
 
+use crate::entity_data::EntityData;
 use crate::transporters::{connections, Connection, COLORS, SIDE_NAMES};
 use mod_api::{BlockEntitySubmitEvent, ClientHost, Compound, Direction, Identifier, ModelRef, TerrainModelOptions};
 use std::collections::HashMap;
@@ -202,7 +203,7 @@ pub fn touch_neighbour(host: &mut dyn mod_api::ServerHost, level: mod_api::Level
     };
     let mut patch = Compound::new();
     patch.insert(NEAR.into(), mod_api::Tag::Int(count.wrapping_add(1)));
-    let _ = entity.merge_data(host, patch);
+    let _ = entity.merge(host, patch);
     level.send_block_updated(host, at);
 }
 

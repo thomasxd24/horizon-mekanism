@@ -4,6 +4,7 @@
 //! (`ItemAlloy.useOn`, `TileEntityTransmitter.onAlloyInteraction`, `canUpgrade`). It fires
 //! `mekanism:alloy_upgrade`.
 
+use crate::entity_data::EntityData;
 use mod_api::{BlockUpdateFlags, Compound, HostSide, InteractionResult, ItemStack, LevelRef, Registrar, ServerHost, UseOnEvent};
 use std::collections::{HashSet, VecDeque};
 
@@ -83,7 +84,7 @@ fn upgrade(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], to: &str) 
                 kept.insert(key.clone(), tag.clone());
             }
         }
-        let _ = entity.merge_data(host, kept);
+        let _ = entity.merge(host, kept);
     }
     true
 }

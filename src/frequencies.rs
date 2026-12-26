@@ -4,6 +4,7 @@
 //! block keeps its own as `frequency` (`public:<name>`, `trusted-<owner>:<name>` or
 //! `<owner>:<name>`). They are picked on [`crate::freq_select`]'s part of a screen.
 
+use crate::entity_data::EntityData;
 use crate::entangloporter::Key;
 use mod_api::{Compound, Tag};
 use std::collections::{BTreeMap, BTreeSet};
@@ -323,7 +324,7 @@ pub fn set_block(host: &mut dyn mod_api::ServerHost, level: mod_api::LevelRef, p
     let Some(be) = host.block_entity(level, pos) else { return };
     let mut patch = Compound::new();
     patch.insert("frequency".into(), Tag::String(key.encode().as_str().into()));
-    let _ = be.merge_data(host, patch);
+    let _ = be.merge(host, patch);
 }
 
 /// `set_placed_by` for a block with a frequency: its placer owns it, so its screen lists their
@@ -333,7 +334,7 @@ pub fn own(host: &mut dyn mod_api::ServerHost, event: &mut mod_api::SetPlacedByE
     let Some(be) = host.block_entity(event.level, event.pos) else { return };
     let mut patch = Compound::new();
     crate::personal::Security { owner: Some(uuid), mode: 0 }.write(&mut patch);
-    let _ = be.merge_data(host, patch);
+    let _ = be.merge(host, patch);
     host.block_entity_sync(event.pos);
 }
 

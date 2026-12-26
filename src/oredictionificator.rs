@@ -13,6 +13,7 @@
 //!
 //! The screen's filter list and the window a filter is made in are `oredict_filter.rs`'s.
 
+use crate::entity_data::EntityData;
 use crate::mb_screen;
 use crate::machine::Stack;
 use mod_api::{
@@ -360,7 +361,7 @@ pub fn edit_filter(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text:
     }
     let mut patch = Compound::new();
     write_filters(&mut patch, &filters);
-    let _ = be.merge_data(host, patch);
+    let _ = be.merge(host, patch);
     crate::oredict_filter::show(host, player, pos, &filters);
 }
 

@@ -7,6 +7,7 @@
 //! slot 1 topped up to a stack from it. Players right-click to put in what they hold and
 //! left-click the front to take a stack (one item while sneaking).
 
+use crate::entity_data::EntityData;
 use crate::machine::{self, Stack};
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, BlockKey, CanPlaceItemEvent, Compound, Direction, Flow, Hand, Host,
@@ -193,7 +194,7 @@ fn insert(host: &mut dyn ServerHost, pos: [i32; 3], capacity: Option<u64>, stack
     let new_stored = if capacity.is_some() { stored + add } else { u64::from(i32::MAX as u32) };
     let mut data = Compound::new();
     data.insert("stored".into(), Tag::Long(new_stored as i64));
-    let _ = entity.merge_data(host, data);
+    let _ = entity.merge(host, data);
     went
 }
 
@@ -202,7 +203,7 @@ fn set_add_ticks(host: &mut dyn ServerHost, pos: [i32; 3]) {
     let Some(entity) = host.block_entity(level, pos) else { return };
     let mut data = Compound::new();
     data.insert("add_ticks".into(), Tag::Int(ADD_TICKS));
-    let _ = entity.merge_data(host, data);
+    let _ = entity.merge(host, data);
 }
 
 fn add_ticks_of(host: &dyn Host, pos: [i32; 3]) -> i64 {
@@ -277,7 +278,7 @@ impl mod_api::BlockPart for Bin {
         }
         let mut data = Compound::new();
         data.insert("locked".into(), Tag::Byte(i8::from(!locked)));
-        let _ = entity.merge_data(host, data);
+        let _ = entity.merge(host, data);
         Some(InteractionResult::Success)
     }
 }
@@ -492,7 +493,7 @@ pub fn break_block(host: &mut dyn ServerHost, pos: [i32; 3]) {
     });
     let mut data = Compound::new();
     data.insert("stored".into(), Tag::Long(0));
-    let _ = entity.merge_data(host, data);
+    let _ = entity.merge(host, data);
     let mut breaking = BREAKING.lock().unwrap();
     breaking.retain(|(p, _)| *p != pos);
     breaking.push((pos, Some(contents)));
@@ -600,7 +601,7 @@ impl mod_api::ItemPart for BinItem {
         let mut data = Compound::new();
         data.insert("stored".into(), Tag::Long(count.saturating_sub(1) as i64));
         data.insert("locked".into(), contents.get(&"locked".into()).cloned().unwrap_or(Tag::Byte(0)));
-        let _ = entity.merge_data(host, data);
+        let _ = entity.merge(host, data);
     }
 }
 

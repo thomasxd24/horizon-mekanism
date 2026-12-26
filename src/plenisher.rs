@@ -7,6 +7,7 @@
 //! Values are Mekanism 10.8's defaults: 2 J a tick (`UsageConfig.fluidicPlenisher`), 20 ticks
 //! an operation (`BASE_TICKS_REQUIRED`), 4,000 nodes (`GeneralConfig.maxPlenisherNodes`).
 
+use crate::entity_data::EntityData;
 use crate::energy::{self, Upgrades};
 use crate::machine;
 use crate::tanks::{self, FluidTank};
@@ -221,7 +222,7 @@ impl mod_api::BlockPart for Plenisher {
         let mut s = State::read(&entity.data(&*host).unwrap_or_default());
         s.reset();
         s.write(&mut data);
-        let _ = entity.merge_data(host, data);
+        let _ = entity.merge(host, data);
         crate::configurator::actionbar(host, player, "{\"translate\":\"configurator.mekanism.plenisher_reset\"}");
         Some(InteractionResult::SuccessServer)
     }

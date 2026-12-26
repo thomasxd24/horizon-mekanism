@@ -28,6 +28,7 @@
 //! fluid at the height its fill reaches (in thousandths of a block per block of height, as
 //! Mekanism's stages), a gaseous chemical filling the whole inside, more opaque as it fills.
 
+use crate::entity_data::EntityData;
 use crate::chemical::ChemicalStack;
 use crate::machine::Stack;
 use crate::transfer::{ChemicalHandler, CHEMICAL};
@@ -218,7 +219,7 @@ fn open(host: &mut dyn ServerHost, at: &BlockSide) -> Option<(Cuboid, mod_api::B
 }
 
 fn save(host: &mut dyn ServerHost, corner: mod_api::BlockEntityRef, contents: &Contents) -> bool {
-    corner.merge_data(host, contents.write()).is_ok()
+    corner.merge(host, contents.write()).is_ok()
 }
 
 /// The tank's fluid side as `FLUIDS` sees it: one tank.
@@ -672,7 +673,7 @@ impl mod_api::BlockEntityPart for TankBlock {
         } else if let Some(e) = host.block_entity(level, tank.min) {
             let mut patch = Compound::new();
             patch.insert(MODE_KEY.into(), next(&e.data(&*host).unwrap_or_default()));
-            let _ = e.merge_data(host, patch);
+            let _ = e.merge(host, patch);
         }
     }
 

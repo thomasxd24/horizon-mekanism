@@ -18,6 +18,7 @@
 //! (override, trusted list) from a payload sent at login and on every desk change, so the
 //! client never predicts a break the server refuses.
 
+use crate::entity_data::EntityData;
 use crate::personal::{Security, MODES};
 use crate::security::Frequency;
 use mod_api::{BlockEntityTypeKey, ClientHost, Compound, Flow, HostSide, PayloadCodec, PayloadId, Registrar, ServerHost, ToClient, ToServer};
@@ -284,7 +285,7 @@ pub fn own(host: &mut dyn ServerHost, event: &mut mod_api::SetPlacedByEvent<'_>)
     }
     let mut patch = Compound::new();
     Security { owner: Some(uuid), mode: 0 }.write(&mut patch);
-    let _ = be.merge_data(host, patch);
+    let _ = be.merge(host, patch);
     host.block_entity_sync(event.pos);
 }
 
@@ -350,7 +351,7 @@ fn cycle(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], back: bool) -> 
     security.mode = step_mode(old, back);
     let mut patch = Compound::new();
     security.write(&mut patch);
-    be.merge_data(host, patch).ok()?;
+    be.merge(host, patch).ok()?;
     host.block_entity_sync(pos);
     let data = be.data(&*host)?;
     send_info(host, player, pos, &data);

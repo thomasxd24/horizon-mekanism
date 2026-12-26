@@ -19,6 +19,7 @@
 //! creative player's Ctrl pick-block gives an item holding the block's state, as Mekanism's.
 //! Item slots aren't in it: the hook gets no host to write stacks with.
 
+use crate::entity_data::EntityData;
 use crate::energy_items;
 use crate::generated::KEEPS_CONTENTS;
 use mod_api::{BlockKey, Compound, HostTransaction, ItemKey, ItemStack, Registrar, ServerHost, Tag};
@@ -382,7 +383,7 @@ impl mod_api::ItemPart for KeptItem {
             data.insert("energy".into(), Tag::Long(cell));
         }
         if !data.is_empty() {
-            let _ = entity.merge_data(host, data);
+            let _ = entity.merge(host, data);
         }
         if !items.is_empty() {
             let stacks: Vec<(u32, ItemStack)> = items.iter().filter_map(|(slot, nbt)| Some((*slot, ItemStack::from_nbt(&*host, nbt)?))).collect();

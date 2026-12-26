@@ -18,6 +18,7 @@
 //! plain click on its casing or a port opens its screen. Its effects (core, orbs, bolts) are
 //! `sps_render.rs`'s.
 
+use crate::entity_data::EntityData;
 use crate::chemical::ChemicalStack;
 use crate::transfer::{ChemicalHandler, CHEMICAL};
 use mod_api::{
@@ -408,7 +409,7 @@ fn open(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Option<(Sp
 }
 
 fn save(host: &mut dyn ServerHost, keeper: mod_api::BlockEntityRef, state: &State) -> bool {
-    keeper.merge_data(host, state.write()).is_ok()
+    keeper.merge(host, state.write()).is_ok()
 }
 
 /// The gauge dropper on tank `index` of the SPS at `pos`: polonium in, antimatter out.
@@ -751,7 +752,7 @@ fn show_fx(host: &mut dyn ServerHost, sps: &Sps, keeper: mod_api::BlockEntityRef
     }
     let mut patch = Compound::new();
     patch.insert(crate::sps_render::KEY.into(), Tag::Compound(fx.write()));
-    if keeper.merge_data(host, patch).is_ok() {
+    if keeper.merge(host, patch).is_ok() {
         host.block_entity_sync(k);
     }
 }

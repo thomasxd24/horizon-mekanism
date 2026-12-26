@@ -12,6 +12,7 @@
 //! Frequencies are world data, as in Mekanism (`world_data.rs`); each desk also keeps a copy of
 //! its owner's, which brings it back if the world data lacks it.
 
+use crate::entity_data::EntityData;
 use crate::personal::Security;
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, Compound, Host, InteractionResult, ItemKey, ItemStack, LevelSide,
@@ -319,7 +320,7 @@ impl mod_api::BlockPart for Desk {
         let Some(be) = host.block_entity(event.level, event.pos) else { return };
         let mut patch = Compound::new();
         Security { owner: Some(uuid), mode: 1 }.write(&mut patch);
-        let _ = be.merge_data(host, patch);
+        let _ = be.merge(host, patch);
         host.block_entity_sync(event.pos);
     }
 

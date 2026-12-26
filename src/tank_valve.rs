@@ -9,6 +9,7 @@
 //! the tank's next tick believes it when the tank holds more than before, so an insertion that
 //! was only tried, or taken back, shows nothing.
 
+use crate::entity_data::EntityData;
 use crate::tanks::{self, FluidTank};
 use mod_api::{BlockEntityTypeKey, BlockSide, Compound, Direction, FLUIDS, FluidResource, FluidStack, LevelRef, Registrar, ResourceHandler, ServerHost, Tag, Transaction};
 use std::collections::HashMap;
@@ -41,7 +42,7 @@ pub(crate) fn save(host: &mut dyn ServerHost, at: BlockSide, tank: &FluidTank, t
     let Some(entity) = host.block_entity(at.level, at.pos) else { return false };
     let mut patch = Compound::new();
     tanks::write_fluids(&mut patch, std::slice::from_ref(tank));
-    (if tell { entity.merge_data(host, patch) } else { entity.merge_data_quiet(host, patch) }).is_ok()
+    (if tell { entity.merge(host, patch) } else { entity.merge_quiet(host, patch) }).is_ok()
 }
 
 /// What a tank holds, as a resource.

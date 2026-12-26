@@ -31,6 +31,7 @@
 //! A hohlraum used on a block that gives D-T fuel (a chemical tank) fills from it, where
 //! Mekanism fills it in a tank's slot.
 
+use crate::entity_data::EntityData;
 use crate::chemical::ChemicalStack;
 use crate::cuboid::Cuboid;
 use crate::transfer::{ChemicalHandler, CHEMICAL};
@@ -382,7 +383,7 @@ fn open(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Option<(Cu
 }
 
 fn save(host: &mut dyn ServerHost, be: mod_api::BlockEntityRef, state: &State) -> bool {
-    be.merge_data(host, state.write()).is_ok()
+    be.merge(host, state.write()).is_ok()
 }
 
 /// The gauge dropper on tank `index` of the reactor at `pos`: deuterium, tritium, D-T fuel,

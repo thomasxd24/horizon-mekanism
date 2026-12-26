@@ -24,6 +24,7 @@
 //! the next action instead of after five seconds; a tag or mod id is not checked against the
 //! registry for matches (`TEXT_FILTER_NO_MATCHES`).
 
+use crate::entity_data::EntityData;
 use crate::filters::{Filter, Mode};
 use mod_api::{ClientHost, Compound, DrawContext, Host, Identifier, ItemStack, MenuReplace, PayloadCodec, PayloadId, Registrar, ServerHost, Tag, Text, ToClient};
 use std::collections::HashMap;
@@ -387,7 +388,7 @@ fn change(host: &mut dyn ServerHost, uuid: u128, pos: [i32; 3], f: impl FnOnce(&
     let mut patch = Compound::new();
     s.write(&mut patch);
     write(&mut patch, &filters);
-    let _ = be.merge_data(host, patch);
+    let _ = be.merge(host, patch);
     true
 }
 

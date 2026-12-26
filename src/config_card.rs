@@ -21,6 +21,7 @@
 //! A card written while the QIO importer's and exporter's filters were nine rows with real items
 //! still pastes: they become the list's.
 
+use crate::entity_data::EntityData;
 use mod_api::{BlockKey, Compound, Hand, Host, HostSide, InteractionResult, ItemStack, ServerHost, Tag};
 
 const ID: &str = "mekanism:configuration_card";
@@ -331,7 +332,7 @@ impl mod_api::ItemPart for ConfigurationCard {
             fit_miner(&mut pasted, range, crate::miner::max_radius());
         }
         if pasted != data {
-            let _ = entity.replace_data(host, pasted);
+            let _ = entity.replace(host, pasted);
         }
         crate::configurator::actionbar(host, player, &text_with("configuration_card.mekanism.set", &name_key(&card.block)));
         fire(host, player, false);

@@ -35,6 +35,7 @@
 //! only loaded drive arrays count. The portable
 //! dashboard is `portable_qio.rs`.
 
+use crate::entity_data::EntityData;
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, Compound, Host, ItemResource, ItemStack, LevelRef, LevelSide, ModContainer, Registrar, Screen,
     HostTransaction, ScreenDrawEvent, ScreenEvent, ServerHost, Tag,
@@ -1531,7 +1532,7 @@ fn set_adapter_count(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], dig
     let be = host.block_entity(level, pos)?;
     let mut patch = Compound::new();
     patch.insert("amount".into(), Tag::Long(count as i64));
-    be.merge_data(host, patch).ok().map(|_| ())
+    be.merge(host, patch).ok().map(|_| ())
 }
 
 fn container(r: &mut dyn Registrar, id: &str, slots: usize) -> mod_api::BlockKey {

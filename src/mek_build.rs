@@ -14,6 +14,7 @@
 //! layer. A removed block's contents are skipped as `clearContent` does (no spill), and it
 //! becomes water when waterlogged, else air (`createLegacyBlock`).
 
+use crate::entity_data::EntityData;
 use mod_api::text::TextStyle;
 use mod_api::{BlockUpdateFlags, CommandInvocation, Compound, LevelRef, ServerHost, Tag, Text};
 
@@ -334,7 +335,7 @@ pub fn build(host: &mut dyn ServerHost, c: &CommandInvocation, name: &str, empty
         if let Some(data) = data
             && let Some(be) = host.block_entity(level, pos)
         {
-            let _ = be.merge_data(host, data);
+            let _ = be.merge(host, data);
         }
     }
     let built = if empty { "command.mekanism.build.built.empty" } else { "command.mekanism.build.built" };

@@ -17,6 +17,7 @@
 //! pushing it out of their faces. Everything is kept in the casing at the lowest corner; a plain
 //! click on a casing, valve or vent says what it holds, where Mekanism opens a screen.
 
+use crate::entity_data::EntityData;
 use crate::chemical::ChemicalStack;
 use crate::cuboid::{self, Cell, Cuboid};
 use crate::transfer::{ChemicalHandler, CHEMICAL};
@@ -379,7 +380,7 @@ fn open(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Option<(Tu
 }
 
 fn save(host: &mut dyn ServerHost, corner: mod_api::BlockEntityRef, state: &State) -> bool {
-    corner.merge_data(host, state.write()).is_ok()
+    corner.merge(host, state.write()).is_ok()
 }
 
 /// The gauge dropper on the steam tank of the turbine at `pos`.
@@ -857,7 +858,7 @@ fn set_blades(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], blades:
     let Some(be) = host.block_entity(level, pos) else { return false };
     let mut patch = Compound::new();
     patch.insert("blades".into(), Tag::Int(blades as i32));
-    be.merge_data(host, patch).is_ok()
+    be.merge(host, patch).is_ok()
 }
 
 fn is_rotor(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> bool {
@@ -890,7 +891,7 @@ fn send_ratio(host: &mut dyn ServerHost, level: LevelRef, shaft: [i32; 3], ratio
             let mut patch = Compound::new();
             patch.insert("ratio".into(), Tag::Int(ratio));
             patch.insert("corners".into(), Tag::IntArray(corners.to_vec()));
-            let _ = be.merge_data(host, patch);
+            let _ = be.merge(host, patch);
         }
     }
 }

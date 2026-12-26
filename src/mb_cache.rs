@@ -17,6 +17,7 @@
 //!
 //! Caches of a world saved before structures had ids have none: they go back to the structure that covers their spot.
 
+use crate::entity_data::EntityData;
 use mod_api::{AttachmentCodec, AttachmentError, AttachmentType, BlockKey, Compound, Holder, LevelRef, ServerHost, Tag};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -239,7 +240,7 @@ pub fn break_block(host: &mut dyn ServerHost, pos: [i32; 3]) {
     for (k, t) in data.iter() {
         clear.insert(k.clone(), emptied(t));
     }
-    let _ = entity.merge_data(host, clear);
+    let _ = entity.merge(host, clear);
 }
 
 /// The structure the block at `pos` keeps, by its data.
@@ -461,7 +462,7 @@ fn redirect(host: &mut dyn ServerHost, level: LevelRef, family: &str, old: Link,
         for (k, t) in data.iter() {
             clear.insert(k.clone(), emptied(t));
         }
-        if entity.merge_data(host, clear).is_ok() {
+        if entity.merge(host, clear).is_ok() {
             push(host, Entry { family: family.into(), pos: keeper, data, id: 0, size: old.size });
         }
     }
@@ -525,7 +526,7 @@ pub fn restore(host: &mut dyn ServerHost, level: LevelRef, family: &'static str,
             nbt.insert(k.clone(), t.clone());
         }
         changed = true;
-    } else if host.block_entity(level, keeper).is_none_or(|e| e.merge_data(host, merged).is_err()) {
+    } else if host.block_entity(level, keeper).is_none_or(|e| e.merge(host, merged).is_err()) {
         for e in found {
             push(host, e);
         }

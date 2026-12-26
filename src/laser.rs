@@ -19,6 +19,7 @@
 //! (`storedExperience`) until a player takes it with the screen's button; without one, dug
 //! blocks drop their experience as usual.
 
+use crate::entity_data::EntityData;
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, BlockKey, ClipBlock, ClipFluid, Compound, Direction, Host, Identifier, InteractionResult, LevelRef, LevelSide, ModEnergyBuffer, PayloadCodec, PayloadId,
     PipelineBlend, PipelineDrawError, PipelineQuad, PipelineTexture, Registrar, RenderPipeline, RenderPipelineRef, ServerHost, Tag, ToClient, WorldDepth,
@@ -593,7 +594,7 @@ fn fire(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direc
         if went > 0 {
             let mut patch = Compound::new();
             crate::power::set_energy(&mut patch, now + went);
-            let _ = be.merge_data(host, patch);
+            let _ = be.merge(host, patch);
         }
     } else if crate::fusion::receive_laser(host, level, at, remaining as u64).is_none() {
         // Any other block is dug.
@@ -1150,7 +1151,7 @@ pub fn set_amp_text(host: &mut dyn ServerHost, player: u128, pos: [i32; 3], text
             patch.insert(k.into(), t.clone());
         }
     }
-    let _ = be.merge_data(host, patch);
+    let _ = be.merge(host, patch);
 }
 
 /// Experience of removed tractor beams to drop: where, and how much.
@@ -1223,7 +1224,7 @@ pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], player: u128) -> Opti
     let next = CONTROLS[(CONTROLS.iter().position(|c| *c == now).unwrap_or(0) + 1) % CONTROLS.len()];
     let mut patch = Compound::new();
     patch.insert("redstone_control".into(), Tag::String(next.into()));
-    be.merge_data(host, patch).ok()?;
+    be.merge(host, patch).ok()?;
     crate::configurator::actionbar(host, player, &format!("{{\"translate\":\"redstone_control.mekanism.{next}\",\"color\":\"gray\"}}"));
     Some(InteractionResult::Success)
 }
