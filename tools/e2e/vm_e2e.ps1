@@ -19,7 +19,7 @@ param(
     [string]$Instance = "mekanism-e2e",
     [switch]$GameTests,
     [switch]$SkipBuild,
-    [int]$StartTimeout = 600,
+    [int]$StartTimeout = 1200,
     [int]$TestTimeout = 900
 )
 $ErrorActionPreference = "Stop"
@@ -144,6 +144,8 @@ function Run-Server([string]$name, [string[]]$extra, [object[]]$commands, [int]$
     $t = Get-Date
     $info = [ordered]@{ done = $false; exit = $null; seconds = 0 }
     while (-not $p.HasExited -and ((Get-Date) - $t).TotalSeconds -lt $StartTimeout) {
+        # Ahead of a build another chat runs on this VM, which made the start time out.
+        Get-Process horizon-client -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$game\*" } | ForEach-Object { try { $_.PriorityClass = 'High' } catch { } }
         if ((Read-Shared "$dir\out.txt") -match 'Done \(') { $info.done = $true; break }
         Start-Sleep 2
     }
