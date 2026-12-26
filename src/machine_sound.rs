@@ -10,10 +10,13 @@
 //! laser, chargepad and fusion controller), or while its block entity tells clients it handles
 //! a multiblock's sound (`sound` in its update tag: the fission reactor's corners while it burns,
 //! two SPS casings while it processes, `handlesSound`).
+//!
+//! A broken or unloaded block gets no last client tick, so [`client_tick`] stops the loops of
+//! the blocks that no longer tick.
 
 use mod_api::{ClientHost, SoundPlay, SoundRef, SoundState};
-use std::collections::HashMap;
-use std::sync::Mutex;
+use std::collections::BTreeMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// `ClientConfig.enableMachineSounds`.
 pub const SETTING: &str = "machine_sounds";
@@ -62,8 +65,70 @@ pub fn set_flag(host: &mut dyn mod_api::ServerHost, level: mod_api::LevelRef, po
 /// `Upgrade.MUFFLING.max()` (`data/mekanism/mekanism/upgrade/muffling.json`: one silences it).
 const MUFFLING_MAX: u32 = 1;
 
+/// Client ticks without a tick of its block after which a loop stops: the block is gone.
+const UNSEEN_TICKS: u8 = 3;
+
+/// The loops blocks play on this client, by position.
+pub struct Loops<S = SoundRef>(BTreeMap<[i32; 3], Loop<S>>);
+
+struct Loop<S> {
+    sound: S,
+    /// The sound event asked for: another block placed at the position may have another.
+    name: String,
+    /// Client ticks since the block last ticked.
+    unseen: u8,
+}
+
+impl<S> Loops<S> {
+    pub const fn new() -> Self {
+        Self(BTreeMap::new())
+    }
+
+    /// The loop of the block ticking at `pos`, kept for as long as the block ticks.
+    pub fn seen(&mut self, pos: [i32; 3]) -> Option<&S> {
+        self.0.get_mut(&pos).map(|l| {
+            l.unseen = 0;
+            &l.sound
+        })
+    }
+
+    /// Whether the loop at `pos` is of another sound than `name`.
+    fn is_other(&self, pos: [i32; 3], name: &str) -> bool {
+        self.0.get(&pos).is_some_and(|l| l.name != name)
+    }
+
+    pub fn insert(&mut self, pos: [i32; 3], name: String, sound: S) {
+        self.0.insert(pos, Loop { sound, name, unseen: 0 });
+    }
+
+    pub fn remove(&mut self, pos: [i32; 3]) -> Option<S> {
+        self.0.remove(&pos).map(|l| l.sound)
+    }
+
+    /// Ends a client tick: takes out the loops whose block is gone, for the caller to stop.
+    #[must_use]
+    pub fn end_tick(&mut self) -> Vec<S> {
+        for l in self.0.values_mut() {
+            l.unseen += 1;
+        }
+        let gone: Vec<_> = self.0.iter().filter(|(_, l)| l.unseen > UNSEEN_TICKS).map(|(p, _)| *p).collect();
+        gone.into_iter().filter_map(|p| self.remove(p)).collect()
+    }
+}
+
 /// Each machine's sound playing on this client.
-static PLAYING: Mutex<Option<HashMap<[i32; 3], SoundRef>>> = Mutex::new(None);
+static PLAYING: Mutex<Loops> = Mutex::new(Loops::new());
+
+fn playing() -> MutexGuard<'static, Loops> {
+    PLAYING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Stops the sounds of machines that were broken or unloaded, once a client tick.
+pub fn client_tick(host: &dyn ClientHost) {
+    for sound in playing().end_tick() {
+        sound.stop(host);
+    }
+}
 
 /// The machine a factory of `kind` is (`FactoryType.getBaseMachine`).
 fn factory_machine(kind: &str) -> Option<&'static str> {
@@ -137,13 +202,13 @@ fn muffling_in(nbt: &mod_api::Compound) -> u32 {
     crate::upgrade_install::Component::read(nbt).map_or(0, |c| c.count("mekanism:muffling"))
 }
 
-struct Loop;
+struct MachineSound;
 
 #[mod_api::horizon_part]
-impl mod_api::BlockPart for Loop {}
+impl mod_api::BlockPart for MachineSound {}
 
 #[mod_api::horizon_part]
-impl mod_api::BlockEntityPart for Loop {
+impl mod_api::BlockEntityPart for MachineSound {
     fn block_entity_client_ticks(&self, _: &dyn ClientHost, event: &mut mod_api::BlockEntityClientTicksEvent<'_>) {
         event.ticks = true;
     }
@@ -158,26 +223,30 @@ impl mod_api::BlockEntityPart for Loop {
             _ => None,
         };
         let level = if active { volume(&id, muffling_in(&event.entity.nbt), heater) } else { None };
-        let mut guard = PLAYING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let playing = guard.get_or_insert_with(HashMap::new);
-        let Some(level) = level else {
-            if let Some(s) = playing.remove(&event.pos) {
+        let mut playing = playing();
+        let (Some(level), Some(name)) = (level, sound_of(&id)) else {
+            if let Some(s) = playing.remove(event.pos) {
                 s.stop(&*host);
             }
             return;
         };
-        let running = playing.get(&event.pos).and_then(|s| s.state(&*host));
+        // Another machine was placed where one just played.
+        if playing.is_other(event.pos, &name)
+            && let Some(s) = playing.remove(event.pos)
+        {
+            s.stop(&*host);
+        }
+        let running = playing.seen(event.pos).and_then(|s| s.state(&*host));
         if matches!(running, Some(SoundState::Playing | SoundState::Waiting)) {
             return;
         }
-        let Some(sound) = sound_of(&id) else { return };
-        let sound = crate::holiday::filter_sound(&*host, sound);
+        let sound = crate::holiday::filter_sound(&*host, name.clone());
         let p = event.pos;
         let at = [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
         // `SoundHandler.TileTickableSound`: times `baseSoundVolume`.
         let play = SoundPlay::at(&sound, mod_api::SoundSource::Blocks, at).with_volume(level * crate::settings::base_volume(&*host)).looping(0);
         if let Some(s) = host.play_local_sound(&play, 0) {
-            playing.insert(p, s);
+            playing.insert(p, name, s);
         }
     }
 }
@@ -185,7 +254,7 @@ impl mod_api::BlockEntityPart for Loop {
 /// Gives the block entity type `kind` of block `id` its looping sound, if the block has one.
 pub fn attach(r: &mut dyn mod_api::Registrar, kind: &mod_api::BlockEntityTypeKey, id: &str) {
     if sound_of(id).is_some() {
-        let _ = r.block_entity_part(kind, Loop);
+        let _ = r.block_entity_part(kind, MachineSound);
     }
 }
 
@@ -201,6 +270,36 @@ mod tests {
         assert_eq!(sound_of("mekanism:basic_smelting_factory").as_deref(), Some("mekanism:tile.machine.energized_smelter"));
         assert_eq!(sound_of("mekanismgenerators:advanced_solar_generator").as_deref(), Some("mekanismgenerators:tile.generator.solar"));
         assert_eq!(sound_of("mekanism:basic_energy_cube"), None);
+    }
+
+    #[test]
+    fn a_gone_blocks_loop_stops() {
+        let mut loops = Loops::new();
+        loops.insert([0, 0, 0], "a".into(), 1);
+        loops.insert([1, 0, 0], "b".into(), 2);
+        // Both blocks tick: both keep playing, however long.
+        for _ in 0..20 {
+            assert_eq!((loops.seen([0, 0, 0]).copied(), loops.seen([1, 0, 0]).copied()), (Some(1), Some(2)));
+            assert!(loops.end_tick().is_empty());
+        }
+        // The first is broken: its loop is given back to stop, once.
+        let mut stopped = Vec::new();
+        for _ in 0..=UNSEEN_TICKS {
+            loops.seen([1, 0, 0]);
+            stopped.extend(loops.end_tick());
+        }
+        assert_eq!(stopped, [1]);
+        assert_eq!(loops.seen([0, 0, 0]), None);
+        assert_eq!(loops.seen([1, 0, 0]), Some(&2));
+    }
+
+    #[test]
+    fn another_machine_at_the_position_has_its_own_sound() {
+        let mut loops = Loops::new();
+        loops.insert([0, 0, 0], "a".into(), 1);
+        assert!(!loops.is_other([0, 0, 0], "a"));
+        assert!(loops.is_other([0, 0, 0], "b"));
+        assert!(!loops.is_other([1, 0, 0], "b"));
     }
 
     #[test]

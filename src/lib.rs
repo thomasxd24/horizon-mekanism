@@ -795,6 +795,7 @@ impl Hooks for Mekanism {
         machine_screen::client_tick(host);
         dropper::client_tick(host);
         alarm::client_tick(&*host);
+        machine_sound::client_tick(&*host);
         looks::client_tick(&*host);
         radiation::client_tick(host);
         config::refresh_client(&*host);
