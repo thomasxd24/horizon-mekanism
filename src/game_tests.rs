@@ -88,6 +88,9 @@ pub enum Check {
     BabyHealth { pos: [i32; 3] },
     /// A sword held by any baby mob spawned at `pos` counts, as in its parent's hand (#70).
     BabySword { pos: [i32; 3] },
+    /// Blocks placed in water at `pos` keep it, a bucket empties and fills them, and they leave it
+    /// behind; a tall machine's bounding block above does the same (#69).
+    HoldsWater { pos: [i32; 3] },
     /// Stone put in place of the bounding block at `part` takes the machine at `pos` with it.
     BoundingReplaced { pos: [i32; 3], part: [i32; 3] },
     /// An item put in the entangloporter at `pos` is in the one at `to` at once, and out of both
@@ -333,6 +336,7 @@ pub const TESTS: &[Test] = &[
     Test { id: "mekatool/shears_a_hive", structure: "additions_entities", setup_ticks: 1, checks: &[Check::HiveSheared { pos: [1, 1, 1] }], known_failure: None },
     Test { id: "additions/baby_health", structure: "additions_entities", setup_ticks: 1, checks: &[Check::BabyHealth { pos: [1, 1, 1] }], known_failure: None },
     Test { id: "additions/baby_sword", structure: "additions_entities", setup_ticks: 1, checks: &[Check::BabySword { pos: [1, 1, 1] }], known_failure: None },
+    Test { id: "blocks/hold_water", structure: "additions_entities", setup_ticks: 1, checks: &[Check::HoldsWater { pos: [1, 1, 1] }], known_failure: None },
     Test { id: "additions/baby_freezes", structure: "additions_entities", setup_ticks: 1, checks: &[Check::BabyFreezes { pos: [1, 1, 1] }], known_failure: None },
     Test { id: "additions/balloon_follows", structure: "additions_entities", setup_ticks: 1, checks: &[Check::BalloonFollows { pos: [1, 1, 1] }], known_failure: None },
     Test {
@@ -909,6 +913,9 @@ impl GameTestFunction for Run {
                 if let Check::BabySword { pos } = c {
                     return baby_sword(host, context, *pos).err();
                 }
+                if let Check::HoldsWater { pos } = c {
+                    return holds_water(host, context, *pos).err();
+                }
                 if let Check::Robit { pos } = c {
                     return crate::robit::game_test(host, context.level, context.absolute_pos(*pos)).err();
                 }
@@ -1145,6 +1152,102 @@ fn baby_sword(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3
     if wrong.is_empty() { Ok(()) } else { Err(wrong.join(", ")) }
 }
 
+/// Every kind of block that holds water (`fluid_log.rs`), with a tier or colour each.
+const WATER_HOLDERS: [&str; 14] = [
+    "mekanism:chemical_infuser",
+    "mekanism:metallurgic_infuser",
+    "mekanism:basic_smelting_factory",
+    "mekanism:basic_energy_cube",
+    "mekanism:basic_chemical_tank",
+    "mekanism:basic_fluid_tank",
+    "mekanism:basic_mechanical_pipe",
+    "mekanism:basic_universal_cable",
+    "mekanism:laser",
+    "mekanism:personal_chest",
+    "mekanismgenerators:heat_generator",
+    "mekanismadditions:red_glow_panel",
+    "mekanismadditions:red_plastic_fence_gate",
+    "mekanismadditions:obsidian_tnt",
+];
+
+/// [`Check::HoldsWater`].
+fn holds_water(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3]) -> Result<(), String> {
+    let (level, pos) = (context.level, context.absolute_pos(rel));
+    let above = [pos[0], pos[1] + 1, pos[2]];
+    let water = host.fluid_key("minecraft:water").ok_or("no water")?;
+    let flags = mod_api::BlockUpdateFlags::NEIGHBORS | mod_api::BlockUpdateFlags::CLIENTS;
+    let text = |host: &dyn ServerHost, at| level.block_state(host, at).and_then(|s| host.block_state_string(s)).unwrap_or_default();
+    let wet = |host: &dyn ServerHost, at| level.fluid_state(host, at).is_some_and(|f| f.fluid == water && f.is_source());
+    let place = |host: &mut dyn ServerHost, id: &str| -> Result<(), String> {
+        let block = host.block_key(id).ok_or_else(|| format!("no {id}"))?;
+        let at = mod_api::PlacementContext::new(mod_api::BlockPos { x: pos[0], y: pos[1], z: pos[2] }, mod_api::Direction::Up, None);
+        let state = level.state_for_placement(host, block, &at).map_err(|e| format!("{id}: {e:?}"))?.ok_or_else(|| format!("{id} can't be placed"))?;
+        level.set_block(host, pos, state, flags).map_err(|e| format!("{id}: {e:?}"))?;
+        Ok(())
+    };
+    // Not `setblock`, which fails where the block is there already.
+    let put = |host: &mut dyn ServerHost, at, id: &str| {
+        if let Some(state) = host.block_state_id(id) {
+            let _ = level.set_block(host, at, state, flags);
+        }
+    };
+    let mut wrong = vec![];
+    for id in WATER_HOLDERS {
+        put(host, pos, "minecraft:water");
+        place(host, id)?;
+        if !text(host, pos).starts_with(id) || !wet(host, pos) {
+            wrong.push(format!("{} after placing {id} in water", text(host, pos)));
+        }
+        let mut drained = None;
+        let _: Result<(), ()> = host.transaction(|h, tx| {
+            drained = level.pickup_fluid(h, pos, None, tx);
+            Ok(())
+        });
+        if drained.is_none() || !text(host, pos).starts_with(id) || wet(host, pos) {
+            wrong.push(format!("{} after a bucket took {drained:?} from {id}", text(host, pos)));
+        }
+        let mut filled = false;
+        let _: Result<(), ()> = host.transaction(|h, tx| {
+            filled = level.place_fluid(h, pos, water, None, true, tx);
+            Ok(())
+        });
+        if !filled || !text(host, pos).starts_with(id) || !wet(host, pos) {
+            wrong.push(format!("{} after a bucket filled {id}: {filled}", text(host, pos)));
+        }
+        if id.ends_with("_factory") {
+            // A tier installer keeps the water (`installers.rs`).
+            let next = crate::fluid_log::replacing(&*host, level, pos, "mekanism:advanced_smelting_factory").and_then(|s| host.block_state_string(s)).unwrap_or_default();
+            if !next.contains("waterlogged=true") || !next.contains("facing=") {
+                wrong.push(format!("{next} would replace {}", text(host, pos)));
+            }
+        }
+        level.remove_block(host, pos, false);
+        if !text(host, pos).starts_with("minecraft:water") {
+            wrong.push(format!("{} where {id} stood in water", text(host, pos)));
+        }
+    }
+    // The bounding block holds its own water.
+    put(host, pos, "minecraft:air");
+    put(host, above, "minecraft:water");
+    place(host, "mekanism:security_desk")?;
+    if wet(host, pos) || !text(host, above).starts_with(crate::bounding::BOUNDING) || !wet(host, above) {
+        wrong.push(format!("{} below {} of a desk with water above", text(host, pos), text(host, above)));
+    }
+    level.remove_block(host, pos, false);
+    if !text(host, above).starts_with("minecraft:water") {
+        wrong.push(format!("{} where a bounding block stood in water", text(host, above)));
+    }
+    put(host, above, "minecraft:air");
+    // A full block of Mekanism's holds none.
+    put(host, pos, "minecraft:water");
+    place(host, "mekanism:enrichment_chamber")?;
+    if wet(host, pos) {
+        wrong.push(format!("{} holds water", text(host, pos)));
+    }
+    put(host, pos, "minecraft:air");
+    if wrong.is_empty() { Ok(()) } else { Err(wrong.join(", ")) }
+}
+
 /// [`Check::EnergyCapacity`]: a cable's fill is tried and taken back.
 fn energy_capacity(host: &mut dyn ServerHost, context: &GameTestContext, rel: [i32; 3], joules: u32) -> Result<(), String> {
     use mod_api::HostTransaction;
@@ -1233,6 +1336,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::Flame { pos, .. }
         | Check::BabyHealth { pos }
         | Check::BabySword { pos }
+        | Check::HoldsWater { pos }
         | Check::BoundingReplaced { pos, .. }
         | Check::Entangled { pos, .. }
         | Check::HiveSheared { pos }
@@ -1293,6 +1397,7 @@ fn check(host: &dyn Host, context: &GameTestContext, check: &Check, via_items: O
         | Check::Flame { .. }
         | Check::BabyHealth { .. }
         | Check::BabySword { .. }
+        | Check::HoldsWater { .. }
         | Check::BoundingReplaced { .. }
         | Check::Entangled { .. }
         | Check::HiveSheared { .. }

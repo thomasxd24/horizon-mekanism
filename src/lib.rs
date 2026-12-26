@@ -86,6 +86,7 @@ mod bins;
 mod block_fx;
 mod component_recipes;
 mod facing;
+mod fluid_log;
 mod factories;
 mod factory_sort;
 mod fuel_generators;

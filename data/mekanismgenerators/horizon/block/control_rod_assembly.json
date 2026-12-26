@@ -29,5 +29,10 @@
       ]
     ]
   },
+  "state_properties": {
+    "waterlogged": {
+      "type": "boolean"
+    }
+  },
   "template": "minecraft:iron_block"
 }

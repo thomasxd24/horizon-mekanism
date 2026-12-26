@@ -126,7 +126,7 @@ Mekanism's Java source and this port's code. Recounted with `tools/parity_counts
 
 | ✅ same | 🟡 differs | ⛔ missing | 🚫 blocked by Horizon | Rows |
 | :---: | :---: | :---: | :---: | :---: |
-| 412 | 1 | 1 | 13 | 427 |
+| 413 | 1 | 0 | 14 | 428 |
 
 "Same" means the code matches Mekanism's, not that it has been played: many rows still wait for a
 play-test (PORT_STATUS.md says which).
@@ -151,6 +151,7 @@ lightning on one entity, entity type tags). The baby mobs use the eighth since 0
 | Hiding the block an enderman carries | A baby enderman's carried block is half of Mekanism's size | [draft](docs/issues/enderman-carried-block.md) · [#67](https://github.com/thomasxd24/horizon-mekanism/issues/67) |
 | A viewer's dragged ingredient | It can't be dropped on Mekanism's ghost slots; the held item can | needs the JEI port · [#58](https://github.com/thomasxd24/horizon-mekanism/issues/58) |
 | Microphone capture | The walkie-talkie carries no voice | [draft](docs/issues/microphone-capture.md) · [#68](https://github.com/thomasxd24/horizon-mekanism/issues/68) |
+| Blocks holding lava | Machines and other blocks hold water, not lava | [draft](docs/issues/lava-in-blocks.md) · [#72](https://github.com/thomasxd24/horizon-mekanism/issues/72) |
 
 ## Install
 

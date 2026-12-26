@@ -233,10 +233,7 @@ pub(crate) fn install(host: &mut dyn ServerHost, pos: [i32; 3], from: &str, to: 
     let entity = host.block_entity(level, pos)?;
     let nbt = entity.data(&*host)?;
     let items: Vec<Option<ItemStack>> = (0..old.count).map(|i| entity.item_slot(&*host, i as u32).ok().flatten()).collect();
-    let state = match level.block_property(&*host, pos, "facing") {
-        Some(facing) => host.block_state_id(&format!("{to}[facing={facing}]"))?,
-        None => host.block_state_id(to)?,
-    };
+    let state = crate::fluid_log::replacing(&*host, level, pos, to)?;
     // Empty the old block first, so replacing it spills nothing.
     let _: Result<(), ()> = host.transaction(|h, tx| {
         for i in 0..old.count {

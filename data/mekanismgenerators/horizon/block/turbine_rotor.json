@@ -4,5 +4,10 @@
     "hardness": 3.5,
     "requires_tool": true
   },
+  "state_properties": {
+    "waterlogged": {
+      "type": "boolean"
+    }
+  },
   "template": "minecraft:iron_block"
 }

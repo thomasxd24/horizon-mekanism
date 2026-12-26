@@ -68,12 +68,20 @@ pub fn six_way_for(source: &PlacementSource) -> &'static str {
     }
 }
 
+/// The state placed, facing `facing` and with the water it is placed in: the game adds that only
+/// to a state it chose itself.
+fn turned(level: &dyn LevelHost, event: &StateForPlacementEvent<'_>, facing: &str) -> Option<Option<BlockState>> {
+    let p = event.context.pos;
+    let state = level.state_with_property(event.state, "facing", facing)?;
+    Some(Some(crate::fluid_log::placed(level, state, [p.x, p.y, p.z])))
+}
+
 struct FaceHorizontal;
 #[mod_api::horizon_part]
 impl mod_api::BlockPart for FaceHorizontal {
     fn state_for_placement(&self, level: &dyn LevelHost, event: &mut StateForPlacementEvent<'_>) -> Option<Option<BlockState>> {
         let facing = horizontal_for(&event.context.source);
-        level.state_with_property(event.state, "facing", facing).map(Some)
+        turned(level, event, facing)
     }
 }
 
@@ -82,7 +90,7 @@ struct FaceAll;
 impl mod_api::BlockPart for FaceAll {
     fn state_for_placement(&self, level: &dyn LevelHost, event: &mut StateForPlacementEvent<'_>) -> Option<Option<BlockState>> {
         let facing = six_way_for(&event.context.source);
-        level.state_with_property(event.state, "facing", facing).map(Some)
+        turned(level, event, facing)
     }
 }
 
@@ -106,7 +114,7 @@ struct FaceSelected;
 #[mod_api::horizon_part]
 impl mod_api::BlockPart for FaceSelected {
     fn state_for_placement(&self, level: &dyn LevelHost, event: &mut StateForPlacementEvent<'_>) -> Option<Option<BlockState>> {
-        level.state_with_property(event.state, "facing", name(event.context.face)).map(Some)
+        turned(level, event, name(event.context.face))
     }
 }
 

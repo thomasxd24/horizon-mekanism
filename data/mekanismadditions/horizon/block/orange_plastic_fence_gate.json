@@ -3,5 +3,10 @@
     "explosion_resistance": 6.0,
     "hardness": 5.0
   },
+  "state_properties": {
+    "waterlogged": {
+      "type": "boolean"
+    }
+  },
   "template": "minecraft:oak_fence_gate"
 }

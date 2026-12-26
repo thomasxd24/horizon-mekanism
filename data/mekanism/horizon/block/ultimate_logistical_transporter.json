@@ -6,6 +6,11 @@
     "push_reaction": "IMMOVEABLE",
     "sounds": "minecraft:iron_block"
   },
+  "state_properties": {
+    "waterlogged": {
+      "type": "boolean"
+    }
+  },
   "template": "minecraft:chorus_plant",
   "thickness": 8
 }

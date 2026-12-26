@@ -7017,6 +7017,9 @@
         "s120",
         "s121"
       ]
+    },
+    "waterlogged": {
+      "type": "boolean"
     }
   },
   "template": "minecraft:stone"

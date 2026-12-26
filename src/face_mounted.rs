@@ -101,7 +101,7 @@ impl mod_api::BlockPart for FaceMounted {
         if event.direction != side.opposite() || self.survives(&*level, [event.pos.x, event.pos.y, event.pos.z], event.state) != Some(false) {
             return None;
         }
-        level.block_state_id("minecraft:air")
+        crate::fluid_log::left_by(&*level, event.state)
     }
 }
 

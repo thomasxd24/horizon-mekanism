@@ -714,6 +714,7 @@ class Converter:
 
     def build_blocks(self) -> None:
         template_props = self.stats["template_properties"]
+        holds_water = self.water_holders()
         for ns, _ in MODULES:
             lang = self.lang(ns)
             names = [k.split(".", 2)[2] for k in lang if k.startswith(f"block.{ns}.") and k.count(".") == 2]
@@ -735,6 +736,10 @@ class Converter:
                         state_props[p] = {"type": "boolean"}
                     else:
                         state_props[p] = {"type": "enum", "values": self.order_values(p, values)}
+                if name.endswith(holds_water) and "waterlogged" not in inherited:
+                    # False by default, which is also what a world saved without it reads.
+                    state_props["waterlogged"] = {"type": "boolean"}
+                    self.report.count("blocks.waterlogged")
                 if state_props:
                     decl.setdefault("state_properties", {}).update(state_props)
                     defaults = {}
@@ -761,6 +766,41 @@ class Converter:
                 self.block_class[full] = cls
                 self.report.count(f"blocks.{ns}")
                 self.report.count(f"blocks.class.{cls.split(':')[0]}")
+
+    def water_holders(self) -> tuple[str, ...]:
+        """How the names end of the blocks whose Java class holds water (`IStateFluidLoggable`,
+        `SimpleWaterloggedBlock`), itself or by a class it extends: read from the block classes and
+        the registries. Horizon has a state for water only (docs/API_GAPS.md has lava)."""
+        parent: dict[str, str] = {}
+        holds = set()
+        registries = []
+        for path in sorted(self.src.glob("*/java/mekanism/**/*.java")):
+            if path.name.endswith("Blocks.java") and path.parent.name == "registries":
+                registries.append(path.read_text())
+            if "block" not in path.parts:
+                continue
+            text = path.read_text()
+            # Generics off, inside out: `class A<T extends B<T>> extends C<T> implements D`.
+            while (bare := re.sub(r"<[^<>;{}()]*>", "", text)) != text:
+                text = bare
+            for name, extends, implements in re.findall(r"\bclass (\w+)(?:\s+extends ([\w.]+))?(?:\s+implements ([\w.,\s]+))?\s*\{", text):
+                parent[name] = extends.split(".")[-1]
+                if re.search(r"\b(IStateFluidLoggable|IStateExtendedFluidLoggable|SimpleWaterloggedBlock)\b", implements):
+                    holds.add(name)
+
+        def held(cls: str) -> bool:
+            return cls in holds or cls in parent and held(parent[cls])
+
+        names = set()
+        for text in registries:
+            for statement in text.split(";"):
+                classes = re.findall(r"\bnew (Block\w+)|\b(Block\w+)::new", statement)
+                if any(held(a or b) for a, b in classes):
+                    # The name, or what follows its tier or colour (`tier + "_" + type + "_factory"`).
+                    names.update(re.findall(r'"([a-z_]{3,})"', statement)[-1:])
+        if "digital_miner" not in names or "_factory" not in names:
+            die(f"water holders not found: {sorted(names)}")
+        return tuple(sorted(names))
 
     @staticmethod
     def order_values(prop: str, values: list[str]) -> list[str]:
@@ -965,6 +1005,7 @@ class Converter:
             self.blocks[full]["shapes"] = {"properties": ["facing"], "values": dict(sorted(own.items())), "default": [[0, 0, 0, 1, 1, 1]]}
         decl = self.blocks["mekanism:bounding_block"]
         decl["state_properties"] = {"shape": {"type": "enum", "values": list(shapes)}}
+        decl["state_properties"]["waterlogged"] = {"type": "boolean"}
         decl["default_state"] = {"shape": "full"}
         decl["shapes"] = {"properties": ["shape"], "values": shapes, "default": shapes["full"]}
         self.report.count("bounding_shapes", len(shapes))

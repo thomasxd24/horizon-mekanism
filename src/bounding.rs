@@ -4,8 +4,9 @@
 //! - A machine is placed only where all its bounding spots can be replaced (`getStateForPlacement`
 //!   with `isValidReplaceableBlock`), and fills them with `mekanism:bounding_block` once placed
 //!   (`placeBoundingBlocks`).
-//! - Removing the machine removes its bounding blocks: each one whose machine is gone turns to air
-//!   when a neighbour changes, which runs through all of them (`removeBoundingBlocks`).
+//! - Removing the machine removes its bounding blocks: each one whose machine is gone turns to air,
+//!   or the water it held, when a neighbour changes, which runs through all of them
+//!   (`removeBoundingBlocks`).
 //! - Breaking a bounding block breaks the machine, with its drop (`onDestroyedByPlayer`), and using
 //!   one opens the machine's screen (`useWithoutItem`).
 //!
@@ -186,6 +187,7 @@ impl mod_api::BlockPart for Machine {
         for spot in spots {
             if replaceable(&*level, spot) {
                 let bounding = shaped(&*level, bounding, pos, spot).unwrap_or(bounding);
+                let bounding = crate::fluid_log::placed(&*level, bounding, spot);
                 level.set_block(spot, bounding, mod_api::BlockUpdateFlags::NEIGHBORS | mod_api::BlockUpdateFlags::CLIENTS);
             }
         }
@@ -206,7 +208,7 @@ impl mod_api::BlockPart for Bounding {
             // Also gives bounding blocks saved before they had shapes theirs.
             return shaped(&*level, event.state, main, pos).filter(|s| *s != event.state);
         }
-        level.block_state_id("minecraft:air")
+        crate::fluid_log::left_by(&*level, event.state)
     }
 
     fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
@@ -286,10 +288,8 @@ pub fn tick(host: &mut dyn ServerHost) {
         let Some(level) = host.level(&dimension.to_string()) else { continue };
         // The machine is gone already when the bounding block went with it.
         let Some(main) = main_of(pos, |at| machine_in(&*host, level, at)) else { continue };
-        if level.block_state(&*host, pos).is_some_and(|s| Some(&s.block()) != KEY.get())
-            && let Some(air) = host.block_state_id("minecraft:air")
-        {
-            let _ = level.set_block(host, main, air, mod_api::BlockUpdateFlags::NEIGHBORS | mod_api::BlockUpdateFlags::CLIENTS);
+        if level.block_state(&*host, pos).is_some_and(|s| Some(&s.block()) != KEY.get()) {
+            level.remove_block(host, main, false);
         }
     }
 }

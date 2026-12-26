@@ -93,6 +93,9 @@
   "state_properties": {
     "active": {
       "type": "boolean"
+    },
+    "waterlogged": {
+      "type": "boolean"
     }
   },
   "template": "minecraft:iron_block"

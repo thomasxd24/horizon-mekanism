@@ -18,7 +18,7 @@ Progress is tracked in GitHub issues: the pinned [#57](https://github.com/thomas
 | When | ✅ | 🟡 | ⛔ | 🚫 |
 | --- | --- | --- | --- | --- |
 | Audit (22 Dec 2026, main 5726214) | 133 | 185 | 93 | 8 |
-| Now | 394 | 13 | 0 | 19 |
+| Now | 413 | 1 | 0 | 14 |
 
 ## Next (by priority)
 
@@ -500,7 +500,8 @@ Mekanism paths are relative to `refs/mekanism/src/main/java/mekanism/`. Port pat
 | Quantum entangloporter (shared frequency buffers 256,000 mB fluid, 8,192,000 mB chemical, ultimate cube energy, heat; side config for 5 types) | `TileEntityQuantumEntangloporter.java:89-331`; `MekanismBlockTypes.java:522-529`; `InventoryFrequency.java` | `entangloporter.rs`: one shared store per frequency (items too), seen by every entangloporter in the same tick and undone with a failed transfer (game test `machine/entangloporter_shares`); Mekanism's frequency list (trusted, colour, delete with confirmation), energy and heat tabs; deleting a frequency deletes what it holds | ✅ | |
 | Cardboard box (stack 16, pack and unpack, blacklist tag, `block_data`) | item/block/ItemBlockCardboardBox | `cardboard.rs`: `modBlacklist` (`general.cardboard_box.mod_blacklist`) is read every second and checked in `cardboard::pack_at` | 🚫 | The mod blacklist is a list, which a settings page can't hold, so it is set in its file: blocked, [#63](https://github.com/thomasxd24/horizon-mekanism/issues/63) |
 | Bounding blocks (placement checks, footprints, removal) | `BlockBounding.java:200-340`, `TileEntityBoundingBlock.java:91` (forwards capabilities, redstone, comparator); `BlockShapes.java`; the outline of the whole machine (`RenderTickHandler.java:274`) | `bounding.rs`, `bounding_ports.rs`: the digital miner's ports, the only ones Mekanism opens (`isOffsetCapabilityDisabled` is true for every other machine): replacement blocks in through the top centre, mined items out at the upper back, energy left, right and at the miner's own bottom, comparator level at the back port and both sides; any bounding block's redstone signal counts for the miner (game test `bounding/miner_ports`). Every machine and bounding block has `BlockShapes`' own boxes (tools/convert.py); aiming at any part outlines the whole machine (seen in game). An explosion breaks the machine at its resistance, with the explosion's drop rules; a bounding block that is replaced takes its machine with it (game test `bounding/replaced`). Adapted: the machine is found by its footprint, not a saved offset | ✅ | |
-| Water and lava held by machines, bounding blocks, personal chests and plastic fence gates | `IStateFluidLoggable.java`, `BlockStateHelper.FLUID_LOGGED` (`BlockTile.BlockTileModel`, `BlockBounding`, `BlockPersonalChest`, `BlockPlasticFenceGate`...) | Not ported: placing one in water removes the water | ⛔ | Listed late, found while closing D2 ([#69](https://github.com/thomasxd24/horizon-mekanism/issues/69)) |
+| Water held by machines with a model of their own, bounding blocks, transmitters, glow panels, personal chests, plastic fence gates and obsidian TNT | `IStateFluidLoggable.java`, `BlockStateHelper.FLUID_LOGGED` (`BlockTile.BlockTileModel`, `BlockFactoryMachineModel`, `BlockBase.BlockBaseModel`, `BlockBounding`, `BlockPersonalChest`, `BlockPlasticFenceGate`), `BlockObsidianTNT` | The same blocks, read from the Java classes (`water_holders` in tools/convert.py), have Horizon's `waterlogged` state: placed in a source they keep it, a bucket fills or empties them, and they leave it behind. Facing, bounding blocks and tier installers keep it (`fluid_log.rs`). Test `blocks/hold_water` | ✅ | — ([#69](https://github.com/thomasxd24/horizon-mekanism/issues/69)) |
+| Lava held by the same blocks (obsidian TNT holds water only) | `IStateFluidLoggable.java`, `FluidLogType.java`, `BlockStateHelper.applyLightLevelAdjustments` | A declared block state can hold water or nothing: placing one in lava removes the lava | 🚫 | API gap 25 ([#72](https://github.com/thomasxd24/horizon-mekanism/issues/72)) |
 
 ### Fix list
 1. **Stop redstone signals from halting machines by default.** Add a real per-block `redstone_control` (disabled/high/low/pulse) read through one shared helper modelled on `laser.rs::can_fire`, used in `pump.rs:282`, `plenisher.rs:263`, `liquifier.rs:169`, `seismic.rs:71`, the assemblicator (PULSE `pulseOperations`), the oredictionificator, the stabilizer and the station. Make the redstone tab in `machine_screen.rs:153/184` a clickable cycle and add it to these screens. Ref: TileEntityMekanism.java:203, 1122-1132; GuiRedstoneControlTab. Size M. API: yes.
@@ -514,7 +515,7 @@ Mekanism paths are relative to `refs/mekanism/src/main/java/mekanism/`. Port pat
 9. **Comparator output** for the laser amplifier (energy), tractor beam, liquifier and assemblicator (inventory), via `crate::comparator::report` in their ticks. Size S. API: yes.
 10. **Tractor beam XP drop on break in all dimensions** (`laser.rs:560-580`, `pre_remove_side_effects` limitation). Size S. API: partly a gap (no dimension in the event).
 
-Counts: ✅ 28 · 🟡 0 · ⛔ 1 · 🚫 2
+Counts: ✅ 29 · 🟡 0 · ⛔ 0 · 🚫 3
 
 ## E1 — Simple items, item tooltips, Java-drawn item looks, tier-up crafting data
 
@@ -567,7 +568,7 @@ Paths: Mekanism = `refs/mekanism/src/main/java/mekanism/...`; port = `.worktrees
 8. Item looks: geiger level (`mekanism:client_radiation` select), config card / cardboard box filled (conditional property), crafting formula `invalid`, QIO drive array item model, wind generator blades — extend `visuals.rs` select/conditional props and `convert.py` `NATIVE_SELECT_PROPERTIES`. S–M. yes.
 9. Energy tablet/cube vertical bar decorator (GenericBarDecorator). S. probably (item_bar only gives one bar) — unverified.
 
-Counts: ✅ 27 · 🟡 0 · ⛔ 0 · 🚫 4
+Counts: ✅ 29 · 🟡 0 · ⛔ 0 · 🚫 2
 
 ## E2: Modules, MekaSuit, Meka-Tool, modification station, module tweaker, radial menus
 
@@ -617,7 +618,7 @@ Port root: `.worktrees/horizon-mekanism/parity/`. Mekanism root: `refs/mekanism/
 10. **Powder snow walking for MekaSuit boots**. Size S. API: NEW gap (no `canWalkOnPowderedSnow` hook).
 11. **Radial**: ~~icons on the wedges~~, MekaSuit radial modes, ~~Meka-Tool teleport portal particles~~ (round 4). `radial.rs`, `mekatool.rs`. Size M. API: yes.
 
-Counts: ✅ 20 · 🟡 0 · ⛔ 0 · 🚫 6
+Counts: ✅ 23 · 🟡 0 · ⛔ 0 · 🚫 3
 
 ## F. Additions and Tools modules
 
@@ -739,7 +740,7 @@ Note on hand mode key: port uses `KeyConflictContext::InGame`, Mekanism uses `Ra
 7. ~~**QIO default sort**~~ (done: name ascending): Mekanism sorts by NAME ascending by default (ClientConfig.java:132-134). The port sorts by count descending (qio.rs:141). Also add the sort-type/direction choice. S, API yes.
 8. Details/description keys (LShift/LAlt) as rebindable key mappings in a GUI context, used by tooltips. S, API yes. Make the hand-mode key conflict context match Radial (minor).
 
-Counts: ✅ 29 · 🟡 0 · ⛔ 0 · 🚫 3
+Counts: ✅ 29 · 🟡 1 · ⛔ 0 · 🚫 2
 
 ## G2a: Advancements and recipe types
 
@@ -807,7 +808,7 @@ I only checked that each recipe type is wired to its machine. Recipe behaviour i
 3. **Hardcore totem case of `mekanism:damage`.** Mekanism also counts `killed` when a hardcore player used a Totem of Undying during the hit (TileEntityBasicLaser.java:264, RadiationEntity.java:68). In the port, compare the player's `ITEM_USED totem_of_undying` stat before and after the hurt, in `laser.rs` and `radiation.rs`. Size S/M. The API allows it only if Horizon exposes player stats; I didn't grep `surface.json` for this.
 4. ~~**robit_aesthetics, hurt_by_babies, not_the_babies, pop_pop.**~~ Done.
 
-Counts: ✅ 37 · 🟡 0 · ⛔ 0 · 🚫 1
+Counts: ✅ 38 · 🟡 0 · ⛔ 0 · 🚫 0
 
 ## G2b: Sounds, particles, entity types, damage types, client features
 
@@ -859,5 +860,5 @@ Mekanism paths are relative to `refs/mekanism/src/`. Port paths are relative to 
 8. **Holiday greetings and Christmas sounds; portable teleporter portal particles.** Size **S**. API: yes.
 9. ~~**Robit and baby mobs.**~~ Done.
 
-Counts: ✅ 26 · 🟡 0 · ⛔ 0 · 🚫 4
+Counts: ✅ 29 · 🟡 0 · ⛔ 0 · 🚫 1
 

@@ -146,5 +146,10 @@
       ]
     ]
   },
+  "state_properties": {
+    "waterlogged": {
+      "type": "boolean"
+    }
+  },
   "template": "minecraft:tnt"
 }
