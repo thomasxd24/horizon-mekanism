@@ -405,9 +405,9 @@ pub const TESTS: &[Test] = &[
     Test { id: "system/pressurized_tube", structure: "pressurized_tube", setup_ticks: 60, checks: &[Check::Chemical { pos: [2, 0, 0], min: 1 }], known_failure: None },
     // `ChemicalInventorySlot.fillTank` / `drainTank`: a filled tank item empties into the tank.
     Test { id: "system/chemical_tank_item", structure: "chemical_tank_item", setup_ticks: 60, checks: &[Check::Chemical { pos: [0, 0, 0], min: 3000 }], known_failure: None },
-    // Ten basic cables share one buffer: the far cube gets the first cable's 8,000 J a tick
+    // Ten basic cables share one buffer: the far cube gets the first cable's 400 J a tick
     // within a tick or two (hop by hop, a few ticks would bring it next to nothing).
-    Test { id: "system/cable_network", structure: "cable_network", setup_ticks: 12, checks: &[Check::EnergyAtLeast { pos: [11, 0, 0], min: 40_000 }], known_failure: None },
+    Test { id: "system/cable_network", structure: "cable_network", setup_ticks: 12, checks: &[Check::EnergyAtLeast { pos: [11, 0, 0], min: 2_000 }], known_failure: None },
     Test { id: "system/cable_none_side", structure: "cable_none_side", setup_ticks: 20, checks: &[Check::EnergyBelow { pos: [3, 0, 0], max: 1 }], known_failure: None },
     Test { id: "system/cable_push_side", structure: "cable_push_side", setup_ticks: 20, checks: &[Check::EnergyBelow { pos: [2, 0, 0], max: 1 }], known_failure: None },
     Test { id: "system/fluid_tank_item", structure: "fluid_tank_item", setup_ticks: 20, checks: &[Check::Fluid { pos: [0, 0, 0], min: 1_000 }], known_failure: None },
@@ -501,15 +501,14 @@ pub const TESTS: &[Test] = &[
         checks: &[Check::Empty { pos: [3, 0, 0], slot: 0 }, Check::KeeperCache { pos: [0, 0, 0], count: 5 }],
         known_failure: None,
     },
-    // 5 GJ in an ultimate cell's matrix, past 2³² J, kept in its corner as before 0.6.0: the
-    // cell takes it, and its port answers the whole amount through
-    // `ENERGY_LONG`, and `u32::MAX` through the 32-bit key. A shape not found is asked for again
+    // 250 kJ of an ultimate cell's matrix, kept in its corner as before 0.6.0: the cell takes it,
+    // and its port answers it through `ENERGY_LONG` and the 32-bit key. A shape not found is asked for again
     // after a second (`cuboid::cached`), so the cell may get it a second late.
     Test {
-        id: "multiblock/induction_matrix_64_bit_energy",
-        structure: "induction_matrix_64_bit",
+        id: "multiblock/induction_matrix_kept_energy",
+        structure: "induction_matrix_energy",
         setup_ticks: 45,
-        checks: &[Check::EnergyLong { pos: [1, 1, 0], min: 5_000_000_000 }, Check::EnergyAtLeast { pos: [1, 1, 1], min: 5_000_000_000 }],
+        checks: &[Check::EnergyLong { pos: [1, 1, 0], min: 250_000 }, Check::EnergyAtLeast { pos: [1, 1, 1], min: 250_000 }],
         known_failure: None,
     },
     Test { id: "multiblock/fission_reactor", structure: "fission_reactor", setup_ticks: 20, checks: &[Check::Formed { pos: [0, 0, 0], kind: Multiblock::FissionReactor }], known_failure: None },

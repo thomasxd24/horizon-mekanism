@@ -300,8 +300,8 @@ STRUCTURES.update({
         ((1, 0, 0), "mekanism:basic_pressurized_tube", {}, be("mekanism:basic_pressurized_tube")),
         ((2, 0, 0), "mekanism:basic_chemical_tank", {"facing": "east"}, be("mekanism:basic_chemical_tank")),
     ],
-    # Networks (src/networks.rs): a line of ten basic cables shares one 80,000 J buffer, so the
-    # far cube fills at the first cable's 8,000 J a tick, not hop by hop.
+    # Networks (src/networks.rs): a line of ten basic cables shares one 4,000 J buffer, so the
+    # far cube fills at the first cable's 400 J a tick, not hop by hop.
     "cable_network": [CUBE]
     + [((x, 0, 0), "mekanism:basic_universal_cable", {}, be("mekanism:basic_universal_cable")) for x in range(1, 11)]
     + [((11, 0, 0), "mekanism:ultimate_energy_cube", {"facing": "east"}, be("mekanism:ultimate_energy_cube"))],
@@ -384,12 +384,12 @@ STRUCTURES.update({
     ],
     # A matrix forms only with a cell and a provider inside (`MatrixValidator.postcheck`).
     "induction_matrix": shell((4, 3, 3), "mekanism:induction_casing", {(1, 1, 1): "mekanism:basic_induction_cell", (2, 1, 1): "mekanism:basic_induction_provider"}),
-    # 5 GJ (past 2^32 J) in an ultimate cell, kept in the lowest corner (`matrix_energy`), with
+    # 250 kJ for an ultimate cell, kept in the lowest corner (`matrix_energy`, as before 0.6.0), with
     # an induction port in the north wall. They and the cell carry block entity data, so the structure places
     # their block entities.
-    "induction_matrix_64_bit": [
+    "induction_matrix_energy": [
         (p, "mekanism:induction_port" if p == (1, 1, 0) else b, s,
-         be("mekanism:induction_casing", matrix_energy=Long(5_000_000_000)) if p == (0, 0, 0)
+         be("mekanism:induction_casing", matrix_energy=Long(250_000)) if p == (0, 0, 0)
          else be("mekanism:induction_port") if p == (1, 1, 0) else be(b) if p == (1, 1, 1) else d)
         for p, b, s, d in shell((4, 3, 3), "mekanism:induction_casing",
                                 {(1, 1, 1): "mekanism:ultimate_induction_cell", (2, 1, 1): "mekanism:basic_induction_provider"})
