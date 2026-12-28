@@ -6,7 +6,8 @@
 
 use crate::chem_items;
 use crate::chemical::ChemicalStack;
-use crate::transfer::ChemicalHandler;
+use crate::chemical_api::{ITEM_CHEMICAL_V1, MekanismChemicalV1};
+use crate::transfer::{ChemicalExtension, ChemicalHandler};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI64, Ordering};
 use mod_api::{Capability, Host, ItemCapabilityKey, ItemPlace, ItemResource, ItemStack, Registrar, ServerHost, Transaction};
@@ -115,9 +116,16 @@ impl ChemicalHandler for OwnItem {
     }
 }
 
+impl crate::transfer::ChemicalPermissions for OwnItem {
+    fn can_extract(&self, host: &mut dyn ServerHost, tank: usize) -> bool {
+        tank == 0 && self.one(host).and_then(|stack| chem_items::holds(&stack)).is_some_and(|kind| !kind.fill_only())
+    }
+}
+
 /// Answers [`ITEM_CHEMICAL`] for the item `id` of [`chem_items`].
 pub fn provide(r: &mut dyn Registrar, id: &str) {
     r.item_capability(&ITEM_CHEMICAL, id, |_, place: &ItemPlace| Some(Box::new(OwnItem(place.clone(), Mutex::default())) as Box<dyn ChemicalHandler>));
+    r.item_capability(&ITEM_CHEMICAL_V1, id, |_, place: &ItemPlace| Some(Box::new(ChemicalExtension(OwnItem(place.clone(), Mutex::default()))) as Box<dyn MekanismChemicalV1>));
 }
 
 /// Whether an item is another mod's that holds chemicals.
@@ -241,5 +249,23 @@ mod host_tests {
         assert_eq!(host.transaction(|h, tx| Ok::<_, ()>(item.extract(h, tx, Some("mekanism:oxygen"), 10))), Ok(None));
         assert_eq!(host.transaction(|h, tx| Ok::<_, ()>(item.extract(h, tx, None, 300))).unwrap().map(|c| c.amount), Some(300));
         assert_eq!(item.contents(&mut host, 0).map(|c| c.amount), Some(1_700));
+
+        // The extension sees the same contents and limits, without access to the dropper API.
+        let extension = ChemicalExtension(item);
+        assert!(extension.can_extract(&mut host, 0));
+        assert!(!extension.can_extract(&mut host, 1));
+        assert_eq!(extension.contents(&mut host, 1), None);
+        assert_eq!(extension.radioactivity(&mut host, "mekanism:hydrogen"), Some(0.0));
+        assert_eq!(extension.radioactivity(&mut host, "mekanism:polonium"), Some(0.05));
+        assert_eq!(extension.radioactivity(&mut host, "example:missing"), None);
+        let aborted: Result<(), u64> = host.transaction(|h, tx| {
+            let taken = extension.extract(h, tx, None, 5_000).unwrap();
+            Err(taken.amount)
+        });
+        assert_eq!(aborted, Err(700));
+        assert_eq!(extension.contents(&mut host, 0).map(|c| c.amount), Some(1_700));
+        let committed = host.transaction(|h, tx| Ok::<_, ()>(extension.extract(h, tx, None, 5_000)));
+        assert_eq!(committed.unwrap().map(|c| c.amount), Some(700));
+        assert_eq!(extension.contents(&mut host, 0).map(|c| c.amount), Some(1_000));
     }
 }

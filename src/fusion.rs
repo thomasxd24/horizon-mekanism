@@ -483,6 +483,7 @@ impl ChemicalHandler for Chemicals {
         let (id, amount) = [(DEUTERIUM, s.deuterium), (TRITIUM, s.tritium), (FUEL, s.fuel), (STEAM, s.steam)][tank.min(3)];
         (amount > 0).then(|| ChemicalStack { id: id.into(), amount })
     }
+
     fn insert(&self, host: &mut dyn ServerHost, _: &Transaction, chemical: &str, amount: u64) -> u64 {
         let level = self.at.level;
         if is_output(&*host, level, self.at.pos) {
@@ -511,6 +512,13 @@ impl ChemicalHandler for Chemicals {
         }
         s.steam -= came;
         save(host, be, &s).then(|| ChemicalStack { id: STEAM.into(), amount: came })
+    }
+}
+
+impl crate::transfer::ChemicalPermissions for Chemicals {
+    fn can_extract(&self, host: &mut dyn ServerHost, tank: usize) -> bool {
+        let level = self.at.level;
+        tank == 3 && is_output(&*host, level, self.at.pos) && open(host, level, self.at.pos).is_some()
     }
 }
 
@@ -1313,7 +1321,7 @@ pub fn register(r: &mut dyn Registrar) {
         crate::config::ber_range(r, &kind);
         if name == "fusion_reactor_port" {
             r.block_entity_capability_offer(&FLUIDS, &kind, crate::transfer::always(|at| Box::new(Water { at }) as Box<dyn ResourceHandler<FluidResource>>));
-            r.block_entity_capability_offer(&CHEMICAL, &kind, crate::transfer::always(|at| Box::new(Chemicals { at }) as Box<dyn ChemicalHandler>));
+            crate::transfer::provide_chemical(r, &kind, |_| true, |at| Chemicals { at });
             r.block_entity_capability_offer(&ENERGY, &kind, crate::transfer::always(|at| Box::new(Power { at }) as Box<dyn EnergyHandler>));
             r.block_entity_capability_offer(&crate::heat::HEAT, &kind, crate::transfer::always(|at| Box::new(CaseHeat { at }) as Box<dyn crate::heat::HeatHandler>));
         }

@@ -46,6 +46,7 @@ pub mod chem_engine;
 mod chem_fluid_slots;
 pub mod chem_recipe;
 pub mod chemical;
+pub mod chemical_api;
 pub mod config;
 pub mod vein_placement;
 mod ore_feature;

@@ -20,7 +20,7 @@
 use crate::entity_data::EntityData;
 use crate::chemical::ChemicalStack;
 use crate::cuboid::{self, Cell, Cuboid};
-use crate::transfer::{ChemicalHandler, CHEMICAL};
+use crate::transfer::ChemicalHandler;
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, BlockKey, BlockSide, Compound, Direction, EnergyHandler, Host, InteractionResult, ItemKey,
     LevelRef, LevelSide, Registrar, ServerHost, Tag, Transaction, UseItemOnEvent, ENERGY,
@@ -420,6 +420,9 @@ impl ChemicalHandler for Steam {
         None
     }
 }
+
+/// Steam only goes in.
+impl crate::transfer::ChemicalPermissions for Steam {}
 
 /// Valves give energy.
 struct Power {
@@ -1223,7 +1226,7 @@ pub fn register(r: &mut dyn Registrar) {
         r.block_entity_part(&kind, TurbineBlock).expect("mekanism turbine type");
         crate::config::ber_range(r, &kind);
         if name == "turbine_valve" {
-            r.block_entity_capability_offer(&CHEMICAL, &kind, crate::transfer::always(|at| Box::new(Steam { at }) as Box<dyn ChemicalHandler>));
+            crate::transfer::provide_chemical(r, &kind, |_| true, |at| Steam { at });
             r.block_entity_capability_offer(&ENERGY, &kind, crate::transfer::always(|at| Box::new(Power { at }) as Box<dyn EnergyHandler>));
         }
     }

@@ -21,7 +21,7 @@ use crate::mb_screen;
 use crate::personal::Security;
 use crate::sides::{self, BlockSides, DataType, Transmission};
 use crate::tanks::FluidTank;
-use crate::transfer::{self, ChemicalHandler, CHEMICAL};
+use crate::transfer::{self, ChemicalHandler};
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, BlockSide, Compound, Direction, EnergyHandler, FluidResource, FluidStack, Host, HostTransaction, ItemResource,
     ItemStack, LevelRef, LevelSide, ModContainer, Registrar, ResourceHandler, ServerHost, Tag, Transaction, ENERGY, FLUIDS, ITEMS,
@@ -516,6 +516,7 @@ impl ChemicalHandler for Chemicals {
         let tank = view(host, &key).chemical;
         Some(ChemicalStack { id: tank.chemical.filter(|_| tank.amount > 0)?, amount: tank.amount })
     }
+
     fn insert(&self, host: &mut dyn ServerHost, _: &Transaction, chemical: &str, amount: u64) -> u64 {
         let Some((key, t)) = open(host, self.0, Transmission::Chemical) else { return 0 };
         if !can_in(t) {
@@ -539,6 +540,12 @@ impl ChemicalHandler for Chemicals {
             return None;
         }
         Some(ChemicalStack { id, amount: came })
+    }
+}
+
+impl crate::transfer::ChemicalPermissions for Chemicals {
+    fn can_extract(&self, host: &mut dyn ServerHost, tank: usize) -> bool {
+        tank == 0 && open(host, self.0, Transmission::Chemical).is_some_and(|(_, mode)| can_out(mode))
     }
 }
 
@@ -891,7 +898,7 @@ pub fn register(r: &mut dyn Registrar) {
     // with nothing to put in or take, and no item would ever get in or out.
     r.block_entity_capability_offer_before_game(&ITEMS, &be, transfer::always(|at| Box::new(Items(at)) as Box<dyn ResourceHandler<ItemResource>>));
     r.block_entity_capability_offer(&FLUIDS, &be, transfer::always(|at| Box::new(Fluids(at)) as Box<dyn ResourceHandler<FluidResource>>));
-    r.block_entity_capability_offer(&CHEMICAL, &be, transfer::always(|at| Box::new(Chemicals(at)) as Box<dyn ChemicalHandler>));
+    crate::transfer::provide_chemical(r, &be, |_| true, Chemicals);
     r.block_entity_capability_offer(&ENERGY, &be, transfer::always(|at| Box::new(Energy(at)) as Box<dyn EnergyHandler>));
     r.block_entity_capability_offer(&heat::HEAT, &be, transfer::always(|at| Box::new(Heat(at)) as Box<dyn HeatHandler>));
 }

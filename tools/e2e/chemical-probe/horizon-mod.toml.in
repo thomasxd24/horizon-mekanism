@@ -1,0 +1,12 @@
+id = "mekanism_chemical_probe"
+name = "Mekanism Chemical Probe"
+version = "0.1.0"
+description = "Disposable fixture for Mekanism’s native and Wasm chemical capability."
+authors = ["Thomas Tse"]
+license = "MIT"
+api = "0.2"
+side = "both"
+capabilities = ["registries"]
+
+[dependencies]
+mekanism_horizon = "^0.7.0"

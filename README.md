@@ -7,9 +7,9 @@
 **All four Mekanism modules, rewritten in Rust as a native mod for [Horizon](https://github.com/horizon-rust/horizon), the Rust rewrite of Minecraft: Java Edition (26.4.1).**
 
 [![CI](https://github.com/thomasxd24/horizon-mekanism/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/thomasxd24/horizon-mekanism/actions/workflows/check.yml)
-[![Release](https://img.shields.io/github/v/release/thomasxd24/horizon-mekanism?filter=v*&label=release)](https://github.com/thomasxd24/horizon-mekanism/releases/tag/v0.6.1)
+[![Release](https://img.shields.io/github/v/release/thomasxd24/horizon-mekanism?filter=v*&label=release)](https://github.com/thomasxd24/horizon-mekanism/releases/tag/v0.7.0)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
-[![Horizon Nightly 2026-12-23 4d72ee1](https://img.shields.io/badge/Horizon-Nightly%202026--12--23%204d72ee1-8a2be2)](https://github.com/horizon-rust/horizon/commit/4d72ee15124290ff73153c4e6ae696e730b69484)
+[![Horizon Nightly 2026-12-27 32847fd](https://img.shields.io/badge/Horizon-Nightly%202026--12--27%2032847fd-8a2be2)](https://github.com/horizon-rust/horizon/commit/32847fd831fbc510add5a2596e3350a8df2d0790)
 [![Horizon registry: listed](https://img.shields.io/badge/registry-listed-brightgreen)](https://playhorizon.dev/mods/mekanism_horizon)
 
 <img src="docs/images/hero-plaza.webp" alt="The showcase world's plaza, with the halls of running Mekanism machines around it" width="100%">
@@ -148,15 +148,16 @@ lightning on one entity, entity type tags). The baby mobs use the eighth since 0
 | --- | --- | --- |
 | MekaSuit boots on powder snow | You sink in | [#19001](https://github.com/horizon-rust/horizon/issues/19001) · [#18](https://github.com/thomasxd24/horizon-mekanism/issues/18) |
 | Mod layers on armour stands | Mekanism's gear is drawn on them by the port, without glint and with the stand's wood showing | [#28555](https://github.com/horizon-rust/horizon/issues/28555) · [#19](https://github.com/thomasxd24/horizon-mekanism/issues/19) |
-| Text and list settings | Two lists are set in files, not on the settings page | merged ([#28390](https://github.com/horizon-rust/horizon/pull/28390)), not in a used Nightly yet · [#63](https://github.com/thomasxd24/horizon-mekanism/issues/63) |
+| Text and list settings | Two lists are set in files, not on the settings page | merged ([#28390](https://github.com/horizon-rust/horizon/pull/28390)), in the Nightly 0.7.0 uses, not adopted yet · [#63](https://github.com/thomasxd24/horizon-mekanism/issues/63) |
 | Hiding the block an enderman carries | A baby enderman's carried block is half of Mekanism's size | [draft](docs/issues/enderman-carried-block.md) · [#67](https://github.com/thomasxd24/horizon-mekanism/issues/67) |
 | A viewer's dragged ingredient | It can't be dropped on Mekanism's ghost slots; the held item can | needs the JEI port · [#58](https://github.com/thomasxd24/horizon-mekanism/issues/58) |
 | Microphone capture | The walkie-talkie carries no voice | [draft](docs/issues/microphone-capture.md) · [#68](https://github.com/thomasxd24/horizon-mekanism/issues/68) |
 
 ## Install
 
-The mod needs Horizon **Nightly 2026-12-23 (4d72ee1, Minecraft 26.4.1)** or a newer build with the same
-mod API. Version 0.2.1 is the last one for Nightly 2026-12-20 (Minecraft 26.3).
+Version 0.7.0 targets Horizon **Nightly 2026-12-27 (32847fd, Minecraft 26.4.1)** and exposes a
+[versioned chemical capability](docs/CHEMICAL_API_V1.md) to Wasm add-ons. Version 0.6.1 targets
+Nightly 2026-12-23 (4d72ee1); 0.2.1 is the last one for Nightly 2026-12-20 (Minecraft 26.3).
 
 **From the Horizon registry** (reviewed releases, [listing](https://playhorizon.dev/mods/mekanism_horizon)):
 in Horizon Launcher, open **Mods**, pick **Horizon** (beside Modrinth), search for

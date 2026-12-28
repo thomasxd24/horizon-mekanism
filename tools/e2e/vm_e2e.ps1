@@ -15,7 +15,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Hmod,
     [Parameter(Mandatory = $true)][string]$Out,
-    [string]$HorizonCommit = "4d72ee1",
+    [string]$HorizonCommit = "32847fd",
     [string]$Instance = "mekanism-e2e",
     [switch]$GameTests,
     [switch]$SkipBuild,

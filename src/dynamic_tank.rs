@@ -31,7 +31,7 @@
 use crate::entity_data::EntityData;
 use crate::chemical::ChemicalStack;
 use crate::machine::Stack;
-use crate::transfer::{ChemicalHandler, CHEMICAL};
+use crate::transfer::ChemicalHandler;
 use mod_api::{
     fluid_util, BlockEntityEvent, BlockKey, BlockSide, Compound, FluidResource, FluidStack, Host, InteractionResult, LevelRef, LevelSide,
     Registrar, ResourceHandler, ServerHost, Tag, Transaction, UseItemOnEvent, FLUIDS,
@@ -296,6 +296,7 @@ impl ChemicalHandler for Chemicals {
         let (_, _, c) = open(host, &self.at)?;
         Some(ChemicalStack { id: c.chemical?, amount: c.amount })
     }
+
     fn insert(&self, host: &mut dyn ServerHost, _: &Transaction, chemical: &str, amount: u64) -> u64 {
         let Some((tank, corner, mut c)) = open(host, &self.at) else { return 0 };
         let went = c.fill(chemical, true, amount, capacity(&tank));
@@ -312,6 +313,12 @@ impl ChemicalHandler for Chemicals {
             return None;
         }
         Some(ChemicalStack { id, amount: came })
+    }
+}
+
+impl crate::transfer::ChemicalPermissions for Chemicals {
+    fn can_extract(&self, host: &mut dyn ServerHost, tank: usize) -> bool {
+        tank == 0 && open(host, &self.at).is_some()
     }
 }
 
@@ -781,7 +788,7 @@ pub fn register(r: &mut dyn Registrar) {
         // Valves answer on every face; a casing only without a side (a bucket click).
         let on = move |side: Option<mod_api::Direction>| is_valve || side.is_none();
         r.block_entity_capability_offer(&FLUIDS, &kind, crate::transfer::only_on(on, |at| Box::new(Fluids { at }) as Box<dyn ResourceHandler<FluidResource>>));
-        r.block_entity_capability_offer(&CHEMICAL, &kind, crate::transfer::only_on(on, |at| Box::new(Chemicals { at }) as Box<dyn ChemicalHandler>));
+        crate::transfer::provide_chemical(r, &kind, on, |at| Chemicals { at });
     }
     r.block_part(glass, TankBlock);
 }

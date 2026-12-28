@@ -11,7 +11,7 @@
 
 use crate::entity_data::EntityData;
 use crate::chemical::{ChemicalStack, ChemicalTank};
-use crate::transfer::{ChemicalHandler, CHEMICAL};
+use crate::transfer::ChemicalHandler;
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, BlockKey, BlockSide, Compound, Direction, Host, InteractionResult, LevelRef, LevelSide, Registrar,
     ServerHost, Tag, Transaction,
@@ -170,6 +170,12 @@ impl ChemicalHandler for Tank {
     }
 }
 
+impl crate::transfer::ChemicalPermissions for Tank {
+    fn can_extract(&self, host: &mut dyn ServerHost, tank: usize) -> bool {
+        tank == 0 && tank_at(&*host, self.at.level, self.at.pos).is_some()
+    }
+}
+
 /// A sneaking configurator click in a configurating mode turns the barrel on or off
 /// (`onSneakRightClick`).
 pub fn configure(host: &mut dyn ServerHost, pos: [i32; 3], player: u128) -> Option<InteractionResult> {
@@ -195,10 +201,11 @@ pub fn register(r: &mut dyn Registrar) {
     let _ = BARREL.set(r.block_key("mekanism:radioactive_waste_barrel"));
     let kind = r.block_entity_type(&crate::mek_id("radioactive_waste_barrel")).blocks(&["mekanism:radioactive_waste_barrel"]).build();
     r.block_entity_part(&kind, Barrel).expect("mekanism waste barrel type");
-    r.block_entity_capability_offer(
-        &CHEMICAL,
+    crate::transfer::provide_chemical(
+        r,
         &kind,
-        crate::transfer::only_on(|side| matches!(side, None | Some(Direction::Up | Direction::Down)), |at| Box::new(Tank { at }) as Box<dyn ChemicalHandler>),
+        |side| matches!(side, None | Some(Direction::Up | Direction::Down)),
+        |at| Tank { at },
     );
 }
 

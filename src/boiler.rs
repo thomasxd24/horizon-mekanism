@@ -24,7 +24,7 @@ use crate::entity_data::EntityData;
 use crate::chemical::ChemicalStack;
 use crate::cuboid::{self, Cell, Cuboid};
 use crate::heat::{self, HeatHandler, HEAT};
-use crate::transfer::{ChemicalHandler, CHEMICAL};
+use crate::transfer::ChemicalHandler;
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, BlockKey, BlockSide, Compound, FluidResource, FluidStack, Host, InteractionResult, LevelRef,
     LevelSide, Registrar, ResourceHandler, ServerHost, Tag, Transaction, UseItemOnEvent, FLUIDS,
@@ -436,6 +436,7 @@ impl ChemicalHandler for Chemicals {
         let (id, amount) = [(STEAM, s.steam), (HOT_SODIUM, s.hot), (SODIUM, s.cooled)][tank.min(2)];
         (amount > 0).then(|| ChemicalStack { id: id.into(), amount })
     }
+
     fn insert(&self, host: &mut dyn ServerHost, _: &Transaction, chemical: &str, amount: u64) -> u64 {
         let level = self.at.level;
         if chemical != HOT_SODIUM || mode(&*host, level, self.at.pos) != "input" {
@@ -467,6 +468,14 @@ impl ChemicalHandler for Chemicals {
         }
         *have -= came;
         save(host, corner, &s).then(|| ChemicalStack { id: id.into(), amount: came })
+    }
+}
+
+impl crate::transfer::ChemicalPermissions for Chemicals {
+    fn can_extract(&self, host: &mut dyn ServerHost, tank: usize) -> bool {
+        let level = self.at.level;
+        matches!((tank, mode(&*host, level, self.at.pos).as_str()), (0, "output_steam") | (2, "output_coolant"))
+            && open(host, level, self.at.pos).is_some()
     }
 }
 
@@ -924,7 +933,7 @@ pub fn register(r: &mut dyn Registrar) {
         r.block_entity_capability_offer(&HEAT, &kind, crate::transfer::always(|at| Box::new(BoilerHeat { at }) as Box<dyn HeatHandler>));
         if name == "boiler_valve" {
             r.block_entity_capability_offer(&FLUIDS, &kind, crate::transfer::always(|at| Box::new(Water { at }) as Box<dyn ResourceHandler<FluidResource>>));
-            r.block_entity_capability_offer(&CHEMICAL, &kind, crate::transfer::always(|at| Box::new(Chemicals { at }) as Box<dyn ChemicalHandler>));
+            crate::transfer::provide_chemical(r, &kind, |_| true, |at| Chemicals { at });
         }
     }
 }

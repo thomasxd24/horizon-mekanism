@@ -11,7 +11,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Steps,
     [Parameter(Mandatory = $true)][string]$Out,
     [string]$Game = "C:\hz-e2e\game",
-    [string]$HorizonCommit = "4d72ee1",
+    [string]$HorizonCommit = "32847fd",
     [switch]$KeepOpen
 )
 $ErrorActionPreference = "Continue"

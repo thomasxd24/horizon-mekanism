@@ -20,7 +20,7 @@
 
 use crate::entity_data::EntityData;
 use crate::chemical::ChemicalStack;
-use crate::transfer::{ChemicalHandler, CHEMICAL};
+use crate::transfer::ChemicalHandler;
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, BlockKey, BlockSide, Compound, Direction, Host, InteractionResult, LevelRef, LevelSide,
     ModEnergyBuffer, Registrar, ServerHost, Tag, Transaction, UseItemOnEvent,
@@ -446,6 +446,7 @@ impl ChemicalHandler for Port {
             _ => None,
         }
     }
+
     fn insert(&self, host: &mut dyn ServerHost, _: &Transaction, chemical: &str, amount: u64) -> u64 {
         let level = self.at.level;
         if chemical != POLONIUM || is_output(&*host, level, self.at.pos) {
@@ -471,6 +472,13 @@ impl ChemicalHandler for Port {
         }
         s.output -= came;
         save(host, keeper, &s).then(|| ChemicalStack { id: ANTIMATTER.into(), amount: came })
+    }
+}
+
+impl crate::transfer::ChemicalPermissions for Port {
+    fn can_extract(&self, host: &mut dyn ServerHost, tank: usize) -> bool {
+        let level = self.at.level;
+        tank == 1 && is_output(&*host, level, self.at.pos) && open(host, level, self.at.pos).is_some()
     }
 }
 
@@ -816,7 +824,7 @@ pub fn register(r: &mut dyn Registrar) {
         crate::config::ber_range(r, &kind);
         crate::machine_sound::attach(r, &kind, &id);
         if name == "sps_port" {
-            r.block_entity_capability_offer(&CHEMICAL, &kind, crate::transfer::always(|at| Box::new(Port { at }) as Box<dyn ChemicalHandler>));
+            crate::transfer::provide_chemical(r, &kind, |_| true, |at| Port { at });
         }
     }
 }

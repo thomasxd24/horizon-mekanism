@@ -26,7 +26,7 @@
 use crate::entity_data::EntityData;
 use crate::chemical::ChemicalStack;
 use crate::cuboid::{self, Cell, Cuboid};
-use crate::transfer::{ChemicalHandler, CHEMICAL};
+use crate::transfer::ChemicalHandler;
 use mod_api::{
     BlockEntityEvent, BlockEntityTickEvent, BlockKey, BlockSide, Compound, Direction, FluidResource, FluidStack, Host, InteractionResult,
     LevelRef, LevelSide, Registrar, ResourceHandler, ServerHost, Tag, Transaction, UseItemOnEvent, FLUIDS,
@@ -580,6 +580,7 @@ impl ChemicalHandler for Chemicals {
         };
         Some(ChemicalStack { id: id?, amount }).filter(|c| c.amount > 0)
     }
+
     fn insert(&self, host: &mut dyn ServerHost, _: &Transaction, chemical: &str, amount: u64) -> u64 {
         let level = self.at.level;
         if mode(&*host, level, self.at.pos) != "input" {
@@ -627,6 +628,14 @@ impl ChemicalHandler for Chemicals {
             _ => return None,
         };
         (came > 0 && save(host, corner, &s)).then_some(ChemicalStack { id, amount: came })
+    }
+}
+
+impl crate::transfer::ChemicalPermissions for Chemicals {
+    fn can_extract(&self, host: &mut dyn ServerHost, tank: usize) -> bool {
+        let level = self.at.level;
+        matches!((tank, mode(&*host, level, self.at.pos).as_str()), (2, "output_waste") | (3, "output_coolant"))
+            && open(host, level, self.at.pos).is_some()
     }
 }
 
@@ -1599,7 +1608,7 @@ pub fn register(r: &mut dyn Registrar) {
         crate::machine_sound::attach(r, &kind, &id);
         if name == "fission_reactor_port" {
             r.block_entity_capability_offer(&FLUIDS, &kind, crate::transfer::always(|at| Box::new(Water { at }) as Box<dyn ResourceHandler<FluidResource>>));
-            r.block_entity_capability_offer(&CHEMICAL, &kind, crate::transfer::always(|at| Box::new(Chemicals { at }) as Box<dyn ChemicalHandler>));
+            crate::transfer::provide_chemical(r, &kind, |_| true, |at| Chemicals { at });
         }
     }
 }

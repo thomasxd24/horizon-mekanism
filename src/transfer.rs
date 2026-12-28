@@ -14,6 +14,7 @@
 
 use crate::entity_data::EntityData;
 use crate::chemical::{ChemicalStack, ChemicalTank};
+use crate::chemical_api::{CHEMICAL_V1, ChemicalAmount, MekanismChemicalV1};
 use crate::sides::ChemSides;
 use crate::tanks;
 use mod_api::{
@@ -69,6 +70,60 @@ pub trait ChemicalHandler: Send + Sync {
 
 /// Mekanism's chemical capability (`Capabilities.CHEMICAL`).
 pub const CHEMICAL: CapabilityKey<dyn ChemicalHandler> = CapabilityKey::new("mekanism:chemical");
+
+/// Whether automation may extract from a tank. Kept off the existing native handler contract.
+pub(crate) trait ChemicalPermissions: ChemicalHandler {
+    fn can_extract(&self, _: &mut dyn ServerHost, _: usize) -> bool { false }
+}
+
+/// Wrap the very same handler, keeping the native-only dropper closure out of the wire contract.
+pub(crate) struct ChemicalExtension<H>(pub H);
+
+impl<H: ChemicalPermissions> MekanismChemicalV1 for ChemicalExtension<H> {
+    fn tanks(&self, host: &mut dyn ServerHost) -> u32 {
+        u32::try_from(self.0.tanks(host)).unwrap_or(u32::MAX)
+    }
+
+    fn contents(&self, host: &mut dyn ServerHost, tank: u32) -> Option<ChemicalAmount> {
+        let tank = tank as usize;
+        if tank >= self.0.tanks(host) { return None; }
+        self.0.contents(host, tank).filter(|s| s.amount > 0).map(|s| ChemicalAmount { id: s.id, amount: s.amount })
+    }
+
+    fn can_extract(&self, host: &mut dyn ServerHost, tank: u32) -> bool {
+        let tank = tank as usize;
+        tank < self.0.tanks(host) && self.0.can_extract(host, tank)
+    }
+
+    fn insert(&self, host: &mut dyn ServerHost, tx: &Transaction, id: &str, amount: u64) -> u64 {
+        if amount == 0 || id == crate::tanks::EMPTY_CHEMICAL || host.transaction_current().as_ref() != Some(tx) { return 0; }
+        self.0.insert(host, tx, id, amount)
+    }
+
+    fn extract(&self, host: &mut dyn ServerHost, tx: &Transaction, id: Option<&str>, amount: u64) -> Option<ChemicalAmount> {
+        if amount == 0 || host.transaction_current().as_ref() != Some(tx) { return None; }
+        self.0.extract(host, tx, id, amount).filter(|s| s.amount > 0).map(|s| ChemicalAmount { id: s.id, amount: s.amount })
+    }
+
+    fn radioactivity(&self, _: &mut dyn ServerHost, id: &str) -> Option<f64> {
+        use std::{collections::BTreeSet, sync::OnceLock};
+        static IDS: OnceLock<BTreeSet<String>> = OnceLock::new();
+        let ids = IDS.get_or_init(|| crate::chemical::ids().into_iter().collect());
+        (id != crate::tanks::EMPTY_CHEMICAL && ids.contains(id)).then(|| crate::radiation::radioactivity(id))
+    }
+}
+
+/// Register both faces of the API together; a new native provider must not forget its Wasm twin.
+pub(crate) fn provide_chemical<H: ChemicalPermissions + 'static>(
+    r: &mut dyn Registrar,
+    kind: &mod_api::BlockEntityTypeKey,
+    on: impl Fn(Option<Direction>) -> bool + Clone + Send + Sync + 'static,
+    build: impl Fn(BlockSide) -> H + Clone + Send + Sync + 'static,
+) {
+    let native = build.clone();
+    r.block_entity_capability_offer(&CHEMICAL, kind, only_on(on.clone(), move |at| Box::new(native(at)) as Box<dyn ChemicalHandler>));
+    r.block_entity_capability_offer(&CHEMICAL_V1, kind, only_on(on, move |at| Box::new(ChemicalExtension(build(at))) as Box<dyn MekanismChemicalV1>));
+}
 
 /// Whether tank `tank` takes `chemical`.
 pub type Accepts = Box<dyn Fn(usize, &str) -> bool + Send + Sync>;
@@ -221,6 +276,12 @@ impl ChemicalHandler for SavedChemicals {
     }
 }
 
+impl ChemicalPermissions for SavedChemicals {
+    fn can_extract(&self, host: &mut dyn ServerHost, tank: usize) -> bool {
+        self.ports.outputs.contains(&tank) && self.reach(host).1.contains(&tank)
+    }
+}
+
 /// Answers [`CHEMICAL`] for block entities of `kind` with `ports`.
 pub fn provide(r: &mut dyn Registrar, kind: &mod_api::BlockEntityTypeKey, ports: ChemicalPorts) {
     provide_with(r, kind, ports, None, false, None);
@@ -253,11 +314,7 @@ pub fn provide_sided(r: &mut dyn Registrar, block: mod_api::BlockKey, kind: &mod
 
 fn provide_with(r: &mut dyn Registrar, kind: &mod_api::BlockEntityTypeKey, ports: ChemicalPorts, sides: Option<Arc<ChemSides>>, tube: bool, live: Option<Live>) {
     let ports = Arc::new(ports);
-    r.block_entity_capability_offer(
-        &CHEMICAL,
-        kind,
-        always(move |at| Box::new(SavedChemicals { at, ports: ports.clone(), sides: sides.clone(), tube, live }) as Box<dyn ChemicalHandler>),
-    );
+    provide_chemical(r, kind, |_| true, move |at| SavedChemicals { at, ports: ports.clone(), sides: sides.clone(), tube, live });
 }
 
 pub fn offset(pos: [i32; 3], side: Direction) -> [i32; 3] {

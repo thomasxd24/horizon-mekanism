@@ -1,0 +1,121 @@
+mod chemical_api;
+use chemical_api::{CHEMICAL_V1, ITEM_CHEMICAL_V1, MekanismChemicalV1};
+use mod_api::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+const HYDROGEN: &str = "mekanism:hydrogen";
+const TANK: [i32; 3] = [1, 120, 0];
+const CHEST: [i32; 3] = [2, 120, 0];
+const VALVE: [i32; 3] = [5, 120, 1];
+const MARKER: [i32; 3] = [0, 120, 0];
+static RAN: AtomicBool = AtomicBool::new(false);
+
+#[derive(Default)]
+struct Probe;
+#[mod_api::horizon_mod]
+impl Hooks for Probe {
+    fn register(&self, _: &mut dyn Registrar, _: &RegistrationContext) {}
+    fn level_tick_post(&self, side: HostSide<'_>, event: &mut LevelTickPostEvent) {
+        let HostSide::Server(host) = side else { return };
+        let level = event.level;
+        if RAN.load(Ordering::Relaxed) || host.block_key("minecraft:gold_block").is_none_or(|key| level.block(host, MARKER) != Some(key)) { return; }
+        RAN.store(true, Ordering::Relaxed);
+        let result = check(host, level);
+        let text = match result { Ok(()) => "PASS".to_owned(), Err(e) => format!("FAIL: {e}") };
+        let _ = host.world_data_files().write(&ConfigPath::new("chemical-probe.txt").unwrap(), text.as_bytes());
+    }
+}
+
+fn held(cap: &dyn MekanismChemicalV1, host: &mut dyn ServerHost) -> u64 {
+    cap.contents(host, 0).filter(|s| s.id == HYDROGEN).map_or(0, |s| s.amount)
+}
+
+fn check(host: &mut dyn ServerHost, level: LevelRef) -> Result<(), &'static str> {
+    let input = level.capability(host, &CHEMICAL_V1, TANK, Some(Direction::North)).ok_or("block extension not found")?;
+    let output = level.capability(host, &CHEMICAL_V1, TANK, Some(Direction::West)).ok_or("output face not found")?;
+    let both = level.capability(host, &CHEMICAL_V1, TANK, Some(Direction::East)).ok_or("both face not found")?;
+    let closed = level.capability(host, &CHEMICAL_V1, TANK, Some(Direction::Down)).ok_or("closed face provider not found")?;
+    if input.tanks(host) != 1 || input.can_extract(host, 0) || !output.can_extract(host, 0) || !both.can_extract(host, 0) || closed.tanks(host) != 0 || closed.can_extract(host, 0) { return Err("side discovery/permissions") }
+    if input.radioactivity(host, HYDROGEN) != Some(0.0) || input.radioactivity(host, "mekanism:polonium") != Some(0.05) || input.radioactivity(host, "mekanism:missing") != None { return Err("radioactivity metadata") }
+    let try_write: Result<(), &str> = host.transaction(|h, tx| {
+        if input.insert(h, tx, HYDROGEN, 1000) != 1000 || held(&*input, h) != 1000 { return Err("block simulation failed") }
+        Err("cancel")
+    });
+    if try_write != Err("cancel") { return try_write; }
+    if held(&*input, host) != 0 { return Err("block rollback retained chemical") }
+    host.transaction(|h, tx| {
+        if output.insert(h, tx, HYDROGEN, 1) != 0 || closed.insert(h, tx, HYDROGEN, 1) != 0 || input.insert(h, tx, HYDROGEN, 1100) != 1100 { return Err("side insert limits") }
+        if input.extract(h, tx, Some(HYDROGEN), 100).is_some() || closed.extract(h, tx, Some(HYDROGEN), 100).is_some() || output.extract(h, tx, Some(HYDROGEN), 100).map(|s| s.amount) != Some(100) { return Err("side extract limits") }
+        Ok(())
+    })?;
+    if held(&*both, host) != 1000 { return Err("block commit wrong amount") }
+    let at = ItemPlace::BlockEntity { level, pos: CHEST, side: None, slot: 0 };
+    let item = at.capability(host, &ITEM_CHEMICAL_V1).ok_or("item extension not found")?;
+    let try_item: Result<(), &str> = host.transaction(|h, tx| {
+        let out = both.extract(h, tx, Some(HYDROGEN), 150).ok_or("block extraction before item simulation")?;
+        if item.insert(h, tx, &out.id, out.amount) != 150 || held(&*item, h) != 150 || held(&*both, h) != 850 { return Err("item simulation failed") }
+        Err("cancel")
+    });
+    if try_item != Err("cancel") { return try_item; }
+    if held(&*item, host) != 0 || held(&*both, host) != 1000 { return Err("mixed block/item rollback retained a write") }
+    host.transaction(|h, tx| {
+        let out = both.extract(h, tx, Some(HYDROGEN), 150).ok_or("block extraction before item commit")?;
+        if item.insert(h, tx, &out.id, out.amount) != 150 { return Err("item commit failed") }
+        Ok(())
+    })?;
+    if held(&*item, host) != 150 || held(&*both, host) != 850 { return Err("mixed block/item commit wrong amount") }
+    let gear = ItemPlace::BlockEntity { level, pos: CHEST, side: None, slot: 1 };
+    let gear = gear.capability(host, &ITEM_CHEMICAL_V1).ok_or("jetpack extension not found")?;
+    if gear.can_extract(host, 0) { return Err("fill-only gear advertised stock") }
+    host.transaction(|h, tx| {
+        if gear.insert(h, tx, "mekanism:oxygen", 10) != 0 || gear.insert(h, tx, HYDROGEN, 10) != 10
+            || gear.extract(h, tx, Some(HYDROGEN), 10).is_some() { return Err("fill-only gear transfer rules"); }
+        Ok(())
+    })?;
+    if held(&*gear, host) != 10 { return Err("fill-only gear changed on extract") }
+
+    let stacked = ItemPlace::BlockEntity { level, pos: CHEST, side: None, slot: 2 };
+    let stack_cap = stacked.capability(host, &ITEM_CHEMICAL_V1).ok_or("stacked tank extension not found")?;
+    if stacked.amount(host) != 2 || held(&*stack_cap, host) != 0 { return Err("stack fixture was not two empty tanks") }
+    let inserted = host.transaction(|h, tx| Ok::<_, ()>(stack_cap.insert(h, tx, HYDROGEN, 15))).unwrap();
+    let mut containers = 0;
+    let mut chemical = 0;
+    for slot in 2..26 {
+        let place = ItemPlace::BlockEntity { level, pos: CHEST, side: None, slot };
+        if let Some(cap) = place.capability(host, &ITEM_CHEMICAL_V1) {
+            let count = place.amount(host);
+            if count > 1 && held(&*cap, host) != 0 { return Err("stacked tank was filled without a split") }
+            containers += count;
+            chemical += held(&*cap, host);
+        }
+    }
+    if containers != 2 || chemical != inserted || !matches!(inserted, 0 | 15) { return Err("stacked tank lost or duplicated resources") }
+
+    let creative_slot = ItemPlace::BlockEntity { level, pos: CHEST, side: None, slot: 26 };
+    let player = host.fake_player(level, 0xdec2701, "ChemicalProbe").ok_or("fake cursor player")?;
+    let cursor = player.container_menu(host).ok_or("fake player's menu")?.cursor();
+    let resource = creative_slot.resource(host).ok_or("creative tank missing from fixture chest")?;
+    host.transaction(|h, tx| {
+        if creative_slot.extract(h, tx, &resource, 1) != 1 || cursor.insert(h, tx, &resource, 1) != 1 { return Err("could not place creative tank on cursor") }
+        Ok(())
+    })?;
+    let creative = cursor.capability(host, &ITEM_CHEMICAL_V1).ok_or("cursor tank extension not found")?;
+    if held(&*creative, host) != 1_000 || !creative.can_extract(host, 0) { return Err("creative tank fixture was not filled") }
+    host.transaction(|h, tx| {
+        if creative.insert(h, tx, HYDROGEN, 30) != 0 || creative.extract(h, tx, Some(HYDROGEN), 30).map(|c| c.amount) != Some(30) { return Err("creative tank transfer rules") }
+        Ok(())
+    })?;
+    if held(&*creative, host) != 1_000 || cursor.amount(host) != 1 || creative_slot.amount(host) != 0 { return Err("creative cursor stock changed or duplicated") }
+
+    let multi = level.capability(host, &CHEMICAL_V1, VALVE, Some(Direction::West)).ok_or("dynamic valve extension not found")?;
+    if !multi.can_extract(host, 0) { return Err("dynamic tank did not form") }
+    let try_multi: Result<(), &str> = host.transaction(|h, tx| {
+        if multi.insert(h, tx, HYDROGEN, 300) != 300 || held(&*multi, h) != 300 { return Err("multiblock simulation") }
+        Err("cancel")
+    });
+    if try_multi != Err("cancel") { return try_multi; }
+    if held(&*multi, host) != 0 { return Err("multiblock rollback") }
+    host.transaction(|h, tx| if multi.insert(h, tx, HYDROGEN, 400) == 400 { Ok(()) } else { Err("multiblock commit") })?;
+    if held(&*multi, host) != 400 { return Err("multiblock commit wrong amount") }
+    Ok(())
+}
