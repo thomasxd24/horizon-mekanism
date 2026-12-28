@@ -54,6 +54,8 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Build the .hmod
         run: |
+          # The SDK names the Rust version it builds with; stable has usually moved on.
+          rustup toolchain install --profile minimal "$(jq -r .toolchain.rust .horizon/sdk/sdk.json)"
           cargo horizon-mod build
           cargo horizon-mod check target/horizon-mod/mekanism_horizon.hmod
       - uses: actions/upload-artifact@v4
