@@ -274,10 +274,66 @@ fn transfer_offset(pos: [i32; 3], d: Direction) -> [i32; 3] {
     crate::transfer::offset(pos, d)
 }
 
+/// Whether there is an inventory at `dir` from `pos`, asked on the face toward `pos`.
+fn inventory_at(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], dir: Direction) -> bool {
+    level.capability(host, &ITEMS, transfer_offset(pos, dir), Some(dir.opposite())).is_some()
+}
+
+/// The way a sorter facing `facing` turns when nothing is behind it (`hasConnectedInventory`,
+/// `BlockLogisticalSorter`, `tryWrenchRotate`): away from the first of `sides` that has an
+/// inventory. `None` when it stays as it is.
+pub(crate) fn auto_facing(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], facing: Direction, sides: &[Direction]) -> Option<Direction> {
+    turned(facing, sides, |d| inventory_at(host, level, pos, d))
+}
+
+fn turned(facing: Direction, sides: &[Direction], mut inventory: impl FnMut(Direction) -> bool) -> Option<Direction> {
+    if inventory(facing.opposite()) {
+        return None;
+    }
+    sides.iter().copied().find(|d| inventory(*d)).map(Direction::opposite)
+}
+
+/// Neighbour changes seen by `update_shape`, which can't ask for capabilities: the sorter's next
+/// tick looks (the position and the changed side).
+static CHANGED: std::sync::Mutex<Vec<([i32; 3], Direction)>> = std::sync::Mutex::new(Vec::new());
+
+fn changed_sides(pos: [i32; 3]) -> Vec<Direction> {
+    let mut all = CHANGED.lock().unwrap_or_else(|e| e.into_inner());
+    let sides = all.iter().filter(|(p, _)| *p == pos).map(|(_, d)| *d).collect();
+    all.retain(|(p, _)| *p != pos);
+    sides
+}
+
+fn facing_of(host: &dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> Direction {
+    level.block_property(host, pos, "facing").and_then(|f| crate::transfer::direction(&f)).unwrap_or(Direction::North)
+}
+
 struct Sorter;
 
 #[mod_api::horizon_part]
-impl mod_api::BlockPart for Sorter {}
+impl mod_api::BlockPart for Sorter {
+    /// Placed with nothing behind it, it takes its back to an inventory beside it
+    /// (`getStateForPlacement`).
+    fn set_placed_by(&self, host: &mut dyn ServerHost, event: &mut mod_api::SetPlacedByEvent<'_>) {
+        let Some(level) = host.level(host.dimension()) else { return };
+        let pos = event.pos;
+        let facing = facing_of(&*host, level, pos);
+        if let Some(to) = auto_facing(host, level, pos, facing, &Direction::ALL) {
+            host.set_block_property(pos, "facing", crate::facing::name(to));
+        }
+    }
+
+    fn update_shape(&self, _: &mut dyn mod_api::LevelTicksHost, event: &mut mod_api::UpdateShapeEvent) -> Option<mod_api::BlockState> {
+        let change = ([event.pos.x, event.pos.y, event.pos.z], event.direction);
+        let mut all = CHANGED.lock().unwrap_or_else(|e| e.into_inner());
+        // A client's changes are never read: keep the list short.
+        if all.len() >= 256 {
+            all.remove(0);
+        }
+        all.push(change);
+        None
+    }
+}
 
 #[mod_api::horizon_part]
 impl mod_api::BlockEntityPart for Sorter {
@@ -296,6 +352,13 @@ impl mod_api::BlockEntityPart for Sorter {
         let Some(level) = host.level(host.dimension()) else { return };
         let pos = event.pos;
         let before = (*event.entity).clone();
+        let changed = changed_sides(pos);
+        if !changed.is_empty() {
+            let facing = facing_of(&*host, level, pos);
+            if let Some(to) = auto_facing(host, level, pos, facing, &changed) {
+                host.set_block_property(pos, "facing", crate::facing::name(to));
+            }
+        }
         let mut fields = before.clone();
         fields.items.resize(fields.items.len().max(SLOT_COUNT), None);
         // An older sorter had more menu data.
@@ -316,7 +379,7 @@ impl mod_api::BlockEntityPart for Sorter {
         // `canFunction() && delayTicks == 0`.
         let can_function = crate::redstone::check(&*host, level, pos, &mut fields.nbt);
         if can_function && delay == 0 {
-            let facing = level.block_property(&*host, pos, "facing").and_then(|f| crate::transfer::direction(&f)).unwrap_or(Direction::North);
+            let facing = facing_of(&*host, level, pos);
             let filters = Enabled::read(&*host, &fields.nbt);
             if run(host, level, pos, facing, &filters, &mut s) {
                 active = true;
@@ -453,6 +516,18 @@ mod tests {
     #[test]
     fn the_slots_lie_in_the_panel() {
         crate::gui::assert_slots_inside("logistical_sorter", sorter_filters::SIZE, sorter_filters::INV[1], &screen_slots());
+    }
+
+    #[test]
+    fn with_nothing_behind_it_turns_its_back_to_an_inventory() {
+        use Direction::{East, North, South, West};
+        // Facing east, its back is west: a chest there keeps it, whatever is elsewhere.
+        assert_eq!(turned(East, &Direction::ALL, |d| d == West || d == North), None);
+        // Nothing behind: a chest on the north turns it to face south.
+        assert_eq!(turned(East, &Direction::ALL, |d| d == North), Some(South));
+        // Only the changed sides are looked at.
+        assert_eq!(turned(East, &[East], |d| d == East), Some(West));
+        assert_eq!(turned(East, &[South], |d| d == North), None);
     }
 
     #[test]

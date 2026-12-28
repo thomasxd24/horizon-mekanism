@@ -3,6 +3,6 @@
     "count": 1,
     "ingredient": "#c:storage_blocks/redstone"
   },
-  "output": 90000,
+  "output": 45,
   "type": "mekanism:energy_conversion"
 }

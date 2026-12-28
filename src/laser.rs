@@ -3,7 +3,7 @@
 //!
 //! A laser takes energy (80, four ticks of its use) and fires 20 a tick out of its front, up to
 //! 64 blocks, at the first block in the way. A laser amplifier takes what lasers fire into it
-//! (up to 5,000,000) and fires all it holds the same way each tick its redstone control lets it;
+//! (up to 80,000,000) and fires all it holds the same way each tick its redstone control lets it;
 //! a sneaking configurator click steps that control through ignored, normal, inverted and pulse
 //! (Mekanism sets it in the amplifier's screen). Entities in the beam are set on fire and hurt,
 //! half a heart for every 2,500 it carries, each taking from the beam what it took in damage.

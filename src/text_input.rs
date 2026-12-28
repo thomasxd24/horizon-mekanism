@@ -498,11 +498,11 @@ pub fn client_tick(host: &mut dyn ClientHost) {
         }
     }
     let pending = with(|f| f.pending.take());
-    // The sorter's fields belong to a window on the client (`GuiFilter`): nothing to send yet.
+    // The filter windows of the sorter and the QIO importer and exporter are the client's
+    // (`GuiFilter`): nothing to send yet.
     if let Some((menu, _, text)) = &pending
-        && menu == crate::sorter::ID
+        && crate::sorter_filters::entered(&*host, menu, text)
     {
-        crate::sorter_filters::entered(&*host, text);
         return;
     }
     if let Some((menu, _, text)) = &pending

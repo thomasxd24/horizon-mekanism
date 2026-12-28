@@ -838,17 +838,22 @@ fn pressed(c: &mut Client, at: [f32; 2], right: bool, shift: bool, carried: impl
     button::NOTHING
 }
 
-/// Enter in a field of the screen (`text_input`): the tag or mod id is taken over; a size stays.
-pub fn entered(host: &dyn ClientHost, text: &str) {
+/// Enter in a field of the sorter's, importer's or exporter's window (`text_input`): the tag or
+/// mod id is taken over; a size stays. False when `menu` has no window field focused.
+pub fn entered(host: &dyn ClientHost, menu: &str, text: &str) -> bool {
     let text = text.strip_prefix(crate::filters::PREFIX).unwrap_or(text);
     with(|c| {
-        let Some(field) = c.field.take() else { return };
+        if menu != c.owner.id() {
+            return false;
+        }
+        let Some(field) = c.field.take() else { return false };
         c.values[field as usize] = text.to_owned();
         if field == Field::Text {
             c.set_text(|m, t| known(host, m, t));
         }
         c.focus(field);
-    });
+        true
+    })
 }
 
 /// The wheel over the filter list scrolls it.

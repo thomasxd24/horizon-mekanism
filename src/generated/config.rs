@@ -64,7 +64,7 @@ pub mod general {
     pub static EVAPORATION_OUTPUT_TANK_CAPACITY: Int = Int::new(File::General, "thermal_evaporation.outputTankCapacity", 10_000, 1, 9_223_372_036_854_775_807, "Amount of output fluid (mB) that the evaporation plant can store.");
     pub static SPS_INPUT_PER_ANTIMATTER: Int = Int::new(File::General, "sps.inputPerAntimatter", 1_000, 1, 2_147_483_647, "How much polonium in mB must be processed to make 1 mB of antimatter. The input tank capacity is 2x this value.");
     pub static SPS_OUTPUT_TANK_CAPACITY: Int = Int::new(File::General, "sps.outputTankCapacity", 1_000, 1, 9_223_372_036_854_775_807, "Amount of antimatter in mB that the SPS can store.");
-    pub static SPS_ENERGY_PER_INPUT: Int = Int::new(File::General, "sps.energyPerInput", 1_000_000, 0, 9_223_372_036_854_775_807, "Energy needed to process 1 mB of input (inputPerAntimatter * energyPerInput = energy to produce 1 mB of antimatter).");
+    pub static SPS_ENERGY_PER_INPUT: Int = Int::new(File::General, "sps.energyPerInput", 4_000, 0, 9_223_372_036_854_775_807, "Energy needed to process 1 mB of input (inputPerAntimatter * energyPerInput = energy to produce 1 mB of antimatter).");
 }
 
 /// `UsageConfig`.
@@ -110,10 +110,10 @@ pub mod usage {
 /// `StorageConfig`.
 pub mod storage {
     use super::*;
-    pub static LASER_AMPLIFIER: Int = Int::new(File::Storage, "laserAmplifier", 5_000_000, 1, 9_223_372_036_854_775_807, "Base energy capacity of: Laser Amplifier");
+    pub static LASER_AMPLIFIER: Int = Int::new(File::Storage, "laserAmplifier", 80_000_000, 1, 9_223_372_036_854_775_807, "Base energy capacity of: Laser Amplifier");
     pub static LASER_TRACTOR_BEAM: Int = Int::new(File::Storage, "laserTractorBeam", 5_000_000, 1, 9_223_372_036_854_775_807, "Base energy capacity of: Laser Tractor Beam");
     pub static TELEPORTER: Int = Int::new(File::Storage, "teleporter", 1_000, 1, 9_223_372_036_854_775_807, "Base energy capacity of: Teleporter");
-    pub static SPS_PORT: Int = Int::new(File::Storage, "spsPort", 1_000_000_000, 1, 9_223_372_036_854_775_807, "Base energy capacity of: SPS Port. Also defines max output rate.");
+    pub static SPS_PORT: Int = Int::new(File::Storage, "spsPort", 400_000, 1, 9_223_372_036_854_775_807, "Base energy capacity of: SPS Port. Also defines max output rate.");
 }
 
 /// `GearConfig`.
@@ -268,22 +268,22 @@ pub mod tiers {
         Int::new(File::Tiers, "bins.ultimateCapacity", 262_144, 1, 9_223_372_036_854_775_807, "The number of items Ultimate bins can store."),
     ];
     pub static INDUCTION_CELL_CAPACITY: [Int; 4] = [
-        Int::new(File::Tiers, "induction.basicCapacity", 8_000_000_000, 1, 9_223_372_036_854_775_807, "Maximum number of Joules Basic induction cells can store."),
-        Int::new(File::Tiers, "induction.advancedCapacity", 64_000_000_000, 1, 9_223_372_036_854_775_807, "Maximum number of Joules Advanced induction cells can store."),
-        Int::new(File::Tiers, "induction.eliteCapacity", 512_000_000_000, 1, 9_223_372_036_854_775_807, "Maximum number of Joules Elite induction cells can store."),
-        Int::new(File::Tiers, "induction.ultimateCapacity", 4_000_000_000_000, 1, 9_223_372_036_854_775_807, "Maximum number of Joules Ultimate induction cells can store."),
+        Int::new(File::Tiers, "induction.basicCapacity", 20_000, 1, 9_223_372_036_854_775_807, "Maximum number of Joules Basic induction cells can store."),
+        Int::new(File::Tiers, "induction.advancedCapacity", 40_000, 1, 9_223_372_036_854_775_807, "Maximum number of Joules Advanced induction cells can store."),
+        Int::new(File::Tiers, "induction.eliteCapacity", 100_000, 1, 9_223_372_036_854_775_807, "Maximum number of Joules Elite induction cells can store."),
+        Int::new(File::Tiers, "induction.ultimateCapacity", 300_000, 1, 9_223_372_036_854_775_807, "Maximum number of Joules Ultimate induction cells can store."),
     ];
     pub static INDUCTION_PROVIDER_OUTPUT: [Int; 4] = [
-        Int::new(File::Tiers, "induction.basicOutput", 256_000, 1, 9_223_372_036_854_775_807, "Maximum number of Joules Basic induction providers can output or accept."),
-        Int::new(File::Tiers, "induction.advancedOutput", 2_048_000, 1, 9_223_372_036_854_775_807, "Maximum number of Joules Advanced induction providers can output or accept."),
-        Int::new(File::Tiers, "induction.eliteOutput", 16_384_000, 1, 9_223_372_036_854_775_807, "Maximum number of Joules Elite induction providers can output or accept."),
-        Int::new(File::Tiers, "induction.ultimateOutput", 131_072_000, 1, 9_223_372_036_854_775_807, "Maximum number of Joules Ultimate induction providers can output or accept."),
+        Int::new(File::Tiers, "induction.basicOutput", 256, 1, 9_223_372_036_854_775_807, "Maximum number of Joules Basic induction providers can output or accept."),
+        Int::new(File::Tiers, "induction.advancedOutput", 2_048, 1, 9_223_372_036_854_775_807, "Maximum number of Joules Advanced induction providers can output or accept."),
+        Int::new(File::Tiers, "induction.eliteOutput", 16_384, 1, 9_223_372_036_854_775_807, "Maximum number of Joules Elite induction providers can output or accept."),
+        Int::new(File::Tiers, "induction.ultimateOutput", 131_072, 1, 9_223_372_036_854_775_807, "Maximum number of Joules Ultimate induction providers can output or accept."),
     ];
     pub static CABLE_CAPACITY: [Int; 4] = [
-        Int::new(File::Tiers, "transmitters.energy.basicCapacity", 8_000, 1, 9_223_372_036_854_775_807, "Internal buffer in Joules of each Basic universal cable."),
-        Int::new(File::Tiers, "transmitters.energy.advancedCapacity", 128_000, 1, 9_223_372_036_854_775_807, "Internal buffer in Joules of each Advanced universal cable."),
-        Int::new(File::Tiers, "transmitters.energy.eliteCapacity", 1_024_000, 1, 9_223_372_036_854_775_807, "Internal buffer in Joules of each Elite universal cable."),
-        Int::new(File::Tiers, "transmitters.energy.ultimateCapacity", 8_192_000, 1, 9_223_372_036_854_775_807, "Internal buffer in Joules of each Ultimate universal cable."),
+        Int::new(File::Tiers, "transmitters.energy.basicCapacity", 400, 1, 9_223_372_036_854_775_807, "Internal buffer in Joules of each Basic universal cable."),
+        Int::new(File::Tiers, "transmitters.energy.advancedCapacity", 1_600, 1, 9_223_372_036_854_775_807, "Internal buffer in Joules of each Advanced universal cable."),
+        Int::new(File::Tiers, "transmitters.energy.eliteCapacity", 6_400, 1, 9_223_372_036_854_775_807, "Internal buffer in Joules of each Elite universal cable."),
+        Int::new(File::Tiers, "transmitters.energy.ultimateCapacity", 25_600, 1, 9_223_372_036_854_775_807, "Internal buffer in Joules of each Ultimate universal cable."),
     ];
     pub static PIPE_CAPACITY: [Int; 4] = [
         Int::new(File::Tiers, "transmitters.fluid.basicCapacity", 2_000, 1, 9_223_372_036_854_775_807, "Capacity of Basic mechanical pipes in mB."),

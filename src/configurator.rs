@@ -257,7 +257,15 @@ impl mod_api::BlockPart for Wrench {
             return Some(InteractionResult::Fail);
         }
         let (now, six) = facing(&*host, level, click.pos)?;
-        turn(host, level, click.pos, rotated(now, six)).then_some(InteractionResult::Success)
+        let mut to = rotated(now, six);
+        // `TileEntityLogisticalSorter.tryWrenchRotate`: with nothing behind it, it turns its
+        // back to an inventory.
+        if level.block(&*host, click.pos).is_some_and(|b| b.id(&*host) == crate::sorter::ID)
+            && let Some(toward) = crate::sorter::auto_facing(host, level, click.pos, now, &Direction::ALL)
+        {
+            to = toward;
+        }
+        turn(host, level, click.pos, to).then_some(InteractionResult::Success)
     }
 }
 

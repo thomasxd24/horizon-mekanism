@@ -2,6 +2,18 @@
   "default_state": {
     "facing": "north"
   },
+  "interaction_shapes": {
+    "default": [
+      [
+        0.1875,
+        0,
+        0.1875,
+        0.8125,
+        1,
+        0.8125
+      ]
+    ]
+  },
   "properties": {
     "explosion_resistance": 16.0,
     "hardness": 3.5,

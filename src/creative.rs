@@ -19,6 +19,37 @@ use std::sync::OnceLock;
 /// The tab the stacks join: the `mekanism` module's own.
 pub const TAB: &str = "mekanism:mekanism";
 
+/// Mekanism: Tools' materials, in `MaterialType`'s order.
+const MATERIALS: [&str; 6] = ["bronze", "lapis_lazuli", "osmium", "refined_glowstone", "refined_obsidian", "steel"];
+
+/// What Mekanism: Tools adds to vanilla's tools and combat tabs
+/// (`ToolsCreativeTabs.addToExistingTabs`); nothing for any other tab.
+pub fn tools_in_vanilla_tab(tab: &str) -> Vec<String> {
+    let each = |kinds: &[&str]| -> Vec<String> {
+        MATERIALS.iter().flat_map(|m| kinds.iter().map(move |k| format!("mekanismtools:{m}_{k}"))).collect()
+    };
+    match tab {
+        "minecraft:tools_and_utilities" => {
+            let mut out = each(&["axe", "hoe", "paxel", "pickaxe", "shovel"]);
+            out.extend(["wood", "stone", "copper", "iron", "gold", "diamond", "netherite"].map(|m| format!("mekanismtools:{m}_paxel")));
+            out
+        }
+        "minecraft:combat" => [
+            &["sword"][..],
+            &["spear"],
+            &["axe"],
+            &["shield"],
+            &["helmet", "chestplate", "leggings", "boots"],
+            &["horse_armor"],
+            &["nautilus_armor"],
+        ]
+        .into_iter()
+        .flat_map(each)
+        .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Mekanism's upgrade types (`MekanismUpgrades`), in its registration order.
 pub const UPGRADES: [&str; 8] = ["speed", "energy", "filter", "muffling", "chemical", "anchor", "stone_generator", "xp_containment"];
 
@@ -141,6 +172,8 @@ pub fn stacks(fluids: &[String]) -> Vec<ItemStack> {
 /// `build_creative_mode_tab_contents`.
 pub fn build(host: &dyn mod_api::ClientHost, event: &mut mod_api::BuildCreativeModeTabContentsEvent<'_>) {
     if event.tab != TAB {
+        let tools = tools_in_vanilla_tab(event.tab);
+        event.items.extend(tools.iter().filter_map(|id| ItemStack::new(host.item_key(&mod_api::Identifier::parse(id).ok()?)?, 1)));
         return;
     }
     let entries = host.registry_entries("minecraft:fluid").map(|ids| ids.iter().map(ToString::to_string).collect());
@@ -151,6 +184,19 @@ pub fn build(host: &dyn mod_api::ClientHost, event: &mut mod_api::BuildCreativeM
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tools_join_vanillas_tabs() {
+        let combat = tools_in_vanilla_tab("minecraft:combat");
+        let utilities = tools_in_vanilla_tab("minecraft:tools_and_utilities");
+        assert!(combat.contains(&"mekanismtools:steel_axe".to_owned()));
+        assert!(utilities.contains(&"mekanismtools:netherite_paxel".to_owned()));
+        assert!(tools_in_vanilla_tab("minecraft:redstone_blocks").is_empty());
+        let own = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/mekanismtools/horizon/creative_tab/mekanismtools.json")).unwrap();
+        for id in combat.iter().chain(&utilities) {
+            assert!(own.contains(&format!("\"{id}\"")), "{id} is no item");
+        }
+    }
 
     #[test]
     fn upgrades_are_mekanisms_and_have_recipes() {

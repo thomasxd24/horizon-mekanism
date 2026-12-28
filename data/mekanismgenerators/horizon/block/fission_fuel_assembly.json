@@ -1,4 +1,16 @@
 {
+  "interaction_shapes": {
+    "default": [
+      [
+        0,
+        0,
+        0,
+        1,
+        1,
+        1
+      ]
+    ]
+  },
   "properties": {
     "explosion_resistance": 9.0,
     "hardness": 5.0,

@@ -8,7 +8,7 @@
 //!
 //! Ports take energy (a 1 GJ buffer each) and, while the SPS has polonium and room for
 //! antimatter, hand all of it each tick to the SPS through the coil behind them. Every
-//! 1,000,000 J processes 1 mB of polonium, and every 1,000 mB processed makes 1 mB of
+//! 4,000 J processes 1 mB of polonium, and every 1,000 mB processed makes 1 mB of
 //! antimatter, fractions carried over. A port on input (its default) takes polonium into a
 //! 2,000 mB tank; on output it gives antimatter from a 1,000 mB tank and pushes it into the
 //! block outside its wall; a sneaking configurator click switches it, as the induction port.
@@ -841,12 +841,12 @@ mod tests {
 
     #[test]
     fn the_screen_shows_what_was_processed_and_the_progress() {
-        let mut s = State { input: 2_000, received: 2_500_000, ..Default::default() };
+        let mut s = State { input: 2_000, received: 10_000, ..Default::default() };
         s.run();
-        // 2.5 mB of polonium for 2.5 MJ: two processed now, half kept as progress.
+        // 2.5 mB of polonium for 10,000 J: two processed now, half kept as progress.
         assert!((s.last_processed - 2.5).abs() < 1e-9);
         let v = Shown::read(&values(&s)).unwrap();
-        assert_eq!(v.energy, 2_500_000);
+        assert_eq!(v.energy, 10_000);
         assert!((v.processed - 2.5).abs() < 1e-9);
         assert!((v.progress - 0.0025).abs() < 1e-3);
         assert_eq!((v.input.amount, v.input.capacity, v.output.kind), (1_998, input_capacity(), 0));
@@ -910,17 +910,17 @@ mod tests {
     }
 
     #[test]
-    fn a_million_joules_process_a_millibucket_and_a_thousand_make_antimatter() {
+    fn four_thousand_joules_process_a_millibucket_and_a_thousand_make_antimatter() {
         let mut s = State { input: 2_000, ..State::default() };
-        s.received = 500_000;
+        s.received = 2_000;
         s.run();
         assert_eq!((s.input, s.input_processed, s.output), (2_000, 0, 0));
         assert!((s.progress - 0.5).abs() < 1e-9);
-        s.received = 1_500_000_000;
+        s.received = 6_000_000;
         s.run();
         assert_eq!((s.input, s.input_processed, s.output), (500, 500, 1));
         assert!((s.progress - 0.5).abs() < 1e-9);
-        assert_eq!(s.last_received, 1_500_000_000);
+        assert_eq!(s.last_received, 6_000_000);
         // No energy is taken while it can't run.
         let mut full = State { input: 10, output: output_capacity(), ..State::default() };
         assert!(!full.can_operate());

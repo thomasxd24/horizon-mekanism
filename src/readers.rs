@@ -688,7 +688,7 @@ mod tests {
     #[test]
     fn numbers_are_written_as_java_does() {
         // Each tier's own capacity.
-        assert_eq!(capacity_of("mekanism:elite_universal_cable", 0), 1_024_000);
+        assert_eq!(capacity_of("mekanism:elite_universal_cable", 0), 6_400);
         assert_eq!(capacity_of("mekanism:ultimate_mechanical_pipe", 1), 128_000);
         assert_eq!(capacity_of("mekanism:basic_pressurized_tube", 2), 4_000);
         assert_eq!((buckets(0), buckets(1), buckets(2_000), buckets(1_500)), ("0.0".to_owned(), "0.001".to_owned(), "2.0".to_owned(), "1.5".to_owned()));

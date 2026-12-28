@@ -7,6 +7,13 @@ Energy is in FE. `PORT.md` cites these as `docs: Mekanism source, <file>`.
 The port now converts from branch `26.4` (`tools/MEKANISM_COMMIT`), which forked from that commit; its
 changes are mostly the GUI rework, so the values below still hold, though line numbers may have moved.
 
+## Upstream baseline
+
+Covered up to `26.4` commit `5563f64689dc59bc261652b71e8e0f0a20ad7eea` (2026-12-26). The next check starts at
+`git log 5563f646..origin/26.4`. The commits from `7e3a61f2` to it changed the induction cells and providers,
+universal cables, SPS input rate and port buffer, laser amplifier buffer, fusion `joulesPerEnergy` and redstone's
+energy value (all in the tables below or in the generated config and recipes).
+
 ## Basic machines
 
 | Fact | Value | Where |
@@ -69,7 +76,7 @@ Generators push energy from the front only (`generators/tile/TileEntityGenerator
 | Energy cubes | 5,000 / 10,000 / 25,000 / 75,000 FE, output capacity ÷ 10 (ultimate unlimited) | `tier/EnergyCubeTier.java:28-32` |
 | Chemical tanks | 64,000/1,000, 256,000/16,000, 1,024,000/128,000, 8,192,000/512,000 mB and mB/t | `tier/ChemicalTankTier.java:27-31` |
 | Fluid tanks | 32,000/1,000, 64,000/4,000, 128,000/16,000, 256,000/64,000 | `tier/FluidTankTier.java:27-31` |
-| Universal cables | 8,000 / 128,000 / 1,024,000 / 8,192,000 FE/t | `tier/CableTier.java:29-32` |
+| Universal cables | 400 / 1,600 / 6,400 / 25,600 FE/t | `tier/CableTier.java:29-32` |
 | Mechanical pipes | 2,000/250, 8,000/1,000, 32,000/8,000, 128,000/32,000 | `tier/PipeTier.java:30-33` |
 | Pressurized tubes | 4,000/750, 16,000/2,000, 256,000/64,000, 1,024,000/256,000 | `tier/TubeTier.java:30-33` |
 | Thermodynamic conductors | conduction 5, heat capacity 1, insulation 10 / 400 / 8,000 / 100,000 | `tier/ConductorTier.java:30-33` |
@@ -186,9 +193,9 @@ any other plain click opens its screen (`tile/multiblock/TileEntityDynamicTank.j
 
 The shape is the cuboid of the dynamic tank with induction casing as the frame and induction ports as the valves
 (`content/matrix/MatrixValidator.java:26-35`); inside, besides air, it takes induction cells and providers of every
-tier (`:37-57`), and fails to form without at least one of each (`:59-75`). A cell stores 8,000,000,000 J (basic),
-64 GJ, 512 GJ or 4 TJ (`tier/InductionCellTier.java:28-31`); a provider moves 256,000 J a tick (basic), 2,048,000,
-16,384,000 or 131,072,000 (`tier/InductionProviderTier.java:28-31`). The matrix stores the sum of its cells and takes
+tier (`:37-57`), and fails to form without at least one of each (`:59-75`). A cell stores 20,000 J (basic),
+40,000, 100,000 or 300,000 (`tier/InductionCellTier.java:28-31`); a provider moves 256 J a tick (basic), 2,048,
+16,384 or 131,072 (`tier/InductionProviderTier.java:28-31`). The matrix stores the sum of its cells and takes
 in, and separately gives out, at most the sum of its providers a tick (`content/matrix/MatrixEnergyContainer.java:209`,
 `:260-266`). A port takes energy on input and gives it on output, its `active` state, and on output emits into the
 block beside it each tick (`tile/multiblock/TileEntityInductionPort.java:40-61`, `MatrixMultiblockData.updateEjectors`);
@@ -227,10 +234,10 @@ The shape (`content/sps/SPSValidator.java:31-98`): a 7 by 7 by 7 cuboid whose ev
 every coil must be right behind a port (`postcheck`). The grid is symmetric, so which face axis is horizontal does not
 matter. Each tick (`content/sps/SPSMultiblockData.java:109-185`) a port with a coil behind it hands all of its energy
 to the SPS while it can run (polonium in, antimatter not full; `TileEntitySPSPort.java:52-62`, `:258-275`); the SPS
-needs `(1,000 − processed) + 1,000 × (room − 1)` mB to fill up, processes `energy ÷ 1,000,000` mB of polonium a tick
+needs `(1,000 − processed) + 1,000 × (room − 1)` mB to fill up, processes `energy ÷ 4,000` mB of polonium a tick
 (`spsEnergyPerInput`), carries fractions over, and makes 1 mB of antimatter per 1,000 mB processed
 (`spsInputPerAntimatter`, `:187-222`, `config/GeneralConfig.java:302-307`). The input tank holds twice that
-(`:104-106`), the output tank 1,000 mB, and each port buffers 1 GJ (`config/StorageConfig.java:26-27`). A port on
+(`:104-106`), the output tank 1,000 mB, and each port buffers 400 kJ (`config/StorageConfig.java:26-27`). A port on
 input takes chemicals, on output gives them and pushes antimatter out of its face; a sneak click toggles it
 (`TileEntitySPSPort.java:66-69`, `:95-100`).
 
@@ -306,7 +313,7 @@ the inside is air. Constants (`FusionReactorMultiblockData.java:85-93`, `config/
 `:217-243`): plasma heat capacity 100, casing heat capacity 1, plasma-to-casing conductivity 0.2, burn temperature
 100,000,000 K, 10,000,000 heat per mB of fuel, thermocouple efficiency 0.02, casing-to-air conductivity 0.1, water
 heating ratio 0.3, 1,000 mB fuel tanks, 1,000,000,000 energy, 1,000,000 mB water and 100,000,000 mB steam per
-injection rate, 20 J per energy unit, at most 1,000 passive generation; the default injection rate is 2, at most 98.
+injection rate, 50 J per energy unit, at most 1,000 passive generation; the default injection rate is 2, at most 98.
 Laser energy adds `energy × 20 ÷ 100` K to the plasma, ten times that before it burns (`:226-237`). Each tick (`:239-436`):
 at or over the burn temperature, a reactor not burning empties a full hohlraum (10 mB, `:88-95`) into its fuel tank
 and lights; a burning one injects `min(room, 2 × min(deuterium, tritium), rate)` rounded down to even, half from each,
@@ -330,7 +337,7 @@ lost (`:238-292`). Any other block hit is dug, dropping as to a fake player hold
 100,000 × its hardness (`laserEnergyPerHardness`, `:221-222`) has hit it; the progress resets when the beam moves or
 stops (`:298-330`; `aestheticWorldDamage`, on by default, `:129-130`). A burning fusion reactor hurts every entity in
 its inside with `mekanismgenerators:fusion` for 50,000 every tick (`FusionReactorMultiblockData.java:284-286`,
-`:317-324`). An amplifier (`TileEntityLaserAmplifier.java:68-104`) stores 5,000,000 (`config/StorageConfig.java:20-21`)
+`:317-324`). An amplifier (`TileEntityLaserAmplifier.java:68-104`) stores 80,000,000 (`config/StorageConfig.java:20-21`)
 from beams only (`TileEntityLaserReceptor.java:18-22`), gives it to any side, and fires
-`clamp(stored, min threshold 0, max threshold 5,000,000)` each tick its delay (0) and redstone control allow: ignored,
+`clamp(stored, min threshold 0, max threshold 80,000,000)` each tick its delay (0) and redstone control allow: ignored,
 with a signal, without one, or on a rising edge (`tile/base/TileEntityMekanism.java:1120-1131`).

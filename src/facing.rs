@@ -35,7 +35,7 @@ pub fn six_way(yaw: f32, pitch: f32) -> &'static str {
     }
 }
 
-fn name(d: Direction) -> &'static str {
+pub(crate) fn name(d: Direction) -> &'static str {
     match d {
         Direction::Down => "down",
         Direction::Up => "up",

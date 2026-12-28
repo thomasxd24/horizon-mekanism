@@ -4,8 +4,8 @@
 //!
 //! The shape comes from `crate::cuboid`: casing is the frame, ports and glass the faces, and
 //! the inside air, cells and providers, with at least one of each of those two. It stores what
-//! its cells hold together (8 GJ to 4 TJ each) and moves at most what its providers give
-//! together each tick, in and out counted apart (256 kJ to 131 MJ each).
+//! its cells hold together (20 kJ to 300 kJ each) and moves at most what its providers give
+//! together each tick, in and out counted apart (256 J to 131 kJ each).
 //!
 //! A port takes energy in on input (its default) and gives it out on output, where it also
 //! pushes into the block outside its wall each tick; a sneaking configurator click in a
@@ -784,7 +784,7 @@ mod tests {
         let cells = [(cell, cells()[0].1)];
         let providers = [(provider, providers()[0].1)];
         let inside = [Some(cell), Some(cell), Some(provider), None, Some(other)];
-        assert_eq!(rate(inside.into_iter(), &cells, &providers), Some((16_000_000_000, 256_000)));
+        assert_eq!(rate(inside.into_iter(), &cells, &providers), Some((40_000, 256)));
         assert_eq!(rate([Some(cell)].into_iter(), &cells, &providers), None);
         assert_eq!(rate([Some(provider)].into_iter(), &cells, &providers), None);
     }

@@ -1,4 +1,16 @@
 {
+  "interaction_shapes": {
+    "default": [
+      [
+        0,
+        0,
+        0,
+        1,
+        0.8625,
+        1
+      ]
+    ]
+  },
   "properties": {
     "occludes": false
   },

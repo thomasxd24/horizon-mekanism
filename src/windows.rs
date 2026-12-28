@@ -12,6 +12,8 @@ use std::collections::HashMap;
 
 /// `GuiWindow.onClick`: the part a window is dragged by.
 const GRIP: f32 = 18.0;
+/// Where every window's close button is, or a filter window's larger back button.
+const CORNER_BUTTON: [f32; 4] = [6.0, 6.0, 11.0, 11.0];
 
 /// The delete dialog of the frequency screens (`GuiConfirmationDialog`), centred on its screen.
 const CONFIRMATION: &str = "frequency_delete";
@@ -94,11 +96,12 @@ pub fn reopen(key: &'static str, first: [f32; 4], origin: [f32; 2]) {
 }
 
 /// A left press at `at` in the window at `now`, both from the screen's corner `origin`: its top
-/// starts a drag.
+/// starts a drag, but not on the close (or back) button there.
 pub fn press(key: &'static str, now: [f32; 4], origin: [f32; 2], at: [f32; 2]) {
     let grip = [now[0], now[1], now[2], GRIP];
+    let button = [now[0] + CORNER_BUTTON[0], now[1] + CORNER_BUTTON[1], CORNER_BUTTON[2], CORNER_BUTTON[3]];
     with(|s| {
-        s.drag = crate::mb_screen::inside(at, grip).then(|| Drag {
+        s.drag = (crate::mb_screen::inside(at, grip) && !crate::mb_screen::inside(at, button)).then(|| Drag {
             key,
             from: [origin[0] + now[0], origin[1] + now[1], now[2], now[3]],
             origin,
@@ -265,8 +268,10 @@ mod tests {
 
     #[test]
     fn a_window_moves_by_its_top_and_stays_on_the_screen() {
-        let first = [38.0, 30.0, 200.0, 90.0];
         gui([400.0, 300.0]);
+        press("x", [38.0, 30.0, 200.0, 90.0], [50.0, 20.0], [47.0, 39.0]);
+        assert_eq!(dragged([160.0, 90.0]), Flow::Continue, "nor its close button");
+        let first = [38.0, 30.0, 200.0, 90.0];
         press("t", place("t", first), [50.0, 20.0], [100.0, 60.0]);
         assert_eq!(dragged([160.0, 90.0]), Flow::Continue, "its body doesn't");
         press("t", place("t", first), [50.0, 20.0], [100.0, 40.0]);

@@ -64,7 +64,7 @@ pub const FUEL_CAPACITY: u64 = 1_000;
 pub const ENERGY_CAPACITY: u64 = 1_000_000_000;
 pub const WATER_PER_INJECTION: u64 = 1_000_000;
 pub const STEAM_PER_INJECTION: u64 = 100_000_000;
-const JOULES_PER_ENERGY: f64 = 20.0;
+const JOULES_PER_ENERGY: f64 = 50.0;
 /// `DEFAULT_INJECTION_RATE`, `MAX_INJECTION`.
 pub const DEFAULT_RATE: u32 = 2;
 const MAX_RATE: u32 = 98;
@@ -1717,10 +1717,10 @@ mod tests {
     #[test]
     fn lasers_heat_the_plasma_and_a_full_hohlraum_lights_it() {
         let mut s = State { deuterium: 1_000, tritium: 1_000, water: 1_000_000, ..State::default() };
-        // 1,000 energy cold: 20 J each over a heat capacity of 100, tenfold before it burns.
+        // 1,000 energy cold: 50 J each over a heat capacity of 100, tenfold before it burns.
         s.laser = 1_000;
         s.run(300.0);
-        assert!(s.plasma.unwrap() > 2_000.0 && s.plasma.unwrap() < 2_300.0, "{:?}", s.plasma);
+        assert!(s.plasma.unwrap() > 5_000.0 && s.plasma.unwrap() < 5_500.0, "{:?}", s.plasma);
         assert!(!s.burning);
         // Hot enough but no hohlraum: nothing burns.
         s.plasma = Some(BURN_TEMP + 2.0 * ENERGY_PER_FUEL);

@@ -821,6 +821,57 @@ class Converter:
                 self.fluids_by_block.add(f"{ns}:{name}")
                 self.report.count("fluids")
 
+    # `getInteractionShape`: the shape a click's face is read from, for blocks whose outline
+    # isn't a full cube. Full cube (`withFullBlockInteraction`; the energy cube; the centrifuge
+    # and the vibrator, whose upper part is their bounding block's).
+    FULL_INTERACTION = (
+        "heat_generator", "bio_generator", "gas_burning_generator", "fission_fuel_assembly",
+        "control_rod_assembly", "metallurgic_infuser", "pressurized_reaction_chamber",
+        "chemical_crystallizer", "chemical_dissolution_chamber", "chemical_infuser", "chemical_oxidizer",
+        "chemical_washer", "rotary_condensentrator", "electrolytic_separator", "laser_amplifier",
+        "laser_tractor_beam", "resistive_heater", "quantum_entangloporter",
+        "antiprotonic_nucleosynthesizer", "qio_drive_array", "isotopic_centrifuge", "seismic_vibrator",
+    )
+    # Columns along the facing, `(width, height)` in sixteenths, standing on the block behind.
+    FACING_INTERACTION = {
+        "laser": (8, 16), "qio_importer": (8, 10), "qio_exporter": (8, 10),
+        "qio_redstone_adapter": (8, 11), "supercharged_coil": (4, 16),
+    }
+
+    @staticmethod
+    def facing_column(width: float, height: float, facing: str) -> list:
+        """A column `width` sixteenths wide and `height` long, from the face opposite `facing`."""
+        axis = {"west": 0, "east": 0, "down": 1, "up": 1, "north": 2, "south": 2}[facing]
+        low, high = (16 - width) / 2 / 16, (16 + width) / 2 / 16
+        box = [low, low, low, high, high, high]
+        backwards = facing in ("north", "west", "down")
+        box[axis], box[axis + 3] = (1 - height / 16, 1.0) if backwards else (0.0, height / 16)
+        return box
+
+    def interaction_shapes(self) -> None:
+        facings = ("north", "south", "west", "east", "up", "down")
+        for full, decl in self.blocks.items():
+            name = full.split(":")[1]
+            if name in self.FULL_INTERACTION or name.endswith(("_energy_cube", "_factory")):
+                shape = {"default": [[0, 0, 0, 1, 1, 1]]}
+            elif name.endswith("_chemical_tank"):
+                shape = {"default": [[3 / 16, 0, 3 / 16, 13 / 16, 1, 13 / 16]]}
+            elif name == "obsidian_tnt":
+                shape = {"default": [[0, 0, 0, 1, 13.8 / 16, 1]]}
+            elif name in self.FACING_INTERACTION:
+                width, height = self.FACING_INTERACTION[name]
+                values = {f: [self.facing_column(width, height, f)] for f in facings}
+                shape = {"properties": ["facing"], "values": values, "default": values["north"]}
+            elif name == "logistical_sorter":
+                # `SORTER_INTERACTION` is `Shapes.rotateAll` of an upright column, so it stays
+                # upright facing sideways and lies along z facing up or down.
+                values = {f: [self.facing_column(12, 16, "south" if f in ("up", "down") else "up")] for f in facings}
+                shape = {"properties": ["facing"], "values": values, "default": values["north"]}
+            else:
+                continue
+            decl["interaction_shapes"] = shape
+            self.report.count("interaction_shapes")
+
     # The machines with bounding blocks and their footprints, as `src/bounding.rs` has them.
     BOUNDING_MACHINES = {
         "mekanism:digital_miner": "miner", "mekanism:modification_station": "station",
@@ -2550,6 +2601,7 @@ class Converter:
         self.build_fluids()
         self.build_blocks()
         self.bounding_shapes()
+        self.interaction_shapes()
         self.build_items()
         self.write()
         print("convert: " + ", ".join(f"{k}={v}" for k, v in sorted(self.report.counts.items()) if not k.startswith("assets.files")))

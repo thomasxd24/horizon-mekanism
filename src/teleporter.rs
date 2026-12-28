@@ -417,7 +417,9 @@ pub(crate) fn draw_status(draw: &mut dyn mod_api::DrawContext, origin: [f32; 2],
 
 /// The link of the frequency a teleporter is on.
 fn linked(nbt: &Compound) -> Option<String> {
-    crate::frequencies::of(nbt).map(|k| crate::frequencies::link(&k))
+    // A deleted frequency is not looked up, even before the block's own tick leaves it
+    // (`IFrequencyHandler.getFrequency`).
+    crate::frequencies::of(nbt).filter(|k| !crate::frequencies::deleted(KIND, k)).map(|k| crate::frequencies::link(&k))
 }
 
 #[mod_api::horizon_part]
