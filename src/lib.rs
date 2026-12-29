@@ -767,7 +767,6 @@ impl Hooks for Mekanism {
         stabilizer::draw_visuals(host, event);
         balloons::draw(host, event);
         baby_models::draw_charges(host, event);
-        stand_model::draw(host, event);
         flame::draw(host, event);
         sps_render::draw(host, event);
         lightning::draw(host, event);
@@ -803,7 +802,6 @@ impl Hooks for Mekanism {
         config::refresh_client(&*host);
         baby_models::client_tick(host);
         worn::client_tick(&*host);
-        stand_model::client_tick(&*host);
         robit_screen::client_tick(host);
     }
 
@@ -818,7 +816,6 @@ impl Hooks for Mekanism {
         gear_model::standalone_models(event);
         robit_screen::standalone_models(event);
         mekasuit_model::standalone_models(event);
-        stand_model::standalone_models(event);
         balloons::standalone_models(event);
         flame::standalone_models(event);
     }
@@ -830,7 +827,6 @@ impl Hooks for Mekanism {
         gear_model::resolve(&*host);
         robit_screen::resolve(&*host);
         mekasuit_model::resolve(&*host);
-        stand_model::resolve(&*host);
         balloons::resolve(&*host);
         flame::resolve(&*host);
     }

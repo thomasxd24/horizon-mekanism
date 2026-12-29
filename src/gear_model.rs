@@ -10,7 +10,7 @@
 //! moved by the leg's pose, then (-0.65 or -0.375, 1, 0.525), scaled 1.02 and flipped. Enchanted
 //! gear shows the glint. On a baby the gear is scaled by its age scale and sits higher.
 //!
-//! Horizon refuses layers on armour stands: `stand_model.rs` draws these over them.
+//! Armour stands use the same layer and their own equipment snapshot.
 
 use mod_api::{EquipmentSlot, HumanoidPart, ModelRef, PartPose, Tag};
 use std::collections::HashMap;
@@ -95,7 +95,7 @@ fn look(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef) -> (u8, u8, 
     look_of(host, &|slot| crate::worn::equipment(host, entity, slot))
 }
 
-pub(crate) fn look_of(host: &dyn mod_api::ClientHost, equipment: &dyn Fn(EquipmentSlot) -> Option<mod_api::ItemStack>) -> (u8, u8, u8) {
+fn look_of(host: &dyn mod_api::ClientHost, equipment: &dyn Fn(EquipmentSlot) -> Option<mod_api::ItemStack>) -> (u8, u8, u8) {
     let mut out = (0, 0, 0);
     if let Some(s) = equipment(EquipmentSlot::Chest) {
         let id = s.item().id(host);
@@ -114,34 +114,15 @@ pub(crate) fn look_of(host: &dyn mod_api::ClientHost, equipment: &dyn Fn(Equipme
     out
 }
 
-struct Worn;
-
-/// The models of a stand's gear `(chest, feet, _)` and where each goes, as `Layer` draws them;
-/// `posed` gives a part's posed frame.
-pub(crate) fn stand_parts(
-    (chest, feet, _): (u8, u8, u8),
-    posed: impl Fn(HumanoidPart) -> Option<crate::stand_model::Affine>,
-) -> Vec<(ModelRef, crate::stand_model::Affine)> {
-    let mut out = Vec::new();
-    if let Some((_, id, jetpack)) = CHEST_ITEMS.get(usize::from(chest).wrapping_sub(1))
-        && let (Some(model), Some(body)) = (model(id), posed(HumanoidPart::Body))
-    {
-        let m = body.translate(chest_offset(*jetpack, false));
-        let m = if *jetpack { m.scale([1.02, -1.02, -1.02]) } else { m.scale([1.0, -1.0, -1.0]) };
-        out.push((model, m.translate([-0.5; 3])));
-    }
-    if let Some((_, left, right)) = FEET_ITEMS.get(usize::from(feet).wrapping_sub(1)) {
-        for (part, id, xo) in [(HumanoidPart::LeftLeg, left, -0.65), (HumanoidPart::RightLeg, right, -0.375)] {
-            let (Some(model), Some(leg)) = (model(id), posed(part)) else { continue };
-            out.push((model, leg.translate([xo, 1.0, 0.525]).scale([1.02, -1.02, -1.02])));
-        }
-    }
-    out
-}
+struct Worn(bool);
 
 impl mod_api::EntityRenderStateModifier for Worn {
     fn modify(&self, host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef, values: &mut mod_api::EntityRenderStateValues) -> Result<(), String> {
-        let (chest, feet, foil) = look(host, entity);
+        let (chest, feet, foil) = if self.0 {
+            crate::stand_model::equipment(host, entity).map_or((0, 0, 0), |equipment| look_of(host, &|slot| crate::stand_model::worn(&equipment, slot)))
+        } else {
+            look(host, entity)
+        };
         for (key, v) in [(CHEST, chest), (FEET, feet), (FOIL, foil)] {
             if chest == 0 && feet == 0 {
                 values.remove(key);
@@ -153,7 +134,7 @@ impl mod_api::EntityRenderStateModifier for Worn {
     }
 }
 
-struct Layer;
+struct Layer(bool);
 
 impl mod_api::EntityRenderLayer for Layer {
     fn submit(&self, entity: &mod_api::EntityRenderState, parts: Option<&mod_api::PosedParts>, draw: &mut dyn mod_api::BlockEntityDrawContext) -> Result<(), String> {
@@ -169,10 +150,10 @@ impl mod_api::EntityRenderLayer for Layer {
         if !draw.model_frame() {
             return Ok(());
         }
-        let baby = entity.living.as_ref().filter(|s| s.is_baby).map(|s| s.age_scale);
+        let baby = entity.living.as_ref().filter(|s| s.is_baby && !self.0).map(|s| s.age_scale);
         if let Some((_, id, jetpack)) = CHEST_ITEMS.get(usize::from(chest).wrapping_sub(1))
             && let Some(m) = model(id)
-            && let Some(body) = parts.get(HumanoidPart::Body).filter(|b| b.visible)
+            && let Some(body) = parts.get(HumanoidPart::Body).filter(|b| b.visible || self.0)
         {
             draw.push();
             apply_pose(draw, &body.pose);
@@ -193,7 +174,7 @@ impl mod_api::EntityRenderLayer for Layer {
         }
         if let Some((_, left, right)) = FEET_ITEMS.get(usize::from(feet).wrapping_sub(1)) {
             for (part, id, xo) in [(HumanoidPart::LeftLeg, left, -0.65), (HumanoidPart::RightLeg, right, -0.375)] {
-                let (Some(m), Some(leg)) = (model(id), parts.get(part).filter(|l| l.visible)) else { continue };
+                let (Some(m), Some(leg)) = (model(id), parts.get(part).filter(|l| l.visible || self.0)) else { continue };
                 draw.push();
                 apply_pose(draw, &leg.pose);
                 if let Some(scale) = baby {
@@ -214,19 +195,21 @@ impl mod_api::EntityRenderLayer for Layer {
 
 pub fn register_layers(event: &mut mod_api::RegisterEntityLayersEvent<'_>) {
     for model in [mod_api::PlayerModel::Wide, mod_api::PlayerModel::Slim] {
-        let _ = event.layers.add(mod_api::LayerTarget::Player(model), Arc::new(Layer));
+        let _ = event.layers.add(mod_api::LayerTarget::Player(model), Arc::new(Layer(false)));
     }
+    let _ = event.layers.add(mod_api::LayerTarget::Entity(crate::stand_model::STAND.to_owned()), Arc::new(Layer(true)));
     for kind in crate::mekasuit_model::MOBS {
         if crate::mekasuit_model::wears_armour(&*event.layers, kind) {
-            let _ = event.layers.add(mod_api::LayerTarget::Entity(kind.to_owned()), Arc::new(Layer));
+            let _ = event.layers.add(mod_api::LayerTarget::Entity(kind.to_owned()), Arc::new(Layer(false)));
         }
     }
 }
 
 pub fn register_modifiers(event: &mut mod_api::RegisterEntityRenderStateModifiersEvent<'_>) {
-    event.modifiers.register("minecraft:player".to_owned(), Arc::new(Worn));
+    event.modifiers.register("minecraft:player".to_owned(), Arc::new(Worn(false)));
+    event.modifiers.register(crate::stand_model::STAND.to_owned(), Arc::new(Worn(true)));
     for kind in crate::mekasuit_model::MOBS {
-        event.modifiers.register(kind.to_owned(), Arc::new(Worn));
+        event.modifiers.register(kind.to_owned(), Arc::new(Worn(false)));
     }
 }
 

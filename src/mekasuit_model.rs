@@ -20,8 +20,7 @@
 //! shows the armour glint when enchanted, and the chest's arm is drawn in first person.
 //!
 //! Adapted: the bolts' sections are straight strips, and an enchanted suit's tank is an item,
-//! the only see-through thing Horizon gives a glint. Horizon refuses
-//! layers on armour stands: `stand_model.rs` draws the suit over them.
+//! the only see-through thing Horizon gives a glint. Stands use the same layer and their own pose.
 
 use mod_api::{EquipmentSlot, HumanoidPart, ModelPart, ModelPolygon, ModelRef, ModelVertex, PartPose, Tag};
 use std::collections::{HashMap, VecDeque};
@@ -67,6 +66,7 @@ pub(crate) const MOBS: [&str; 14] = [
 ];
 /// Which of `MOBS` took the suit's layer this load: only their own bodies are hidden under it.
 static DRESSED: AtomicU32 = AtomicU32::new(0);
+const STAND_LAYER: u32 = 1 << MOBS.len();
 
 /// The module models (`ClientRegistration.addMekaSuitModuleModelSpec`, and
 /// `GeneratorsClientRegistration`'s on the helmet): the name in part names, the module and its
@@ -476,8 +476,9 @@ fn look(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef) -> Option<Lo
 }
 
 /// What an armour stand with `equipment` shows: right-handed, and never gliding.
-pub(crate) fn stand_look(host: &dyn mod_api::ClientHost, equipment: &dyn Fn(EquipmentSlot) -> Option<mod_api::ItemStack>) -> Option<Look> {
-    look_of(host, Outfit::default(), equipment, || false, || false)
+fn stand_look(host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef) -> Option<Look> {
+    let equipment = crate::stand_model::equipment(host, entity)?;
+    look_of(host, Outfit::default(), &|slot| crate::stand_model::worn(&equipment, slot), || false, || false)
 }
 
 fn look_of(
@@ -559,9 +560,37 @@ pub fn player_pre(host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderPla
 }
 
 pub fn living_pre(host: &dyn mod_api::ClientHost, event: &mut mod_api::RenderLivingPreEvent<'_>) {
-    let dressed = MOBS.iter().position(|k| *k == event.entity.kind).is_some_and(|i| DRESSED.load(Ordering::Relaxed) & (1 << i) != 0);
+    let layers = DRESSED.load(Ordering::Relaxed);
+    if event.entity.kind == crate::stand_model::STAND {
+        if layers & STAND_LAYER != 0
+            && let Some(entity) = host.entity(event.entity.id)
+            && let Some(equipment) = crate::stand_model::equipment(host, entity)
+        {
+            hide_stand(event.hidden, |i| crate::stand_model::worn(&equipment, SLOTS[i]).is_some_and(|s| s.item().id(host) == ITEMS[i]));
+        }
+        return;
+    }
+    let dressed = MOBS.iter().position(|k| *k == event.entity.kind).is_some_and(|i| layers & (1 << i) != 0);
     if dressed {
         hide(host, event.entity.id, event.hidden, false);
+    }
+}
+
+fn hide_stand(hidden: &mut mod_api::HiddenParts, worn: impl Fn(usize) -> bool) {
+    if worn(0) {
+        hidden.hide(HumanoidPart::Head);
+    }
+    if worn(1) {
+        for part in [HumanoidPart::Body, HumanoidPart::LeftArm, HumanoidPart::RightArm] {
+            hidden.hide(part);
+        }
+        for name in ["right_body_stick", "left_body_stick", "shoulder_stick"] {
+            let _ = hidden.hide_named(name);
+        }
+    }
+    if worn(2) {
+        hidden.hide(HumanoidPart::LeftLeg);
+        hidden.hide(HumanoidPart::RightLeg);
     }
 }
 
@@ -862,72 +891,17 @@ fn draw_bolts(draw: &mut dyn mod_api::BlockEntityDrawContext, id: u32, on: bool)
     draw.set_light(light);
 }
 
-impl Look {
-    pub(crate) fn has_modulator(&self) -> bool {
-        self.worn & 2 != 0 && self.modules & MODULATOR != 0
-    }
+/// Which wearer supplies the suit's look.
+enum Worn {
+    Player,
+    Mob,
+    Stand,
 }
-
-/// A model an armour stand's suit is made of (`stand_model.rs`): its index in the generated
-/// `MODELS`, its `ModelPos` (index in `POS`), its piece (index in `PIECES`) and whether it glows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct StandPart {
-    pub(crate) model: usize,
-    pub(crate) at: usize,
-    pub(crate) piece: usize,
-    pub(crate) glows: bool,
-}
-
-/// The models [`build`]'s parts are in, by the object each stands for.
-pub(crate) fn stand_parts(worn: u8, modules: u8) -> Vec<StandPart> {
-    let objects = MODULE_OBJECTS.get_or_init(module_objects);
-    let mut out = Vec::new();
-    for piece in (0..4).filter(|p| worn & (1 << p) != 0) {
-        let (extra, replaced) = module_parts(objects, piece, modules);
-        for (model, (_, name)) in crate::stand_model::MODELS.iter().enumerate() {
-            let shown = if spec_of(name).is_some() {
-                extra.iter().any(|o| o.name == *name)
-            } else {
-                draws(piece, name, worn) && !replaced.iter().any(|r| r == name) && !tool_replaces(name, modules)
-            };
-            if let Some(at) = pos_of(name).filter(|_| shown) {
-                out.push(StandPart { model, at, piece, glows: name.contains("_led") });
-            }
-        }
-    }
-    out
-}
-
-/// The humanoid part a `ModelPos` is on.
-pub(crate) fn part_at(at: usize) -> HumanoidPart {
-    POS[at].1
-}
-
-/// From a stand's posed part's frame to its OBJ's (`to_model` undone).
-pub(crate) fn enter_stand(m: crate::stand_model::Affine, at: usize) -> crate::stand_model::Affine {
-    let pivot = POS[at].2;
-    m.translate([-pivot[0] / 16.0, 1.5 - pivot[1] / 16.0, -pivot[2] / 16.0]).scale([-1.0, -1.0, 1.0])
-}
-
-/// A stand's bolts under its body's pose: where the white cube goes for each strip, and its colour.
-pub(crate) fn stand_bolts(id: u32, now: f64, body: crate::stand_model::Affine) -> impl Iterator<Item = (crate::stand_model::Affine, u32)> {
-    bolt_strips(id, now, true).into_iter().map(move |s| (body.translate(s.origin).rotate(s.axis, s.degrees.to_radians()).scale(s.scale), BOLT_ARGB))
-}
-
-pub(crate) fn glass() -> Option<ModelRef> {
-    *GLASS_MODEL.lock().unwrap()
-}
-
-pub(crate) fn white() -> Option<ModelRef> {
-    *WHITE_MODEL.lock().unwrap()
-}
-
-/// Notes on each wearer's frame which MekaSuit pieces it wears; whether it is a player's.
-struct Worn(bool);
 
 impl mod_api::EntityRenderStateModifier for Worn {
     fn modify(&self, host: &dyn mod_api::ClientHost, entity: mod_api::EntityRef, values: &mut mod_api::EntityRenderStateValues) -> Result<(), String> {
-        if self.0 {
+        let player = matches!(self, Self::Player);
+        if player {
             match empty_hands(host, entity) {
                 0 => {
                     values.remove(EMPTY_HANDS);
@@ -937,12 +911,13 @@ impl mod_api::EntityRenderStateModifier for Worn {
                 }
             }
         }
-        match look(host, entity) {
+        let look = if matches!(self, Self::Stand) { stand_look(host, entity) } else { look(host, entity) };
+        match look {
             None => {
                 values.remove(WORN);
             }
             Some(l) => {
-                values.set(WINGS, Tag::Float(wings(host, entity, &l, self.0).to_bits()));
+                values.set(WINGS, Tag::Float(wings(host, entity, &l, player).to_bits()));
                 values.set(WORN, Tag::Byte(l.worn as i8));
                 values.set(MODULES, Tag::Byte(l.modules as i8));
                 values.set(FOIL, Tag::Byte(l.foil as i8));
@@ -970,7 +945,7 @@ fn glinting_tank() -> Option<mod_api::ItemStack> {
 }
 
 /// Draws the worn pieces' parts on the posed body.
-struct Layer;
+struct Layer(bool);
 
 impl mod_api::EntityRenderLayer for Layer {
     fn submit(&self, entity: &mod_api::EntityRenderState, parts: Option<&mod_api::PosedParts>, draw: &mut dyn mod_api::BlockEntityDrawContext) -> Result<(), String> {
@@ -993,7 +968,7 @@ impl mod_api::EntityRenderLayer for Layer {
             _ => 0.0,
         };
         let l = Look { worn, modules: byte(MODULES), colours, foil: byte(FOIL), wings };
-        let baby = entity.living.as_ref().filter(|s| s.is_baby).map(|s| s.age_scale);
+        let baby = entity.living.as_ref().filter(|s| s.is_baby && !self.0).map(|s| s.age_scale);
         // Vanilla's part is hidden under the suit, so whether it shows says nothing here
         // (`isVisible`); its pose is kept.
         for p in built(worn, l.modules).iter() {
@@ -1072,13 +1047,16 @@ pub fn register_layers(event: &mut mod_api::RegisterEntityLayersEvent<'_>) {
                 let _ = event.layers.hide(mod_api::LayerTarget::Player(model), mod_api::StockLayer::HeldItem(hand));
             }
         }
-        let _ = event.layers.add(mod_api::LayerTarget::Player(model), Arc::new(Layer));
+        let _ = event.layers.add(mod_api::LayerTarget::Player(model), Arc::new(Layer(false)));
     }
     let mut dressed = 0;
     for (i, kind) in MOBS.iter().enumerate() {
-        if wears_armour(&*event.layers, kind) && event.layers.add(mod_api::LayerTarget::Entity((*kind).to_owned()), Arc::new(Layer)).is_ok() {
+        if wears_armour(&*event.layers, kind) && event.layers.add(mod_api::LayerTarget::Entity((*kind).to_owned()), Arc::new(Layer(false))).is_ok() {
             dressed |= 1 << i;
         }
+    }
+    if event.layers.add(mod_api::LayerTarget::Entity(crate::stand_model::STAND.to_owned()), Arc::new(Layer(true))).is_ok() {
+        dressed |= STAND_LAYER;
     }
     DRESSED.store(dressed, Ordering::Relaxed);
 }
@@ -1090,9 +1068,10 @@ pub(crate) fn wears_armour(layers: &dyn mod_api::EntityLayers, kind: &str) -> bo
 }
 
 pub fn register_modifiers(event: &mut mod_api::RegisterEntityRenderStateModifiersEvent<'_>) {
-    event.modifiers.register("minecraft:player".to_owned(), Arc::new(Worn(true)));
+    event.modifiers.register("minecraft:player".to_owned(), Arc::new(Worn::Player));
+    event.modifiers.register(crate::stand_model::STAND.to_owned(), Arc::new(Worn::Stand));
     for kind in MOBS {
-        event.modifiers.register(kind.to_owned(), Arc::new(Worn(false)));
+        event.modifiers.register(kind.to_owned(), Arc::new(Worn::Mob));
     }
 }
 
@@ -1196,35 +1175,14 @@ mod tests {
     }
 
     #[test]
-    fn a_stands_models_are_the_parts_the_suit_is_built_of() {
-        let (suit, modules_obj) = (parse(OBJ), module_objects());
-        // What each generated model shows: the objects of its OBJ it doesn't hide.
-        let shows: Vec<Vec<&str>> = crate::stand_model::MODELS
-            .iter()
-            .map(|(id, one)| {
-                let (ns, path) = id.split_once(':').unwrap();
-                let text = std::fs::read_to_string(format!("assets/{ns}/models/{path}.json")).unwrap();
-                let of: Vec<Object> = if spec_of(one).is_none() { parse(OBJ) } else { parse(if ns == "mekanism" { MODULES_OBJ } else { SOLAR_OBJ }) };
-                let names = suit.iter().chain(&modules_obj).map(|o| o.name.as_str());
-                names.filter(|n| of.iter().any(|o| o.name == *n) && !text.contains(&format!("\"{n}\": false"))).collect()
-            })
-            .collect();
-        for worn in 0..16 {
-            for modules in (0..128).filter(|m| m & GLIDING == 0) {
-                let mut want: Vec<(usize, &str)> =
-                    (0..4).filter(|p| worn & (1 << p) != 0).flat_map(|p| shown(&suit, &modules_obj, p, worn, modules).into_iter().map(move |o| (p, o.name.as_str()))).collect();
-                let mut got: Vec<(usize, &str)> = stand_parts(worn, modules).into_iter().flat_map(|s| shows[s.model].iter().map(move |n| (s.piece, *n))).collect();
-                want.sort_unstable();
-                got.sort_unstable();
-                assert_eq!(got, want, "worn {worn:#b}, modules {modules:#b}");
-            }
+    fn a_stand_hides_only_wood_covered_by_the_suit() {
+        let mut hidden = mod_api::HiddenParts::default();
+        hide_stand(&mut hidden, |slot| slot == 1);
+        for covered in ["body", "left_arm", "right_arm", "left_body_stick", "right_body_stick", "shoulder_stick"] {
+            assert!(hidden.names().any(|name| name == covered), "{covered}");
         }
-        // Lit parts are whole objects, and a model's parts are all on one part of the body.
-        for o in suit.iter().chain(&modules_obj) {
-            assert!(o.quads.iter().all(|(m, _)| m.ends_with("_led") == o.name.contains("_led")), "{}", o.name);
-        }
-        for names in shows {
-            assert!(names.iter().all(|n| pos_of(n) == pos_of(names[0])), "{names:?}");
+        for bare in ["head", "left_leg", "right_leg", "base_plate"] {
+            assert!(!hidden.names().any(|name| name == bare), "{bare}");
         }
     }
 

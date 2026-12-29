@@ -147,7 +147,6 @@ lightning on one entity, entity type tags). The baby mobs use the eighth since 0
 | Gap | Effect here | Upstream |
 | --- | --- | --- |
 | MekaSuit boots on powder snow | You sink in | [#19001](https://github.com/horizon-rust/horizon/issues/19001) · [#18](https://github.com/thomasxd24/horizon-mekanism/issues/18) |
-| Mod layers on armour stands | Mekanism's gear is drawn on them by the port, without glint and with the stand's wood showing | [#28555](https://github.com/horizon-rust/horizon/issues/28555) · [#19](https://github.com/thomasxd24/horizon-mekanism/issues/19) |
 | Text and list settings | Two lists are set in files, not on the settings page | merged ([#28390](https://github.com/horizon-rust/horizon/pull/28390)), in the Nightly 0.7.0 uses, not adopted yet · [#63](https://github.com/thomasxd24/horizon-mekanism/issues/63) |
 | Hiding the block an enderman carries | A baby enderman's carried block is half of Mekanism's size | [draft](docs/issues/enderman-carried-block.md) · [#67](https://github.com/thomasxd24/horizon-mekanism/issues/67) |
 | A viewer's dragged ingredient | It can't be dropped on Mekanism's ghost slots; the held item can | needs the JEI port · [#58](https://github.com/thomasxd24/horizon-mekanism/issues/58) |

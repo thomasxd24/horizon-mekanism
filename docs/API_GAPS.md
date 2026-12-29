@@ -1,6 +1,6 @@
 # API gaps
 
-What `horizon-mod-api` (SDK 32847fd, Nightly 2026-12-27, Minecraft 26.4.1) lacks for a full Mekanism port, and which Mekanism feature each gap
+What `horizon-mod-api` (SDK a397cae, Nightly 2026-12-28, Minecraft 26.4.1) lacks for a full Mekanism port, and which Mekanism feature each gap
 blocks. Gaps 1 to 8 were fixed upstream and are in that Nightly; since 0.4.0 the port uses the fixes (see Resolved upstream), except gap 5 (see its row). Each one also has a ready-to-post issue in [issues/](issues/). Nothing here was patched in Horizon.
 
 Gaps are listed in order of impact.
@@ -32,7 +32,7 @@ Each file in [issues/](issues/) starts with the title to use (`mod API: ...`, as
 Horizon gaps found after this table, tracked only as issues (label `api-gap`, milestone Blocked by Horizon; the pinned [#57](https://github.com/thomasxd24/horizon-mekanism/issues/57) lists them all):
 
 - MekaSuit boots on powder snow (possible gap, not checked for alternatives yet): [#18](https://github.com/thomasxd24/horizon-mekanism/issues/18)
-- No mod layers on armour stands. The port draws the suit, jetpack, scuba tank and free runners over them itself (`stand_model.rs`), without glint and without hiding the wood ([horizon#28555](https://github.com/horizon-rust/horizon/issues/28555)): [#19](https://github.com/thomasxd24/horizon-mekanism/issues/19)
+- Declared `waterlogged` states use lava instead of water: [port #73](https://github.com/thomasxd24/horizon-mekanism/issues/73), [horizon#30592](https://github.com/horizon-rust/horizon/issues/30592). Fixed on Horizon main by [#30678](https://github.com/horizon-rust/horizon/pull/30678) (`d3eca735`), **not in Nightly `a397cae`**. Keep the port’s waterlogging branch out of main until a published Nightly includes the fix and `blocks/hold_water` passes. Selective water/lava logging is tracked separately in [#72](https://github.com/thomasxd24/horizon-mekanism/issues/72).
 
 ## Resolved upstream
 
@@ -49,6 +49,7 @@ The first eight are in Nightly 2026-12-23 · 4d72ee1 (Minecraft 26.4.1). Version
 | 7. `EntityRef::thunder_hit` (lightning's effect without a bolt) | [horizon#26501](https://github.com/horizon-rust/horizon/pull/26501) (commit 27c47eb), closing [#25812](https://github.com/horizon-rust/horizon/issues/25812) | Adopted in 0.4.0: SPS experiments call `thunder_hit(burn: false)` (`src/sps.rs` `kill`); no bolt, nothing near is hurt, no fire. Horizon's hit keeps the base 5 damage where Mekanism's bolt deals 0 (only a creeper notices). · tracked in [#10](https://github.com/thomasxd24/horizon-mekanism/issues/10) |
 | 8. Entity type and block entity type tags listed (`Tags::entity_type_tags`, `block_entity_type_tags`) | [horizon#25925](https://github.com/horizon-rust/horizon/pull/25925) (commit a70ee70), closing [#25813](https://github.com/horizon-rust/horizon/issues/25813) | Adopted in 0.4.0: the dictionary lists every entity type tag (any mod's) and block entity type tags (B113). · tracked in [#11](https://github.com/thomasxd24/horizon-mekanism/issues/11) |
 | Block entity data in the testing host (`BlockEntityRef::data`, `merge_data` on `mod_api::testing::FakeHost`) | [horizon#25233](https://github.com/horizon-rust/horizon/pull/25233), closing [#25227](https://github.com/horizon-rust/horizon/issues/25227); in Nightly 2026-12-20 (c666da0) | Fake-host tests fill and drain a chemical tank through its saved data (`transfer::host_tests`), run in CI by `tools/host_tests.py`. The fake's own slots, tanks and energy are still kept apart from `data` (the PR's stated limit). · tracked in [#17](https://github.com/thomasxd24/horizon-mekanism/issues/17) |
+| Entity render layers and pre-hooks on armour stands | [horizon#28850](https://github.com/horizon-rust/horizon/pull/28850) (`436cc12`), closing [#28555](https://github.com/horizon-rust/horizon/issues/28555); present since Nightly 32847fd | Adopted on a397cae. The MekaSuit and worn gear use the normal layer and glint paths; the suit hides the parts it covers. Visual play-test pending ([#19](https://github.com/thomasxd24/horizon-mekanism/issues/19)). |
 | A fluid's, item's or block's registry name from its key | Not a gap: [#25225](https://github.com/horizon-rust/horizon/issues/25225) closed by a maintainer pointing to `key.id(host)` (below) | Used by the pump. |
 
 ## Not gaps (checked, the API has them)

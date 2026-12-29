@@ -153,8 +153,7 @@ multiblock state. Things learned on the way:
 
 ## Known gaps
 
-- Worn MekaSuits on armour stands have no enchantment glint, and the stand's wood shows where the
-  suit leaves it bare (#19). On players, mannequins and mobs they show in full.
+- Armour stand gear now uses the same render layers as players and mobs. Check enchanted gear and the wood hidden by the MekaSuit on full-size and small stands (#19).
 - The digital miner mines every ore in its pit in about 20 minutes. Command blocks under the pit
   then put the ores back, empty its chest and start it again (`tools/showcase/halls/logistics.py`).
   They need the world's `generated/showcase/structures/miner_pit.nbt` and the
