@@ -31,7 +31,7 @@ Each file in [issues/](issues/) starts with the title to use (`mod API: ...`, as
 
 Horizon gaps found after this table, tracked only as issues (label `api-gap`, milestone Blocked by Horizon; the pinned [#57](https://github.com/thomasxd24/horizon-mekanism/issues/57) lists them all):
 
-- MekaSuit boots on powder snow (possible gap, not checked for alternatives yet): [#18](https://github.com/thomasxd24/horizon-mekanism/issues/18)
+- MekaSuit boots on powder snow: [#18](https://github.com/thomasxd24/horizon-mekanism/issues/18). [horizon#28266](https://github.com/horizon-rust/horizon/pull/28266) ships in `a397cae`, but its replayable `powder_snow_walkable` hook receives an entity reference, position and vanilla answer with no equipment read. Mekanism's rule depends on the feet slot; a tick cache could disagree with the replayed state, so the port leaves the vanilla answer alone.
 - Declared `waterlogged` states use lava instead of water: [port #73](https://github.com/thomasxd24/horizon-mekanism/issues/73), [horizon#30592](https://github.com/horizon-rust/horizon/issues/30592). Fixed on Horizon main by [#30678](https://github.com/horizon-rust/horizon/pull/30678) (`d3eca735`), **not in Nightly `a397cae`**. Keep the port’s waterlogging branch out of main until a published Nightly includes the fix and `blocks/hold_water` passes. Selective water/lava logging is tracked separately in [#72](https://github.com/thomasxd24/horizon-mekanism/issues/72).
 
 ## Resolved upstream
