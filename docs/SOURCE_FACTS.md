@@ -9,8 +9,8 @@ changes are mostly the GUI rework, so the values below still hold, though line n
 
 ## Upstream baseline
 
-Covered up to `26.4` commit `5563f64689dc59bc261652b71e8e0f0a20ad7eea` (2026-12-26). The next check starts at
-`git log 5563f646..origin/26.4`. The commits from `7e3a61f2` to it changed the induction cells and providers,
+Covered up to `26.4` commit `bd3fb1a51a883c94feb593fe6a6426ddf8988c8c` (2026-12-28). The next check starts at
+`git log bd3fb1a5..origin/26.4`. `bd3fb1a5` only changes Java's enum stream codecs (nothing to port). The commits from `7e3a61f2` to `5563f646` changed the induction cells and providers,
 universal cables, SPS input rate and port buffer, laser amplifier buffer, fusion `joulesPerEnergy` and redstone's
 energy value (all in the tables below or in the generated config and recipes).
 

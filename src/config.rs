@@ -129,7 +129,7 @@ impl Entry {
         self.bits.store(bits, Ordering::Relaxed);
     }
 
-    /// The setting's row; `None` for a kind a settings page has no row for.
+    /// The setting's row.
     fn spec(&self) -> Option<SettingSpec> {
         let (key, label) = (self.key(), self.label());
         let spec = match self.kind {
@@ -144,7 +144,7 @@ impl Entry {
             }
             Kind::Choice(default, options) => SettingSpec::choice(key, label, options.iter().copied(), default),
             Kind::Color(default) => SettingSpec::color(key, label, default),
-            Kind::List(_) => return None,
+            Kind::List(default) => SettingSpec::text_list(key, label, default.iter().copied(), LIST_ENTRY_MAX),
         };
         let restart = if self.restart() { " Restart the game or server after a change." } else { "" };
         Some(spec.tooltip(format!("{}{restart}", self.comment)))
@@ -238,6 +238,13 @@ impl List {
     const fn new(file: File, path: &'static str, default: &'static [&'static str], comment: &'static str) -> Self {
         Self(Entry::new(file, path, Kind::List(default), comment))
     }
+    /// Mekanism's list.
+    pub fn default(&self) -> &'static [&'static str] {
+        match self.0.kind {
+            Kind::List(default) => default,
+            _ => &[],
+        }
+    }
     /// The stored list, none while it is the default one.
     pub fn stored(&self) -> Option<Vec<String>> {
         self.0.list.lock().unwrap().clone()
@@ -258,9 +265,10 @@ fn list_of(text: &str) -> Vec<String> {
     text.split([',', '[', ']', '"', '\'']).flat_map(str::split_whitespace).map(str::to_owned).collect()
 }
 
-/// The lists read here. A settings page has no kind of row for one, so a list is set in the
-/// setting's file (`horizon-mods/.horizon-mod-data/<mod>/general.cardboard_box.mod_blacklist`,
-/// `general.oredictionificator.validItemFilters.c`).
+/// The longest entry of a list setting.
+const LIST_ENTRY_MAX: usize = 128;
+
+/// The lists read here (they are not in [`wired`], which is for single values).
 static LISTS: [&List; 2] = [&general::CARDBOARD_MOD_BLACKLIST, &general::VALID_OREDICTIONIFICATOR_FILTERS];
 
 /// `VerticalAnchor`'s kinds and `HeightShape`, as `WorldConfig` names them.
@@ -469,9 +477,6 @@ const GEAR: &[&str] = &[
 ];
 
 fn each_wired(f: &mut dyn FnMut(&'static Entry)) {
-    for p in &OREDICT_PREFIXES {
-        f(&p.0);
-    }
     each(&mut |e| {
         if wired(e) {
             f(e);
@@ -508,34 +513,20 @@ pub fn machine_usage(id: &str, base: u32) -> u32 {
     option.get() as u32
 }
 
-const fn prefix(path: &'static str) -> Bool {
-    Bool::new(File::General, path, true, "Whether the Oredictionificator takes tags with this prefix (one of Mekanism's validItemFilters).")
-}
-
-/// `validOredictionificatorFilters`. Adapted: a mod's settings have no text or list, so each of
-/// Mekanism's prefixes is a switch; other ones go in the list's file ([`LISTS`]).
-static OREDICT_PREFIXES: [Bool; 6] = [
-    prefix("oredictionificator.validItemFilters.c.ingots"),
-    prefix("oredictionificator.validItemFilters.c.ores"),
-    prefix("oredictionificator.validItemFilters.c.dusts"),
-    prefix("oredictionificator.validItemFilters.c.nuggets"),
-    prefix("oredictionificator.validItemFilters.c.storage_blocks"),
-    prefix("oredictionificator.validItemFilters.c.raw_materials"),
-];
-
-/// Whether a filter may name the tag `<ns>:<path>`: by the stored list, else by the switches,
-/// which are of `c`'s tags. A listed prefix with no namespace is of `c` too.
+/// Whether a filter may name the tag `<ns>:<path>`, by `validOredictionificatorFilters`. A
+/// listed prefix with no namespace is of `c`.
 pub fn oredict_valid(ns: &str, path: &str) -> bool {
-    const NAMES: [&str; 6] = ["ingots/", "ores/", "dusts/", "nuggets/", "storage_blocks/", "raw_materials/"];
-    match general::VALID_OREDICTIONIFICATOR_FILTERS.stored() {
-        Some(list) => listed(&list, ns, path),
-        None => ns == "c" && NAMES.into_iter().zip(&OREDICT_PREFIXES).any(|(name, on)| on.get() && path.starts_with(name)),
+    let list = &general::VALID_OREDICTIONIFICATOR_FILTERS;
+    match list.stored() {
+        Some(stored) => listed(&stored, ns, path),
+        None => listed(list.default(), ns, path),
     }
 }
 
 /// `TileEntityOredictionificator.isPossibleFilter` over the list's prefixes.
-fn listed(list: &[String], ns: &str, path: &str) -> bool {
+fn listed<S: AsRef<str>>(list: &[S], ns: &str, path: &str) -> bool {
     list.iter().any(|p| {
+        let p = p.as_ref();
         let (of, prefix) = p.split_once(':').unwrap_or(("c", p));
         of == ns && path.starts_with(prefix)
     })
@@ -599,6 +590,14 @@ pub fn register(r: &mut dyn Registrar, context: &mod_api::RegistrationContext) {
             let _ = r.register_setting(spec);
         }
     });
+    for list in LISTS {
+        let key = list.0.key();
+        let value = context.setting(crate::MOD_ID, &key).unwrap_or_else(|_| stored(&key));
+        list.0.read(value.as_deref());
+        if let Some(spec) = list.0.spec() {
+            let _ = r.register_setting(spec);
+        }
+    }
 }
 
 /// A setting's stored text from its file, where the registration has no snapshot of them.
@@ -659,6 +658,15 @@ mod tests {
             }
         });
         assert!(found > 100, "only {found} options found in the code");
+    }
+
+    #[test]
+    fn the_lists_are_settings() {
+        for list in LISTS {
+            let spec = list.0.spec().expect("a list has a row");
+            spec.check().unwrap_or_else(|e| panic!("{}: {e:?}", list.0.key()));
+        }
+        assert!(oredict_valid("c", "ingots/tin") && !oredict_valid("forge", "ingots/tin"));
     }
 
     #[test]
