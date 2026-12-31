@@ -27,7 +27,7 @@ use mod_api::{ClientHost, DrawContext, Flow, ItemStack, MenuClick, MouseButton};
 use std::cell::{Cell, RefCell};
 
 pub const ENERGY_TAB: [f32; 4] = [-26.0, 137.0, 26.0, 26.0];
-/// `GuiUpgradeWindow`: 198 × (76 + one row of supported upgrades), 15 down, centred on the
+/// `GuiUpgradeWindow`: 198 × (76 + one row of supported upgrades), centred on the
 /// screen ([`Spec::window`]).
 const WINDOW_SIZE: [f32; 2] = [198.0, 94.0];
 /// `GuiCloseButton`: 8 × 8 at (6, 6) of every window.
@@ -68,6 +68,7 @@ pub struct Spec {
     /// Its upgrade input and output menu slots.
     pub upgrades: [usize; 2],
     pub width: f32,
+    pub height: f32,
     /// `titleLabelY` (6; a factory's 4).
     pub title_y: f32,
     /// `inventoryLabelX`/`inventoryLabelY` (8, imageHeight - 94).
@@ -85,16 +86,16 @@ pub struct Spec {
 impl Spec {
     /// A basic machine (`GuiElectricMachine`, 176 × 166).
     pub fn machine(def: &'static MachineDef) -> Self {
-        Spec { id: def.id, base_usage: def.usage(), upgrades: def.layout.slots().upgrades, width: 176.0, title_y: 6.0, inventory_label: [8.0, 72.0], energy_tab: true, redstone: true, title_span: None }
+        Spec { id: def.id, base_usage: def.usage(), upgrades: def.layout.slots().upgrades, width: 176.0, height: 166.0, title_y: 6.0, inventory_label: [8.0, 72.0], energy_tab: true, redstone: true, title_span: None }
     }
     /// A chemical machine (`GuiMekanismTile` of its own size).
     pub fn chemical(def: &'static crate::chem_engine::ChemDef, width: f32, height: f32) -> Self {
         let id = def.id.rsplit(':').next().unwrap_or(def.id);
-        Spec { id, base_usage: def.base_usage, upgrades: def.layout.upgrades, width, title_y: 6.0, inventory_label: [8.0, height - 94.0], energy_tab: def.power == crate::chem_engine::Power::Electric, redstone: true, title_span: None }
+        Spec { id, base_usage: def.base_usage, upgrades: def.layout.upgrades, width, height, title_y: 6.0, inventory_label: [8.0, height - 94.0], energy_tab: def.power == crate::chem_engine::Power::Electric, redstone: true, title_span: None }
     }
     /// Any other block with an upgrade input and output (`GuiMekanismTile`, 176 × 166).
     pub fn with(id: &'static str, base_usage: u32, upgrades: [usize; 2], energy_tab: bool) -> Self {
-        Spec { id, base_usage, upgrades, width: 176.0, title_y: 6.0, inventory_label: [8.0, 72.0], energy_tab, redstone: true, title_span: None }
+        Spec { id, base_usage, upgrades, width: 176.0, height: 166.0, title_y: 6.0, inventory_label: [8.0, 72.0], energy_tab, redstone: true, title_span: None }
     }
     fn upgrade_tab(&self) -> [f32; 4] {
         [self.width, 6.0, 26.0, 26.0]
@@ -104,7 +105,7 @@ impl Spec {
         [self.width, 62.0, 26.0, 18.0]
     }
     fn window(&self) -> [f32; 4] {
-        [((self.width - WINDOW_SIZE[0]) / 2.0).floor(), 15.0, WINDOW_SIZE[0], WINDOW_SIZE[1]]
+        crate::windows::centred([self.width, self.height], WINDOW_SIZE)
     }
     fn in_window(&self, r: [f32; 4]) -> [f32; 4] {
         let w = self.window();
@@ -524,8 +525,8 @@ mod tests {
         for [x, y] in SLOTS {
             assert!(contains([x - 1.0, y - 1.0, 18.0, 18.0]));
         }
-        // Mekanism centres it: (176 - 198) / 2 on a machine's screen.
-        assert_eq!(window[0], -11.0);
+        // Mekanism centres it: (176 - 198) / 2 and (166 - 94) / 2 on a machine's screen.
+        assert_eq!(window[..2], [-11.0, 36.0]);
     }
 
     #[test]

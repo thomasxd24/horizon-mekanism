@@ -212,8 +212,8 @@ pub struct ColorWindow {
     /// degrees, counterclockwise seen from above; and whether the mouse is turning it.
     turn: f32,
     turning: bool,
-    /// Where the window first opens, relative to the screen.
-    first: [f32; 2],
+    /// The size of the screen it is on.
+    gui: [f32; 2],
     /// Whether the close button and Confirm are lit (the mouse or the keyboard's focus on them).
     pub lit: [bool; 2],
 }
@@ -222,12 +222,10 @@ pub struct ColorWindow {
 pub const COLOR_WINDOW: &str = "color";
 
 impl ColorWindow {
-    /// The window over a screen `gui` in size, centred as `ColorSelection` and
-    /// `GuiColorPickerSlot` do.
+    /// The window over a screen `gui` in size.
     pub fn new(gui: [f32; 2], argb: u32, handles_alpha: bool, preview: bool) -> Self {
-        let first = [((gui[0] - 160.0) / 2.0).floor(), ((gui[1] - 120.0) / 2.0).floor()];
         let text = Field::standalone(if handles_alpha { 15 } else { 11 }, |c| c.is_ascii_digit() || c == ',');
-        let mut w = Self { hue: 0.0, saturation: 0.5, value: 0.5, alpha: 1.0, handles_alpha, preview, text, dragging: None, turn: 0.0, turning: false, first, lit: [false; 2] };
+        let mut w = Self { hue: 0.0, saturation: 0.5, value: 0.5, alpha: 1.0, handles_alpha, preview, text, dragging: None, turn: 0.0, turning: false, gui, lit: [false; 2] };
         w.set_from(argb);
         w.text.set(&w.numbers());
         w
@@ -238,10 +236,9 @@ impl ColorWindow {
         [w + if self.preview { 83.0 } else { 0.0 }, h]
     }
 
-    /// Where the window first opens, relative to the screen.
+    /// Where the window first opens, in the middle of the screen, relative to it.
     pub fn first(&self) -> [f32; 4] {
-        let [w, h] = self.size();
-        [self.first[0], self.first[1], w, h]
+        crate::windows::centred(self.gui, self.size())
     }
 
     /// Where the window is now, relative to the screen.
@@ -1023,16 +1020,16 @@ mod tests {
         let mut w = ColorWindow::new([266.0, 186.0], 0x80_12_34_56, true, false);
         assert_eq!((w.hex(), ColorWindow::new([266.0, 186.0], 0xAB_CD_EF, false, false).hex()), ("80123456".into(), "ABCDEF".into()));
         crate::windows::gui([500.0, 400.0]);
-        assert_eq!(w.press([150.0, 36.0], false), ColorPress::Grip);
-        crate::windows::press(COLOR_WINDOW, w.rect(), [10.0, 10.0], [150.0, 36.0]);
+        assert_eq!(w.press([150.0, 30.0], false), ColorPress::Grip);
+        crate::windows::press(COLOR_WINDOW, w.rect(), [10.0, 10.0], [150.0, 30.0]);
         let _ = crate::windows::dragged([180.0, 56.0]);
         crate::windows::released();
-        assert_eq!(w.rect(), [73.0, 43.0, 184.0, 152.0]);
+        assert_eq!(w.rect(), [61.0, 33.0, 184.0, 152.0]);
         // Its controls move along.
-        assert_eq!(w.button_at([80.0, 50.0]), Some(ColorPress::Close));
+        assert_eq!(w.button_at([68.0, 40.0]), Some(ColorPress::Close));
         w.focus_text(true);
         assert!(w.text_focused());
-        assert_eq!(w.press([110.0, 43.0 + 134.0], false), ColorPress::Stay);
+        assert_eq!(w.press([98.0, 33.0 + 134.0], false), ColorPress::Stay);
     }
 
     #[test]
@@ -1045,7 +1042,7 @@ mod tests {
     fn colour_window_picks_types_and_confirms() {
         let mut w = ColorWindow::new([266.0, 186.0], 0x80_FF_00_00, true, false);
         assert_eq!((w.argb(), w.text.text()), (0x80_FF_00_00, "255,0,0,128"));
-        assert_eq!(w.rect(), [53.0, 33.0, 184.0, 152.0]);
+        assert_eq!(w.rect(), [41.0, 17.0, 184.0, 152.0]);
         let at = |w: &ColorWindow, x: f32, y: f32| [w.rect()[0] + x, w.rect()[1] + y];
         // A third along the hue bar is green; dragging past the end stops at red again.
         assert_eq!(w.press(at(&w, 7.0 + 170.0 / 3.0, 106.0), false), ColorPress::Stay);

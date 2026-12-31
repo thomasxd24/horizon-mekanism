@@ -31,10 +31,10 @@ const BUTTONS: [(Press, [f32; 4], &str, &str); 5] = [
     (Press::Act(op::PICKUP), [152.0, 35.0, 18.0, 18.0], "mekanism:button/drop", "robit.mekanism.toggle_pickup"),
     (Press::Act(op::FOLLOW), [152.0, 54.0, 18.0, 18.0], "mekanism:button/follow", "robit.mekanism.toggle_follow"),
 ];
-const RENAME: [f32; 4] = [27.0, 16.0, 172.0, 58.0];
+const RENAME: [f32; 4] = crate::windows::centred([W, H], [172.0, 58.0]);
 const RENAME_FIELD: [f32; 4] = [21.0, 17.0, 130.0, 12.0];
 const RENAME_CONFIRM: [f32; 4] = [56.0, 32.0, 60.0, 20.0];
-const SKINS: [f32; 4] = [4.0, -12.0, 168.0, 190.0];
+const SKINS: [f32; 4] = crate::windows::centred([W, H], [168.0, 190.0]);
 const SKIN_LIST: [f32; 2] = [6.0, 18.0];
 const SKIN_CELL: f32 = 48.0;
 const SKIN_CANCEL: [f32; 4] = [23.0, 165.0, 60.0, 20.0];

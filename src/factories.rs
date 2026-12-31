@@ -465,6 +465,7 @@ fn spec(def: &'static FactoryDef) -> crate::machine_screen::Spec {
         base_usage: def.machine.usage(),
         upgrades: def.layout.upgrades,
         width: width(def),
+        height: height(def),
         title_y: 4.0,
         inventory_label: [8.0 + if def.layout.processes >= 9 { 18.0 } else { 0.0 }, height(def) - 94.0 + label_dy],
         energy_tab: true,

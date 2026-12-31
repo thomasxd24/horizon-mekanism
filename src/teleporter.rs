@@ -619,7 +619,7 @@ impl mod_api::BlockEntityPart for Teleporter {
 
 /// The machine frame; the anchor upgrade lives in the upgrade window.
 fn spec() -> crate::machine_screen::Spec {
-    crate::machine_screen::Spec { title_y: 4.0, inventory_label: [8.0, 147.0], title_span: Some((24.0, 152.0, false)), ..crate::machine_screen::Spec::with("teleporter", 0, slot::UPGRADES, false) }
+    crate::machine_screen::Spec { height: SIZE[1], title_y: 4.0, inventory_label: [8.0, 147.0], title_span: Some((24.0, 152.0, false)), ..crate::machine_screen::Spec::with("teleporter", 0, slot::UPGRADES, false) }
 }
 
 /// The lang key of a [`Status`] number.

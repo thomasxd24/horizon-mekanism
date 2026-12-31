@@ -869,7 +869,7 @@ const UPGRADES: [usize; 2] = [1, 2];
 pub(crate) const SLOTS: usize = 3;
 
 fn spec() -> crate::machine_screen::Spec {
-    crate::machine_screen::Spec::with("quantum_entangloporter", 0, UPGRADES, false)
+    crate::machine_screen::Spec { height: SIZE[1], ..crate::machine_screen::Spec::with("quantum_entangloporter", 0, UPGRADES, false) }
 }
 
 /// Which upgrades go in the upgrade input.

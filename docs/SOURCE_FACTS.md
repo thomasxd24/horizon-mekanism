@@ -9,8 +9,10 @@ changes are mostly the GUI rework, so the values below still hold, though line n
 
 ## Upstream baseline
 
-Covered up to `26.4` commit `bd3fb1a51a883c94feb593fe6a6426ddf8988c8c` (2026-12-28). The next check starts at
-`git log bd3fb1a5..origin/26.4`. `bd3fb1a5` only changes Java's enum stream codecs (nothing to port). The commits from `7e3a61f2` to `5563f646` changed the induction cells and providers,
+Covered up to `26.4` commit `cfbb1e804b93682794248945a00b67240758b959` (10.8.1, 2026-12-30). The next check starts at
+`git log cfbb1e80..origin/26.4`. From 10.8.1 the port took the windows' first place (`6134cc15`, the middle of the
+screen: `windows.rs` `centred`), the experience tab's new picture (`dba6987a`) and the fission ports' LEDs
+(`e68f2f30`); its other commits fix Java code the port does not share. The commits from `7e3a61f2` to `5563f646` changed the induction cells and providers,
 universal cables, SPS input rate and port buffer, laser amplifier buffer, fusion `joulesPerEnergy` and redstone's
 energy value (all in the tables below or in the generated config and recipes).
 

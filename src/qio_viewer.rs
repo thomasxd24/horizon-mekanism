@@ -329,9 +329,9 @@ fn resized(tall: usize, most: usize, more: bool, shift: bool) -> usize {
     .clamp(ROWS[0], most)
 }
 
-/// Where a crafting window opens (`GuiCraftingWindowTab`).
+/// Where a crafting window first opens.
 fn first_place(laid: [usize; 2]) -> [f32; 4] {
-    [((size(laid)[0] - WINDOW[0]) / 2.0).floor(), 15.0, WINDOW[0], WINDOW[1]]
+    crate::windows::centred(size(laid), WINDOW)
 }
 
 fn window_rect(laid: [usize; 2], w: usize) -> [f32; 4] {

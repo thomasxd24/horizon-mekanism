@@ -480,7 +480,7 @@ fn screen_slots() -> Vec<Option<[f32; 2]>> {
 
 fn spec() -> crate::machine_screen::Spec {
     let label = [sorter_filters::INV[0], sorter_filters::SIZE[1] - 94.0];
-    crate::machine_screen::Spec { width: sorter_filters::SIZE[0], inventory_label: label, ..crate::machine_screen::Spec::with("logistical_sorter", 0, UPGRADES, false) }
+    crate::machine_screen::Spec { width: sorter_filters::SIZE[0], height: sorter_filters::SIZE[1], inventory_label: label, ..crate::machine_screen::Spec::with("logistical_sorter", 0, UPGRADES, false) }
 }
 
 /// Only a muffling upgrade goes in the upgrade slot, and nothing in the old filter slots.

@@ -2,7 +2,7 @@
 
 Every block, item, entity, tile entity, screen, recipe type, multiblock, transmitter, module, upgrade, gameplay config
 option, advancement, command, keybind and client feature of Mekanism (core, Generators, Additions, Tools) at the commit in
-`tools/MEKANISM_COMMIT`, compared with what this port does (upstream changes covered up to `bd3fb1a5`, 2026-12-28;
+`tools/MEKANISM_COMMIT`, compared with what this port does (upstream changes covered up to `cfbb1e80`, 2026-12-30;
 see docs/SOURCE_FACTS.md "Upstream baseline"). Upstream's viscosity- and density-based movement in its fluids
 (`14dc200511`, `MekanismFluid.java`) is not ported: Horizon's `living_fluid_travel` runs for water and lava only.
 Written from Mekanism's Java source and this port's code

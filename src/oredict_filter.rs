@@ -18,7 +18,7 @@ const SCROLL: [f32; 4] = [213.0, 17.0, 6.0, 90.0];
 
 /// The window's key in `windows.rs`, and its first place.
 const WINDOW: &str = "oredict_filter";
-const FIRST: [f32; 4] = [(W - 162.0) / 2.0, 15.0, 162.0, 100.0];
+const FIRST: [f32; 4] = crate::windows::centred([W, H], [162.0, 100.0]);
 const SCREEN: [f32; 4] = [29.0, 18.0, 126.0, 52.0];
 const TEXT: [f32; 4] = [31.0, 56.0, 122.0, 12.0];
 const SLOT: [f32; 4] = [7.0, 18.0, 18.0, 18.0];

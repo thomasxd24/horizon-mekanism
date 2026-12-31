@@ -1198,7 +1198,7 @@ fn io_slots() -> Vec<Option<[f32; 2]>> {
 
 fn io_spec(export: bool) -> crate::machine_screen::Spec {
     let label = [IO_INVENTORY[0], IO_INVENTORY[1] - 12.0];
-    crate::machine_screen::Spec { width: IO_SIZE[0], inventory_label: label, ..crate::machine_screen::Spec::with(if export { "qio_exporter" } else { "qio_importer" }, 0, IO_UPGRADES, false) }
+    crate::machine_screen::Spec { width: IO_SIZE[0], height: IO_SIZE[1], inventory_label: label, ..crate::machine_screen::Spec::with(if export { "qio_exporter" } else { "qio_importer" }, 0, IO_UPGRADES, false) }
 }
 
 /// Only speed upgrades go in an importer's or exporter's upgrade input.

@@ -806,6 +806,7 @@ fn spec() -> crate::machine_screen::Spec {
         base_usage: base_usage(),
         upgrades: slot::UPGRADES,
         width: SCREEN_W,
+        height: SCREEN_H,
         title_y: 6.0,
         inventory_label: [8.0, SCREEN_H - 94.0],
         energy_tab: true,

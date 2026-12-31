@@ -18,9 +18,9 @@ capabilities = ["registries"]
 # Mekanism ships its modules under their own namespaces; owning them keeps every id (and saved worlds) the same.
 # Another mod owning one of them (the registry's `mekanism`) can't be on at the same time.
 namespaces = ["mekanism", "mekanismgenerators", "mekanismadditions", "mekanismtools"]
-ported_from = { id = "mekanism", version = "10.8.0", license = "MIT", url = "https://github.com/mekanism/Mekanism" }
+ported_from = { id = "mekanism", version = "10.8.1", license = "MIT", url = "https://github.com/mekanism/Mekanism" }
 
 [native]
 game = "26.4.1"
-horizon = "fbf1ec3bd1fa6b7749fb4e9c66f58f94a2e6c5b6"
+horizon = "66610a21ef0f07dd79a9c333f58d96a10c3b4186"
 mixins = "4b21053b491513f3991272cca1898e39889de06c"

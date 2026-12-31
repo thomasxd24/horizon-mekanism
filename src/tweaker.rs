@@ -49,7 +49,7 @@ const LIST: [f32; 4] = [30.0, 20.0, 120.0, 116.0];
 const PANEL: [f32; 4] = [150.0, 20.0, 108.0, 134.0];
 const OPTIONS: [f32; 4] = [31.0, 137.0, 118.0, 16.0];
 /// `GuiMekaSuitHelmetOptions`: 140 × 140, centred when it first opens.
-const WINDOW: [f32; 4] = [(W - 140.0) / 2.0, (H - 140.0) / 2.0, 140.0, 140.0];
+const WINDOW: [f32; 4] = windows::centred([W, H], [140.0, 140.0]);
 /// `WindowType.MEKA_SUIT_HELMET`, for [`windows`].
 const HELMET_WINDOW: &str = "mekasuit_helmet";
 const CLOSE: [f32; 4] = [6.0, 6.0, 8.0, 8.0];

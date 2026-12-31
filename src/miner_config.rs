@@ -201,10 +201,9 @@ pub(crate) const SCROLL: [f32; 4] = [253.0, 17.0, 6.0, 140.0];
 /// Filters shown at once (`GuiFilterHolder.FILTER_COUNT`) and a button's height.
 pub(crate) const ROWS: usize = 4;
 const ROW_H: f32 = 29.0;
-/// The filter select window (152 × 90, 20 down, centred) and the filter window (173 × 90, 30
-/// down, centred).
-pub(crate) const SELECT: [f32; 4] = [62.0, 20.0, 152.0, 90.0];
-const EDIT: [f32; 4] = [51.0, 30.0, 173.0, 90.0];
+/// The filter select window and the filter window, centred.
+pub(crate) const SELECT: [f32; 4] = crate::windows::centred([W, H], [152.0, 90.0]);
+const EDIT: [f32; 4] = crate::windows::centred([W, H], [173.0, 90.0]);
 
 pub(crate) fn add(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     [a[0] + b[0], a[1] + b[1], b[2], b[3]]
@@ -1192,9 +1191,9 @@ mod tests {
         // Four 29-high buttons fill the 118-high holder; the new filter button sits under it.
         assert_eq!(row(ROWS - 1)[1] + ROW_H, HOLDER[1] + HOLDER[3] - 1.0);
         assert_eq!(NEW_BUTTON[1], HOLDER[1] + HOLDER[3] + 1.0);
-        // The windows stay on the screen and above the inventory.
+        // The windows stay on the screen and above the inventory's items.
         for w in [SELECT, EDIT] {
-            assert!(w[0] >= 0.0 && w[0] + w[2] <= W && w[1] + w[3] < INV[1] - 12.0, "{w:?}");
+            assert!(w[0] >= 0.0 && w[0] + w[2] <= W && w[1] + w[3] <= INV[1], "{w:?}");
         }
         for r in [EDIT_SLOT, EDIT_SCREEN, EDIT_DELETE, EDIT_SAVE, EDIT_REPLACE, EDIT_REQUIRES, EDIT_TEXT] {
             assert!(r[0] + r[2] <= EDIT[2] && r[1] + r[3] <= EDIT[3], "{r:?}");
@@ -1220,7 +1219,7 @@ mod tests {
         assert_eq!(click(mid(row(3)), &info, &filters, false), button::NOTHING, "no fourth filter");
         let select = Info { popup: 1, ..info };
         assert_eq!(click(mid(select_button(1)), &select, &filters, false), button::SELECT + 1);
-        assert_eq!(click(mid(NEW_BUTTON), &select, &filters, false), button::NOTHING, "the window takes the press");
+        assert_eq!(click([240.0, mid(NEW_BUTTON)[1]], &select, &filters, false), button::NOTHING, "the window takes the press");
         let edit = Info { popup: 2, edit: MinerFilter::new(Mode::Item).encode(), edit_new: true, ..select };
         assert_eq!(click(mid(add(EDIT, EDIT_SAVE)), &edit, &filters, false), button::SAVE);
         assert_eq!(click(mid(add(EDIT, EDIT_DELETE)), &edit, &filters, false), button::CLOSE, "cancel for a new filter");

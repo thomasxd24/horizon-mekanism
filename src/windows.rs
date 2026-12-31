@@ -56,6 +56,12 @@ fn with<T>(f: impl FnOnce(&mut State) -> T) -> T {
     STATE.with_borrow_mut(f)
 }
 
+/// Where a window of `size` first opens on a screen of `gui`: in its middle, rounded as Java's
+/// integer division does (`GuiWindow.calculateTarget`).
+pub const fn centred(gui: [f32; 2], size: [f32; 2]) -> [f32; 4] {
+    [((gui[0] - size[0]) / 2.0) as i32 as f32, ((gui[1] - size[1]) / 2.0) as i32 as f32, size[0], size[1]]
+}
+
 /// Where window `key` is now, first placed at `first` (from the screen's corner).
 pub fn place(key: &'static str, first: [f32; 4]) -> [f32; 4] {
     let [_, _, w, h] = first;
@@ -223,6 +229,15 @@ mod tests {
         // Reset on the settings page.
         assert_eq!(sync("color", stored_place([UNSET, 30.0])), None);
         assert_eq!(place("color", first), first);
+    }
+
+    #[test]
+    fn a_window_first_opens_in_the_middle() {
+        assert_eq!(centred([176.0, 166.0], [198.0, 94.0]), [-11.0, 36.0, 198.0, 94.0]);
+        // `GuiRobitSkinSelect` is taller than its screen.
+        assert_eq!(centred([176.0, 166.0], [168.0, 190.0]), [4.0, -12.0, 168.0, 190.0]);
+        // Java rounds -13 / 2 to -6.
+        assert_eq!(centred([155.0, 166.0], [168.0, 90.0])[0], -6.0);
     }
 
     #[test]

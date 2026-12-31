@@ -86,16 +86,15 @@ impl Owner {
     }
     /// The choice of kind, where it is now.
     fn select(self) -> [f32; 4] {
-        let first = if self.qio() { [42.0, 20.0, 152.0, 90.0] } else { list::SELECT };
-        crate::windows::place(WINDOW, first)
+        crate::windows::place(WINDOW, crate::windows::centred(self.size(), [152.0, 90.0]))
     }
-    /// A filter's window: `SORTER_FILTER_WIDTH` × 90, centred, 30 down; the QIO's
-    /// (`GuiQIOItemStackFilter`, `GuiQIOTagFilter`) 185 or 152 wide and 15 down.
+    /// A filter's window: `SORTER_FILTER_WIDTH` × 90, centred; the QIO's
+    /// (`GuiQIOItemStackFilter`, `GuiQIOTagFilter`) 185 or 152 wide.
     fn edit(self, mode: Mode) -> [f32; 4] {
         let first = match (self.qio(), mode) {
             (false, _) => EDIT,
-            (true, Mode::Item) => [25.0, 15.0, 185.0, 90.0],
-            (true, _) => [42.0, 15.0, 152.0, 90.0],
+            (true, Mode::Item) => crate::windows::centred(self.size(), [185.0, 90.0]),
+            (true, _) => crate::windows::centred(self.size(), [152.0, 90.0]),
         };
         crate::windows::place(WINDOW, first)
     }
@@ -441,7 +440,7 @@ const ROUND_ROBIN: [f32; 4] = [12.0, 76.0, 14.0, 14.0];
 const AUTO: [f32; 4] = [12.0, 106.0, 14.0, 14.0];
 /// The default colour's slot (its button is the 16 × 16 inside).
 const DEFAULT: [f32; 4] = [12.0, 136.0, 18.0, 18.0];
-const EDIT: [f32; 4] = [38.0, 30.0, 200.0, 90.0];
+const EDIT: [f32; 4] = crate::windows::centred(SIZE, [200.0, 90.0]);
 const COLOR: [f32; 4] = [7.0, 43.0, 18.0, 18.0];
 const ALLOW: [f32; 4] = [148.0, 18.0, 11.0, 11.0];
 const MIN: [f32; 4] = [174.0, 31.0, 20.0, 11.0];

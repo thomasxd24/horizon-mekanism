@@ -60,7 +60,7 @@ pub(crate) const XP_TAB_COLOR: u32 = 0xFF_80_FF_20;
 const XP_COLLECT: i32 = 0;
 
 fn tractor_spec() -> crate::machine_screen::Spec {
-    crate::machine_screen::Spec { redstone: false, ..crate::machine_screen::Spec::with("laser_tractor_beam", 0, UPGRADES, false) }
+    crate::machine_screen::Spec { height: TRACTOR_SCREEN[1], redstone: false, ..crate::machine_screen::Spec::with("laser_tractor_beam", 0, UPGRADES, false) }
 }
 /// `general.laserRange`.
 pub fn range() -> i32 {

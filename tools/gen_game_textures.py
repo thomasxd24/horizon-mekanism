@@ -238,7 +238,7 @@ class Generator:
         self.compose("mekanism:block/bio_fuel_block_top", "block/barrel_top_open", whole=True, own=inside)
         self.compose("mekanism:block/bio_fuel_block_side", "block/spruce_planks", whole=True, own=fuel)
         # Exact copies whose models and screens name the game's texture (`tools/convert.py`, `src/`).
-        for sprite in ("block/bio_fuel_block_bottom", "block/lit_redstone_torch", "gui/sprites/tab/xp_containment", "gui/sprites/scroll/bar", "gui/sprites/scroll/bar_inactive", "gui/sprites/button/recipe_book"):
+        for sprite in ("block/bio_fuel_block_bottom", "block/lit_redstone_torch", "gui/sprites/scroll/bar", "gui/sprites/scroll/bar_inactive"):
             self.leave_out(f"mekanism:{sprite}")
         self.liquid("mek_liquid/liquid", "bcbfc4", "ffffff", 11)
         self.liquid("mek_liquid/liquid_flow", "bcbfc4", "ffffff", 12, flow=True)
