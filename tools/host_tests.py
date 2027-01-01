@@ -7,6 +7,7 @@ target/ (never packaged) that builds src/ with the SDK's `testing` feature, and 
 
 Usage: python3 tools/host_tests.py [extra cargo test arguments]
 """
+import os
 import pathlib
 import subprocess
 import sys
@@ -37,7 +38,11 @@ def main():
     (CRATE / ".cargo" / "config.toml").write_text('[build]\nrustflags = ["--cfg", "host_tests"]\n', encoding="utf-8")
     # CARGO_MANIFEST_DIR points into target/, so run only the fake-host tests here.
     cmd = ["cargo", "test", *sys.argv[1:], "--", "host_tests"]
-    return subprocess.call(cmd, cwd=CRATE)
+    # A RUSTFLAGS variable replaces the config's rustflags, which would silently skip every test.
+    env = dict(os.environ)
+    if "RUSTFLAGS" in env:
+        env["RUSTFLAGS"] += " --cfg host_tests"
+    return subprocess.call(cmd, cwd=CRATE, env=env)
 
 
 if __name__ == "__main__":
