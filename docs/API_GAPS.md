@@ -1,6 +1,6 @@
 # API gaps
 
-What `horizon-mod-api` (SDK b7fad5b, Nightly 2026-12-31, Minecraft 26.4.1) lacks for a full Mekanism port, and which Mekanism feature each gap
+What `horizon-mod-api` (SDK 0632bb9, Nightly 2027-01-01, Minecraft 26.4.1) lacks for a full Mekanism port, and which Mekanism feature each gap
 blocks. Gaps 1 to 8 were fixed upstream and are in that Nightly; since 0.4.0 the port uses the fixes (see Resolved upstream), except gap 5 (see its row). Each one also has a ready-to-post issue in [issues/](issues/). Nothing here was patched in Horizon.
 
 Gaps are listed in order of impact.

@@ -2,7 +2,7 @@
 
 - Original: Mekanism 10.8.1 (core, Generators, Additions, Tools), NeoForge, Minecraft 26.4.1 (branch 26.4; the port started on 26.3), https://github.com/mekanism/Mekanism (resources taken from commit in `tools/MEKANISM_COMMIT`)
 - Licence: MIT / MIT (textures and models by CyanideX, Ridanisaurus, Cheapshot and Archadia, shipped under the same licence) -> publishable
-- Horizon pin: b7fad5b4222906033b3a3621924169e9256b1eee (Nightly 2026-12-31, Minecraft 26.4.1; earlier pins 66610a2, fbf1ec3, a397cae, 32847fd, 4d72ee1, and c666da0 and 7ec3f5b on 26.3)
+- Horizon pin: 0632bb989214233e82dcd837950a521c15d97d02 (Nightly 2027-01-01, Minecraft 26.4.1; earlier pins b7fad5b, 66610a2, fbf1ec3, a397cae, 32847fd, 4d72ee1, and c666da0 and 7ec3f5b on 26.3)
 - Shape: native
 - Evidence: Mekanism's own source at the commit in `tools/MEKANISM_COMMIT`, read at the owner's request (`docs/SOURCE_FACTS.md`), besides its wiki, data and play.
 - Scope of this version: Mekanism's content (blocks, items, recipes, worldgen, assets) with the energy network, basic and chemical machines, ore processing to ×4, fuel and ambient generators, and chemical, fluid and energy transport; multiblocks, QIO, teleporter, digital miner, radiation and the MekaSuit are left for later versions.
